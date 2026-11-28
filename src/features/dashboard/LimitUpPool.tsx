@@ -153,7 +153,7 @@ export default memo(function LimitUpPool({
   // 数字列保持设定宽度；名称、质量、板块等文字列最窄到 70%（单行，放不下省略），且不小于 CONTENT_MIN_WIDTH。
   const minColumn = (key: string) => Math.max(CONTENT_MIN_WIDTH[key] ?? 0, SHRINKABLE_LIMIT_COLUMNS.has(key) ? Math.max(56, Math.round(widthFor(key) * 0.7))
     : COMPACT_LIMIT_COLUMNS.has(key) ? Math.max(44, Math.round(widthFor(key) * 0.85)) : widthFor(key));
-  const actionColWidth = onOpenMonitor || onToggleFavorite || onAddFavorite ? 250 : 185;
+  const actionColWidth = onOpenMonitor || onToggleFavorite || onAddFavorite ? 272 : 208;
   const template = [...columns.map(column => `minmax(${minColumn(column.key)}px, ${widthFor(column.key)}fr)`), `${actionColWidth}px`].join(' ');
   const minWidth = columns.reduce((sum, column) => sum + minColumn(column.key), actionColWidth);
   const cell = (item: LimitUpStock, key: string) => {
