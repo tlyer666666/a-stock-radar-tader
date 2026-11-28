@@ -431,24 +431,6 @@ tbody tr:hover {
   background-color: var(--hover-bg);
 }
 
-.strategy-quick-menu > button {
-  border-radius: var(--radius-sm);
-  color: var(--ink-1);
-}
-
-.strategy-quick-menu > button:hover {
-  background-color: var(--hover-bg);
-}
-
-.strategy-quick-menu > button.active {
-  background-color: var(--selected-bg);
-  box-shadow: inset 3px 0 var(--accent);
-}
-
-[data-theme="light"] .strategy-quick-menu > button {
-  color: var(--ink-1);
-}
-
 /* ============================================================
  * §4 输入与选择（容器面相 + 焦点环）
  * ============================================================ */

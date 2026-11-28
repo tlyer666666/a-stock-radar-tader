@@ -29,10 +29,7 @@ const INDEX_BOARD = Object.freeze([
   { secid: "2.932000", code: "932000", name: "中证2000", major: false }
 ]);
 
-const num = value => {
-  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() && value !== "-" ? Number(value) : NaN;
-  return Number.isFinite(n) ? n : null;
-};
+const { num } = require("./num-utils.cjs");
 const count = value => { const n = num(value); return n !== null && n >= 0 ? Math.round(n) : null; };
 
 /** 接口时间戳（秒）→ 北京时间 { date: "YYYY-MM-DD", time: "HH:mm" }。 */

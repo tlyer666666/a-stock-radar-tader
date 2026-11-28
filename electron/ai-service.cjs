@@ -56,6 +56,15 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
 
   // 本机缓存文件只由本服务读写：读一次后留在内存里，写入时同步更新（打开个股页、切换历史时不必反复解析整个文件）。
   let memo = null;
+  const LESSONS_TTL_MS = 10 * 60_000;
+  const lessonsCache = new Map();    // beforeDate → { at, value }：错题教训只取决于日期，与模型无关，一轮打分只算一次
+  const lessonsInFlight = new Map(); // beforeDate → { gen, promise }：并发请求复用同一次后验计算
+  let lessonsGeneration = 0;
+  const invalidateLessonsCache = () => {
+    lessonsGeneration += 1;
+    lessonsCache.clear();
+    lessonsInFlight.clear();
+  };
   const readEntries = () => {
     if (memo) return memo;
     try { const value = store?.read?.(); memo = isAiStore(value) ? value.entries.filter(entry => entry && typeof entry.key === "string") : []; }
@@ -66,6 +75,7 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
     runtime.checkpoint();
     const entries = [{ key, kind, savedAt: new Date(now()).toISOString(), value }, ...readEntries().filter(entry => entry.key !== key)].slice(0, MAX_CACHE_ENTRIES);
     memo = entries;
+    if (kind === "rank" || kind === "custom") invalidateLessonsCache();
     try { store?.write?.({ version: 1, entries }); } catch { /* 缓存写失败不影响本次结果 */ }
   };
   // 当前分析框架（短线涨停 / 技术面综合 / 自定义）；打分、点评都按它先算基础分。
@@ -342,14 +352,15 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
   }
 
   /** 带后验收益统计的历史复盘（T+1 / T+3 / T+5 本地收盘价对比，不触发网络下载）。 */
-  async function evaluateCodesForDate(asOfDate, codes) {
+  async function evaluateCodesForDate(asOfDate, codes, { onError = null } = {}) {
     if (typeof evaluateOutcomes !== "function" || !codes.length) return {};
     const merged = {};
     for (let i = 0; i < codes.length; i += 40) {
       try {
         const part = await evaluateOutcomes(asOfDate, codes.slice(i, i + 40));
         if (part && typeof part === "object") Object.assign(merged, part);
-      } catch {
+      } catch (error) {
+        if (typeof onError === "function") onError(error);
         // 单批行情读取失败不影响整体统计
       }
     }
@@ -381,7 +392,7 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
     return false;
   }
 
-  async function collectOutcomeStats({ days = 30, beforeDate = "", maxDates = 60 } = {}) {
+  async function collectOutcomeStats({ days = 30, beforeDate = "", maxDates = 60, onError = null } = {}) {
     const entries = readEntries();
     const cycleByDate = new Map();
     for (const entry of entries) {
@@ -409,7 +420,7 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
           .flatMap(entry => (entry.value.items || []).map(item => String(item?.code || "")))
           .filter(code => /^\d{6}$/.test(code)))];
         if (!codes.length) return;
-        outcomesByDate.set(date, await evaluateCodesForDate(date, codes));
+        outcomesByDate.set(date, await evaluateCodesForDate(date, codes, { onError }));
       }));
     }
 
@@ -549,19 +560,67 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
   }
 
   async function recentMissLessons(beforeDate = "", limit = 4) {
-    if (typeof evaluateOutcomes !== "function") return [];
+    const key = String(beforeDate || "");
+    const cap = Math.max(0, Number(limit) || 0);
+    if (cap === 0 || typeof evaluateOutcomes !== "function") return [];
+    const cached = lessonsCache.get(key);
+    const age = cached ? now() - cached.at : -1;
+    if (cached && age >= 0 && age < LESSONS_TTL_MS) return cached.value.slice(0, cap);
+
+    const existing = lessonsInFlight.get(key);
+    if (existing) {
+      const value = await existing;
+      return value.slice(0, cap);
+    }
+
+    const gen = lessonsGeneration;
     const hasHistory = readEntries().some(entry =>
       (entry.kind === "rank" || entry.kind === "custom")
       && /^\d{4}-\d{2}-\d{2}$/.test(String(entry.value?.asOfDate || ""))
-      && (!beforeDate || String(entry.value.asOfDate) < beforeDate)
+      && (!key || String(entry.value.asOfDate) < key)
     );
-    if (!hasHistory) return [];
-    try {
-      const board = await collectOutcomeStats({ days: 20, beforeDate });
-      return board.recentLessons.slice(0, limit);
-    } catch {
+    if (!hasHistory) {
+      if (gen === lessonsGeneration) {
+        lessonsCache.set(key, { at: now(), value: [] });
+        if (lessonsCache.size > 20) lessonsCache.delete(lessonsCache.keys().next().value);
+      }
       return [];
     }
+
+    let settled = false;
+    const promise = (async () => {
+      let hadError = false;
+      let aborted = false;
+      try {
+        const board = await collectOutcomeStats({
+          days: 20,
+          beforeDate: key,
+          onError: error => {
+            hadError = true;
+            if (error?.name === "AbortError") aborted = true;
+          }
+        });
+        if (controller.signal.aborted || runtime.signal()?.aborted) aborted = true;
+        const list = Array.isArray(board?.recentLessons) ? board.recentLessons : [];
+        if (!hadError && !aborted && gen === lessonsGeneration) {
+          lessonsCache.set(key, { at: now(), value: list });
+          if (lessonsCache.size > 20) lessonsCache.delete(lessonsCache.keys().next().value);
+        }
+        return list;
+      } catch {
+        // 瞬时错误或 AbortError 不做负缓存，下次请求可正常重试。
+        return [];
+      } finally {
+        settled = true;
+        if (lessonsInFlight.get(key) === promise) {
+          lessonsInFlight.delete(key);
+        }
+      }
+    })();
+
+    if (!settled) lessonsInFlight.set(key, promise);
+    const value = await promise;
+    return value.slice(0, cap);
   }
 
   // AI 复盘（市场复盘、回看、页面解读）：用「总结用」的那套模型；按 类型 + 数据日 + 模型 + 要求 保存，同一天只保留最新一次。

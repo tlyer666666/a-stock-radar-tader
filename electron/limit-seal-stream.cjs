@@ -300,7 +300,7 @@ function createLimitSealStream({
         if (!hadCodes && !owners.size) break; // 全部退订：停下，等下一次订阅
         const live = safeInSession();
         const interval = !live ? Math.max(idlePollMs, offSessionPollMs) : now() - lastChangeAt > IDLE_AFTER_MS ? idlePollMs : pollMs;
-        const wait = Math.max(50, interval - (now() - started));
+        const wait = Math.max(Math.max(0, Math.min(50, pollMs)), interval - (now() - started));
         await sleep(wait, signal, live ? null : safeInSession);
       }
     } finally {

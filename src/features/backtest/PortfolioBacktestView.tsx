@@ -587,14 +587,12 @@ const formatPercent = (value: unknown, digits = 2) => {
   return number === null ? "--" : `${number >= 0 ? "+" : ""}${number.toFixed(digits)}%`;
 };
 
+const moneyLargeFmt = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY", maximumFractionDigits: 0 });
+const moneySmallFmt = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY", maximumFractionDigits: 2 });
 const formatMoney = (value: unknown) => {
   const number = numberOrNull(value);
   if (number === null) return "--";
-  return new Intl.NumberFormat("zh-CN", {
-    style: "currency",
-    currency: "CNY",
-    maximumFractionDigits: Math.abs(number) >= 10_000 ? 0 : 2
-  }).format(number);
+  return (Math.abs(number) >= 10_000 ? moneyLargeFmt : moneySmallFmt).format(number);
 };
 
 const toneFor = (value: unknown) => {
@@ -1194,6 +1192,9 @@ export default function PortfolioBacktestView({
     [result, trades, effectiveDefinitions, basket]
   );
   const signalDateGroups = useMemo(() => groupSignalTimeline(signalTimeline), [signalTimeline]);
+  // keep-alive 隐藏的页面不渲染：交易明细表（无虚拟化，可达数百行）不随后台行情 tick 重建；
+  // 组件实例和全部 state 都保留，切回来原样恢复。
+  if (!active) return null;
   const signalTimelinePages = Math.max(1, Math.ceil(signalDateGroups.length / SIGNAL_DATES_PER_PAGE));
   const safeSignalTimelinePage = Math.min(signalTimelinePage, signalTimelinePages);
   const visibleSignalDateGroups = signalDateGroups.slice(

@@ -175,22 +175,127 @@ function isLimitUpAt(history, index, code, name) {
   return isLimitUpBar(previousClose, current, code, name);
 }
 
+const VELTKAMP_SPLIT = 134217729; // 2^27 + 1，用于双双精度误差补偿除法，避免常量价格前缀相减产生浮点漂移
+function ddDivScalar(hi, lo, count) {
+  const q1 = hi / count;
+  if (!Number.isFinite(q1) || Math.abs(q1) > 1e150 || Math.abs(count) > 1e150) return (hi + lo) / count;
+  const qC = VELTKAMP_SPLIT * q1;
+  const qHi = qC - (qC - q1);
+  const qLo = q1 - qHi;
+  const kC = VELTKAMP_SPLIT * count;
+  const kHi = kC - (kC - count);
+  const kLo = count - kHi;
+  const pHi = q1 * count;
+  const pLo = ((qHi * kHi - pHi) + qHi * kLo + qLo * kHi) + qLo * kLo;
+  const d = hi - pHi;
+  const v = d - hi;
+  const e = (hi - (d - v)) - (pHi + v);
+  const rem = d + (e + (lo - pLo));
+  return q1 + rem / count;
+}
+
+function windowMean(hi, lo, cnt, from, to) {
+  const count = cnt[to] - cnt[from];
+  if (count === 0) return null;
+  const a = hi[to];
+  const b = hi[from];
+  const d = a - b;
+  const v = d - a;
+  const e = (a - (d - v)) - (b + v);
+  const r = e + (lo[to] - lo[from]);
+  const sHi = d + r;
+  const v2 = sHi - d;
+  const sLo = (d - (sHi - v2)) + (r - v2);
+  return ddDivScalar(sHi, sLo, count);
+}
+
+const seriesCache = new WeakMap(); // history 数组引用 → 双双精度收盘价/量/振幅前缀和（附带长度校验防原地修改）
+function seriesOf(history) {
+  const n = history.length;
+  let entry = seriesCache.get(history);
+  if (entry && entry.n === n) return entry;
+  const closeHi = new Float64Array(n + 1);
+  const closeLo = new Float64Array(n + 1);
+  const closeCnt = new Int32Array(n + 1);
+  const volumeHi = new Float64Array(n + 1);
+  const volumeLo = new Float64Array(n + 1);
+  const volumeCnt = new Int32Array(n + 1);
+  const rangeHi = new Float64Array(n + 1);
+  const rangeLo = new Float64Array(n + 1);
+  const rangeCnt = new Int32Array(n + 1);
+  let cS = 0, cE = 0, cK = 0;
+  let vS = 0, vE = 0, vK = 0;
+  let rS = 0, rE = 0, rK = 0;
+  for (let index = 0; index < n; index += 1) {
+    const row = history[index];
+    const close = Number(row?.close);
+    if (Number.isFinite(close)) {
+      const t = cS + close;
+      const v = t - cS;
+      cE += (cS - (t - v)) + (close - v);
+      const s2 = t + cE;
+      const v2 = s2 - t;
+      cE = (t - (s2 - v2)) + (cE - v2);
+      cS = s2;
+      cK += 1;
+    }
+    if (finite(row?.volume) && Number.isFinite(Number(row.volume))) {
+      const vol = Number(row.volume);
+      const t = vS + vol;
+      const v = t - vS;
+      vE += (vS - (t - v)) + (vol - v);
+      const s2 = t + vE;
+      const v2 = s2 - t;
+      vE = (t - (s2 - v2)) + (vE - v2);
+      vS = s2;
+      vK += 1;
+    }
+    const rangeValue = Number(row?.close) > 0 ? ((Number(row?.high) - Number(row?.low)) / Number(row?.close)) * 100 : null;
+    if (Number.isFinite(rangeValue)) {
+      const t = rS + rangeValue;
+      const v = t - rS;
+      rE += (rS - (t - v)) + (rangeValue - v);
+      const s2 = t + rE;
+      const v2 = s2 - t;
+      rE = (t - (s2 - v2)) + (rE - v2);
+      rS = s2;
+      rK += 1;
+    }
+    closeHi[index + 1] = cS;
+    closeLo[index + 1] = cE;
+    closeCnt[index + 1] = cK;
+    volumeHi[index + 1] = vS;
+    volumeLo[index + 1] = vE;
+    volumeCnt[index + 1] = vK;
+    rangeHi[index + 1] = rS;
+    rangeLo[index + 1] = rE;
+    rangeCnt[index + 1] = rK;
+  }
+  entry = { n, closeHi, closeLo, closeCnt, volumeHi, volumeLo, volumeCnt, rangeHi, rangeLo, rangeCnt };
+  seriesCache.set(history, entry);
+  return entry;
+}
+
 function meanClose(history, endIndex, period) {
-  if (endIndex < 0) return null;
-  return average(
-    history
-      .slice(Math.max(0, endIndex - period + 1), endIndex + 1)
-      .map((row) => Number(row.close))
-  );
+  if (!Array.isArray(history) || !history.length) return null;
+  if (!Number.isFinite(endIndex) || !Number.isFinite(period) || endIndex < 0 || period <= 0) return null;
+  const n = history.length;
+  const from = Math.max(0, Math.trunc(endIndex - period + 1));
+  const to = Math.min(Math.trunc(endIndex + 1), n); // slice 上界（不含），越界自动截到数组末尾
+  if (!(to > from) || from >= n) return null;
+  const { closeHi, closeLo, closeCnt } = seriesOf(history);
+  return windowMean(closeHi, closeLo, closeCnt, from, to);
 }
 
 function volumeAverage(history, start, end) {
-  return average(
-    history
-      .slice(Math.max(0, start), Math.max(0, end))
-      .map((row) => finite(row.volume) ? Number(row.volume) : null)
-      .filter(Number.isFinite)
-  );
+  if (!Array.isArray(history) || !history.length) return null;
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  const n = history.length;
+  const from = Math.max(0, Math.trunc(start));
+  const to = Math.min(Math.max(0, Math.trunc(end)), n); // slice 上界（不含）——原实现传的就是 end 本身
+  if (!(to > from) || from >= n) return null;
+  const { volumeHi, volumeLo, volumeCnt } = seriesOf(history);
+  return windowMean(volumeHi, volumeLo, volumeCnt, from, to);
 }
 
 function averageRangePercent(rows) {
@@ -201,6 +306,23 @@ function averageRangePercent(rows) {
       )
       .filter(Number.isFinite)
   );
+}
+
+/** 与 averageRangePercent(history.slice(from, toExclusive)) 等价的区间版：不切片，直接查前缀和。 */
+function averageRangePercentWindow(history, from, toExclusive) {
+  if (!Array.isArray(history) || !history.length) return null;
+  if (!Number.isFinite(from) || !Number.isFinite(toExclusive)) return null;
+  const n = history.length;
+  // slice 的边界语义：先截断为整数再判负，负数下标表示从末尾倒数（slice(-5, -2) 是倒数第 5 到倒数第 3 行），(-1, 0) 截断为 0。
+  const tFrom = Math.trunc(from);
+  const rawLo = tFrom < 0 ? n + tFrom : tFrom;
+  const lo = Math.min(Math.max(0, rawLo), n);
+  const tTo = Math.trunc(toExclusive);
+  const rawHi = tTo < 0 ? n + tTo : tTo;
+  const hi = Math.min(Math.max(0, rawHi), n);
+  if (!(hi > lo)) return null;
+  const { rangeHi, rangeLo, rangeCnt } = seriesOf(history);
+  return windowMean(rangeHi, rangeLo, rangeCnt, lo, hi);
 }
 
 function detectLimitIndices(history, code, name, endIndex = history.length - 1) {
@@ -451,7 +573,7 @@ function featureSnapshot(
       ? postVolumeAverage / Number(event.volume)
       : null;
   const preVolatility = event
-    ? averageRangePercent(history.slice(Math.max(0, eventIndex - 10), eventIndex))
+    ? averageRangePercentWindow(history, Math.max(0, eventIndex - 10), eventIndex)
     : null;
   const postVolatility = postRows.length ? averageRangePercent(postRows) : null;
   const postHigh =
@@ -4177,6 +4299,10 @@ module.exports = {
     resolvedOptions,
     buildValidation,
     lowerBoundPasses,
-    buildWalkForward
+    buildWalkForward,
+    meanClose,
+    volumeAverage,
+    averageRangePercentWindow,
+    seriesOf
   }
 };

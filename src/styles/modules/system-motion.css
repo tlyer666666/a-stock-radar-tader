@@ -15,11 +15,10 @@
  *   避免布局抖动与重排开销。
  *
  * 【关键帧与工具类】
- * - fade-in-up / skeleton-shimmer / radar-spin 为体系交付：现有 TSX 未挂接
- *   .anim-fade-in-up / .skeleton / .anim-radar-spin（grep 证实），属「备而未用」的
- *   体系件；适用场景见专项文档 §4（未来弹层进场、列表/面板加载态、刷新态）。
+ * - fade-in-up / skeleton-shimmer 为体系交付：@keyframes skeleton-shimmer 供
+ *   theme/states.css 的 .skeleton 规则使用；.anim-fade-in-up 供弹层/卡片进场复用。
  * - 既有 @keyframes spin / radar / slide-in（styles.css）、review-spin、trend-spin
- *   不动；本层命名（radar-spin 等）经 grep 确认无冲突。
+ *   不动。
  *
  * 【reduced-motion】
  * - 文末 @media (prefers-reduced-motion: reduce) 为全项目唯一允许的 !important
@@ -81,7 +80,7 @@ td {
   }
 }
 
-/* 骨架屏：高光横扫。起点/终点均在画布外且渐变对称 → 循环首尾无缝 */
+/* 骨架屏：高光横扫（供 theme/states.css .skeleton 引用）。起点/终点均在画布外且渐变对称 → 循环首尾无缝 */
 @keyframes skeleton-shimmer {
   from {
     background-position: 200% 0;
@@ -92,44 +91,12 @@ td {
   }
 }
 
-/* 雷达/刷新旋转（与既有 spin 同义的新体系命名，供新组件挂接） */
-@keyframes radar-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 /* ============================================================
  * §4 工具类
  *    .anim-fade-in-up —— 弹层/卡片进场：挂上即用，fill:both 保证首帧即隐
- *    .anim-radar-spin —— 刷新指示（0.9s 对齐既有 .spin 1s 的感知节奏）
- *    .skeleton        —— 加载占位：底 --surface-2，高光由 --ink-1 以 color-mix
- *                        合成 7% 相对明度（规范原文为「半透明白」——纯白高光在
- *                        亮色主题的 --surface-2 纸白底上不可见，改用随主题反转的相对高光，
- *                        深/亮两主题均成立；已登记专项文档 §6）
- *    周期 1.6s 属「氛围循环」时长，不在 --dur-* 交互时长级差内（一次性特殊值，
- *    理由登记于专项文档 §6）。
  * ============================================================ */
 .anim-fade-in-up {
   animation: fade-in-up var(--dur-slow) var(--ease-out) both;
-}
-
-.anim-radar-spin {
-  animation: radar-spin 0.9s linear infinite;
-}
-
-.skeleton {
-  background-color: var(--surface-2);
-  background-image: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in srgb, var(--ink-1) 7%, transparent) 50%,
-    transparent 100%
-  );
-  background-size: 200% 100%;
-  background-repeat: no-repeat;
-  border-radius: var(--radius-xs);
-  animation: skeleton-shimmer 1.6s linear infinite;
 }
 
 /* ============================================================

@@ -142,13 +142,14 @@ export function FavoritesView({
               const latest = snapshot?.quote?.latest;
               const change = snapshot?.quote?.changePct;
               const missingFields = Array.isArray(snapshot?.quote?.missingFields) ? snapshot.quote.missingFields : [];
+              const lastSampleAt = evaluation?.runtime?.lastSampleAt ?? snapshot?.updatedAt;
               const status = !config ? "未配置" : !config.enabled || !live ? "已暂停" : statusLabels[evaluation?.status || "waiting"];
               const statusDetail = !config ? "添加价格、涨跌幅、换手率或成交额条件" : !config.enabled || !live ? "恢复后从新行情开始监控" : evaluation?.detail || "等待获取有效行情";
               return <article key={item.code} className={`personal-monitor-card ${editingCode === item.code ? "is-editing" : ""}`}>
                 <header><button className="monitor-stock-name" onClick={() => onOpen(item)}><strong>{item.name}</strong><span>{item.code} · {item.thscode?.split(".")[1] || "A"}</span></button><button className="monitor-remove-stock" title="移出自选" aria-label={`移出自选${item.name}`} onClick={() => onRemove(item)}><X size={16} /></button></header>
                 <div className="monitor-card-quote"><strong>{typeof latest === "number" && Number.isFinite(latest) && latest > 0 ? fmt(latest) : "—"}</strong>{!missingFields.includes("changePct") && typeof change === "number" && Number.isFinite(change) && <span className={change >= 0 ? "up" : "down"}>{change >= 0 ? "+" : ""}{fmt(change)}%</span>}<span className={`monitor-status ${config?.enabled && live ? "is-on" : ""}`}>{status}</span></div>
                 <p className="monitor-rule-summary">{config ? summarizeStockMonitor(config) : "尚未设置监控条件"}</p>
-                <div className="monitor-card-detail"><span>{statusDetail}</span>{snapshot?.updatedAt && <time>最近获取 {formatShanghaiTime(snapshot.updatedAt)}</time>}</div>
+                <div className="monitor-card-detail"><span>{statusDetail}</span>{lastSampleAt != null && lastSampleAt !== "" && <time>最近获取 {formatShanghaiTime(lastSampleAt)}</time>}</div>
                 <footer><button className="monitor-configure" onClick={() => setEditingCode(editingCode === item.code ? null : item.code)}><SlidersHorizontal size={14} />{config ? "编辑条件" : "设置条件"}</button>{config && <button onClick={() => { if (monitors.save(item.code, { ...config, enabled: !config.enabled })) setEditingCode(null); }}>{config.enabled ? "暂停监控" : "启用监控"}</button>}<button onClick={() => onOpen(item)}>个股分析<ChevronRight size={14} /></button></footer>
                 {editingCode === item.code && <StockMonitorEditor stock={item} config={config} onCancel={() => setEditingCode(null)} onSave={next => { const ok = monitors.save(item.code, next); if (ok) setEditingCode(null); return ok; }} />}
               </article>;
@@ -300,24 +301,82 @@ export function HoldingsView({
     }
     quoteRefreshPending.current = requestId;
     setRefreshing(true);
-    const pending = [...items];
     const results: Array<readonly [string, { quote: Record<string, unknown>; updatedAt: string } | null]> = [];
-    const workerCount = Math.min(4, pending.length);
-    await Promise.all(Array.from({ length: workerCount }, async () => {
-      while (pending.length && requestId === quoteRefreshRequestId.current) {
-        const item = pending.shift();
-        if (!item) return;
-        try {
-          const snapshot = await window.stockApi.getQuoteSnapshot(item);
-          const latest = Number(snapshot?.quote?.latest);
-          results.push([item.code, Number.isFinite(latest) && latest > 0
-            ? { quote: snapshot.quote, updatedAt: snapshot.updatedAt || new Date().toISOString() }
-            : null] as const);
-        } catch {
+    const api = window.stockApi as unknown as OptionalQuoteApi;
+    let missingItems: HoldingItem[] = [...items];
+    if (typeof api?.getBatchQuotes === "function") {
+      // 批量优先：一次调用最多 200 只，失败或缺失的股票落到逐只兜底（停牌、北交所边缘代码）。
+      try {
+        const securities = items.map(item => ({ code: item.code, secid: item.secid || inferSecid(item.code), assetType: item.assetType || "stock" }));
+        const batch = await api.getBatchQuotes(securities);
+        const rows = batch?.quotes as unknown;
+        const byCode = new Map<string, Record<string, unknown>>();
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            if (row && typeof row === "object") {
+              const rec = row as Record<string, unknown>;
+              const rowCode = String(rec.code || "");
+              if (rowCode) byCode.set(rowCode, rec);
+            }
+          }
+        } else if (rows && typeof rows === "object") {
+          for (const [key, row] of Object.entries(rows as Record<string, unknown>)) {
+            if (row && typeof row === "object") {
+              const rec = row as Record<string, unknown>;
+              const rowCode = String(rec.code || key || "");
+              if (rowCode) byCode.set(rowCode, rec);
+            }
+          }
+        }
+        const stillMissing: HoldingItem[] = [];
+        for (const item of items) {
+          const row = byCode.get(item.code);
+          const latest = Number(row?.latest ?? row?.price);
+          if (row && Number.isFinite(latest) && latest > 0) {
+            const normalizedQuote = row.latest === latest ? row : { ...row, latest };
+            results.push([item.code, {
+              quote: normalizedQuote,
+              updatedAt: String(row.quoteAt || row.updatedAt || batch?.fetchedAt || new Date().toISOString())
+            }] as const);
+          } else {
+            stillMissing.push(item);
+          }
+        }
+        missingItems = stillMissing;
+      } catch {
+        // 批量整体失败：落到逐只兜底
+      }
+    }
+    // 批量缺失/无效、返回空集或整体失败时，对缺失标的执行 4 并发逐只兜底。
+    if (missingItems.length > 0 && requestId === quoteRefreshRequestId.current) {
+      if (typeof window.stockApi?.getQuoteSnapshot === "function") {
+        const pending = [...missingItems];
+        const workerCount = Math.min(4, pending.length);
+        await Promise.all(Array.from({ length: workerCount }, async () => {
+          while (pending.length && requestId === quoteRefreshRequestId.current) {
+            const item = pending.shift();
+            if (!item) return;
+            try {
+              const snapshot = await window.stockApi.getQuoteSnapshot(item);
+              const rawQuote = snapshot?.quote as Record<string, unknown> | undefined;
+              const latest = Number(rawQuote?.latest ?? rawQuote?.price);
+              results.push([item.code, rawQuote && Number.isFinite(latest) && latest > 0
+                ? {
+                    quote: rawQuote.latest === latest ? rawQuote : { ...rawQuote, latest },
+                    updatedAt: snapshot.updatedAt || new Date().toISOString()
+                  }
+                : null] as const);
+            } catch {
+              results.push([item.code, null] as const);
+            }
+          }
+        }));
+      } else {
+        for (const item of missingItems) {
           results.push([item.code, null] as const);
         }
       }
-    }));
+    }
     if (quoteRefreshPending.current === requestId) quoteRefreshPending.current = null;
     if (requestId !== quoteRefreshRequestId.current) return;
     setQuotes((current) => {

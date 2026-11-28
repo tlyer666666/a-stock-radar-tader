@@ -11,7 +11,7 @@ const URL_BASE = "https://datacenter-web.eastmoney.com/api/data/v1/get";
 const COLUMNS = "SECURITY_CODE,SECURITY_NAME_ABBR,REPORTDATE,DATATYPE,BASIC_EPS,TOTAL_OPERATE_INCOME,YSTZ,PARENT_NETPROFIT,SJLTZ,WEIGHTAVG_ROE,XSMLL,BPS,MGJYXJJE,NOTICE_DATE";
 const CACHE_MS = 6 * 3600_000;
 
-const num = value => { const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN; return Number.isFinite(n) ? n : null; };
+const { num } = require("./num-utils.cjs");
 const round = (value, digits = 2) => value === null ? null : Number(value.toFixed(digits));
 const yi = value => value === null ? null : round(value / 1e8);
 

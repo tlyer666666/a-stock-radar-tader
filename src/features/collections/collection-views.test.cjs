@@ -209,6 +209,137 @@ test("HoldingsView preserves and clamps sellableShares on edit and batch-clears 
   }
 });
 
+test("H4: HoldingsView.refreshQuotes falls back on partial/empty batch responses and normalizes row.price to latest", async () => {
+  const { createHookHarness, text } = require("../../../qa/research-hook-harness.cjs");
+  const prevWindow = global.window;
+  const prevDocument = global.document;
+  const items = [
+    { code: "600519", name: "贵州茅台", secid: "1.600519", shares: 100, costPrice: 1500, createdAt: "", updatedAt: "" },
+    { code: "830001", name: "北交样本", secid: "0.830001", shares: 200, costPrice: 10, createdAt: "", updatedAt: "" },
+    { code: "000001", name: "平安银行", secid: "0.000001", shares: 100, costPrice: 10, createdAt: "", updatedAt: "" }
+  ];
+
+  const runRefreshCase = async ({ batchQuotes, snapshots }) => {
+    const singleRequested = [];
+    global.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+    global.window = {
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      stockApi: {
+        getBatchQuotes: async () => batchQuotes,
+        getQuoteSnapshot: async (sec) => {
+          singleRequested.push(sec.code);
+          return snapshots[sec.code] ?? null;
+        }
+      }
+    };
+    const harness = createHookHarness(() => HoldingsView({
+      items,
+      settings: initialSettings,
+      live: false,
+      onSave: async () => true,
+      onOpen: noop
+    }), { runEffects: true });
+    try {
+      harness.render();
+      await harness.flush();
+      await harness.flush();
+      return { renderedText: text(harness.tree), singleRequested };
+    } finally {
+      harness.dispose();
+    }
+  };
+
+  try {
+    // (a) Partial batch misses (missing BSE code + invalid latest: 0) fall back ONLY for missing/invalid items
+    const partial = await runRefreshCase({
+      batchQuotes: {
+        quotes: {
+          "600519": { code: "600519", latest: 1550, preClose: 1500, changePct: 3.33, quoteAt: "2026-11-28T02:00:00Z" },
+          "000001": { code: "000001", latest: 0, preClose: 10, changePct: 0 }
+        },
+        missing: ["830001"],
+        source: "eastmoney",
+        fetchedAt: "2026-11-28T02:00:00Z"
+      },
+      snapshots: {
+        "830001": { quote: { latest: 12.5, preClose: 12, changePct: 4.17 }, updatedAt: "2026-11-28T02:00:01Z" },
+        "000001": { quote: { latest: 11.2, preClose: 11, changePct: 1.82 }, updatedAt: "2026-11-28T02:00:01Z" }
+      }
+    });
+    assert.deepEqual(partial.singleRequested.sort(), ["000001", "830001"], "only missing/invalid holdings should fall back");
+    assert.ok(partial.renderedText.includes("1550.00"), "batch hit renders live price");
+    assert.ok(partial.renderedText.includes("12.50"), "missing BSE holding renders fallback price");
+    assert.ok(partial.renderedText.includes("11.20"), "invalid batch holding renders fallback price");
+
+    // (b) Empty non-throwing batch response falls back to getQuoteSnapshot for every holding
+    const empty = await runRefreshCase({
+      batchQuotes: { quotes: {}, missing: ["600519", "830001", "000001"], source: "eastmoney", fetchedAt: "2026-11-28T02:00:00Z" },
+      snapshots: {
+        "600519": { quote: { latest: 1560, preClose: 1500, changePct: 4 }, updatedAt: "2026-11-28T02:00:02Z" },
+        "830001": { quote: { latest: 13.0, preClose: 12, changePct: 8.33 }, updatedAt: "2026-11-28T02:00:02Z" },
+        "000001": { quote: { latest: 11.5, preClose: 11, changePct: 4.55 }, updatedAt: "2026-11-28T02:00:02Z" }
+      }
+    });
+    assert.deepEqual(empty.singleRequested.sort(), ["000001", "600519", "830001"], "empty non-throwing batch must fall back for all items");
+    assert.ok(empty.renderedText.includes("1560.00") && empty.renderedText.includes("13.00") && empty.renderedText.includes("11.50"));
+
+    // (c) row.price-only batch row is normalized to latest without triggering fallback
+    const priceOnly = await runRefreshCase({
+      batchQuotes: {
+        quotes: [
+          { code: "600519", price: 1520, preClose: 1500, changePct: 1.33, updatedAt: "2026-11-28T02:00:03Z" },
+          { code: "830001", price: 10.8, preClose: 10, changePct: 8, updatedAt: "2026-11-28T02:00:03Z" },
+          { code: "000001", price: 10.4, preClose: 10, changePct: 4, updatedAt: "2026-11-28T02:00:03Z" }
+        ],
+        missing: [],
+        source: "tencent",
+        fetchedAt: "2026-11-28T02:00:03Z"
+      },
+      snapshots: {}
+    });
+    assert.deepEqual(priceOnly.singleRequested, [], "price-only valid batch rows must not trigger single fallback");
+    assert.ok(priceOnly.renderedText.includes("1520.00"), "normalized latest price must render for 600519");
+    assert.ok(priceOnly.renderedText.includes("10.80"), "normalized latest price must render for 830001");
+    assert.ok(priceOnly.renderedText.includes("10.40"), "normalized latest price must render for 000001");
+  } finally {
+    if (prevWindow === undefined) delete global.window;
+    else global.window = prevWindow;
+    if (prevDocument === undefined) delete global.document;
+    else global.document = prevDocument;
+  }
+});
+
+test("M6: FavoritesView displays live sample freshness from evaluation.runtime.lastSampleAt on flat/limit-locked stocks", () => {
+  const sampleMs = Date.parse("2026-11-28T02:15:30.000Z"); // 10:15:30 Asia/Shanghai
+  const markup = renderToStaticMarkup(React.createElement(FavoritesView, {
+    items: [{ code: "600519", name: "贵州茅台", thscode: "600519.SH", createdAt: "2026-10-17T00:00:00.000Z" }],
+    monitors: {
+      configs: { "600519": { enabled: true, mode: "all", cooldownMinutes: 5, conditions: [{ id: "p", field: "latest", operator: "gte", value: 1600 }] } },
+      runtimes: {
+        "600519": {
+          status: "watching",
+          shouldAlert: false,
+          detail: "监控中，尚未满足条件",
+          runtime: { configSignature: "sig", initialized: true, matched: false, lastAlertAt: null, lastSampleAt: sampleMs }
+        }
+      },
+      latestQuotes: {
+        "600519": { quote: { latest: 1500, changePct: 0 }, updatedAt: "2026-11-28T01:30:00.000Z" }
+      },
+      refreshing: false,
+      storageError: "",
+      save: noop,
+      alerts: []
+    },
+    live: true,
+    onOpen: noop,
+    onRemove: noop
+  }));
+  assert.match(markup, /最近获取 10:15:30/, "must display runtime.lastSampleAt rather than frozen snapshot.updatedAt (09:30:00)");
+});
+
 after(() => {
   restoreTypeScript?.();
   if (previousCssLoader) require.extensions[".css"] = previousCssLoader;

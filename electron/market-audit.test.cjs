@@ -153,6 +153,59 @@ test("P1-13 sector cache separates credentials and full analysis context", async
   const c=await s.fixture.sectorStrength("机器人",{options:{refreshToken:"two"},marketBreadth:0.7,ladderPools:{currentDate:"2026-10-19",currentPool:[]}});
   assert.notEqual(a.tag,b.tag); assert.notEqual(b.tag,c.tag);
 });
+test("M3: sectorStrength cache key preserves 0.001 marketBreadth precision and distinguishes failedPool and same-length pool member swaps", async () => {
+  const s = services();
+  let calls = 0;
+  s.fixture.setSectorLoader(async (_sector, context) => ({ tag: ++calls, breadth: context.marketBreadth }));
+  const basePools = {
+    currentDate: "2026-10-19",
+    previousDate: "2026-10-18",
+    currentPool: [{ code: "600001", consecutiveBoards: 2 }, { code: "600002", consecutiveBoards: 1 }],
+    previousPool: [{ code: "600001" }],
+    failedPool: [{ code: "600003" }],
+    failedPoolAvailable: true
+  };
+  // 1) 0.46 vs 0.54 (and 0.501 vs 0.502) must NOT collide under breadth quantization
+  const b46 = await s.fixture.sectorStrength("机器人", { marketBreadth: 0.46, ladderPools: basePools });
+  const b54 = await s.fixture.sectorStrength("机器人", { marketBreadth: 0.54, ladderPools: basePools });
+  const b501 = await s.fixture.sectorStrength("机器人", { marketBreadth: 0.501, ladderPools: basePools });
+  const b502 = await s.fixture.sectorStrength("机器人", { marketBreadth: 0.502, ladderPools: basePools });
+  assert.equal(new Set([b46.tag, b54.tag, b501.tag, b502.tag]).size, 4, "marketBreadth must quantize to 0.001 precision");
+  // Order-only permutation with identical members still hits cache
+  const b502Reordered = await s.fixture.sectorStrength("机器人", {
+    marketBreadth: 0.502,
+    ladderPools: { ...basePools, currentPool: [...basePools.currentPool].reverse() }
+  });
+  assert.equal(b502Reordered.tag, b502.tag, "order-independent sorted fingerprint reuses cache");
+  // 2) failedPoolAvailable false vs true and failedPool member swaps invalidate cache
+  const noFailed = await s.fixture.sectorStrength("机器人", {
+    marketBreadth: 0.502,
+    ladderPools: { ...basePools, failedPool: null, failedPoolAvailable: false }
+  });
+  const emptyFailed = await s.fixture.sectorStrength("机器人", {
+    marketBreadth: 0.502,
+    ladderPools: { ...basePools, failedPool: [], failedPoolAvailable: true }
+  });
+  const swappedFailed = await s.fixture.sectorStrength("机器人", {
+    marketBreadth: 0.502,
+    ladderPools: { ...basePools, failedPool: [{ code: "600099" }], failedPoolAvailable: true }
+  });
+  assert.equal(new Set([b502.tag, noFailed.tag, emptyFailed.tag, swappedFailed.tag]).size, 4, "failedPool availability and members must partition cache");
+  // 3) Same-length currentPool & previousPool member swaps (and board height changes) invalidate cache
+  const swappedCurrent = await s.fixture.sectorStrength("机器人", {
+    marketBreadth: 0.502,
+    ladderPools: { ...basePools, currentPool: [{ code: "600001", consecutiveBoards: 2 }, { code: "600088", consecutiveBoards: 1 }] }
+  });
+  const boardsChanged = await s.fixture.sectorStrength("机器人", {
+    marketBreadth: 0.502,
+    ladderPools: { ...basePools, currentPool: [{ code: "600001", consecutiveBoards: 3 }, { code: "600002", consecutiveBoards: 1 }] }
+  });
+  const swappedPrevious = await s.fixture.sectorStrength("机器人", {
+    marketBreadth: 0.502,
+    ladderPools: { ...basePools, previousPool: [{ code: "600077" }] }
+  });
+  assert.equal(new Set([b502.tag, swappedCurrent.tag, boardsChanged.tag, swappedPrevious.tag]).size, 4, "same-length pool swaps and board height changes must partition cache");
+});
 test("P0-07 provider-normalized daily volume has one explicit lot unit", () => {
   const s = services(); const east=s.fixture.eastmoneyKlineRow("2026-10-19,10,10,10,10,100,100000,0,0,0,0");
   const ths=s.normalizeThsHistoryTable({time:["2026-10-19"],open:[10],close:[10],high:[10],low:[10],volume:[10000],amount:[100000]});

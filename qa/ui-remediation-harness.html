@@ -15,6 +15,14 @@ api.getWatchlist = async () => [];
 const settings = api.getSettings.bind(api);
 api.getSettings = async () => ({ ...await settings(), theme: 'light', newsVoiceEnabled: false });
 api.getQuoteSnapshot = async security => ({ security, quote: { latest: security.code === '600100' ? 87.62 : 77.5, preClose: security.code === '600100' ? 87.9 : 77.22, changePct: security.code === '600100' ? -.36 : .36 } });
+api.getBatchQuotes = async securities => {
+  const quotes = {};
+  for (const item of securities) {
+    const hit = item.code === '600100';
+    quotes[item.code] = { code: item.code, latest: hit ? 87.62 : 77.5, preClose: hit ? 87.9 : 77.22, changePct: hit ? -.36 : .36, quoteAt: new Date().toISOString() };
+  }
+  return { quotes, missing: [], source: '测试批量', fetchedAt: new Date().toISOString() };
+};
 const analyze = api.analyze.bind(api);
 api.analyze = async security => { window.fixtureCalls.push({ kind: 'open', code: security.code }); const value = await analyze(security); return { ...value, security, analysis: { ...value.analysis, ma5: 123.45, ma10: 122.44, ma20: 121.33, avwap: 120.22 } }; };
 window.fixtureSignalCount = 45;

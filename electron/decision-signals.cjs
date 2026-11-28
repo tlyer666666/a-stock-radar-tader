@@ -302,14 +302,25 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
       const codes = [...new Set(pending.map(item => item.code))].slice(0, 60);
       const updates = new Map(); // id → 新评出的结果
       let failed = 0;
-      for (const code of codes) {
+      // 4 路并发读日线；一只失败不影响其他，中断时立刻停。
+      for (let start = 0; start < codes.length; start += 4) {
         if (abort?.aborted) break;
-        let bars;
-        try { bars = closedBars(await loadBars({ code, assetType: pending.find(item => item.code === code)?.assetType || "stock" }, { signal: abort })); }
-        catch (error) { if (abort?.aborted || error?.name === "AbortError") break; failed += 1; continue; }
-        for (const signal of pending.filter(item => item.code === code)) {
-          const outcomes = evaluateSignal(signal, bars);
-          if (Object.keys(outcomes).length) updates.set(signal.id, outcomes);
+        const chunk = codes.slice(start, start + 4);
+        const loaded = await Promise.all(chunk.map(async code => {
+          try { return { code, bars: closedBars(await loadBars({ code, assetType: pending.find(item => item.code === code)?.assetType || "stock" }, { signal: abort })) }; }
+          catch (error) {
+            if (abort?.aborted || error?.name === "AbortError") return { code, aborted: true };
+            return { code, failed: true };
+          }
+        }));
+        if (loaded.some(item => item.aborted)) break;
+        for (const item of loaded) {
+          if (item.failed) { failed += 1; continue; }
+          if (!item.bars) continue;
+          for (const signal of pending.filter(entry => entry.code === item.code)) {
+            const outcomes = evaluateSignal(signal, item.bars);
+            if (Object.keys(outcomes).length) updates.set(signal.id, outcomes);
+          }
         }
       }
       // 读日线期间可能有新建议入库或用户点了关闭 / 反馈：重新读一遍最新数据，只把评分结果按 id 合并进去。

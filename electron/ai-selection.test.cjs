@@ -199,11 +199,13 @@ test('main shutdown awaits an existing AI service without constructing an unused
   const declaration = ast.statements.filter(ts.isVariableStatement).flatMap(node => [...node.declarationList.declarations])
     .find(node => node.name.getText(ast) === 'finishShutdown');
   for (const initialized of [false, true]) {
-    const physical = deferred(); let calls = 0, quits = 0;
+    const physical = deferred(); let calls = 0, quits = 0; const order = [];
     const finish = vm.runInNewContext(declaration.initializer.getText(ast), {
       createShutdownGate: require('./shutdown-gate.cjs').createShutdownGate,
+      flushHotWrites: async () => { order.push('flushHotWrites'); }, localKvStoreInstance: null,
       shutdownServiceResources: async () => {}, shutdownThsTokenManager: async () => {},
-      aiServiceInstance: initialized ? { shutdown: () => { calls++; return physical.promise; } } : null,
+      aiServiceInstance: initialized ? { shutdown: () => { calls++; return physical.promise.then(() => { order.push('aiShutdown'); }); } } : null,
+      stockAgentInstance: initialized ? { shutdown: async () => { order.push('agentShutdown'); } } : null,
       aiService: () => { throw Error('shutdown must not construct an AI service'); },
       runtimeErrorLog: (_name, error) => { throw error; }, app: { quit: () => { quits++; } }
     });
@@ -213,6 +215,10 @@ test('main shutdown awaits an existing AI service without constructing an unused
     if (initialized) assert.equal(quits, 0, 'the native quit must wait for AI physical cleanup');
     physical.resolve(); await closing;
     assert.equal(quits, 1);
+    if (initialized) {
+      assert.ok(order.indexOf('flushHotWrites') > order.indexOf('aiShutdown'), 'flushHotWrites must run after aiService shutdown');
+      assert.ok(order.indexOf('flushHotWrites') > order.indexOf('agentShutdown'), 'flushHotWrites must run after stockAgent shutdown');
+    }
   }
 });
 
@@ -1118,4 +1124,142 @@ test('marketContext timeout aborts loadMarket child signal cleanly so resources 
   assert.equal(marketSignal?.aborted, true, 'loadMarket child signal must be aborted when marketContext times out');
   assert.equal(marketSignal?.reason?.code, 'ETIMEDOUT');
   assert.equal(cleanedUp, true, 'loadMarket abort listener must run to release resources');
+});
+
+test('H3: parseModelJson parses JSON after 4+ Chinese bracket tags and stays fast on 100KB unbalanced input', () => {
+  assert.deepEqual(
+    parseModelJson('综合[趋势]、[量能]、[板块]、[风控]四个维度分析如下：\n{"score": 85, "summary": "ok"}'),
+    { score: 85, summary: 'ok' }
+  );
+  const manyTags = Array.from({ length: 30 }, (_, i) => `[维度${i}]`).join('、');
+  assert.deepEqual(
+    parseModelJson(`${manyTags}\n最终输出：{"score": 92, "ok": true}`),
+    { score: 92, ok: true }
+  );
+  assert.deepEqual(
+    parseModelJson('[包裹非JSON: {"score": 77, "nested": true}]'),
+    { score: 77, nested: true }
+  );
+  const started = Date.now();
+  assert.throws(() => parseModelJson('{'.repeat(100_000)), { code: 'AI_BAD_JSON' });
+  assert.ok(Date.now() - started < 500, '100KB unbalanced braces must stay bounded by the scan step budget');
+});
+
+test('M2: recentMissLessons deduplicates concurrent evaluations, never negative-caches transient/abort errors, uses injected now(), and invalidates on rank/custom writes', async t => {
+  const storeData = {
+    version: 1,
+    entries: [
+      {
+        key: 'rank:2026-10-10:p1:h1',
+        kind: 'rank',
+        savedAt: '2026-10-10T15:20:00Z',
+        value: {
+          asOfDate: '2026-10-10',
+          model: 'model-a',
+          profileName: '模型A',
+          items: [{ code: '600519', name: '贵州茅台', score: 86, rating: '重点关注', risks: '高位追涨' }]
+        }
+      }
+    ]
+  };
+  let clockMs = Date.parse('2026-10-14T07:00:00Z');
+  let evalCalls = 0;
+  let evalMode = 'transient-error';
+  let evalGate = null;
+  const profiles = [
+    { id: 'p1', name: '模型A', baseUrl: 'https://example.com/v1', model: 'model-a', apiKey: 'k1' },
+    { id: 'p2', name: '模型B', baseUrl: 'https://example.com/v1', model: 'model-b', apiKey: 'k2' }
+  ];
+  const capturedSystems = [];
+  const capturedUsers = [];
+  const service = createAiService({
+    getConfig: () => profiles[0],
+    getRankProfiles: () => profiles,
+    now: () => clockMs,
+    store: { read: () => storeData, write: next => Object.assign(storeData, next) },
+    evaluateOutcomes: async (asOfDate) => {
+      evalCalls += 1;
+      if (evalGate) await evalGate.promise;
+      if (evalMode === 'transient-error') throw new Error('temporary sqlite lock');
+      if (evalMode === 'abort-error') throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      if (asOfDate === '2026-10-10') {
+        return { '600519': { t1: -2.5, t3: -5.2, t5: -6.0, maxDrawdownPct: -8.0, stopHit: true, baseClose: 100 } };
+      }
+      if (asOfDate === '2026-10-14') {
+        return { '000002': { t1: -3.0, t3: -6.5, t5: -7.0, maxDrawdownPct: -9.1, stopHit: true, baseClose: 10 } };
+      }
+      return {};
+    },
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const sys = body.messages.find(m => m.role === 'system')?.content || '';
+      const usr = body.messages.find(m => m.role === 'user')?.content || '';
+      capturedSystems.push(sys);
+      capturedUsers.push(usr);
+      if (/"stocks"\s*:/.test(usr)) {
+        return reply({ items: [{ code: '000002', score: 88, rating: '重点关注', risks: '放量滞涨' }] });
+      }
+      return reply({ headline: '复盘', market: '市场', themes: [], risks: [], nextDay: [] });
+    }
+  });
+  t.after(() => service.shutdown());
+
+  // 1) Transient error and AbortError during marketReview must NOT negative-cache []
+  await service.marketReview({ snapshot: { date: '2026-10-14' }, force: true });
+  assert.equal(evalCalls, 1);
+  evalMode = 'abort-error';
+  await service.marketReview({ snapshot: { date: '2026-10-14' }, force: true });
+  assert.equal(evalCalls, 2, 'transient error must not have been cached');
+
+  // 2) Concurrent multi-model rank for 2026-10-14 deduplicates in-flight evaluateOutcomes to 1 call.
+  // First populate lessonsCache for 2026-10-15 (sees only 2026-10-10 / 600519) so step 3 directly proves writeEntry invalidation.
+  evalMode = 'ok';
+  await service.marketReview({ snapshot: { date: '2026-10-15' }, force: true });
+  assert.equal(evalCalls, 3);
+  assert.match(capturedUsers.at(-1), /600519/);
+  assert.doesNotMatch(capturedUsers.at(-1), /000002/);
+  // Confirm cache hit for 2026-10-15 before rank write
+  await service.marketReview({ snapshot: { date: '2026-10-15' }, force: true });
+  assert.equal(evalCalls, 3, '2026-10-15 is cached prior to new rank write');
+
+  evalGate = deferred();
+  const rankPromise = service.rank({ asOfDate: '2026-10-14', picks: [pick('000002', '万科A')] });
+  await tick();
+  evalGate.resolve();
+  evalGate = null;
+  await rankPromise;
+  assert.equal(evalCalls, 4, 'two concurrent models must share a single in-flight miss-lesson computation');
+  assert.ok(capturedSystems.slice(-2).every(sys => /600519/.test(sys)), 'both concurrent models receive the freshly evaluated lessons');
+
+  // 3) Writing a new rank entry (2026-10-14 above) invalidated the cached 2026-10-15 entry, so 2026-10-15 re-evaluates and sees 000002 immediately
+  await service.marketReview({ snapshot: { date: '2026-10-15' }, force: true });
+  assert.equal(evalCalls, 6, 'evaluates both 2026-10-14 and 2026-10-10 after writeEntry invalidation');
+  assert.match(capturedUsers.at(-1), /000002/, 'freshly written rank miss lesson is surfaced after invalidation');
+
+  // 4) Subsequent call within 10min injected clock hits cache; advancing injected now() past 10min expires cache
+  const callsBeforeCacheHit = evalCalls;
+  await service.marketReview({ snapshot: { date: '2026-10-15' }, force: true });
+  assert.equal(evalCalls, callsBeforeCacheHit, 'cached within injected 10-minute TTL');
+  clockMs += 10 * 60_000 + 1;
+  await service.marketReview({ snapshot: { date: '2026-10-15' }, force: true });
+  assert.ok(evalCalls > callsBeforeCacheHit, 'advancing injected now() past TTL expires lessonsCache');
+
+  // 5) !hasHistory fast path must not leak a settled promise into lessonsInFlight past TTL
+  const callsBeforeEmpty = evalCalls;
+  await service.marketReview({ snapshot: { date: '2026-10-09' }, force: true });
+  assert.equal(evalCalls, callsBeforeEmpty, 'no prior entries before 2026-10-09');
+  storeData.entries.push({
+    key: 'rank:2026-10-08:p1:h0',
+    kind: 'rank',
+    savedAt: '2026-10-08T15:20:00Z',
+    value: {
+      asOfDate: '2026-10-08',
+      model: 'model-a',
+      profileName: '模型A',
+      items: [{ code: '600519', name: '贵州茅台', score: 85, rating: '重点关注', risks: '冲高回落' }]
+    }
+  });
+  clockMs += 10 * 60_000 + 1;
+  await service.marketReview({ snapshot: { date: '2026-10-09' }, force: true });
+  assert.equal(evalCalls, callsBeforeEmpty + 1, '!hasHistory path re-evaluates cleanly after TTL instead of hitting a leaked in-flight promise');
 });

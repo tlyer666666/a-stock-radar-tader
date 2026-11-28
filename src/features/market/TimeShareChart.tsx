@@ -70,7 +70,11 @@ function TimeShareChart({ rows, preClose: sourcePreClose = null, assetType, unit
   const rafRef = useRef<number | null>(null);
   const pendingSlotRef = useRef<number | null>(null);
 
+  const hasShare = Boolean(share);
+
   useEffect(() => {
+    cachedRectRef.current = null;
+    if (!hasShare) return undefined;
     const invalidateRect = () => {
       cachedRectRef.current = null;
     };
@@ -93,6 +97,7 @@ function TimeShareChart({ rows, preClose: sourcePreClose = null, assetType, unit
       window.addEventListener("scroll", invalidateRect, true);
     }
     return () => {
+      cachedRectRef.current = null;
       observer?.disconnect();
       if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
         window.removeEventListener("resize", invalidateRect);
@@ -100,9 +105,12 @@ function TimeShareChart({ rows, preClose: sourcePreClose = null, assetType, unit
       }
       if (rafRef.current !== null && typeof window !== "undefined") {
         window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
       }
     };
-  }, [share]);
+    // 依赖只含「share 是否到位」：分时数据异步到达前 SVG 未挂载、无从 observe；
+    // 数据到位（null → 有值）时补挂一次，之后的数据刷新不需要重建监听（ref 稳定、effect 不读 share 内容）。
+  }, [hasShare]);
 
   if (!share) return <div className="empty-inline">暂无分时数据</div>;
   const { points, preClose, scale } = share;

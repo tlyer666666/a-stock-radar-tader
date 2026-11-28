@@ -247,6 +247,84 @@ test("H-10: restoredCompareSelection always reads fresh localStorage after prior
   }
 });
 
+test("H5: TimeShareChart attaches ResizeObserver when share transitions null -> data with zero churn on intraday ticks", () => {
+  const { createHookHarness, walk } = require("../../../qa/research-hook-harness.cjs");
+  const TimeShareChart = require("./TimeShareChart.tsx").default;
+  const ChartFn = typeof TimeShareChart === "function" ? TimeShareChart : TimeShareChart.type;
+  const prevResizeObserver = global.ResizeObserver;
+  const prevWindow = global.window;
+  let createdCount = 0;
+  let disconnectedCount = 0;
+  const observedNodes = [];
+  let observerCallback = null;
+  let rectLeft = 100;
+  let rectWidth = 400;
+  const fakePriceSvg = { id: "price-svg", getBoundingClientRect: () => ({ left: rectLeft, width: rectWidth }) };
+  const fakeVolumeSvg = { id: "volume-svg", getBoundingClientRect: () => ({ left: rectLeft, width: rectWidth }) };
+
+  global.ResizeObserver = class {
+    constructor(cb) {
+      createdCount += 1;
+      observerCallback = cb;
+    }
+    observe(node) { observedNodes.push(node); }
+    disconnect() { disconnectedCount += 1; }
+  };
+  global.window = {
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame: cb => { cb(); return 1; },
+    cancelAnimationFrame() {}
+  };
+
+  let currentRows = [];
+  const harness = createHookHarness(() => ChartFn({ rows: currentRows, preClose: 10 }), {
+    bindRefs: (tree) => {
+      const svgs = walk(tree).filter(n => n.type === "svg" && n.props?.ref);
+      if (svgs[0]) svgs[0].props.ref.current = fakePriceSvg;
+      if (svgs[1]) svgs[1].props.ref.current = fakeVolumeSvg;
+    }
+  });
+  try {
+    // 1. Mount while share is null -> no ResizeObserver attached yet
+    harness.render();
+    assert.equal(createdCount, 0, "must not attach ResizeObserver while share is null");
+    assert.equal(observedNodes.length, 0);
+
+    // 2. Share arrives (null -> data) -> ResizeObserver attaches to both SVGs
+    currentRows = [
+      { date: "2026-11-28 09:31", open: 10, close: 10.1, volume: 1000, amount: 1005000 }
+    ];
+    harness.render();
+    assert.equal(createdCount, 1, "must attach ResizeObserver when share transitions null -> data");
+    assert.deepEqual(observedNodes, [fakePriceSvg, fakeVolumeSvg]);
+    assert.equal(disconnectedCount, 0);
+
+    // Trigger resize callback and verify rect updates cleanly
+    rectLeft = 50;
+    rectWidth = 800;
+    observerCallback?.();
+
+    // 3. Intraday tick arrives (data -> new data) -> zero observer churn
+    currentRows = [
+      { date: "2026-11-28 09:31", open: 10, close: 10.1, volume: 1000, amount: 1005000 },
+      { date: "2026-11-28 09:32", open: 10.1, close: 10.2, volume: 1200, amount: 1220000 }
+    ];
+    harness.render();
+    assert.equal(createdCount, 1, "intraday ticks must not recreate ResizeObserver");
+    assert.equal(disconnectedCount, 0);
+
+    // 4. Share clears (data -> null) -> observer disconnects cleanly
+    currentRows = [];
+    harness.render();
+    assert.equal(disconnectedCount, 1, "clearing share must disconnect ResizeObserver");
+  } finally {
+    harness.dispose();
+    if (prevResizeObserver === undefined) delete global.ResizeObserver; else global.ResizeObserver = prevResizeObserver;
+    if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
+  }
+});
+
 after(() => {
   restoreTypeScript?.();
   if (previousCssLoader) require.extensions[".css"] = previousCssLoader;

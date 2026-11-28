@@ -85,6 +85,25 @@ const isStructuralPaperMutation = (prev: PaperSimulationState, next: PaperSimula
   return false;
 };
 
+const foldPaperPayloads = (
+  base: PaperSimulationState,
+  payloads: AnalysisPayload[],
+  currentSettings: Settings
+): { state: PaperSimulationState; changed: boolean; messages: string[] } => {
+  let next = base;
+  let changed = false;
+  const messages: string[] = [];
+  for (const evalPayload of payloads) {
+    const res = advancePaperSimulationByQuote(next, evalPayload, currentSettings);
+    if (res.changed) {
+      next = res.state;
+      changed = true;
+      if (res.message) messages.push(res.message);
+    }
+  }
+  return { state: next, changed, messages };
+};
+
 export function usePaperTrading({
   payload,
   latestAnalysis,
@@ -113,6 +132,7 @@ export function usePaperTrading({
   const paperMountedRef = useRef(true);
   const lastPersistedStateRef = useRef<PaperSimulationState>(normalizePaperState(paperState));
   const pendingQuoteFlushRef = useRef<{ state: PaperSimulationState; signature: string } | null>(null);
+  const pendingPollPayloadsRef = useRef<AnalysisPayload[]>([]);
   const quotePersistTimerRef = useRef<number | null>(null);
   const lastQuotePersistAtRef = useRef<number>(0);
 
@@ -180,6 +200,16 @@ export function usePaperTrading({
     paperMountedRef.current = true;
     const flushPending = () => {
       clearQuotePersistTimer();
+      const queuedPayloads = pendingPollPayloadsRef.current.splice(0);
+      if (queuedPayloads.length > 0) {
+        const base = pendingQuoteFlushRef.current?.state ?? paperStateRef.current;
+        const folded = foldPaperPayloads(base, queuedPayloads, settingsRef.current);
+        if (folded.changed) {
+          const next = normalizePaperState(folded.state);
+          const signature = JSON.stringify(next);
+          pendingQuoteFlushRef.current = { state: next, signature };
+        }
+      }
       const pending = pendingQuoteFlushRef.current;
       if (pending && pending.signature !== signatures.paper) {
         persistPaperSnapshot(pending.state, pending.signature);
@@ -195,7 +225,7 @@ export function usePaperTrading({
       if (canListen) window.removeEventListener("pagehide", flushPending);
       flushPending();
     };
-  }, [signatures, clearQuotePersistTimer, persistPaperSnapshot]);
+  }, [signatures, clearQuotePersistTimer, persistPaperSnapshot, settingsRef]);
 
   useEffect(() => {
     const signature = JSON.stringify(executionDecisionLog);
@@ -274,6 +304,8 @@ export function usePaperTrading({
 
   const retryPaperSave = () => setPaperSaveRetry(value => value + 1);
 
+  // memo 只需要行业名这一个字符串：payload 对象本身行情一刷就换引用，不能进依赖。
+  const payloadSectorName = payload ? getSectorOfPayload(payload) : "";
   const paperSummary = useMemo(() => {
     const normalized = normalizePaperState(paperState);
     const strategyGovernance = evaluatePaperStrategyGovernance(normalized, settings);
@@ -290,7 +322,7 @@ export function usePaperTrading({
     const { cumulativeRealizedPnl, closedCount, closedWinCount, grossProfit, grossLoss, avgHoldingBars } =
       paperLifetimeMetrics(normalized);
     const lossStreakState = getPaperLossStreakState(normalized, settings);
-    const currentSectorName = payload ? getSectorOfPayload(payload) : "";
+    const currentSectorName = payloadSectorName;
     const currentSectorExposurePercent = currentSectorName
       ? getPaperSectorExposurePercent(normalized, currentSectorName)
       : 0;
@@ -349,7 +381,7 @@ export function usePaperTrading({
     };
   }, [
     paperState,
-    payload,
+    payloadSectorName,
     settings
   ]);
 
@@ -485,6 +517,47 @@ export function usePaperTrading({
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     if (paperPollBusyRef.current || !openPositionsSignature || typeof window === "undefined" || typeof window.stockApi?.getQuoteSnapshot !== "function") return;
     paperPollBusyRef.current = true;
+    let lastObservedState = paperStateRef.current;
+    let previewBase = lastObservedState;
+    const syncPreviewBase = () => {
+      if (paperStateRef.current !== lastObservedState) {
+        lastObservedState = paperStateRef.current;
+        previewBase = lastObservedState;
+      }
+      return previewBase;
+    };
+    const commitPayloads = (batch: AnalysisPayload[]) => {
+      if (!batch.length) return null;
+      const currentSettings = settingsRef.current;
+      const base = syncPreviewBase();
+      const preview = foldPaperPayloads(base, batch, currentSettings);
+      if (!preview.changed) return preview;
+      const normalizedPreview = normalizePaperState(preview.state);
+      const previewSignature = JSON.stringify(normalizedPreview);
+      if (!paperMountedRef.current) {
+        if (previewSignature !== signatures.paper) {
+          persistPaperSnapshot(normalizedPreview, previewSignature);
+        }
+        previewBase = preview.state;
+        return preview;
+      }
+      if (previewSignature !== signatures.paper) {
+        pendingQuoteFlushRef.current = { state: normalizedPreview, signature: previewSignature };
+      }
+      // 通过函数式 setPaperState 原子折入本批评估，避免巡检 await 期间的渲染或 showToast 覆盖 paperStateRef。
+      setPaperState(current => {
+        const folded = foldPaperPayloads(current, batch, currentSettings);
+        if (!folded.changed) return current;
+        paperStateRef.current = folded.state;
+        return folded.state;
+      });
+      previewBase = preview.state;
+      lastObservedState = paperStateRef.current;
+      for (const message of preview.messages) {
+        showToast(`模拟持仓巡检：${message}`);
+      }
+      return preview;
+    };
     try {
       const activeDashboardCode = view === "dashboard" && dashboardMode === "analysis" ? latestAnalysis.current?.security.code || "" : "";
       const maxPollCount = Math.max(10, Math.round(Number(settingsRef.current.maxOpenPositions) || 10));
@@ -504,7 +577,8 @@ export function usePaperTrading({
           } as unknown as AnalysisPayload;
           const preClose = Number(snapshot?.quote?.preClose);
           const quoteDay = paperDate(paperEffectiveQuoteIso(evalPayload));
-          const hasPreCloseGap = Number.isFinite(preClose) && preClose > 0 && Boolean(quoteDay) && paperStateRef.current.openPositions.some(
+          const currentOpenPositions = syncPreviewBase().openPositions;
+          const hasPreCloseGap = Number.isFinite(preClose) && preClose > 0 && Boolean(quoteDay) && currentOpenPositions.some(
             pos => pos.code === code
               && Boolean(pos.lastObservedClose && pos.lastObservedCloseDate)
               && pos.lastObservedCloseDate! < quoteDay
@@ -522,20 +596,28 @@ export function usePaperTrading({
             }
           }
           if (!paperMountedRef.current) break;
-          const res = advancePaperSimulationByQuote(paperStateRef.current, evalPayload, settingsRef.current);
-          if (res.changed) {
-            paperStateRef.current = res.state;
-            setPaperState(res.state);
-            if (res.message) showToast(`模拟持仓巡检：${res.message}`);
+          pendingPollPayloadsRef.current.push(evalPayload);
+          const baseBeforeProbe = syncPreviewBase();
+          const probe = foldPaperPayloads(baseBeforeProbe, pendingPollPayloadsRef.current, settingsRef.current);
+          if (probe.changed && isStructuralPaperMutation(baseBeforeProbe, probe.state)) {
+            // 止损/止盈/熔断/除权拦截等结构变更立即提交，避免后续 await 期间卸载或重渲染丢失。
+            const batch = pendingPollPayloadsRef.current.splice(0);
+            const committed = commitPayloads(batch);
+            if (committed && committed.state.openPositions.length === 0) break;
           }
         } catch {
           // Single position quote error should not interrupt monitoring others.
         }
       }
+      // 剩余纯盯市更新在整轮巡检结束时合并提交一次 React 状态。
+      const remaining = pendingPollPayloadsRef.current.splice(0);
+      if (remaining.length > 0) commitPayloads(remaining);
     } finally {
+      const leftover = pendingPollPayloadsRef.current.splice(0);
+      if (leftover.length > 0) commitPayloads(leftover);
       paperPollBusyRef.current = false;
     }
-  }, [openPositionsSignature, view, dashboardMode, latestAnalysis, settingsRef, showToast]);
+  }, [openPositionsSignature, view, dashboardMode, latestAnalysis, settingsRef, showToast, signatures, persistPaperSnapshot]);
 
   useEffect(() => {
     if (!live || settingsLoadState !== "ready" || !openPositionsSignature || typeof window.stockApi?.getQuoteSnapshot !== "function") return;
@@ -549,11 +631,11 @@ export function usePaperTrading({
   const paperCurrentPositions = payload
     ? paperSummary.normalized.openPositions.filter(position => position.code === payload.security?.code)
     : [];
-  const paperExecutionReadiness = evaluatePaperExecutionReadiness(
+  const paperExecutionReadiness = useMemo(() => evaluatePaperExecutionReadiness(
     paperSummary.normalized,
     payload,
     settings
-  );
+  ), [paperSummary.normalized, payload, settings]);
   const latestExecutionDecision = executionDecisionLog[0] || null;
   const canPaperTrade = paperExecutionReadiness.level !== "block";
 

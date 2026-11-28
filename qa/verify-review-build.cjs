@@ -3,6 +3,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const root = path.resolve(__dirname, '..');
+// Packaged HTML must resolve every CSP placeholder to strict production directives.
+function verifyPackagedCsp(html, label) {
+  const text = String(html || '');
+  if (
+    !text.includes("style-src 'self'; style-src-attr 'none';")
+    || !text.includes("connect-src 'self';")
+    || /__CSP_|unsafe-inline|localhost|127\.0\.0\.1|ws:/i.test(text)
+  ) {
+    throw Error(`${label} must contain a resolved production CSP without dev origins or inline styles`);
+  }
+}
 // The HTML entry owns one ordered global sheet; lazy pages may ship referenced sheets.
 function verifyStylesheets(files, read) {
   const html = read('dist/index.html');
@@ -38,6 +49,7 @@ function verifyReviewBuild(input) {
     for (const file of ['electron/failed-board-history.cjs', 'electron/review-preload.cjs', 'electron/review-window.cjs']) if (!files.includes(file)) throw Error(`Missing packaged module: ${file}`);
   } else {
     files = fs.readdirSync(path.join(root, 'dist', 'review')).map(file => `dist/review/${file}`);
+    if (fs.existsSync(path.join(root, 'dist', 'index.html'))) files.push('dist/index.html');
     read = file => fs.readFileSync(path.join(root, file), 'utf8');
   }
   for (const name of ['review.html', 'review-module.js', 'review-style.css']) {
@@ -45,11 +57,16 @@ function verifyReviewBuild(input) {
     if (!files.includes(file) || !read(file).trim()) throw Error(`Missing independent review artifact: ${file}`);
   }
   const html = read('dist/review/review.html');
-  if (!html.includes('./review-module.js') || !html.includes('./review-style.css') || html.includes('/src/') || html.includes('__CSP_CONNECT_SRC__')) throw Error('Review HTML must reference packaged relative assets and a resolved CSP');
+  if (!html.includes('./review-module.js') || !html.includes('./review-style.css') || html.includes('/src/')) throw Error('Review HTML must reference packaged relative assets');
+  verifyPackagedCsp(html, 'dist/review/review.html');
+  if (input && !files.includes('dist/index.html')) throw Error('Missing packaged entry: dist/index.html');
+  if (files.includes('dist/index.html')) {
+    verifyPackagedCsp(read('dist/index.html'), 'dist/index.html');
+  }
   if (input) {
     verifyStylesheets(files, read);
   }
   return { passed: true, source: input || 'dist/review', reviewAssets: 3 };
 }
 if (require.main === module) console.log(JSON.stringify(verifyReviewBuild(process.argv[2])));
-module.exports = { verifyReviewBuild, verifyStylesheets };
+module.exports = { verifyPackagedCsp, verifyReviewBuild, verifyStylesheets };

@@ -168,7 +168,7 @@ test("off-session the stream never connects and the poll cadence switches betwee
   const ticks = [];
   const streams = [];
   const hub = createIndexStream({
-    instruments: [SH], pollMs: 10, idlePollMs: 120, sessionCheckMs: 50,
+    instruments: [SH], pollMs: 10, idlePollMs: 120, sessionCheckMs: 50, sseCompletePollMs: 350,
     inSession: () => live,
     pollQuotes: async () => { poll += 1; return [{ secid: "1.000001", data: { f43: 3500, f86: poll } }]; },
     openSse: async (_url, { signal }) => { opened += 1; const stream = fakeStream(signal); streams.push({ stream, signal }); return stream; },
@@ -192,14 +192,29 @@ test("off-session the stream never connects and the poll cadence switches betwee
     await until(() => poll > baseline, 1500); // 等盘内轮询循环醒来
     const inSessionAt = poll;
     await new Promise(r => setTimeout(r, 200));
-    assert.ok(poll - inSessionAt >= 2, `盘内恢复高频轮询（200ms 内新增 ${poll - inSessionAt} 次）`);
-    // 收盘：即使服务端静默不发任何字节，连接也应迅速断开并中止 signal，且不再重连
+    const sseDelta = poll - inSessionAt;
+    assert.ok(sseDelta <= 1, `推送连通时快照轮询降到 sseCompletePollMs（350ms 间隔内 200ms 窗口新增 ${sseDelta} 次）`);
+    // 推送断开（连接中止）后，快照轮询恢复高频兜底
+    streams[0].stream.close();
+    await until(() => hub.status().connected === 0, 1500);
+    const disconnectedAt = poll;
+    await until(() => poll > disconnectedAt, 1500);
+    const resumeAt = poll;
+    await new Promise(r => setTimeout(r, 250));
+    assert.ok(poll - resumeAt >= 2, `推送断开后恢复高频轮询（250ms 内新增 ${poll - resumeAt} 次）`);
+    // 等退避重连拿到一条全新的活跃推送流并建立 connected=1，再验证收盘时 sessionProbe 主动中止它
+    await until(() => opened >= 2, 2500);
+    const lastStream = streams.at(-1);
+    lastStream.stream.push(sse({ rc: 0, full: 1, data: { f43: 3502.5, f86: 1000 } }));
+    await until(() => hub.status().connected === 1, 1500);
+    assert.equal(lastStream.signal.aborted, false, "收盘前重连后的推送流必须处于活跃未中止状态");
+    const openedBeforeClose = opened;
     live = false;
-    await until(() => hub.status().connected === 0 && streams[0].signal.aborted, 1500);
-    assert.equal(hub.status().connected, 0);
-    assert.equal(streams[0].signal.aborted, true, "收盘后推送流应主动中止");
+    await until(() => lastStream.signal.aborted, 1500);
+    assert.equal(lastStream.signal.aborted, true, "收盘后活跃推送流应由 sessionProbe 主动中止");
+    await until(() => hub.status().connected === 0, 1500);
     await new Promise(r => setTimeout(r, 150));
-    assert.ok(opened <= 1, `收盘后不再频繁重连（opened=${opened}）`);
+    assert.equal(opened, openedBeforeClose, `收盘后不再重连（opened=${opened}）`);
   } finally { hub.shutdown(); }
 });
 

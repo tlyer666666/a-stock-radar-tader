@@ -29,7 +29,9 @@ const {
   readJsonWithBackup,
   renameWithRetrySync,
   tightenUserDataPermissions,
-  writeJsonAtomic
+  writeJsonAtomic,
+  writeJsonAtomicAsync,
+  flushAsyncWrites
 } = require("./persistence.cjs");
 
 if (process.env.A_STOCK_E2E_USER_DATA) {
@@ -305,6 +307,44 @@ function writeJson(name, value, validator, synchronizeBackup = false, options = 
   }
   return writeJsonAtomic(jsonPath(name), backupJsonPath(name), value, validator,
     error => runtimeErrorLog("persistence-backup-degraded", error, name), { synchronizeBackup });
+}
+
+// —— 热存储异步写 ——
+// AI 选股缓存（ai-selection）在多模型并发打分时会短时间内多次全量重写大文件，同步写会把 stringify、
+// 全文件读比较和多轮 fsync 全堆在主线程上（单次百毫秒到秒级），期间行情推送和界面全部冻结。
+// 该存储改用 writeJsonAtomicAsync：写调用校验后立即返回，落盘在 per-file 队列里排队执行。
+// 一致性靠内存镜像（同一文件名随后的读先看镜像）以及退出前/备份前/恢复前的 flushHotWrites 排空；
+// AI 问股（stock-agent）已受 MAX_STORE_BYTES 限制且依赖同步抛错实现事务回滚、persistenceError 与 unsavedMessages 钉住，继续使用同步 writeJson(..., true)。
+const asyncWriteMirrors = new Map(); // 文件名 → 最新已受理的值
+function writeJsonHot(name, value, validator, synchronizeBackup = false) {
+  if (restoredProfilePendingRestart) {
+    throw Object.assign(new Error("备份恢复完成，应用正在重启"), { code: "BACKUP_RESTARTING" });
+  }
+  if (typeof restoreCommitting !== "undefined" && restoreCommitting) {
+    throw Object.assign(new Error("正在恢复备份，请稍后再试"), { code: "BACKUP_BUSY" });
+  }
+  if (typeof validator === "function" && !validator(value)) {
+    throw Object.assign(new Error(`${name} 数据不符合结构约定，拒绝写入`), { code: "JSON_SCHEMA" });
+  }
+  asyncWriteMirrors.set(name, value);
+  writeJsonAtomicAsync(jsonPath(name), backupJsonPath(name), value, validator,
+    error => runtimeErrorLog("persistence-backup-degraded", error, name), { synchronizeBackup })
+    .catch(error => runtimeErrorLog("persistence-write-failed", error, name));
+  return value;
+}
+function readJsonHot(name, fallback, validator) {
+  if (asyncWriteMirrors.has(name)) return asyncWriteMirrors.get(name);
+  return readJson(name, fallback, validator);
+}
+function flushHotWrites(name) {
+  return flushAsyncWrites(name ? jsonPath(name) : undefined);
+}
+function clearHotMirrors(name) {
+  if (name) {
+    asyncWriteMirrors.delete(name);
+    return;
+  }
+  asyncWriteMirrors.clear();
 }
 
 function isSettingsRecord(value) {
@@ -1455,7 +1495,7 @@ function aiService() {
     getRankProfiles: () => aiProfiles().rankProfiles(),
     getInstructions: () => { const settings = settingsForService(); return { rank: settings.aiRankInstructions, summary: settings.aiSummaryInstructions }; },
     getFramework: () => readAiFramework(),
-    store: { read: () => readJson("ai-selection", null, isAiStore), write: value => writeJson("ai-selection", value, isAiStore) },
+    store: { read: () => readJsonHot("ai-selection", null, isAiStore), write: value => writeJsonHot("ai-selection", value, isAiStore) },
     loadMarket: async () => marketFromEcology(await getFuyaoReviewData()),
     resolveStock: query => searchSecurities(query),
     evaluateOutcomes: async (asOfDate, codes) => {
@@ -1965,6 +2005,8 @@ if (!hasSingleInstanceLock) {
     prepareSingleBacktestRequest,
     readJson,
     writeJson,
+    flushHotWrites,
+    clearHotMirrors,
     jsonPath,
     backupJsonPath,
     normalizeWatchlist,
@@ -2145,6 +2187,9 @@ const finishShutdown = createShutdownGate({
       Promise.resolve().then(() => stockAgentInstance?.shutdown())
     ]);
     for (const result of results) if (result.status === "rejected") runtimeErrorLog("shutdown-resource", result.reason);
+    // 在各服务（含 AI 选股/问股）全部收尾并触发完最后一次写入后，再排空热存储的异步写队列：
+    // 否则退出前或收尾阶段刚入队的写入会在 app.quit() 时丢失。shutdown-gate 的超时兜底保证不会卡死退出。
+    try { await flushHotWrites(); } catch (error) { runtimeErrorLog("shutdown-drain-writes", error); }
     try {
       localKvStoreInstance?.close?.();
     } catch (error) {

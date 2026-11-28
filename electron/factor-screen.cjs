@@ -48,7 +48,7 @@ const STRATEGIES = Object.freeze([
   { id: "oversold_reversal", name: "超跌反转", summary: "基本面没坏、跌得多", weights: { oversold: 40, pb: 20, roe: 20, profitGrowth: 20 }, filters: { profitable: true, minProfitGrowth: -20 }, barFilters: { maxOversold: -15 } }
 ]);
 
-const num = value => { const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN; return Number.isFinite(n) ? n : null; };
+const { num } = require("./num-utils.cjs");
 const round = (value, digits = 2) => value === null || !Number.isFinite(value) ? null : Number(value.toFixed(digits));
 const isRisky = name => /ST|退|\*/.test(String(name || ""));
 

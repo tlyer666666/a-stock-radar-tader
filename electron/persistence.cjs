@@ -469,8 +469,32 @@ function writeJsonAtomicAsync(filePath, backupPath, value, validator, onBackupEr
       asyncWriteQueues.delete(queueKey);
     }
   });
+  settled.catch(() => {}); // settled 是队列占位符，错误由调用方的 run.catch 处理，这里不产生 unhandledRejection
   asyncWriteQueues.set(queueKey, settled);
   return run;
+}
+
+/**
+ * 等待排队中的异步写全部落盘（支持按单文件路径或全局排空）。
+ * 若排空期间又有新写入入队，会持续等到队列完全静默；单次写失败不导致本函数 reject。
+ */
+async function flushAsyncWrites(filePath) {
+  if (filePath) {
+    const queueKey = path.resolve(filePath);
+    while (true) {
+      const pending = asyncWriteQueues.get(queueKey);
+      if (!pending) return;
+      await pending.catch(() => {});
+      if (asyncWriteQueues.get(queueKey) === pending) return;
+    }
+  }
+  const seen = new Set();
+  while (true) {
+    const pending = [...asyncWriteQueues.values()].filter((entry) => !seen.has(entry));
+    if (!pending.length) return;
+    for (const entry of pending) seen.add(entry);
+    await Promise.allSettled(pending);
+  }
 }
 
 module.exports = {
@@ -481,5 +505,7 @@ module.exports = {
   renameWithRetrySync,
   tightenUserDataPermissions,
   writeJsonAtomic,
-  writeJsonAtomicAsync
+  writeJsonAtomicAsync,
+  flushAsyncWrites,
+  drainAsyncWrites: flushAsyncWrites
 };

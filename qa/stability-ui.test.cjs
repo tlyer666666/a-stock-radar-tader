@@ -70,7 +70,17 @@ test('slow holdings quote completes instead of being invalidated at every poll',
   // 避免下次纯文案调整再次把整条用例判红。
   assert.match(await page.locator('.holdings-summary-panel').innerText(), /(?:已取得 2\/2 条有效报价|本轮有效报价 2\/2 条)/);
   // 默认首页「策略选股」会为它自己的结果行取行情；这里只数持仓股的报价请求。
-  assert.equal(await page.evaluate(() => window.calls.filter(x => x.kind === 'quote' && ['600000', '000001'].includes(x.code)).length), 2);
+  // 持仓页优先走批量通道（一次调用覆盖全部持仓，不再有逐只 quote 记录），批量不可用时才逐只；
+  // 两条通道都要求「完整覆盖 600000 和 000001」。
+  const activity = await page.evaluate(() => ({
+    individual: window.calls.filter(x => x.kind === 'quote' && ['600000', '000001'].includes(x.code)).length,
+    batchCovers: window.calls.filter(x => x.kind === 'batchQuotes' && ['600000', '000001'].every(c => x.codes.includes(c))).length
+  }));
+  assert.ok(
+    (activity.batchCovers === 1 && activity.individual === 0)
+      || (activity.batchCovers === 0 && activity.individual === 2),
+    `慢响应期间持仓报价应恰好完成一轮（批量 1 次且无逐只回退，或逐只恰好 2 次）：${JSON.stringify(activity)}`
+  );
 }));
 test('late holding security lookup merges against current holdings without resurrecting removals', async () => withPage('', async page => {
   await page.evaluate(() => {
@@ -169,16 +179,73 @@ test('saving holdings before startup load settles cannot overwrite stored holdin
   await page.locator('.holdings-table .tr').filter({hasText:'新增丙银行'}).waitFor();
   assert.equal(await page.locator('.holdings-table .tr').filter({hasText:'甲银行'}).count(),1);
 }));
-test('unmounting holdings stops old workers from requesting the rest of the removed batch', async () => withPage('holdings-six', async page => {
-  await page.evaluate(()=>{window.quoteResolvers=[];window.stockApi.getQuoteSnapshot=security=>new Promise(resolve=>{window.calls.push({kind:'quote',code:security.code});window.quoteResolvers.push(()=>resolve({security,quote:{latest:10}}));});});
-  await page.getByRole('button',{name:'持仓股',exact:true}).click();
-  // 只数持仓股的报价请求（「策略选股」页会为它自己的结果行另取行情）。
-  const holdingQuotes = () => page.evaluate(()=>window.calls.filter(x=>x.kind==='quote'&&/^(600000|000001|60000[1-4])$/.test(x.code)).length);
-  await page.waitForFunction(()=>window.calls.filter(x=>x.kind==='quote'&&/^(600000|000001|60000[1-4])$/.test(x.code)).length===4);
-  await page.getByRole('button',{name:'策略选股',exact:true}).click();
-  await page.evaluate(()=>window.quoteResolvers.splice(0).forEach(resolve=>resolve()));
+test('unmounting holdings stops further quote requests from the removed batch', async () => withPage('holdings-six', async page => {
+  // 持仓页批量通道卸载后，即使在途批量返回缺失行情，也不能再触发逐只兜底或第二轮批量请求。
+  const holdingCodes = ['600000', '000001', '600001', '600002', '600003', '600004'];
+  await page.evaluate(() => {
+    window.quoteResolvers = [];
+    window.stockApi.getBatchQuotes = securities => new Promise(resolve => {
+      window.calls.push({ kind: 'batchQuotes', codes: securities.map(x => x.code) });
+      window.quoteResolvers.push(() => {
+        resolve({ quotes: {}, missing: securities.map(x => x.code), source: '测试批量', fetchedAt: new Date().toISOString() });
+      });
+    });
+  });
+  await page.getByRole('button', { name: '持仓股', exact: true }).click();
+  await page.waitForFunction(() => window.calls.filter(x => x.kind === 'batchQuotes').length >= 1, null, { timeout: 10000 });
+  await page.getByRole('button', { name: '策略选股', exact: true }).click();
+  const beforeResolve = await page.evaluate(codes => ({
+    batchQuotes: window.calls.filter(x => x.kind === 'batchQuotes').length,
+    quote: window.calls.filter(x => x.kind === 'quote' && codes.includes(x.code)).length
+  }), holdingCodes);
+  assert.deepEqual(beforeResolve, { batchQuotes: 1, quote: 0 }, '解析在途批量前只应有 1 次批量报价且无逐只持仓报价');
+  await page.evaluate(() => window.quoteResolvers.splice(0).forEach(resolve => resolve()));
   await page.waitForTimeout(150);
-  assert.equal(await holdingQuotes(),4);
+  const afterResolve = await page.evaluate(codes => ({
+    batchQuotes: window.calls.filter(x => x.kind === 'batchQuotes').length,
+    quote: window.calls.filter(x => x.kind === 'quote' && codes.includes(x.code)).length
+  }), holdingCodes);
+  assert.deepEqual(afterResolve, { batchQuotes: 1, quote: 0 }, '卸载后不再发起新的批量或逐只持仓报价');
+}));
+test('unmounting holdings stops remaining fallback quote workers when batch quotes fail', async () => withPage('holdings-six', async page => {
+  // 批量通道失败后退回 4 路并发 getQuoteSnapshot；卸载时在途 4 路完成后，剩余 2 只持仓不得再启动。
+  const holdingCodes = ['600000', '000001', '600001', '600002', '600003', '600004'];
+  await page.evaluate(codes => {
+    window.quoteResolvers = [];
+    window.stockApi.getBatchQuotes = async securities => {
+      window.calls.push({ kind: 'batchQuotes', codes: securities.map(x => x.code) });
+      throw Error('模拟批量通道失败');
+    };
+    window.stockApi.getQuoteSnapshot = security => {
+      window.calls.push({ kind: 'quote', code: security.code });
+      if (!codes.includes(security.code)) {
+        return Promise.resolve({ security, quote: { latest: 10, preClose: 10 }, updatedAt: new Date().toISOString() });
+      }
+      return new Promise(resolve => {
+        window.quoteResolvers.push(() => resolve({
+          security,
+          quote: { latest: 10, preClose: 10 },
+          updatedAt: new Date().toISOString()
+        }));
+      });
+    };
+  }, holdingCodes);
+  await page.getByRole('button', { name: '持仓股', exact: true }).click();
+  await page.waitForFunction(() => window.quoteResolvers.length === 4, null, { timeout: 10000 });
+  const beforeUnmount = await page.evaluate(codes => ({
+    batchQuotes: window.calls.filter(x => x.kind === 'batchQuotes').length,
+    quote: window.calls.filter(x => x.kind === 'quote' && codes.includes(x.code)).length
+  }), holdingCodes);
+  assert.deepEqual(beforeUnmount, { batchQuotes: 1, quote: 4 }, '批量失败后 6 只持仓应先并发发起 4 路逐只兜底请求');
+  await page.getByRole('button', { name: '策略选股', exact: true }).click();
+  await page.evaluate(() => window.quoteResolvers.splice(0).forEach(resolve => resolve()));
+  await page.waitForTimeout(150);
+  const afterResolve = await page.evaluate(codes => ({
+    batchQuotes: window.calls.filter(x => x.kind === 'batchQuotes').length,
+    quote: window.calls.filter(x => x.kind === 'quote' && codes.includes(x.code)).length,
+    remainingResolvers: window.quoteResolvers.length
+  }), holdingCodes);
+  assert.deepEqual(afterResolve, { batchQuotes: 1, quote: 4, remainingResolvers: 0 }, '卸载后在途 4 路结束时不得继续拉取剩余 2 只持仓');
 }));
 test('removed comparison stocks are evicted and reselected stocks fetch a fresh result', async () => withPage('compare', async page => {
   await page.waitForFunction(()=>window.calls.filter(x=>x.kind==='analyze').length===2);
