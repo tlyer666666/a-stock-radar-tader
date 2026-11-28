@@ -44,8 +44,9 @@ function verifyReviewBuild(input) {
     const archive = input.endsWith('.app') ? path.join(path.resolve(input), 'Contents', 'Resources', 'app.asar') : path.resolve(input);
     const builderRequire = createRequire(require.resolve('electron-builder'));
     const asar = createRequire(builderRequire.resolve('app-builder-lib'))('@electron/asar');
-    files = asar.listPackage(archive).map(file => file.replace(/^\//, ''));
-    read = file => asar.extractFile(archive, file).toString();
+    asar.uncache?.(archive);
+    files = asar.listPackage(archive).map(file => file.replace(/\\/g, '/').replace(/^\/+/, ''));
+    read = file => asar.extractFile(archive, file.split('/').join(path.sep)).toString();
     for (const file of ['electron/failed-board-history.cjs', 'electron/review-preload.cjs', 'electron/review-window.cjs']) if (!files.includes(file)) throw Error(`Missing packaged module: ${file}`);
   } else {
     files = fs.readdirSync(path.join(root, 'dist', 'review')).map(file => `dist/review/${file}`);

@@ -27,9 +27,10 @@ async function createPackagedAsarFixture(t, files) {
   const archive = path.join(dir, "app.asar");
   await asar.createPackage(source, archive);
   const [firstName, firstValue] = Object.entries(files)[0];
+  const nativeFirstName = firstName.split("/").join(path.sep);
   for (let attempt = 0; attempt < 40; attempt += 1) {
     try {
-      if (asar.extractFile(archive, firstName).toString() === String(firstValue)) break;
+      if (asar.extractFile(archive, nativeFirstName).toString() === String(firstValue)) break;
     } catch {
       /* waiting for archive flush */
     }
