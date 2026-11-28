@@ -24,10 +24,7 @@ const SSE_URL = "https://push2.eastmoney.com/api/qt/stock/sse";
 const FIELDS = "f43,f44,f45,f46,f48,f60,f86,f113,f114,f115,f169,f170";
 const BACKOFF_MS = [1000, 2000, 5000, 10000, 30000];
 
-const num = value => {
-  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() && value !== "-" ? Number(value) : NaN;
-  return Number.isFinite(n) ? n : null;
-};
+const { num } = require("./num-utils.cjs");
 const count = value => { const n = num(value); return n !== null && n >= 0 ? Math.round(n) : null; };
 
 function streamUrl(secid) {
@@ -78,6 +75,8 @@ function createIndexStream({
   instruments = INDEX_BOARD,
   pollQuotes = null,
   pollMs = 1000,
+  // 推送全部连通时快照轮询的对表间隔（比交易所 3 秒快照快没有意义，默认 3 秒；掉线即恢复 pollMs 兜底）。
+  sseCompletePollMs = 3000,
   // 是否在交易时段：盘外（午休、收盘后、周末、节假日）行情不会变，不保持 10 条长连接，快照也只每 idlePollMs 取一次。
   inSession = () => true,
   sessionCheckMs = 1000,
@@ -273,9 +272,11 @@ function createIndexStream({
         log(`index-stream poll ${error?.message || error}`);
       }
       if (signal.aborted || controller?.signal !== signal) break;
-      // 盘中每秒一次；盘外每分钟一次；连续失败按 1/2/5/10/30 秒退避，不对着报错的接口每秒重试。
+      // 盘中每秒一次（推送全连通时快照数据已被推送覆盖，降到 3 秒一次对表）；盘外每分钟一次；
+      // 连续失败按 1/2/5/10/30 秒退避，不对着报错的接口每秒重试。
       const live = safeInSession();
-      const base = live ? pollMs : idlePollMs;
+      const sseComplete = instruments.length > 0 && instruments.every(item => connected.has(item.secid));
+      const base = !live ? idlePollMs : sseComplete ? Math.max(pollMs, sseCompletePollMs) : pollMs;
       const interval = failures ? Math.max(base, BACKOFF_MS[Math.min(failures - 1, BACKOFF_MS.length - 1)]) : base;
       await sleep(Math.max(50, interval - (now() - started)), signal, live ? null : safeInSession);
     }

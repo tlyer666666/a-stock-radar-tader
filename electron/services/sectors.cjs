@@ -2,6 +2,7 @@
 // 从 electron/services.cjs 提取（2026-11-15 审核 P0-2b 拆分）。
 // services.cjs 通过顶部解构回本模块并继续按原契约 re-export，勿在这里引入
 // 对 services.cjs 的反向依赖。
+const { createHash } = require("node:crypto");
 const { createBeijingSectorSource, isBeijingSector, BEIJING_BOARD } = require("../ths-beijing.cjs");
 const { readTencentBatchQuotes } = require("../tencent-batch-quote.cjs");
 const { BoundedCache, credentialFingerprint } = require("../bounded-cache.cjs");
@@ -1628,7 +1629,37 @@ async function sectorStrength(industryOrSector, context = {}) {
     conceptCid: String(identity.conceptCid || identity.cid || ""),
     source: String(identity.source || identity.provider || (/^BK/.test(code) ? "eastmoney" : /^88[156]\d{3}$/.test(code) ? "ths" : "unspecified"))
   };
-  const cacheKey = semanticKey({ sector: sectorKey, credential: credentialFingerprint(context.options?.refreshToken), provider: context.options?.provider, marketBreadth: context.marketBreadth, marketAverageReturn: context.marketAverageReturn, ladderPools: context.ladderPools });
+  const poolFingerprint = (pool, includeBoards = false) => {
+    if (!Array.isArray(pool) || !pool.length) return "";
+    const parts = pool
+      .map((item) => {
+        const itemCode = String(item?.code || "");
+        if (!includeBoards) return itemCode;
+        const boards = item?.consecutiveBoards;
+        return boards != null && Number.isFinite(Number(boards)) ? `${itemCode}:${Number(boards)}` : itemCode;
+      })
+      .sort();
+    return createHash("sha256").update(parts.join(",")).digest("hex").slice(0, 16);
+  };
+  const failedPoolAvailable = Boolean(
+    context.ladderPools
+    && context.ladderPools.failedPoolAvailable !== false
+    && Array.isArray(context.ladderPools.failedPool)
+  );
+  const poolScalar = context.ladderPools ? {
+    currentDate: context.ladderPools.currentDate || "",
+    currentSize: Array.isArray(context.ladderPools.currentPool) ? context.ladderPools.currentPool.length : 0,
+    currentHash: poolFingerprint(context.ladderPools.currentPool, true),
+    previousDate: context.ladderPools.previousDate || "",
+    previousSize: Array.isArray(context.ladderPools.previousPool) ? context.ladderPools.previousPool.length : 0,
+    previousHash: poolFingerprint(context.ladderPools.previousPool, false),
+    failedPoolAvailable,
+    failedSize: failedPoolAvailable ? context.ladderPools.failedPool.length : 0,
+    failedHash: failedPoolAvailable ? poolFingerprint(context.ladderPools.failedPool, false) : ""
+  } : null;
+  const round1 = value => Number.isFinite(value) ? Math.round(value * 10) / 10 : null;
+  const round3 = value => Number.isFinite(value) ? Math.round(value * 1000) / 1000 : null;
+  const cacheKey = semanticKey({ sector: sectorKey, credential: credentialFingerprint(context.options?.refreshToken), provider: context.options?.provider, marketBreadth: round3(context.marketBreadth), marketAverageReturn: round1(context.marketAverageReturn), ladderPools: poolScalar });
   const cached = sectorStrengthCache.get(cacheKey);
   return serviceRuntime.cached(sectorStrengthCache, cacheKey, 90000, async () => {
     let failure;

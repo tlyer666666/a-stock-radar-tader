@@ -967,7 +967,7 @@ export default function StrategySignalsView({
   const emptyCount = report ? patternGroups.filter(group => !group.stocks.length).length : 0;
   const active = filtered.find(group => group.id === activeId) || filtered.find(group => group.id === defaultStrategyId(filtered));
   const previous = Boolean(report && (loading || error));
-  const uniqueCount = new Set(strategies.flatMap(group => group.stocks.map(stock => stock.code))).size;
+  const uniqueCount = useMemo(() => new Set(strategies.flatMap(group => group.stocks.map(stock => stock.code))).size, [strategies]);
   const aiScores = useMemo(() => aiScoreMap(aiRanking), [aiRanking]);
   const summaryRows = useMemo(() => summarizeStocksAcrossStrategies(strategies.filter(group => !group.error)), [strategies]);
   // 表里的「AI 分」小标签：只读本机已保存的 AI 打分（在「AI 选股」页生成），不在这里调用模型。
@@ -980,9 +980,9 @@ export default function StrategySignalsView({
       .then(value => { if (active) setAiRanking(value.rank); }).catch(() => undefined /* optional cached AI score */);
     return () => { active = false; };
   }, [report?.asOfDate, summaryRows]);
-  const poolDataState = selectionDataState(report);
-  const personalDataState = selectionDataState(report, "watchlist");
-  const summaryDataState = selectionSummaryDataState(report, uniqueCount > 0);
+  const poolDataState = useMemo(() => selectionDataState(report), [report]);
+  const personalDataState = useMemo(() => selectionDataState(report, "watchlist"), [report]);
+  const summaryDataState = useMemo(() => selectionSummaryDataState(report, uniqueCount > 0), [report, uniqueCount]);
   const overallUnavailable = summaryDataState.state === "unavailable";
   const focused: Focus = focus && (focus.kind !== "custom" || customStrategies.some(item => item.id === focus.id)) ? focus : { kind: "pattern", id: active?.id || "" };
   const focusedCustom = focused.kind === "custom" ? customStrategies.find(item => item.id === focused.id) : undefined;

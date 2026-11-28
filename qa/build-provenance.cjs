@@ -41,7 +41,7 @@ function snapshotBuildInputs(root) {
   const result = {};
   for (const folder of INPUT_FOLDERS) {
     assertManagedPath(root, path.join(root, folder));
-    walkFiles(root, path.join(root, folder), file => !(folder === 'qa' && path.basename(file).startsWith('build-') && file.endsWith('-report.py')), result);
+    walkFiles(root, path.join(root, folder), () => true, result);
   }
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
     if (!ROOT_EXTENSIONS.has(path.extname(entry.name)) && entry.name !== '.npmrc') continue;

@@ -258,7 +258,7 @@ export function NewsView({
     };
   }, [autoRefresh, loading, refreshCycle, settings.newsRefreshSeconds, feed.refreshAfterSeconds, feed.updatedAt, loadFeed]);
 
-  const visibleItems = (feed.items || []).filter((item) => {
+  const visibleItems = useMemo(() => (feed.items || []).filter((item) => {
     const text = [
       item.title,
       item.summary,
@@ -276,7 +276,7 @@ export function NewsView({
       (direction === "all" || item.direction === direction) &&
       (!announcementOnly || eventType === "all" || item.eventType === eventType) &&
       (!announcementOnly || matchesImportance);
-  });
+  }), [feed.items, contentType, query, direction, announcementOnly, eventType, importance]);
   const sourceStatus = announcementOnly
     ? (feed.sourceStatus || []).filter((source) => ["announcement", "ths"].includes(source.id))
     : contentType === "flash"

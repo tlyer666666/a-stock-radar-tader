@@ -95,6 +95,16 @@ const sameRuntimeEvaluation = (a: StockMonitorEvaluation | undefined, b: StockMo
     && a.runtime.lastSampleAt === b.runtime.lastSampleAt;
 };
 
+const sameMissingFields = (a: unknown, b: unknown): boolean => {
+  const left = Array.isArray(a) ? a : [];
+  const right = Array.isArray(b) ? b : [];
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (!Object.is(left[i], right[i])) return false;
+  }
+  return true;
+};
+
 const sameRuntimesMap = (a: Record<string, StockMonitorEvaluation>, b: Record<string, StockMonitorEvaluation>): boolean => {
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
@@ -153,6 +163,55 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
   const alertRef = useRef(onAlert);
   alertRef.current = onAlert;
   const pollerRef = useRef<ReturnType<typeof createStockMonitorPolling> | null>(null);
+  // 行情快照按股陆续返回：每只一次 setState 会让 App 根组件（本 hook 挂在根上）每股渲染两次、
+  // 4 路并发错开到达无法自动合批。这里只在 ref 上即时更新（评估链的正确性依赖 ref），
+  // React 状态 250ms 合帧提交一次：一轮 N 只监控股从 2N 次全树渲染降到 1~2 次。
+  const quotesRef = useRef<Record<string, StockMonitorSnapshot>>({});
+  type FlushController = {
+    schedule: (dirty: { runtimes?: boolean; quotes?: boolean; immediate?: boolean }) => void;
+    cancel: () => void;
+  };
+  const flushRef = useRef<FlushController | null>(null);
+  if (!flushRef.current) {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let runtimesDirty = false;
+    let quotesDirty = false;
+    const flush = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (runtimesDirty) {
+        runtimesDirty = false;
+        setRuntimes(runtimeRef.current);
+      }
+      if (quotesDirty) {
+        quotesDirty = false;
+        setLatestQuotes(quotesRef.current);
+      }
+    };
+    flushRef.current = {
+      schedule: ({ runtimes: dirtyRuntimes = false, quotes: dirtyQuotes = false, immediate = false }) => {
+        if (dirtyRuntimes) runtimesDirty = true;
+        if (dirtyQuotes) quotesDirty = true;
+        if (!runtimesDirty && !quotesDirty) return;
+        if (immediate) {
+          flush();
+          return;
+        }
+        if (timer === null) timer = setTimeout(flush, 250);
+      },
+      cancel: () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        runtimesDirty = false;
+        quotesDirty = false;
+      }
+    };
+  }
+  useEffect(() => () => flushRef.current?.cancel(), []);
   if (!pollerRef.current) pollerRef.current = createStockMonitorPolling({
     getSnapshot: item => window.stockApi.getQuoteSnapshot(item),
     onRefreshing: setRefreshing,
@@ -161,10 +220,33 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
       const previous = runtimeRef.current[item.code]?.runtime;
       const lastAlertAt = previous?.lastAlertAt ?? (previousAlert ? Date.parse(previousAlert.triggeredAt) : null);
       const evaluation = evaluateStockMonitor(config, snapshot, previous ? { ...previous, lastAlertAt } : { configSignature: "", initialized: false, matched: null, lastAlertAt, lastSampleAt: null });
-      const nextRuntimes = { ...runtimeRef.current, [item.code]: evaluation };
-      runtimeRef.current = nextRuntimes;
-      setRuntimes(nextRuntimes);
-      setLatestQuotes(current => ({ ...current, [item.code]: snapshot }));
+      const runtimeChanged = !sameRuntimeEvaluation(runtimeRef.current[item.code], evaluation);
+      if (runtimeChanged) {
+        runtimeRef.current = { ...runtimeRef.current, [item.code]: evaluation };
+      }
+      // 行情展示字段与缺数字段都没变就保留旧引用：下游按引用比较的 memo 才不会被快照时间戳牵着重渲染；
+      // 「最近获取」时间由 runtimes[code].runtime.lastSampleAt 提供，横盘/封板股依然实时刷新。
+      const previousQuote = quotesRef.current[item.code];
+      const pq = (previousQuote?.quote || {}) as Record<string, unknown>;
+      const nq = (snapshot?.quote || {}) as Record<string, unknown>;
+      const quoteSame = Boolean(previousQuote && snapshot
+        && Object.is(pq.latest ?? pq.price, nq.latest ?? nq.price)
+        && Object.is(pq.changePct ?? pq.changePercent, nq.changePct ?? nq.changePercent)
+        && Object.is(pq.high, nq.high)
+        && Object.is(pq.low, nq.low)
+        && Object.is(pq.turnover, nq.turnover)
+        && Object.is(pq.volume, nq.volume)
+        && Object.is(pq.amount, nq.amount)
+        && sameMissingFields(pq.missingFields, nq.missingFields));
+      const quoteChanged = !quoteSame;
+      if (quoteChanged) {
+        quotesRef.current = { ...quotesRef.current, [item.code]: snapshot };
+      }
+      flushRef.current?.schedule({
+        runtimes: runtimeChanged,
+        quotes: quoteChanged,
+        immediate: evaluation.shouldAlert
+      });
       if (!evaluation.shouldAlert) return;
       const triggeredAt = new Date(evaluation.runtime.lastAlertAt!).toISOString();
       const alert: StockMonitorAlert = { id: `${item.code}-${triggeredAt}`, code: item.code, name: item.name, triggeredAt, detail: evaluation.detail };
@@ -176,9 +258,11 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
     },
     onError: (item, _error, config) => {
       const waiting = evaluateStockMonitor(config, null, runtimeRef.current[item.code]?.runtime);
-      const next = { ...runtimeRef.current, [item.code]: { ...waiting, status: "unavailable" as const, detail: "行情获取失败，等待下次重试" } };
-      runtimeRef.current = next;
-      setRuntimes(next);
+      const nextEvaluation = { ...waiting, status: "unavailable" as const, detail: "行情获取失败，等待下次重试" };
+      if (!sameRuntimeEvaluation(runtimeRef.current[item.code], nextEvaluation)) {
+        runtimeRef.current = { ...runtimeRef.current, [item.code]: nextEvaluation };
+        flushRef.current?.schedule({ runtimes: true });
+      }
     }
   });
 
@@ -192,6 +276,8 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
       runtimeRef.current = nextRuntimes;
       setRuntimes(nextRuntimes);
     }
+    const filteredQuotes = Object.fromEntries(Object.entries(quotesRef.current).filter(([code]) => activeCodes.has(code)));
+    if (Object.keys(filteredQuotes).length !== Object.keys(quotesRef.current).length) quotesRef.current = filteredQuotes;
     setLatestQuotes(current => {
       if (Object.keys(current).every(code => activeCodes.has(code))) return current;
       return Object.fromEntries(Object.entries(current).filter(([code]) => activeCodes.has(code)));

@@ -299,6 +299,13 @@ export default function TodayCockpitView({
     watchlist
   };
 
+  const dailyFetchRef = useRef<{
+    reviewDay: string;
+    reviewAt: number;
+    leaderboardDay: string;
+    leaderboardAt: number;
+    newsAt: number;
+  }>({ reviewDay: "", reviewAt: 0, leaderboardDay: "", leaderboardAt: 0, newsAt: 0 });
   const refreshCockpit = useCallback(async (withQuotes = true, manual = false) => {
     if (!manual && manualRefreshInFlight.current) return;
     const requestId = ++generation.current;
@@ -328,13 +335,20 @@ export default function TodayCockpitView({
       const focusCodes = [...currentCodes].slice(0, 28);
       const api = typeof window !== "undefined" ? window.stockApi : undefined;
       const today = todayShanghaiDate();
-      const reviewPromise = api?.ai?.cachedMarketReview
+      // 日级数据的新鲜度门槛：复盘和胜率榜一天只变一两次（30 分钟内复用），快讯 60 秒内复用；
+      // 手动刷新（manual）不受限。原来每 15 秒无条件全拉一遍。
+      const fetchedAt = dailyFetchRef.current;
+      const at = Date.now();
+      const needReview = manual || fetchedAt.reviewDay !== today || at - fetchedAt.reviewAt > 30 * 60_000;
+      const needLeaderboard = manual || fetchedAt.leaderboardDay !== today || at - fetchedAt.leaderboardAt > 30 * 60_000;
+      const needNews = manual || at - fetchedAt.newsAt > 60_000;
+      const reviewPromise = needReview && api?.ai?.cachedMarketReview
         ? api.ai.cachedMarketReview(today).catch(() => null)
         : Promise.resolve(null);
-      const leaderboardPromise = api?.ai?.outcomesLeaderboard
+      const leaderboardPromise = needLeaderboard && api?.ai?.outcomesLeaderboard
         ? api.ai.outcomesLeaderboard({ days: 30 }).catch(() => null)
         : Promise.resolve(null);
-      const newsPromise = api?.getNewsFeed
+      const newsPromise = needNews && api?.getNewsFeed
         ? api.getNewsFeed({
             scope: "all",
             limit: 40,
@@ -350,12 +364,17 @@ export default function TodayCockpitView({
       if (generation.current !== requestId) return;
 
       if (reviewData) {
+        dailyFetchRef.current = { ...dailyFetchRef.current, reviewDay: today, reviewAt: Date.now() };
         setMarketReview(reviewData.review || null);
         setLookback(reviewData.lookback || null);
         setPreviousDate(reviewData.previousDate || "");
       }
-      if (leaderboardData) setLeaderboard(leaderboardData);
+      if (leaderboardData) {
+        dailyFetchRef.current = { ...dailyFetchRef.current, leaderboardDay: today, leaderboardAt: Date.now() };
+        setLeaderboard(leaderboardData);
+      }
       if (feedData && Array.isArray(feedData.items)) {
+        dailyFetchRef.current = { ...dailyFetchRef.current, newsAt: Date.now() };
         const focusCodeSet = new Set(focusCodes);
         const focused = feedData.items.filter((item: NewsEntry) => {
           const itemCodes = [

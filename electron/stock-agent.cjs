@@ -671,6 +671,36 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
     const userContext = allowPersonalContext ? sanitizeUserContext(input.userContext) : null;
     // Each model transport and each tool subscription belongs to this producer.
     // Logical cancellation updates the UI promptly; .drained retains admission.
+    // 节流合帧：模型每个 token 都回调一次，逐 token 全量经 IPC 发送既贵又让界面逐字卡帧。
+    // 120ms 一批，期间只保留最新文本；正常完成时先 flush 再关闭，失败/取消时直接丢弃缓冲并关闭，
+    // 防止中止后的定时器或迟到分片在 error/done 事件之后继续发出 token。
+    const streamPump = (() => {
+      let pendingText = "";
+      let timer = null;
+      let closed = false;
+      const flush = () => {
+        if (timer) { clearTimeout(timer); timer = null; }
+        if (closed || !pendingText) return;
+        const text = pendingText;
+        pendingText = "";
+        emitEvent({ channel: "agent", runId: run.id, conversationId: thread.id, phase: "token", text });
+      };
+      const close = (flushPending = false) => {
+        if (closed) return;
+        if (flushPending) flush();
+        if (timer) { clearTimeout(timer); timer = null; }
+        pendingText = "";
+        closed = true;
+      };
+      return Object.assign(evt => {
+        if (closed || typeof evt?.text !== "string" || !evt.text) return;
+        run.streamText = clip(evt.text, MAX_ANSWER);
+        pendingText = run.streamText;
+        if (!timer) timer = setTimeout(flush, 120);
+        if (timer && typeof timer.unref === "function") timer.unref();
+      }, { flush, close });
+    })();
+    controller.signal.addEventListener("abort", () => streamPump.close(false), { once: true });
     const task = runtime.run("selection", run.id, { signal }, () => {
       const client = clientFor(config, { getSignal: () => runtime.signal(), track: factory => runtime.track(factory) });
       const ai = { chat: request => runtime.track(() => client.chat(request)), model: () => client.model() };
@@ -688,12 +718,7 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
           run.steps = steps;
           emitEvent({ channel: "agent", runId: run.id, conversationId: thread.id, phase: "step", steps });
         },
-        onStream: evt => {
-          if (typeof evt?.text === "string" && evt.text) {
-            run.streamText = clip(evt.text, MAX_ANSWER);
-            emitEvent({ channel: "agent", runId: run.id, conversationId: thread.id, phase: "token", text: run.streamText });
-          }
-        } });
+        onStream: streamPump });
     });
     const append = message => {
       const candidate = structuredClone(read());
@@ -706,6 +731,7 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
       catch { unsavedMessages.add(message.id); } // Visible answer retained for retry.
     };
     const turn = task.then(result => {
+      streamPump.close(true);
       const answerFocus = result.focus || focus;
       const messageId = id();
       // 个股 / ETF 且给了结构化计划：存进 AI 建议池（失败不影响回答）。
@@ -727,6 +753,7 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
       Object.assign(run, { status: "done", message, steps: result.steps, endedAt: now() });
       emitEvent({ channel: "agent", runId: run.id, conversationId: thread.id, phase: "done" });
     }, error => {
+      streamPump.close(false);
       const cancelled = controller.signal.aborted || shutdownController.signal.aborted;
       const raw = oneLine(String(error?.message || error).replace(/^\[[A-Z_]+\]\s*/, ""), 200);
       const timeout = raw.match(/请求超时（(\d+) 秒）/);

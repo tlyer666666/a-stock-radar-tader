@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const {
   capItemsPreservingFavorites,
+  flushAsyncWrites,
   readJsonWithBackup,
   writeJsonAtomic,
   writeJsonAtomicAsync
@@ -356,4 +357,46 @@ test("an identical async atomic JSON write touches neither file", async () => {
     fs.promises.copyFile = realCopy;
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("C1: flushAsyncWrites drains single-path and all-path queues including newly queued writes and never rejects on write failure", async (t) => {
+  const dir = createFixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const p1 = path.join(dir, "one.json"), b1 = path.join(dir, "one.last-good.json");
+  const p2 = path.join(dir, "two.json"), b2 = path.join(dir, "two.last-good.json");
+  const realWrite = fs.promises.writeFile;
+  t.after(() => { fs.promises.writeFile = realWrite; });
+
+  // 1. Newly queued write while flush is awaiting p1 must also be flushed before flushAsyncWrites resolves.
+  let chained = false;
+  fs.promises.writeFile = async (file, ...args) => {
+    const res = await realWrite(file, ...args);
+    if (!chained && String(file).includes(".one.json.")) {
+      chained = true;
+      void writeJsonAtomicAsync(p1, b1, { step: 2 });
+    }
+    return res;
+  };
+  void writeJsonAtomicAsync(p1, b1, { step: 1 });
+  await flushAsyncWrites(p1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(p1, "utf8")), { step: 2 });
+
+  // 2. Global flushAsyncWrites drains multiple files and swallows individual write failures without rejecting.
+  let failP2 = true;
+  fs.promises.writeFile = async (file, ...args) => {
+    if (failP2 && String(file).includes(".two.json.")) {
+      throw Object.assign(new Error("simulated disk full"), { code: "ENOSPC" });
+    }
+    return realWrite(file, ...args);
+  };
+  const failedWrite = writeJsonAtomicAsync(p2, b2, { bad: true });
+  failedWrite.catch(() => {});
+  void writeJsonAtomicAsync(p1, b1, { step: 3 });
+  await assert.doesNotReject(() => flushAsyncWrites());
+  await assert.rejects(failedWrite, { code: "ENOSPC" });
+  assert.deepEqual(JSON.parse(fs.readFileSync(p1, "utf8")), { step: 3 });
+  failP2 = false;
+  void writeJsonAtomicAsync(p2, b2, { ok: true });
+  await flushAsyncWrites();
+  assert.deepEqual(JSON.parse(fs.readFileSync(p2, "utf8")), { ok: true });
 });

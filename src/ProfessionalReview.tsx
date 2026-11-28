@@ -24,7 +24,7 @@ import {
   X
 } from "lucide-react";
 import { userErrorText } from "./userErrorText";
-import { FormEvent, useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import type {
   AnalysisHistoricalEdge,
   AnalysisPayload,
@@ -1176,8 +1176,10 @@ export default function ProfessionalReview({
   const [stockError, setStockError] = useState("");
   const [stock, setStock] = useState<StockReviewSnapshot | null>(null);
   const [marketNote, setMarketNote] = useState("");
+  const [marketJournalTarget, setMarketJournalTarget] = useState("live");
   const [aiMarket, setAiMarket] = useState<AiMarketReview | null>(null);
   const [stockNote, setStockNote] = useState("");
+  const [stockJournalTarget, setStockJournalTarget] = useState("live");
   const previewMode = isPreviewStockApi();
   const archiveKey = previewMode ? PREVIEW_REVIEW_ARCHIVE_KEY : REVIEW_ARCHIVE_KEY;
   const [archive, setArchive] = useState<ReviewRecord[]>(() => loadCurrentArchive(previewMode));
@@ -1310,6 +1312,7 @@ export default function ProfessionalReview({
       if (requestId === marketRequestId.current) {
         liveMarketRef.current = result;
         setViewingArchivedMarket(false);
+        setMarketJournalTarget(`live:${result?.date || ""}`);
         setMarket(result);
       }
     } catch (error) {
@@ -1394,6 +1397,7 @@ export default function ProfessionalReview({
       setQuery(nextQuery);
       setSuggestions([]);
       setStockNote("");
+      setStockJournalTarget(`live:${payload?.security?.code || ""}:${requestId}`);
     } catch (error) {
       if (requestId === stockRequestId.current) {
         setStockError(userErrorText(error, "个股复盘生成失败"));
@@ -1426,8 +1430,9 @@ export default function ProfessionalReview({
     if (submitId === intentId.current) setStockError("请输入 A股、ETF 或可转债代码/名称，并从搜索建议中选择");
   };
 
-  const saveMarketReview = async () => {
-    if (!market) return;
+  const saveMarketReview = async (noteOverride?: unknown): Promise<boolean> => {
+    if (!market) return false;
+    const resolvedNote = typeof noteOverride === "string" ? noteOverride : marketNote;
     const marketDate = market.date || shanghaiDateTag();
     const record: ReviewRecord = {
       id: `market-${marketDate}-${Date.now()}`,
@@ -1436,7 +1441,7 @@ export default function ProfessionalReview({
       date: marketDate,
       score: typeof market.score === "number" && Number.isFinite(market.score) ? market.score : 50,
       verdict: market.decision?.headline || market.regime?.name || "市场复盘",
-      note: marketNote,
+      note: resolvedNote,
       createdAt: new Date().toISOString(),
       // 当时的 AI 复盘结论一并存档，第二天「回看」与档案都能对照。
       ...(aiMarket && aiMarket.asOfDate === marketDate ? { ai: { headline: aiMarket.headline, cycle: aiMarket.cycle.phase, posture: aiMarket.nextDay.posture,
@@ -1447,11 +1452,14 @@ export default function ProfessionalReview({
     if (await persistArchive(record)) {
       setMarketNote("");
       notify("本次市场复盘已保存");
+      return true;
     }
+    return false;
   };
 
-  const saveStockReview = async () => {
-    if (!stock) return;
+  const saveStockReview = async (noteOverride?: unknown): Promise<boolean> => {
+    if (!stock) return false;
+    const resolvedNote = typeof noteOverride === "string" ? noteOverride : stockNote;
     const record: ReviewRecord = {
       id: `stock-${stock.security?.code}-${Date.now()}`,
       type: "stock",
@@ -1459,7 +1467,7 @@ export default function ProfessionalReview({
       date: shanghaiDateTagFrom(stock.updatedAt, new Date()),
       score: typeof stock.score === "number" && Number.isFinite(stock.score) ? stock.score : 50,
       verdict: stock.decision?.headline || stock.verdict || "个股复盘",
-      note: stockNote,
+      note: resolvedNote,
       createdAt: new Date().toISOString(),
       snapshot: {
         ...stock,
@@ -1470,7 +1478,9 @@ export default function ProfessionalReview({
     if (await persistArchive(record)) {
       setStockNote("");
       notify("个股复盘已写入档案");
+      return true;
     }
+    return false;
   };
 
   const openArchiveRecord = (record: ReviewRecord) => {
@@ -1486,10 +1496,12 @@ export default function ProfessionalReview({
     if (record.type === "market") {
       setViewingArchivedMarket(true);
       setMarketNote(record.note || "");
+      setMarketJournalTarget(`archive:${record.id}`);
       setMarket(record.snapshot);
       setTab("market");
     } else {
       setStockNote(record.note || "");
+      setStockJournalTarget(`archive:${record.id}`);
       setStock(restoreStockReviewSnapshot(record.snapshot));
       const archiveQuery = record.snapshot?.security?.name || record.snapshot?.security?.code || "";
       queryRef.current = archiveQuery;
@@ -1570,6 +1582,7 @@ export default function ProfessionalReview({
           loading={marketLoading}
           error={marketError}
           note={marketNote}
+          journalTarget={marketJournalTarget}
           onNote={setMarketNote}
           onSave={saveMarketReview}
           onOpenStock={loadStock}
@@ -1591,6 +1604,7 @@ export default function ProfessionalReview({
           error={stockError}
           data={stock}
           note={stockNote}
+          journalTarget={stockJournalTarget}
           onNote={setStockNote}
           onSave={saveStockReview}
           onBack={() => changeTab("market")}
@@ -1666,15 +1680,16 @@ type MarketReviewProps = {
   loading: boolean;
   error: string;
   note: string;
+  journalTarget?: string | undefined;
   onNote: (value: string) => void;
-  onSave: () => void;
+  onSave: (noteOverride?: string) => Promise<boolean> | boolean | void;
   onOpenStock: (stock: ReviewSecurityRef) => void;
   onOpenBacktest?: ((stock?: { code: string; name: string; secid: string }) => void) | undefined;
   onNavigate?: ((view: string) => void) | undefined;
   onAskAgent?: (() => void) | undefined;
 };
 
-function MarketReview({ data, loading, error, note, onNote, onSave, onOpenStock, onOpenBacktest, onNavigate, onAskAgent }: MarketReviewProps) {
+function MarketReview({ data, loading, error, note, journalTarget, onNote, onSave, onOpenStock, onOpenBacktest, onNavigate, onAskAgent }: MarketReviewProps) {
   if (loading && !data) return <ReviewLoading text="正在汇总指数、市场广度、涨停生态和主线板块…" />;
   if (error && !data) return <ReviewError text={error} />;
   if (!data) return null;
@@ -1700,7 +1715,7 @@ function MarketReview({ data, loading, error, note, onNote, onSave, onOpenStock,
           {onAskAgent && <button type="button" className="review-link-btn" onClick={() => onAskAgent()}>AI 问股推演</button>}
         </div>
       )}
-      <DecisionReview decision={data.decision || legacyReviewDecision("市场", data.date)} journal={<ReviewJournal title="记录你的条件判断" note={note} onNote={onNote} onSave={onSave} placeholder="记录支持证据、主要反证、明天需满足的条件，以及本次哪些数据尚未齐备。" />} />
+      <DecisionReview decision={data.decision || legacyReviewDecision("市场", data.date)} journal={<ReviewJournal title="记录你的条件判断" note={note} resetKey={journalTarget || `market:${data.date || ""}`} onNote={onNote} onSave={onSave} placeholder="记录支持证据、主要反证、明天需满足的条件，以及本次哪些数据尚未齐备。" />} />
       <details className="review-legacy-details">
         <summary>展开原 8 维市场资料与诊断详情</summary>
         <p className="review-legacy-note">保留旧诊断口径用于核对：分数含相关指标与缺数中性值，不代表胜算，也不用于仓位或入场结论。</p>
@@ -1878,8 +1893,9 @@ type StockReviewProps = {
   error: string;
   data: StockReviewSnapshot | null;
   note: string;
+  journalTarget?: string | undefined;
   onNote: (value: string) => void;
-  onSave: () => void;
+  onSave: (noteOverride?: string) => Promise<boolean> | boolean | void;
   onBack: () => void;
   onOpenStock?: ((stock: { code: string; name: string; secid: string }) => void) | undefined;
   onAddToT?: ((stock: { code: string; name: string; secid: string }) => void) | undefined;
@@ -1903,6 +1919,7 @@ function StockReview({
   error,
   data,
   note,
+  journalTarget,
   onNote,
   onSave,
   onBack,
@@ -1921,7 +1938,7 @@ function StockReview({
   const stockName = String(data?.quote?.name || data?.security?.name || stockCode);
   const stockSecid = String(data?.security?.secid || "");
   const stockSecurity = stockCode ? { code: stockCode, name: stockName, secid: stockSecid } : null;
-  const planRows = data ? (void planVersion, resolveStockReviewPlanRows(data)) : [];
+  const planRows = useMemo(() => data ? resolveStockReviewPlanRows(data) : [], [data, planVersion]);
   const matchedHolding = data && Array.isArray(holdings)
     ? holdings.find((item) => item?.code === stockCode && Number(item?.shares) > 0)
     : null;
@@ -2115,7 +2132,7 @@ function StockReview({
                   className="review-link-btn"
                   onClick={openQuickPlanDialog}
                 >
-                  {planRows.some(r => !r.plan.archivedAt) ? "已在驾驶舱" : "+驾驶舱"}
+                  {planRows.some((r: StockReviewPlanRow) => !r.plan.archivedAt) ? "已在驾驶舱" : "+驾驶舱"}
                 </button>
               )}
               {canCustomMonitor && (
@@ -2260,7 +2277,7 @@ function StockReview({
             </section>
           )}
 
-          <DecisionReview decision={data.decision || legacyReviewDecision("个股", data.updatedAt?.slice(0,10))} journal={<ReviewJournal title="填写个股条件复盘" note={note} onNote={onNote} onSave={onSave} placeholder="写下已确认结构、缺失资料、反证和次日需满足的条件。" />} />
+          <DecisionReview decision={data.decision || legacyReviewDecision("个股", data.updatedAt?.slice(0,10))} journal={<ReviewJournal title="填写个股条件复盘" note={note} resetKey={journalTarget || `stock:${stockCode}:${data.updatedAt || ""}`} onNote={onNote} onSave={onSave} placeholder="写下已确认结构、缺失资料、反证和次日需满足的条件。" />} />
           <details className="review-legacy-details">
             <summary>展开原 20 因子与行情诊断详情</summary>
             <p className="review-legacy-note">原评分、5 日历史样本与相关指标用于诊断核对，不是 2–6 周胜率，也不能补造风险价格或执行条件。</p>
@@ -2550,12 +2567,66 @@ function ReviewPlanGroup({ title, items, tone }: { title: string; items: string[
   );
 }
 
-function ReviewJournal({ title, note, onNote, onSave, placeholder }: { title: string; note: string; onNote: (value: string) => void; onSave: () => void; placeholder: string }) {
+export function ReviewJournal({
+  title,
+  note,
+  onNote,
+  onSave,
+  placeholder,
+  resetKey
+}: {
+  title: string;
+  note: string;
+  onNote: (value: string) => void;
+  onSave: (noteOverride?: string) => Promise<boolean> | boolean | void;
+  placeholder: string;
+  resetKey?: string | undefined;
+}) {
+  // 草稿在本地编辑：每击键只重渲染这个小面板，不再带着整棵复盘树（证据步骤、因子卡、情景推演）刷新。
+  // 失去焦点或保存时把内容上抛给父级（onNote 保持原契约：外部看到的 note 始终是已提交内容）。
+  const [draft, setDraft] = useState(note);
+  const dirtyRef = useRef(false);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const onNoteRef = useRef(onNote);
+  onNoteRef.current = onNote;
+  const prevResetKeyRef = useRef(resetKey);
+  useEffect(() => {
+    if (prevResetKeyRef.current !== resetKey) {
+      prevResetKeyRef.current = resetKey;
+      dirtyRef.current = false;
+      setDraft(note);
+      return;
+    }
+    if (!dirtyRef.current) setDraft(note);
+  }, [note, resetKey]);
+  // 切 tab/切股票导致 textarea 卸载时不会触发 blur：卸载前把未提交的草稿上抛给父级，不再静默丢失。
+  useEffect(() => () => {
+    if (dirtyRef.current) onNoteRef.current(draftRef.current);
+    // 只在卸载时跑一次：draft 与 onNote 的最新值经 ref 读取，不需要进依赖。
+  }, []);
+  const commit = (value: string) => { dirtyRef.current = false; onNoteRef.current(value); };
   return (
     <div className="review-panel review-journal">
       <ReviewTitle icon={ClipboardCheck} title={title} subtitle="记录当时的判断，而不是事后解释" />
-      <textarea aria-label={title} value={note} onChange={(event) => onNote(event.target.value)} placeholder={placeholder} />
-      <button onClick={onSave}><Save size={16} />保存本次复盘</button>
+      <textarea aria-label={title} value={draft} placeholder={placeholder}
+        onChange={(event) => { dirtyRef.current = true; setDraft(event.target.value); }}
+        onBlur={() => { if (dirtyRef.current) commit(draftRef.current); }} />
+      <button onClick={() => {
+        const nextNote = draftRef.current;
+        if (dirtyRef.current) commit(nextNote);
+        else dirtyRef.current = false;
+        const saved = onSave(nextNote);
+        if (saved && typeof (saved as Promise<unknown>).then === "function") {
+          void (saved as Promise<unknown>).then((ok) => {
+            if (ok === true && !dirtyRef.current && draftRef.current === nextNote) {
+              setDraft("");
+            }
+          });
+        } else if (saved === true && !dirtyRef.current && draftRef.current === nextNote) {
+          setDraft("");
+        }
+      }}><Save size={16} />保存本次复盘</button>
     </div>
   );
 }

@@ -24,6 +24,7 @@ window.stockApi.getSettings=async()=>({theme:'light',quoteRefreshSeconds:5,newsV
 window.stockApi.saveWatchlist=async(items)=>{window.calls.push({kind:'saveWatchlist',items});throw Error('注入失败：磁盘只读');};
 window.stockApi.analyze=security=>{window.calls.push({kind:'analyze',code:security.code});return new Promise(resolve=>window.pending[security.code]=()=>resolve({security,quote:{latest:12.34},analysis:{},history:[]}));};
 window.stockApi.getQuoteSnapshot=async(security)=>{window.calls.push({kind:'quote',code:security.code,time:performance.now()});await new Promise(r=>setTimeout(r,6000));return {security,quote:{latest:12.34,preClose:12}};};
+window.stockApi.getBatchQuotes=async(securities)=>{window.calls.push({kind:'batchQuotes',codes:securities.map(x=>x.code),time:performance.now()});await new Promise(r=>setTimeout(r,6000));const quotes={};for(const item of securities){quotes[item.code]={code:item.code,latest:12.34,preClose:12,quoteAt:new Date().toISOString()};}return {quotes,missing:[],source:'测试批量',fetchedAt:new Date().toISOString()};};
 const mode=new URLSearchParams(location.search).get('mode');
 let content=mode==='compare'?React.createElement(MultiStockCompareView,{candidates:window.fixtureSecurities,live:false,onOpen(){}}):React.createElement(App);
 if(mode==='portfolio') {

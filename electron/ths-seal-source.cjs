@@ -17,15 +17,12 @@
 
 const POOL_URL = "https://data.10jqka.com.cn/dataapi/limit_up";
 const POOL_FIELDS = "199112,10,9001,330329,330330,330324,330325,133971,1968584,19,3475914,3541450";
-const LIMIT_POOL_CACHE_MS = 900;
+const LIMIT_POOL_CACHE_MS = 2_500;
 const OPEN_POOL_CACHE_MS = 5000;
 const DETAIL_QUOTE_CACHE_MS = 2500;
 const DETAIL_COOLDOWN_MS = 5000;
 
-const num = value => {
-  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
-  return Number.isFinite(n) ? n : null;
-};
+const { num } = require("./num-utils.cjs");
 
 function shanghaiDate(ms) {
   return new Date(ms + 8 * 3600_000).toISOString().slice(0, 10);

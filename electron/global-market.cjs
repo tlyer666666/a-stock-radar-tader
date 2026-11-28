@@ -45,10 +45,7 @@ const GLOBAL_INSTRUMENTS = Object.freeze([
   { group: "商品", secid: "102.CL00Y", name: "NYMEX原油" }
 ]);
 
-const num = value => {
-  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() && value !== "-" ? Number(value) : NaN;
-  return Number.isFinite(n) ? n : null;
-};
+const { num } = require("./num-utils.cjs");
 
 /** 接口时间戳（秒）→ 北京时间 "MM-DD HH:mm"。 */
 function shanghaiStamp(seconds) {

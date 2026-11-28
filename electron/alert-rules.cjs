@@ -310,11 +310,18 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
         }
         const unique = [...new Map(list.filter(item => /^\d{6}$/.test(String(item?.code || ""))).map(item => [item.code, item])).values()];
         if (!unique.length) { results.push({ ruleId: rule.id, target: rule.scope === "watchlist" ? "自选" : "持仓", code: "", status: "degraded", detail: "名单是空的" }); continue; }
-        for (const target of unique.slice(0, MAX_TARGETS)) {
+        // 4 路并发读日线（barCache 是 Promise 缓存，天然合并同代码）；一只失败不影响其他。
+        const slice = unique.slice(0, MAX_TARGETS);
+        for (let start = 0; start < slice.length; start += 4) {
           if (signal?.aborted) throw signal.reason ?? Object.assign(new Error("指标预警评估已取消"), { name: "AbortError", code: "JOB_CANCELLED" });
-          const rows = await barsOf(target);
-          const outcome = rows === null ? { status: "degraded", detail: "日线没取到", observed: null, date: "" } : evaluateIndicator(rule, rows);
-          results.push({ ruleId: rule.id, target: target.name || target.code, code: target.code, ...outcome });
+          const chunk = slice.slice(start, start + 4);
+          const rowsList = await Promise.all(chunk.map(target => barsOf(target)));
+          for (let index = 0; index < chunk.length; index += 1) {
+            const target = chunk[index];
+            const rows = rowsList[index];
+            const outcome = rows === null ? { status: "degraded", detail: "日线没取到", observed: null, date: "" } : evaluateIndicator(rule, rows);
+            results.push({ ruleId: rule.id, target: target.name || target.code, code: target.code, ...outcome });
+          }
         }
         if (unique.length > MAX_TARGETS) results.push({ ruleId: rule.id, target: "名单", code: "", status: "degraded", detail: `名单超过 ${MAX_TARGETS} 只，只评估了前 ${MAX_TARGETS} 只` });
       }

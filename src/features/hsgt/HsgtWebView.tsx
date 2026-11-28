@@ -42,6 +42,8 @@ export default function HsgtWebView({ onOpenStock }: { onOpenStock?: ((code: str
   const frame = useRef<HTMLDivElement | null>(null);
   const shown = useRef(false);
   const lastBounds = useRef("");
+  const lastRetryAt = useRef(0);
+  const lastFailedAction = useRef<"show" | "bounds" | "hide" | null>(null);
   const revision = useRef(0);
   const [state, setState] = useState<ThsWebState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -65,6 +67,17 @@ export default function HsgtWebView({ onOpenStock }: { onOpenStock?: ((code: str
     const key = bounds ? JSON.stringify(bounds) : "";
     if (lastBounds.current === key && shown.current === Boolean(bounds)) return;
     const wasShown = shown.current;
+    const actionKind: "show" | "bounds" | "hide" = !bounds ? "hide" : wasShown ? "bounds" : "show";
+    // IPC 失败后的重试退避仅限制同一失败动作的重复重试；当页面已展示且需要立刻隐藏（弹层/切后台）时永不阻断。
+    const urgentHide = !bounds && wasShown && lastFailedAction.current !== "hide";
+    if (
+      !urgentHide &&
+      lastBounds.current === "retry" &&
+      lastFailedAction.current === actionKind &&
+      Date.now() - lastRetryAt.current < 1500
+    ) {
+      return;
+    }
     shown.current = Boolean(bounds);
     lastBounds.current = key;
     const ticket = ++revision.current;
@@ -72,12 +85,16 @@ export default function HsgtWebView({ onOpenStock }: { onOpenStock?: ((code: str
     void action.then(next => {
       if (revision.current !== ticket) return;
       shown.current = next.open;
+      lastFailedAction.current = null;
+      lastRetryAt.current = 0;
       setState(next);
     }).catch(() => {
       if (revision.current !== ticket) return;
       // Keep a failed hide eligible for retry too.
       shown.current = wasShown;
       lastBounds.current = "retry";
+      lastFailedAction.current = actionKind;
+      lastRetryAt.current = Date.now();
     });
   }, [api, measure]);
 
@@ -115,6 +132,8 @@ export default function HsgtWebView({ onOpenStock }: { onOpenStock?: ((code: str
       revision.current++;
       shown.current = false;
       lastBounds.current = "";
+      lastFailedAction.current = null;
+      lastRetryAt.current = 0;
       void api.hide().catch(() => {});
     };
   }, [api, sync]);
@@ -137,7 +156,7 @@ export default function HsgtWebView({ onOpenStock }: { onOpenStock?: ((code: str
         const current = await api.state();
         if (mounted && ticket === revision.current) {
           setState(current);
-          if (!current.open) { shown.current = false; lastBounds.current = ""; }
+          if (!current.open) { shown.current = false; lastBounds.current = ""; lastFailedAction.current = null; }
         }
       } catch { /* Retry on the next visible poll. */ }
       finally { pending = false; }

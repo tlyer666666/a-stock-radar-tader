@@ -67,8 +67,17 @@ export function failedBoardSessionLabel(date: string, fetchedAt: string | null |
   return date < shanghaiDateTag(now) || formatShanghaiTime(now) >= "15:05:00" ? "盘中快照" : "盘中暂未回封";
 }
 
+const numberFormatters = new Map<number, Intl.NumberFormat>();
+const getNumberFormatter = (digits: number) => {
+  let formatter = numberFormatters.get(digits);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: digits });
+    numberFormatters.set(digits, formatter);
+  }
+  return formatter;
+};
 const formatNumber = (value: number | null, digits = 2) =>
-  value === null ? "--" : new Intl.NumberFormat("zh-CN", { maximumFractionDigits: digits }).format(value);
+  value === null ? "--" : getNumberFormatter(digits).format(value);
 
 const formatPrice = (value: number | null) => value === null ? "--" : value.toFixed(2);
 

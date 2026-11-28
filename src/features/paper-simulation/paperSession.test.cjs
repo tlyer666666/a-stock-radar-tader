@@ -67,3 +67,153 @@ test('usePaperTrading refreshPaperPositions infers assetType for ETFs and conver
   assert.match(source, /assetType:\s*inferAssetType\(code\)/);
   assert.doesNotMatch(source, /assetType:\s*"stock"/);
 });
+
+test('C3: multi-position refreshPaperPositions preserves SL close across showToast re-render and unmount mid-loop', async (t) => {
+  const { createHookHarness } = require('../../../qa/research-hook-harness.cjs');
+  const { usePaperTrading } = require('./usePaperTrading.ts');
+  const { PAPER_SIM_STATE_KEY } = require('./paperSimulationPersistence.ts');
+  const { resetSafeStorageCache } = require('../../safeStorage.ts');
+  const prevWindow = global.window;
+  const prevDocument = global.document;
+  const prevNavigator = global.navigator;
+  // Use a known trading-session timestamp (2026-11-19 10:30:00+08:00, Thursday)
+  const tradingNowIso = '2026-11-19T10:30:00+08:00';
+  const tradingDay = '2026-11-19';
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(tradingNowIso) });
+
+  const makeInitialState = () => normalizePaperState({
+    initialCapital: 100000,
+    cash: 97000,
+    lastTradeDate: tradingDay,
+    openPositions: [
+      {
+        id: 'pos-1', code: '600001', name: '持仓一', shares: 100,
+        entryPrice: 10, latestPrice: 10, stopPrice: 9.5, takePrice: 15,
+        holdingBars: 1, highWaterMark: 10, openedAt: '2026-11-16T02:00:00.000Z',
+        entryFee: 5.01, feeRatePercent: 0.03,
+        quoteDate: tradingDay, quotePreClose: 10, quoteVolume: 10000, quoteName: '持仓一'
+      },
+      {
+        id: 'pos-2', code: '600002', name: '持仓二', shares: 100,
+        entryPrice: 20, latestPrice: 20, stopPrice: 18, takePrice: 26,
+        holdingBars: 1, highWaterMark: 20, openedAt: '2026-11-16T02:00:00.000Z',
+        entryFee: 5.02, feeRatePercent: 0.03,
+        quoteDate: tradingDay, quotePreClose: 20, quoteVolume: 10000, quoteName: '持仓二'
+      }
+    ],
+    closedPositions: []
+  });
+
+  const runScenario = async (unmountMidLoop) => {
+    const store = new Map([[PAPER_SIM_STATE_KEY, JSON.stringify(makeInitialState())]]);
+    let resolvePos2 = null;
+    const toasts = [];
+    const settings = normalizeSettings({
+      trailingStopPercent: 0,
+      maxHoldingBars: 120,
+      maxDailyRiskPercent: 100,
+      maxPortfolioRiskPercent: 100,
+      slippageBps: 0
+    });
+    const settingsRef = { current: settings };
+    const latestAnalysis = { current: null };
+    global.window = {
+      localStorage: {
+        getItem: k => store.get(k) ?? null,
+        setItem: (k, v) => { store.set(k, String(v)); },
+        removeItem: k => { store.delete(k); }
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      setTimeout: () => 1,
+      clearTimeout() {},
+      stockApi: {
+        getQuoteSnapshot: (sec) => {
+          if (sec.code === '600001') {
+            return Promise.resolve({
+              quote: { name: '持仓一', latest: 9.2, preClose: 10, high: 10, low: 9.2, volume: 20000, quoteAt: tradingNowIso },
+              actualProvider: 'eastmoney',
+              updatedAt: tradingNowIso
+            });
+          }
+          return new Promise(resolve => {
+            resolvePos2 = () => resolve({
+              quote: { name: '持仓二', latest: 21.5, preClose: 20, high: 21.6, low: 20, volume: 30000, quoteAt: tradingNowIso },
+              actualProvider: 'eastmoney',
+              updatedAt: tradingNowIso
+            });
+          });
+        }
+      }
+    };
+    global.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+    Object.defineProperty(global, 'navigator', { value: { onLine: true }, configurable: true });
+    resetSafeStorageCache();
+
+    let harness;
+    harness = createHookHarness(() => usePaperTrading({
+      payload: null,
+      latestAnalysis,
+      settings,
+      settingsRef,
+      settingsLoadState: 'ready',
+      live: false,
+      view: 'holdings',
+      dashboardMode: 'pool',
+      askConfirm: async () => true,
+      showToast: (msg) => {
+        toasts.push(msg);
+        // Simulate App re-rendering immediately on setToast while position 2 is still awaiting!
+        harness.render();
+      }
+    }));
+    harness.render();
+    const pollPromise = harness.tree.refreshPaperPositions();
+    // Wait until pos-1 finishes and pos-2's getQuoteSnapshot is in flight
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(resolvePos2, 'position 2 snapshot should be in flight after position 1 processed');
+
+    if (unmountMidLoop) {
+      harness.dispose();
+      resolvePos2();
+      await pollPromise;
+    } else {
+      // Trigger an additional unrelated root re-render mid-loop before pos-2 resolves
+      harness.render();
+      resolvePos2();
+      await pollPromise;
+      harness.render();
+      harness.dispose();
+    }
+    const persisted = JSON.parse(store.get(PAPER_SIM_STATE_KEY));
+    return { state: harness.tree.paperState, persisted, toasts };
+  };
+
+  try {
+    // Case 1: showToast & unrelated re-render occur between pos-1 SL close and pos-2 mark-to-market update
+    const normal = await runScenario(false);
+    assert.equal(normal.state.openPositions.length, 1, 'position 1 SL close must not be wiped by re-render');
+    assert.equal(normal.state.openPositions[0].code, '600002');
+    assert.equal(normal.state.openPositions[0].latestPrice, 21.5, 'position 2 mark-to-market update must also be preserved');
+    assert.equal(normal.state.closedPositions.length, 1);
+    assert.equal(normal.state.closedPositions[0].code, '600001');
+    assert.equal(normal.state.closedPositions[0].closeReason, 'SL');
+    assert.equal(normal.persisted.closedPositions.length, 1, 'SL close must be persisted to localStorage');
+    assert.ok(normal.toasts.some(msg => /模拟持仓巡检/.test(msg)), 'SL close toast should emit after commit');
+
+    // Case 2: unmount mid-loop after pos-1 SL close while pos-2 is still in flight
+    const unmounted = await runScenario(true);
+    assert.equal(unmounted.persisted.closedPositions.length, 1, 'unmounting mid-loop must still persist pos-1 SL close');
+    assert.equal(unmounted.persisted.closedPositions[0].code, '600001');
+    assert.equal(unmounted.persisted.closedPositions[0].closeReason, 'SL');
+  } finally {
+    resetSafeStorageCache();
+    if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
+    if (prevDocument === undefined) delete global.document; else global.document = prevDocument;
+    if (prevNavigator === undefined) delete global.navigator;
+    else Object.defineProperty(global, 'navigator', { value: prevNavigator, configurable: true });
+  }
+});

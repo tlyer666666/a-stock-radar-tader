@@ -34,9 +34,15 @@ function chatCompletionsUrl(baseUrl) {
   return url.href;
 }
 
-/** 按字符串状态与引号转义扫描平衡 JSON 片段，避免注释里的散落括号干扰截取。 */
-function extractBalancedJsonCandidates(text) {
-  const results = [];
+const MAX_JSON_SCAN_STEPS = 500_000;
+
+/**
+ * 按字符串状态与引号转义惰性扫描平衡 JSON 片段，避免注释里的散落括号干扰截取。
+ * 使用总扫描步数预算而非硬截断起点/片段数：既不误伤正文前含多个 [趋势]/[量能]/[板块]/[风控]
+ * 标签的中文回复，又能把 100KB 截断输出的最坏耗时稳定控在数毫秒内。
+ */
+function* extractBalancedJsonCandidates(text) {
+  let steps = 0;
   for (let i = 0; i < text.length; i += 1) {
     const startCh = text[i];
     if (startCh !== "{" && startCh !== "[") continue;
@@ -44,6 +50,7 @@ function extractBalancedJsonCandidates(text) {
     let inString = false;
     let escaped = false;
     for (let j = i + 1; j < text.length; j += 1) {
+      if (++steps > MAX_JSON_SCAN_STEPS) return;
       const ch = text[j];
       if (inString) {
         if (escaped) escaped = false;
@@ -58,13 +65,12 @@ function extractBalancedJsonCandidates(text) {
         if (stack[stack.length - 1] !== ch) break;
         stack.pop();
         if (stack.length === 0) {
-          results.push(text.slice(i, j + 1));
+          yield text.slice(i, j + 1);
           break;
         }
       }
     }
   }
-  return results;
 }
 
 /** 从模型回复里取出 JSON：容忍 ```json 代码块和前后多余文字。 */

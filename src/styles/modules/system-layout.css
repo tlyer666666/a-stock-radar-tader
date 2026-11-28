@@ -123,11 +123,6 @@
   padding: 0 var(--space-xs) var(--space-lg);
 }
 
-.brand-mark {
-  width: calc(var(--space-4xl) - var(--space-md));
-  height: calc(var(--space-4xl) - var(--space-md));
-}
-
 /* ============================================================
  * 4. 顶栏（.topbar）：sticky 置顶 + 毛玻璃
  *    旧值（实际生效链）：styles.css 66px/rgba(7,11,20,.86) → terminal-ui 58px →

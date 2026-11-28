@@ -220,7 +220,8 @@ export default function AiPicksView({
     void api.historyDay(viewing.asOfDate).then(value => { if (active) setHistoryDay(value); }).catch(reason => { if (active) setError(aiErrorMessage(reason)); });
     return () => { active = false; };
   }, [api, viewing]);
-  useEffect(() => { setPage(1); }, [filter, viewing, ranking]);
+  // 只有筛选和日期变化才回第 1 页：异步缓存打分（ranking）随后到达不该把正在翻页的用户踢回去。
+  useEffect(() => { setPage(1); }, [filter, viewing]);
 
   const run = async (kind: "rank" | "summary", force = false, only?: string[]) => {
     if (!api || busy || scanning || !picks.length) return;

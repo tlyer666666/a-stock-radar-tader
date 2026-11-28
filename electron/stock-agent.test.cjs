@@ -766,6 +766,7 @@ test("actual main agent adapters forward chart cancellation and preserve its raw
       AbortController, AbortSignal, setTimeout, clearTimeout, console
     };
     const service = vm.runInNewContext(`${source.slice(loadStart, loadEnd)}\n${source.slice(agentStart, agentEnd)}\nstockAgent()`, context);
+    assert.equal(service.state().configured, true);
     const run = service.start({ message: "read chart" });
     await until(() => chartSignal);
     service.cancel(run.runId);
@@ -1177,4 +1178,78 @@ test("a buy plan triggers a separate risk-review call whose verdict replaces the
   seen.length = 0;
   await runAgentTurn({ ai: ai([structuredClone(buy)]), tools, question: "能买吗", focus: { code: "600519", name: "贵州茅台" }, clock });
   assert.equal(seen.length, 1, "off by default for direct callers");
+});
+
+test("L1: streamPump drops buffered tokens on cancellation and never emits token events after error or done", async () => {
+  const events = [];
+  let savedOnToken = null;
+  const gate = deferred();
+  const service = createStockAgentService({
+    clientFor: () => ({
+      model: () => "synthetic",
+      chat: request => {
+        savedOnToken = request.onToken;
+        // Emit a token right away (buffered for 120ms inside streamPump)
+        request.onToken?.("", '{"final":{"answer":"半截流式内容');
+        return new Promise((resolve, reject) => {
+          request.signal?.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+          gate.promise.then(resolve, reject);
+        });
+      }
+    }),
+    resolveProfile: () => ({ baseUrl: "https://example.test/v1", model: "synthetic", apiKey: "synthetic" }),
+    tools: { catalog: [], runTool: async () => ({ ok: false, summary: "", data: null }) },
+    store: memoryStore(),
+    clock: () => clock,
+    onEvent: evt => events.push(evt)
+  });
+  try {
+    const run = service.start({ message: "取消流式测试" });
+    await until(() => typeof savedOnToken === "function", 500);
+    service.cancel(run.runId);
+    await until(() => service.poll(run.runId).status === "cancelled", 500);
+    // Simulate a late chunk arriving from an underlying draining transport AFTER phase: "error"
+    savedOnToken?.("", '{"final":{"answer":"取消后迟到的内容');
+    await new Promise(resolve => setTimeout(resolve, 180));
+    const errorIdx = events.findIndex(evt => evt.runId === run.runId && evt.phase === "error");
+    assert.ok(errorIdx >= 0, "must emit phase: error on cancellation");
+    const tokensAfterError = events.slice(errorIdx + 1).filter(evt => evt.runId === run.runId && evt.phase === "token");
+    assert.equal(tokensAfterError.length, 0, "no token event may be emitted after phase: error");
+    const tokensBeforeError = events.slice(0, errorIdx).filter(evt => evt.runId === run.runId && evt.phase === "token");
+    assert.equal(tokensBeforeError.length, 0, "pending buffered token is dropped on cancellation instead of flushed");
+  } finally {
+    gate.resolve({ final: { answer: "ignored" } });
+    await service.shutdown();
+  }
+
+  // Normal completion: buffered token flushes BEFORE done, and any late callback after done is ignored
+  const okEvents = [];
+  let doneOnToken = null;
+  const okService = createStockAgentService({
+    clientFor: () => ({
+      model: () => "synthetic",
+      chat: async request => {
+        doneOnToken = request.onToken;
+        request.onToken?.("", '{"final":{"answer":"完整输出"}}');
+        return { final: { answer: "完整输出", stance: "中性", confidence: "中" } };
+      }
+    }),
+    resolveProfile: () => ({ baseUrl: "https://example.test/v1", model: "synthetic", apiKey: "synthetic" }),
+    tools: { catalog: [], runTool: async () => ({ ok: false, summary: "", data: null }) },
+    store: memoryStore(),
+    clock: () => clock,
+    onEvent: evt => okEvents.push(evt)
+  });
+  try {
+    const run = okService.start({ message: "正常完成流式测试" });
+    await until(() => okService.poll(run.runId).status === "done", 500);
+    doneOnToken?.("", '{"final":{"answer":"结束后迟到的内容"}}');
+    await new Promise(resolve => setTimeout(resolve, 180));
+    const doneIdx = okEvents.findIndex(evt => evt.runId === run.runId && evt.phase === "done");
+    assert.ok(doneIdx >= 0);
+    assert.equal(okEvents.slice(0, doneIdx).some(evt => evt.phase === "token" && evt.text.includes("完整输出")), true);
+    assert.equal(okEvents.slice(doneIdx + 1).some(evt => evt.phase === "token"), false);
+  } finally {
+    await okService.shutdown();
+  }
 });

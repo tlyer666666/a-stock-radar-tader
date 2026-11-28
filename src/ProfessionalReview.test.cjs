@@ -9,11 +9,11 @@ const { registerTypeScript } = require("../qa/register-typescript.cjs");
 let restoreTypeScript;
 let ProfessionalReview;
 let FACTOR_GROUPS;
-let buildStockReviewDecision, stockReviewFromPayload, DecisionReview, restoreStockReviewSnapshot, resolveStockReviewPlanRows, stockReviewContext, ArchiveView;
+let buildStockReviewDecision, stockReviewFromPayload, DecisionReview, restoreStockReviewSnapshot, resolveStockReviewPlanRows, stockReviewContext, ArchiveView, ReviewJournal;
 
 before(() => {
   restoreTypeScript = registerTypeScript();
-  ({ default: ProfessionalReview, FACTOR_GROUPS, buildStockReviewDecision, stockReviewFromPayload, DecisionReview, restoreStockReviewSnapshot, resolveStockReviewPlanRows, stockReviewContext, ArchiveView } = require("./ProfessionalReview.tsx"));
+  ({ default: ProfessionalReview, FACTOR_GROUPS, buildStockReviewDecision, stockReviewFromPayload, DecisionReview, restoreStockReviewSnapshot, resolveStockReviewPlanRows, stockReviewContext, ArchiveView, ReviewJournal } = require("./ProfessionalReview.tsx"));
 });
 
 function stockFixture() {
@@ -400,5 +400,110 @@ test('SelectionKline useCvdPalette reacts to data-color-vision mutations without
     assert.equal(disconnected, true);
     if (prevDocument === undefined) delete global.document; else global.document = prevDocument;
     if (prevMO === undefined) delete global.MutationObserver; else global.MutationObserver = prevMO;
+  }
+});
+
+test('C4: ReviewJournal saves exact typed draft immediately without prior blur and syncs on target switch', async () => {
+  const { createHookHarness, find, text } = require('../qa/research-hook-harness.cjs');
+  const { resetSafeStorageCache } = require('./safeStorage.ts');
+  const REVIEW_ARCHIVE_KEY = 'a-stock-radar-professional-review-v1';
+
+  // Part 1: ReviewJournal passes latest draft via noteOverride synchronously on click (no blur needed)
+  let parentNote = '';
+  let savedPayloads = [];
+  let resetKey = 'stock:600001:1';
+  const journalHarness = createHookHarness(() => ReviewJournal({
+    title: '填写个股条件复盘',
+    note: parentNote,
+    resetKey,
+    onNote: (val) => { parentNote = val; },
+    onSave: async (noteOverride) => {
+      // Simulate stale closure: read closed-over value ONLY if noteOverride is absent
+      const stale = '';
+      savedPayloads.push(typeof noteOverride === 'string' ? noteOverride : stale);
+      parentNote = '';
+      return true;
+    },
+    placeholder: '填写笔记'
+  }));
+  journalHarness.render();
+  const textarea = find(journalHarness.tree, n => n.type === 'textarea');
+  textarea.props.onChange({ target: { value: '不失焦直接点击保存的复盘结论' } });
+  journalHarness.render();
+  const saveBtn = find(journalHarness.tree, n => n.type === 'button' && /保存本次复盘/.test(text(n)));
+  // Click Save directly WITHOUT calling textarea.props.onBlur()!
+  saveBtn.props.onClick();
+  await journalHarness.flush();
+  assert.deepEqual(savedPayloads, ['不失焦直接点击保存的复盘结论'], 'onSave must receive latest draft immediately without blur');
+  assert.equal(find(journalHarness.tree, n => n.type === 'textarea').props.value, '', 'draft clears after successful save');
+
+  // Part 2: dirty draft is discarded and synced to incoming note when switching target (resetKey changes)
+  find(journalHarness.tree, n => n.type === 'textarea').props.onChange({ target: { value: '未提交的旧标的草稿' } });
+  journalHarness.render();
+  assert.equal(find(journalHarness.tree, n => n.type === 'textarea').props.value, '未提交的旧标的草稿');
+  parentNote = '新标的存档备注';
+  resetKey = 'archive:stock-600002';
+  journalHarness.render();
+  journalHarness.render();
+  assert.equal(find(journalHarness.tree, n => n.type === 'textarea').props.value, '新标的存档备注', 'target switch must reset dirtyRef and sync draft to new note prop');
+  journalHarness.dispose();
+
+  // Part 3: Full ProfessionalReview saveMarketReview persists noteOverride even when marketNote state is still empty
+  const prevWindow = global.window;
+  const prevDocument = global.document;
+  const map = new Map();
+  const marketSnapshot = {
+    ...require('../electron/review-service.cjs').buildProfessionalReviewSnapshot({ generatedAt: '2026-10-01T08:00:00Z' }),
+    dataNature: 'market'
+  };
+  global.window = {
+    location: { protocol: 'file:' },
+    localStorage: {
+      getItem: k => map.get(k) ?? null,
+      setItem: (k, v) => { map.set(k, String(v)); },
+      removeItem: k => { map.delete(k); }
+    },
+    stockApi: {
+      getProfessionalReview: async () => marketSnapshot,
+      analyze: async () => ({ ...stockFixture(), actualProvider: 'eastmoney' }),
+      kvGet: async () => null,
+      kvSet: async () => true
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout: () => 1,
+    clearTimeout() {}
+  };
+  global.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  resetSafeStorageCache();
+  const reviewHarness = createHookHarness(ProfessionalReview, { props: {} });
+  try {
+    reviewHarness.render();
+    await reviewHarness.flush();
+    const marketEl = find(reviewHarness.tree, n => typeof n.type === 'function' && n.type.name === 'MarketReview');
+    // Call onNote & onSave(noteOverride) in the same turn (simulating immediate click without re-render)
+    marketEl.props.onNote('当日主线放量分歧转一致');
+    const ok = await marketEl.props.onSave('当日主线放量分歧转一致');
+    assert.equal(ok, true);
+    const archived = JSON.parse(map.get(REVIEW_ARCHIVE_KEY));
+    assert.equal(archived.length, 1);
+    assert.equal(archived[0].note, '当日主线放量分歧转一致', 'archived market review must preserve exact noteOverride');
+
+    // Also verify saveStockReview preserves noteOverride in the same turn without blur
+    await marketEl.props.onOpenStock({ code: '600001', name: '合成测试证券', secid: '1.600001' });
+    await reviewHarness.flush();
+    const stockEl = find(reviewHarness.tree, n => typeof n.type === 'function' && n.type.name === 'StockReview');
+    stockEl.props.onNote('个股回踩五日线缩量承接');
+    const stockOk = await stockEl.props.onSave('个股回踩五日线缩量承接');
+    assert.equal(stockOk, true);
+    const archivedAfterStock = JSON.parse(map.get(REVIEW_ARCHIVE_KEY));
+    assert.equal(archivedAfterStock.length, 2);
+    assert.equal(archivedAfterStock[0].type, 'stock');
+    assert.equal(archivedAfterStock[0].note, '个股回踩五日线缩量承接', 'archived stock review must preserve exact noteOverride');
+  } finally {
+    reviewHarness.dispose();
+    resetSafeStorageCache();
+    if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
+    if (prevDocument === undefined) delete global.document; else global.document = prevDocument;
   }
 });

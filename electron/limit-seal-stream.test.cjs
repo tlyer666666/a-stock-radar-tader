@@ -84,13 +84,13 @@ test("subscribers get only changed codes, with peak, drawdown and one-minute cha
 
 test("leases expire on their own and a failing source never throws into the app", async () => {
   let calls = 0;
-  const hub = createLimitSealStream({ pollMs: 10, idlePollMs: 10, leaseMs: 60, readBatch: async () => { calls += 1; throw new Error("offline"); } });
+  const hub = createLimitSealStream({ pollMs: 15, idlePollMs: 15, leaseMs: 250, readBatch: async () => { calls += 1; throw new Error("offline"); } });
   try {
     hub.subscribe({ owner: "pool", codes: ["600001"] });
     await until(() => calls >= 2);
-    await until(() => !hub.status().active, 1000);
+    await until(() => !hub.status().active, 1500);
     const settled = calls;
-    await new Promise(r => setTimeout(r, 40));
+    await new Promise(r => setTimeout(r, 60));
     assert.equal(calls, settled, "no requests after the lease ran out");
   } finally { hub.shutdown(); }
   assert.equal(hub.subscribe({ owner: "x", codes: ["600001"] }).active, false, "nothing restarts after shutdown");

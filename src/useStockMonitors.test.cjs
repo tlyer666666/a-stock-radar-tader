@@ -127,3 +127,126 @@ test('saving recovered monitor rules cannot rotate a corrupt primary over a vali
  global.window={localStorage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)}};
  try{assert.equal(saveSafeLocalJson(key,{configs:{600003:config},alerts:[]},subject.isUsableMonitorStorage),true);assert.equal(data.get(key+':last-good'),backup);assert.deepEqual(Object.keys(subject.loadMonitors().configs),['600003']);}finally{delete global.window;}
 });
+
+test('M6: useStockMonitors preserves latestQuotes reference on flat ticks, tracks missingFields, and flushes alerts immediately', async (t) => {
+  const { createHookHarness } = require('../qa/research-hook-harness.cjs');
+  const subject = require('./useStockMonitors.ts');
+  const { resetSafeStorageCache } = require('./safeStorage.ts');
+  const useStockMonitors = subject.default;
+  const prevWindow = global.window;
+  const prevDocument = global.document;
+  const prevNavigator = global.navigator;
+  const baseMs = Date.parse('2026-11-19T02:00:00.000Z'); // 10:00:00 Asia/Shanghai (Thursday)
+  t.mock.timers.enable({ apis: ['Date'], now: baseMs });
+
+  const store = new Map([[
+    subject.STOCK_MONITOR_STORAGE_KEY,
+    JSON.stringify({
+      configs: {
+        '600000': { enabled: true, mode: 'all', cooldownMinutes: 5, conditions: [{ id: 'p', field: 'latest', operator: 'gte', value: 12 }] }
+      },
+      alerts: []
+    })
+  ]]);
+  let pollFn = null;
+  let pendingTimer = null;
+  let snapshotQueue = [];
+  const alerted = [];
+  const origSetTimeout = global.setTimeout;
+  const origClearTimeout = global.clearTimeout;
+  global.setTimeout = (fn, ms) => { pendingTimer = { fn, ms }; return pendingTimer; };
+  global.clearTimeout = (id) => { if (pendingTimer === id) pendingTimer = null; };
+  global.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  Object.defineProperty(global, 'navigator', { value: { onLine: true }, configurable: true });
+  global.window = {
+    localStorage: {
+      getItem: k => store.get(k) ?? null,
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: k => { store.delete(k); }
+    },
+    setInterval: (fn) => { pollFn = fn; return 1; },
+    clearInterval() {},
+    addEventListener() {},
+    removeEventListener() {},
+    stockApi: {
+      getQuoteSnapshot: async () => snapshotQueue.shift()
+    }
+  };
+  resetSafeStorageCache();
+
+  const watched = [{ code: '600000', name: '浦发银行', secid: '1.600000' }];
+  const harness = createHookHarness(() => useStockMonitors({
+    items: watched,
+    live: true,
+    refreshSeconds: 5,
+    onAlert: alert => alerted.push(alert)
+  }));
+  try {
+    // Poll 1: baseline at T0 (latest=10)
+    snapshotQueue.push({
+      quote: { latest: 10, changePct: 0, high: 10, low: 10, turnover: 1.2, volume: 5000, amount: 50000, missingFields: [] },
+      updatedAt: new Date(baseMs).toISOString(),
+      actualProvider: 'eastmoney'
+    });
+    harness.render();
+    await harness.flush();
+    assert.ok(pendingTimer, 'non-alert snapshot should batch via 250ms timer');
+    pendingTimer.fn(); pendingTimer = null;
+    harness.render();
+    const quotesAfterPoll1 = harness.tree.latestQuotes;
+    assert.equal(harness.tree.runtimes['600000'].runtime.lastSampleAt, baseMs);
+    assert.equal(quotesAfterPoll1['600000'].quote.latest, 10);
+
+    // Poll 2: flat/limit-locked tick at T0 + 5s (same market fields, new updatedAt)
+    t.mock.timers.tick(5000);
+    snapshotQueue.push({
+      quote: { latest: 10, changePct: 0, high: 10, low: 10, turnover: 1.2, volume: 5000, amount: 50000, missingFields: [] },
+      updatedAt: new Date(baseMs + 5000).toISOString(),
+      actualProvider: 'eastmoney'
+    });
+    pollFn();
+    await harness.flush();
+    assert.ok(pendingTimer, 'runtime lastSampleAt change schedules flush');
+    pendingTimer.fn(); pendingTimer = null;
+    harness.render();
+    assert.equal(harness.tree.runtimes['600000'].runtime.lastSampleAt, baseMs + 5000, 'runtime lastSampleAt advances on flat tick');
+    assert.equal(harness.tree.latestQuotes, quotesAfterPoll1, 'latestQuotes reference MUST remain identical on flat tick');
+
+    // Poll 3: missingFields changes while price stays identical -> latestQuotes MUST update reference
+    t.mock.timers.tick(5000);
+    snapshotQueue.push({
+      quote: { latest: 10, changePct: 0, high: 10, low: 10, turnover: 1.2, volume: 5000, amount: 50000, missingFields: ['changePct'] },
+      updatedAt: new Date(baseMs + 10000).toISOString(),
+      actualProvider: 'eastmoney'
+    });
+    pollFn();
+    await harness.flush();
+    pendingTimer.fn(); pendingTimer = null;
+    harness.render();
+    assert.notEqual(harness.tree.latestQuotes, quotesAfterPoll1, 'missingFields transition must update latestQuotes reference');
+    assert.deepEqual(harness.tree.latestQuotes['600000'].quote.missingFields, ['changePct']);
+
+    // Poll 4: alert condition triggers (latest=12.5 >= 12) -> flushes IMMEDIATELY without waiting for 250ms timer!
+    t.mock.timers.tick(5000);
+    snapshotQueue.push({
+      quote: { latest: 12.5, changePct: 2.5, high: 12.5, low: 10, turnover: 2.0, volume: 8000, amount: 90000, missingFields: [] },
+      updatedAt: new Date(baseMs + 15000).toISOString(),
+      actualProvider: 'eastmoney'
+    });
+    pollFn();
+    await harness.flush();
+    assert.equal(pendingTimer, null, 'shouldAlert must flush immediately and clear any deferred timer');
+    assert.equal(alerted.length, 1);
+    assert.equal(harness.tree.runtimes['600000'].status, 'triggered', 'card status synced immediately with alert');
+    assert.equal(harness.tree.latestQuotes['600000'].quote.latest, 12.5, 'latestQuotes synced immediately with alert');
+  } finally {
+    harness.dispose();
+    global.setTimeout = origSetTimeout;
+    global.clearTimeout = origClearTimeout;
+    resetSafeStorageCache();
+    if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
+    if (prevDocument === undefined) delete global.document; else global.document = prevDocument;
+    if (prevNavigator === undefined) delete global.navigator;
+    else Object.defineProperty(global, 'navigator', { value: prevNavigator, configurable: true });
+  }
+});

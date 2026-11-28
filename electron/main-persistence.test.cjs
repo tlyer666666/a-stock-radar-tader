@@ -213,6 +213,9 @@ test("main process migrates system ciphertext on all platforms, syncs stock-agen
   assert.ok(pendingBlock);
   assert.doesNotMatch(pendingBlock[1], /process\.platform\s*!==\s*["']darwin["']/);
   assert.match(source, /writeJson\("stock-agent",\s*value,\s*isAgentStore,\s*true\)/);
+  assert.match(source, /readJson\("stock-agent",\s*null,\s*isAgentStore\)/);
+  assert.match(source, /writeJsonHot\("ai-selection",\s*value,\s*isAiStore\)/);
+  assert.match(source, /readJsonHot\("ai-selection"/);
   assert.match(source, /notification\.on\("click",\s*\(\)\s*=>\s*showOrCreateMainWindow\(\)\)/);
   assert.match(
     source,
@@ -435,4 +438,130 @@ test("M-1: backup:prepare-restore sets restoreInProgress synchronously, rejects 
   assert.equal(commitResult.ok, true);
   assert.equal(restoreCommitting, false);
   assert.equal(restoredPending, true);
+});
+
+test("C1 & C2: backup:run flushes hot writes before reading, backup:restore flushes and clears hot mirrors after setRestoreCommitting(true) and before applyRestore, and writeJsonHot enforces restoreCommitting", async () => {
+  const { registerWorkspaceIpc } = require("./ipc/workspace.ipc.cjs");
+  const handlers = new Map();
+  const events = [];
+  let restoreCommitting = false;
+  let restoredPending = false;
+
+  registerWorkspaceIpc({
+    handleTrustedIpc: (channel, handler) => handlers.set(channel, handler),
+    app: { getVersion: () => "1.0.0", relaunch: () => {}, quit: () => {} },
+    fs: { unlinkSync: () => {} },
+    dialog: {},
+    shell: {},
+    powerMonitor: { on: () => {} },
+    BrowserWindow: {},
+    getMainWindow: () => null,
+    trustedMainWebContents: () => fakeSender,
+    readJson: () => null,
+    writeJson: () => {},
+    flushHotWrites: async () => { events.push(`flush:committing=${restoreCommitting}`); },
+    clearHotMirrors: () => { events.push(`clear:committing=${restoreCommitting}`); },
+    jsonPath: n => n,
+    backupJsonPath: n => n,
+    isSettingsRecord: () => true,
+    usableWatchlist: () => true,
+    usableHoldings: () => true,
+    isCustomStrategyStore: () => true,
+    isAiProfileStore: () => true,
+    isAiFrameworkState: () => true,
+    isAiCustomList: () => true,
+    isAiStore: () => true,
+    isAgentStore: () => true,
+    createBackupService: () => ({
+      status: () => ({}),
+      suggestions: () => [],
+      run: async () => { events.push("backup.run"); return { status: {} }; },
+      prepareRestore: async () => ({ local: {}, stores: {} }),
+      applyRestore: async () => { events.push(`applyRestore:committing=${restoreCommitting}`); }
+    }),
+    readMigratedBackupConfig: () => ({}),
+    loadStoredSettings: () => ({}),
+    settingsForService: () => ({}),
+    intervalReminders: { tick: () => {} },
+    getRestoredProfilePendingRestart: () => restoredPending,
+    setRestoredProfilePendingRestart: value => { restoredPending = Boolean(value); },
+    setRestoreInProgress: () => {},
+    setRestoreCommitting: value => { restoreCommitting = Boolean(value); events.push(`setRestoreCommitting:${restoreCommitting}`); }
+  });
+
+  const fakeSender = { id: 9, session: { flushStorageData: async () => {} } };
+  const event = { sender: fakeSender };
+
+  // 1) backup:run must flush hot writes BEFORE backup.run reads disk stores
+  await handlers.get("backup:run")(event, {}, { reason: "manual" });
+  assert.deepEqual(events, ["flush:committing=false", "backup.run"]);
+
+  // 2) backup:restore must setRestoreCommitting(true), then flushHotWrites, then clearHotMirrors, BEFORE applyRestore
+  events.length = 0;
+  const { token } = await handlers.get("backup:prepare-restore")(event, "backup.json", "");
+  const restoreResult = await handlers.get("backup:restore")(event, token);
+  assert.equal(restoreResult.ok, true);
+  assert.deepEqual(events, [
+    "setRestoreCommitting:true",
+    "flush:committing=true",
+    "clear:committing=true",
+    "applyRestore:committing=true",
+    "setRestoreCommitting:false"
+  ]);
+
+  // 3) main.cjs writeJsonHot enforces restoreCommitting and restoredProfilePendingRestart, and finishShutdown flushes AFTER service shutdowns
+  const mainSource = fs.readFileSync(path.join(__dirname, "main.cjs"), "utf8");
+  const hotFn = mainSource.match(/function writeJsonHot\([\s\S]*?\n\}/);
+  assert.ok(hotFn);
+  assert.match(hotFn[0], /restoredProfilePendingRestart[\s\S]*?BACKUP_RESTARTING/);
+  assert.match(hotFn[0], /restoreCommitting[\s\S]*?BACKUP_BUSY/);
+  const cleanupBlock = mainSource.match(/const finishShutdown = createShutdownGate\(\{([\s\S]*?)\n\}\);/);
+  assert.ok(cleanupBlock);
+  const aiShutIdx = cleanupBlock[1].indexOf("aiServiceInstance?.shutdown()");
+  const agentShutIdx = cleanupBlock[1].indexOf("stockAgentInstance?.shutdown()");
+  const flushIdx = cleanupBlock[1].indexOf("await flushHotWrites()");
+  assert.ok(aiShutIdx > 0 && agentShutIdx > 0 && flushIdx > aiShutIdx && flushIdx > agentShutIdx,
+    "finishShutdown must await flushHotWrites() AFTER aiServiceInstance and stockAgentInstance shutdown");
+
+  // 4) Execute actual main.cjs writeJsonHot / readJsonHot / flushHotWrites / clearHotMirrors against a temp dir
+  const os = require("node:os");
+  const vm = require("node:vm");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "astock-hot-writes-"));
+  try {
+    const startIdx = mainSource.indexOf("const asyncWriteMirrors = new Map();");
+    const endIdx = mainSource.indexOf("\nfunction isSettingsRecord(", startIdx);
+    assert.ok(startIdx > 0 && endIdx > startIdx);
+    const persistence = require("./persistence.cjs");
+    const ctx = {
+      Map, Error, Object,
+      restoredProfilePendingRestart: false,
+      restoreCommitting: false,
+      jsonPath: name => path.join(dir, `${name}.json`),
+      backupJsonPath: name => path.join(dir, `${name}.last-good.json`),
+      readJson: (name, fallback, validator) => persistence.readJsonWithBackup(
+        path.join(dir, `${name}.json`), path.join(dir, `${name}.last-good.json`), fallback, validator
+      ).value,
+      writeJsonAtomicAsync: persistence.writeJsonAtomicAsync,
+      flushAsyncWrites: persistence.flushAsyncWrites,
+      runtimeErrorLog: () => {}
+    };
+    vm.runInNewContext(mainSource.slice(startIdx, endIdx), ctx);
+    const isAi = v => v && typeof v === "object" && Array.isArray(v.entries);
+    ctx.writeJsonHot("ai-selection", { version: 1, entries: [{ key: "k1" }] }, isAi);
+    assert.equal(ctx.readJsonHot("ai-selection", null, isAi).entries[0].key, "k1");
+    ctx.restoreCommitting = true;
+    assert.throws(() => ctx.writeJsonHot("ai-selection", { version: 1, entries: [] }, isAi), { code: "BACKUP_BUSY" });
+    ctx.restoreCommitting = false;
+    ctx.restoredProfilePendingRestart = true;
+    assert.throws(() => ctx.writeJsonHot("ai-selection", { version: 1, entries: [] }, isAi), { code: "BACKUP_RESTARTING" });
+    ctx.restoredProfilePendingRestart = false;
+    await ctx.flushHotWrites("ai-selection");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "ai-selection.json"), "utf8")).entries[0].key, "k1");
+    // Simulate backup.applyRestore overwriting disk directly, then clearHotMirrors drops stale mirror
+    fs.writeFileSync(path.join(dir, "ai-selection.json"), JSON.stringify({ version: 1, entries: [{ key: "restored" }] }));
+    ctx.clearHotMirrors();
+    assert.equal(ctx.readJsonHot("ai-selection", null, isAi).entries[0].key, "restored");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

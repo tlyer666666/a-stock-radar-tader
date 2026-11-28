@@ -371,3 +371,96 @@ test("fetchLatestPrice infers ETF and convertibleBond assetType instead of hardc
     else global.window = prevWindow;
   }
 });
+
+test("M7: TodayCockpitView tracks cachedMarketReview and outcomesLeaderboard timestamps independently", async (t) => {
+  const { createHookHarness } = require("../../../qa/research-hook-harness.cjs");
+  const prevWindow = global.window;
+  const prevDocument = global.document;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-19T02:00:00.000Z") });
+
+  let reviewCalls = 0;
+  let leaderboardCalls = 0;
+  let failLeaderboard = true;
+  let cockpitIntervalCb = null;
+  const intervalCbs = [];
+
+  global.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  global.window = {
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    setInterval: (fn, ms) => {
+      intervalCbs.push({ fn, ms });
+      if (ms === 15_000) cockpitIntervalCb = fn;
+      return intervalCbs.length;
+    },
+    clearInterval() {},
+    setTimeout: () => 1,
+    clearTimeout() {},
+    stockApi: {
+      ai: {
+        cachedMarketReview: async () => {
+          reviewCalls += 1;
+          return { review: { headline: "主线轮动", cycle: { phase: "分歧" }, nextDay: { posture: "低吸", focus: [] } }, lookback: null, previousDate: "2026-11-18" };
+        },
+        outcomesLeaderboard: async () => {
+          leaderboardCalls += 1;
+          if (failLeaderboard) throw new Error("leaderboard temporarily unavailable");
+          return { rows: [], summary: {} };
+        }
+      },
+      getNewsFeed: async () => ({ items: [] }),
+      getProfessionalReview: async () => null,
+      getIndexBoard: async () => null
+    }
+  };
+
+  const harness = createHookHarness(() => TodayCockpitView({
+    phase: { id: "intraday", label: "盘中盯盘", tip: "测试时段" },
+    holdings: [],
+    favorites: [],
+    watchlist: [],
+    limitUps: [],
+    notesApi: { store: { notes: [] } },
+    tAssistant: { store: { items: [], trades: {} }, runtimes: {} },
+    stockMonitors: { configs: {}, runtimes: {}, latestQuotes: {}, alerts: [] },
+    paperSummary: { equity: 100000, openPnl: 0, closedCount: 0, winCount: 0, cumulativeReturnPercent: 0, normalized: { openPositions: [] } },
+    copilotAlerts: [],
+    live: true,
+    isDefaultView: false,
+    onToggleDefaultView: () => {},
+    onOpenStock: () => {},
+    onNavigate: () => {}
+  }));
+
+  try {
+    // Initial mount refresh: review succeeds, leaderboard fails
+    harness.render();
+    await harness.flush();
+    await harness.flush();
+    assert.equal(reviewCalls, 1);
+    assert.equal(leaderboardCalls, 1);
+    assert.ok(cockpitIntervalCb, "15s live refresh interval should be registered");
+
+    // 15s auto-refresh: leaderboard retries and succeeds; review MUST NOT refetch within 30min window
+    t.mock.timers.tick(15_000);
+    failLeaderboard = false;
+    cockpitIntervalCb();
+    await harness.flush();
+    await harness.flush();
+    assert.equal(reviewCalls, 1, "succeeded cachedMarketReview must not be refetched just because leaderboard failed");
+    assert.equal(leaderboardCalls, 2, "failed outcomesLeaderboard must retry independently");
+
+    // Another 15s auto-refresh: neither should refetch since both succeeded for today within 30min
+    t.mock.timers.tick(15_000);
+    cockpitIntervalCb();
+    await harness.flush();
+    await harness.flush();
+    assert.equal(reviewCalls, 1);
+    assert.equal(leaderboardCalls, 2);
+  } finally {
+    harness.dispose();
+    if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
+    if (prevDocument === undefined) delete global.document; else global.document = prevDocument;
+  }
+});

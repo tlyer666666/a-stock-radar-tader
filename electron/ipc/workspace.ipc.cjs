@@ -12,6 +12,8 @@ function registerWorkspaceIpc({
   trustedMainWebContents,
   readJson,
   writeJson,
+  flushHotWrites = async () => {},
+  clearHotMirrors = () => {},
   jsonPath,
   backupJsonPath,
   normalizeWatchlist,
@@ -216,6 +218,8 @@ function registerWorkspaceIpc({
   handleTrustedIpc("backup:run", async (_, local, options) => {
     if (restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
     const reason = options && options.reason === "auto" ? "auto" : "manual";
+    await flushHotWrites();
+    if (restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
     const res = await backup.run(backupLocal(local), { reason });
     return { ...res, status: { ...res.status, suggestions: backup.suggestions() } };
   });
@@ -264,6 +268,8 @@ function registerWorkspaceIpc({
       await event.sender.session.flushStorageData();
       if (trustedMainWebContents() !== event.sender) throw restoreBusy();
       closeReviewWindow?.();
+      await flushHotWrites();
+      clearHotMirrors();
       await backup.applyRestore(snapshot);
       loadStoredSettings.cached = undefined;
       settingsForService.cached = undefined;
