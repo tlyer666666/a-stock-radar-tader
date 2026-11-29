@@ -248,7 +248,7 @@ export default function SectorExplorerPanel({ onOpenStock, active = true }: {
             }
         };
         const readWhenVisible = whenVisible(read);
-        readWhenVisible();
+        void readWhenVisible();
         const timer = window.setInterval(readWhenVisible, 60_000);
         return () => { alive = false; window.clearInterval(timer); };
     }, [api, active]);

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createCollectionWriter } from "../../collectionWriter";
+import { mutateWatchlist } from "./watchlistIO";
 import { initialSettings, normalizeSettings } from "../../domain/settings";
 import { createLatestSettingsWriter } from "../../latestSettingsWriter";
-import { mergeObservationPool, sameWatchlist } from "../../observationPool";
+import { mergeObservationPool } from "../../observationPool";
 import type { AnalysisPayload } from "../market/analysisTypes";
 import { appendHoldingTradeRecord, applyHoldingTrade, type HoldingTradeSide } from "./holdingsLedger";
 import { userErrorText } from "../../userErrorText";
@@ -32,21 +33,9 @@ export function useWorkspaceCollections({
   const settingsMountedRef = useRef(true);
   const settingsLoadRequestId = useRef(0);
 
-  const watchlistWriter = useRef<ReturnType<typeof createCollectionWriter<WatchItem>> | null>(null);
   const holdingsWriter = useRef<ReturnType<typeof createCollectionWriter<HoldingItem>> | null>(null);
   const settingsWriterRef = useRef<ReturnType<typeof createLatestSettingsWriter<Settings>> | null>(null);
 
-  if (!watchlistWriter.current) {
-    watchlistWriter.current = createCollectionWriter<WatchItem>({
-      read: () => watchlistRef.current,
-      same: sameWatchlist,
-      persist: next => window.stockApi.saveWatchlist(next),
-      accept: saved => {
-        watchlistRef.current = saved;
-        setWatchlist(saved);
-      }
-    });
-  }
   if (!holdingsWriter.current) {
     holdingsWriter.current = createCollectionWriter<HoldingItem>({
       read: () => holdingsRef.current,
@@ -145,7 +134,7 @@ export function useWorkspaceCollections({
     if (!recent.length) return;
     if (waitForReady && !(await watchlistReady.current)) return;
     if (!watchlistLoaded.current) return;
-    await watchlistWriter.current!(current => mergeObservationPool(current, recent));
+    await mutateWatchlist(current => mergeObservationPool(current, recent), { accept: saved => { watchlistRef.current = saved; setWatchlist(saved); } });
   }, []);
 
   const observationItems = useMemo(
@@ -171,7 +160,7 @@ export function useWorkspaceCollections({
     if (!watchlistLoaded.current) { showToast("自选列表尚未加载，请稍后重试"); return; }
     let removed = false;
     try {
-      await watchlistWriter.current!(current => {
+      await mutateWatchlist(current => {
         const existing = current.find(item => item.code === security.code);
         const currentlyFavorite = Boolean(existing && (existing.favorite || !existing.autoAdded));
         removed = currentlyFavorite;
@@ -205,7 +194,7 @@ export function useWorkspaceCollections({
                 }
               ];
         return next;
-      });
+      }, { accept: saved => { watchlistRef.current = saved; setWatchlist(saved); } });
       showToast(removed ? "已移出自选监控" : "已加入自选监控");
     } catch { showToast("自选保存失败，已保留原有列表"); }
   }, [payload?.security, showToast]);
@@ -213,9 +202,10 @@ export function useWorkspaceCollections({
   const removeObservation = useCallback(async (security: WatchItem) => {
     if (!watchlistLoaded.current) { showToast("观察列表尚未加载，请稍后重试"); return; }
     try {
-      await watchlistWriter.current!(current => current.flatMap(item => item.code !== security.code
+      await mutateWatchlist(current => current.flatMap(item => item.code !== security.code
         ? [item]
-        : item.favorite || !item.autoAdded ? [{ ...item, autoAdded: false }] : []));
+        : item.favorite || !item.autoAdded ? [{ ...item, autoAdded: false }] : []),
+        { accept: saved => { watchlistRef.current = saved; setWatchlist(saved); } });
       showToast("已从当前观察列表移除");
     } catch { showToast("观察列表保存失败，已保留原有列表"); }
   }, [showToast]);
@@ -254,7 +244,7 @@ export function useWorkspaceCollections({
     if (!watchlistLoaded.current) { showToast("自选列表尚未加载，请稍后重试"); return; }
     let addedCount = 0;
     try {
-      await watchlistWriter.current!(current => {
+      await mutateWatchlist(current => {
         const next = [...current];
         const byCode = new Map(next.map((item, idx) => [item.code, idx]));
         const nowIso = new Date().toISOString();
@@ -285,7 +275,7 @@ export function useWorkspaceCollections({
           }
         }
         return next;
-      });
+      }, { accept: saved => { watchlistRef.current = saved; setWatchlist(saved); } });
       showToast(addedCount > 0 ? `已批量加入 ${addedCount} 只股票到自选监控` : "所选股票均已在自选监控中");
     } catch {
       showToast("批量加入自选保存失败，已保留原有列表");

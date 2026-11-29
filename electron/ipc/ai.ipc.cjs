@@ -51,16 +51,16 @@ function registerAiIpc({
     }
     return fn(baseRuntime);
   };
-  const reviewSnapshot = async () => {
-    const review = await getProfessionalReview({ settings: settingsForService() });
+  const reviewSnapshot = async (signal) => {
+    const review = await getProfessionalReview({ settings: settingsForService(), ...(signal ? { signal } : {}) });
     if (typeof recordExternalFactorSnapshot === "function") recordExternalFactorSnapshot({ review });
     return review;
   };
-  const reviewSkillsFor = snapshot => createReviewSkills({
-    loadFuyao: () => getFuyaoReviewData(),
+  const reviewSkillsFor = (snapshot, signal) => createReviewSkills({
+    loadFuyao: () => getFuyaoReviewData(signal ? { signal } : undefined),
     loadSectorBoard: () => getSectorStrengthBoard(settingsForService()),
     analyzeSector: name => analyzeSector({ name }, settingsForService()),
-    loadProfiles: list => loadAiStockProfiles(list),
+    loadProfiles: list => loadAiStockProfiles(list, signal ? { signal } : undefined),
     previousReviews: count => aiService().recentMarketReviews(String(snapshot?.date || ""), count),
     situationOf
   });
@@ -91,21 +91,23 @@ function registerAiIpc({
     });
   });
 
-  handleTrustedIpc("ai:market-review", async (_, input) => {
-    const snapshot = await reviewSnapshot();
-    return aiService().marketReview({ snapshot, force: aiPayload(input).force === true, skills: reviewSkillsFor(snapshot), onProgress: emitAiStream });
-  });
-  handleTrustedIpc("ai:lookback", async (_, input) => aiService().lookback({ snapshot: await reviewSnapshot(), force: aiPayload(input).force === true }));
+  handleTrustedIpc("ai:market-review", async (event, input) => withAbortableRuntime(event, input, async runtime => {
+    const snapshot = await reviewSnapshot(runtime?.signal);
+    return aiService().marketReview({ snapshot, force: aiPayload(input).force === true, skills: reviewSkillsFor(snapshot, runtime?.signal), onProgress: emitAiStream }, undefined, runtime);
+  }));
+  handleTrustedIpc("ai:lookback", async (event, input) => withAbortableRuntime(event, input, async runtime =>
+    aiService().lookback({ snapshot: await reviewSnapshot(runtime?.signal), force: aiPayload(input).force === true }, undefined, runtime)));
   handleTrustedIpc("ai:market-review-cached", (_, asOfDate) => {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate || "")) ? String(asOfDate) : shanghaiToday();
     const previous = aiService().previousMarketReview(date);
     return { review: aiService().cachedMarketReview(date), lookback: aiService().cachedLookback(date), previousDate: previous?.asOfDate || "" };
   });
-  handleTrustedIpc("ai:interpret", (_, input) => {
+  handleTrustedIpc("ai:interpret", (event, input) => {
     const payload = aiPayload(input);
     const kind = interpretKind(payload.kind);
     if (!kind) throw Object.assign(new TypeError("不支持的解读类型"), { code: "INVALID_IPC_PAYLOAD" });
-    return aiService().interpret({ kind, data: payload.data, asOfDate: interpretDate(payload.asOfDate), force: payload.force === true, onProgress: emitAiStream });
+    return withAbortableRuntime(event, input, async runtime =>
+      aiService().interpret({ kind, data: payload.data, asOfDate: interpretDate(payload.asOfDate), force: payload.force === true, onProgress: emitAiStream }, undefined, runtime));
   });
   handleTrustedIpc("ai:interpret-cached", (_, input) => {
     const payload = aiPayload(input);

@@ -365,7 +365,10 @@ function createTrustedIpcHandler(handler, getTrustedWebContents, channel, entryU
   }
   return function trustedIpcHandler(event, ...args) {
     const trustedWebContents = getTrustedWebContents();
-    if (!isTrustedMainFrameIpcEvent(event, trustedWebContents, entryUrl)) {
+    const isTrusted = Array.isArray(trustedWebContents)
+      ? trustedWebContents.some(target => target && isTrustedMainFrameIpcEvent(event, target.webContents, target.entryUrl))
+      : isTrustedMainFrameIpcEvent(event, trustedWebContents, entryUrl);
+    if (!isTrusted) {
       const error = new Error("已拒绝来自非主窗口或子框架的 IPC 调用");
       error.code = "UNTRUSTED_IPC_SOURCE";
       throw error;
@@ -391,7 +394,7 @@ function withIpcResult(handler, report) {
         if (!internalBug && typeof reason?.message === "string") message = redactRuntimeText(reason.message).slice(0, 512) || message;
       } catch { /* Error accessors may themselves throw; use the safe defaults. */ }
       const retryable = ["SERVICE_BUSY", "QUEUE_TIMEOUT", "QUEUE_FULL", "JOB_TIMEOUT", "ETIMEDOUT", "ECONNRESET", "EAI_AGAIN"].includes(code);
-      try { if (code !== "JOB_CANCELLED") report?.(code); } catch { /* Isolate the diagnostic sink. */ }
+      try { if (code !== "JOB_CANCELLED") report?.(code, reason); } catch { /* Isolate the diagnostic sink. */ }
       return { ok: false, error: { code, message, retryable } };
     }
   };
@@ -402,6 +405,10 @@ function redactRuntimeText(value) {
     .replace(
       /([?&](?:access[_-]?token|api[_-]?key|authorization|cookie|password|passwd|refresh[_-]?token|client[_-]?secret|secret|token|tushare[_-]?token)=)[^&\s#]*/gi,
       "$1[REDACTED]"
+    )
+    .replace(
+      /((?:["'])(?:(?:proxy-)?authorization|(?:set-)?cookie)(?:["'])\s*:\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,}\]\r\n]+)/gi,
+      '$1"[REDACTED]"'
     )
     .replace(/\b((?:proxy-)?authorization|(?:set-)?cookie)\b\s*[:=]\s*[^\r\n]*/gi, "$1=[REDACTED]")
     .replace(/\bsk-[A-Za-z0-9_-]{8,}/gi, "[REDACTED_KEY]")

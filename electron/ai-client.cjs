@@ -11,6 +11,8 @@
 const { fetchWithPolicy, fetchJsonWithPolicy } = require("./http-client.cjs");
 
 const AI_TIMEOUT_MS = 120_000;
+// 流式请求的墙钟兜底放宽到 20 分钟：真正的截停靠 consumeSseResponse 的 90 秒停滞看门狗。
+const STREAM_WALL_CLOCK_MS = 20 * 60_000;
 const AI_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const AI_STREAM_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const AI_MAX_ACCUMULATED_CHARS = 512 * 1024;
@@ -110,6 +112,35 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
     return Boolean(chatCompletionsUrl(baseUrl) && model && apiKey);
   }
 
+  // 流式看门狗：90 秒没有任何字节才算停滞；每收到一个 chunk 重置。
+  // 这是「停滞超时」而不是墙钟——推理模型边思考边产出不应被总时长杀掉。
+  // 停滞时取消 reader 使挂起的 read() 抛出，再由 stalled 标记翻译成明确的停滞错误。
+  function attachStreamWatchdog(reader) {
+    let watchdog = null;
+    const state = { stalled: false };
+    const arm = () => {
+      if (watchdog) clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        state.stalled = true;
+        reader.cancel(Object.assign(new Error("流式响应停滞超过 90 秒（可能是接口或网络卡死），请重试"), { name: "TimeoutError", code: "ETIMEDOUT" })).catch(() => {});
+      }, 90_000);
+      if (typeof watchdog.unref === "function") watchdog.unref();
+    };
+    const wrap = {
+      async read() {
+        const chunk = await reader.read();
+        if (!chunk.done) arm(); // 有字节就重置看门狗；done 后不再续命，由调用方收尾
+        return chunk;
+      },
+      cancel(reason) { if (watchdog) clearTimeout(watchdog); return reader.cancel(reason); },
+      releaseLock() { if (watchdog) clearTimeout(watchdog); return reader.releaseLock(); },
+      get closed() { return reader.closed; },
+      state
+    };
+    arm();
+    return wrap;
+  }
+
   async function consumeSseResponse(response, signal, onToken) {
     if (response && response.ok === false) {
       const error = new Error(`HTTP ${response.status}`);
@@ -120,7 +151,7 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
     if (!contentType.includes("text/event-stream") || !response?.body?.getReader) {
       return response.json();
     }
-    const reader = response.body.getReader();
+    const reader = attachStreamWatchdog(response.body.getReader());
     const decoder = new TextDecoder();
     let buffer = "";
     let content = "";
@@ -132,6 +163,11 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
       if (!data || data === "[DONE]") return;
       let parsed;
       try { parsed = JSON.parse(data); } catch { return; }
+      // one-api/new-api 类网关在 200 状态的流里推 {"error":{"message":…}}（欠费/限流）：
+      // 必须抛出原文，不能静默吞掉后报「AI 没有返回内容，请重试」让用户对着欠费故障反复付费。
+      if (parsed?.error && typeof parsed.error === "object") {
+        throw aiError(`AI 接口返回错误：${String(parsed.error.message || parsed.error.type || "未知错误").slice(0, 200)}`, "AI_PROVIDER_ERROR");
+      }
       const delta = parsed?.choices?.[0]?.delta;
       if (!delta || typeof delta !== "object") return;
       const textDelta = typeof delta.content === "string" ? delta.content : "";
@@ -167,9 +203,16 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
       }
     } catch (error) {
       try { await reader.cancel(error); } catch { /* preserve stream error */ }
+      if (reader.state?.stalled) {
+        throw Object.assign(new Error("流式响应停滞超过 90 秒（可能是接口或网络卡死），请重试"), { name: "TimeoutError", code: "ETIMEDOUT" });
+      }
       throw error;
     } finally {
       try { reader.releaseLock(); } catch { /* already released */ }
+    }
+    // 停滞 cancel 也可能让 read() 返回 done 而不是抛出：循环正常退出时同样按停滞处理。
+    if (reader.state?.stalled) {
+      throw Object.assign(new Error("流式响应停滞超过 90 秒（可能是接口或网络卡死），请重试"), { name: "TimeoutError", code: "ETIMEDOUT" });
     }
     return { choices: [{ message: { content, ...(reasoning ? { reasoning_content: reasoning } : {}) } }] };
   }
@@ -195,7 +238,7 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
         redirect: "error",
         streamResponse: true,
         signal
-      }, { timeoutMs: requestTimeoutMs, retries: 0, maxResponseBytes: AI_STREAM_MAX_RESPONSE_BYTES }));
+      }, { timeoutMs: STREAM_WALL_CLOCK_MS, retries: 0, maxResponseBytes: AI_STREAM_MAX_RESPONSE_BYTES }));
       signal?.throwIfAborted();
       return track(() => consumeSseResponse(response, signal, onToken));
     }
@@ -248,6 +291,10 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
         signal?.throwIfAborted();
         const status = Number(error?.status);
         if (status === 400 && index < attempts.length - 1) continue;
+        // 已带明确错误码/类型的（超时停滞、响应过大、内容非法）原样上抛，
+        // 只有真正的传输故障才包装成连接失败——否则按 code 分支的逻辑永远不会触发。
+        if (typeof error?.code === "string" && /^[A-Z][A-Z0-9_]{1,63}$/.test(error.code)) throw error;
+        if (error?.name === "TimeoutError" || error?.code === "ETIMEDOUT") throw error;
         throw aiError(status ? statusMessage(status) : `AI 接口连接失败：${error?.message || error}`, "AI_HTTP");
       }
     }

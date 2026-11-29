@@ -23,7 +23,7 @@ import {
   WalletCards,
   X
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { loadSafeLocalJson, saveSafeLocalJson } from "../../safeStorage";
 import { userErrorText } from "../../userErrorText";
 
@@ -702,8 +702,17 @@ function EquityCurve({ points, startingCapital }: { points: EquityPoint[]; start
         <line x1={xAt(active)} x2={xAt(active)} y1={bounds.top} y2={bounds.top + plotHeight} className="pbt-chart-hover-line" />
         <circle cx={xAt(active)} cy={yAt(hover.equity)} r="5" className={rising ? "pbt-chart-point rising" : "pbt-chart-point falling"} />
       </svg>
-      <details className="pbt-equity-daily-data">
-        <summary>查看逐日权益与回撤（{points.length} 个日期）</summary>
+      <EquityDailyTable points={points} />
+    </div>
+  );
+}
+
+const EquityDailyTable = memo(function EquityDailyTable({ points }: { points: EquityPoint[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="pbt-equity-daily-data" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>查看逐日权益与回撤（{points.length} 个日期）</summary>
+      {open && (
         <div className="pbt-semantic-table-scroll" tabIndex={0} role="region" aria-label="逐日权益明细，可滚动">
           <table className="pbt-semantic-table">
             <caption>共享资金账户逐日权益与回撤</caption>
@@ -711,10 +720,10 @@ function EquityCurve({ points, startingCapital }: { points: EquityPoint[]; start
             <tbody>{points.map((point, index) => <tr key={`${point.date}-${index}`}><th scope="row">{point.date}</th><td>{formatMoney(point.equity)}</td><td>{point.drawdownPercent === undefined ? "未提供" : formatPercent(point.drawdownPercent)}</td></tr>)}</tbody>
           </table>
         </div>
-      </details>
-    </div>
+      )}
+    </details>
   );
-}
+});
 
 function ResultMetric({ label, value, detail, tone = "" }: { label: string; value: string; detail?: string | undefined; tone?: string }) {
   return (
@@ -792,6 +801,12 @@ export default function PortfolioBacktestView({
   const [result, setResult] = useState<PortfolioBacktestResult | null>(null);
   const [signalTimelineExpanded, setSignalTimelineExpanded] = useState(true);
   const [signalTimelinePage, setSignalTimelinePage] = useState(1);
+  const [contributionPage, setContributionPage] = useState(1);
+  const [tradePage, setTradePage] = useState(1);
+  useEffect(() => {
+    setContributionPage(1);
+    setTradePage(1);
+  }, [result]);
   const backtestJobs = useRef(createServiceJobScope());
   const universeJobs = useRef(createServiceJobScope());
   const requestId = useRef(0);
@@ -1665,25 +1680,52 @@ export default function PortfolioBacktestView({
               <div><b>每股账户贡献</b><small>贡献是该股票已结算盈亏占起始资金比例，不是单股独立回测收益</small></div>
               <em>{contributions.length} 只</em>
             </div>
-            <div className="pbt-semantic-table-scroll" tabIndex={0} role="region" aria-label="每股账户贡献，可横向滚动">
-              <table className="pbt-data-table pbt-contribution-table pbt-semantic-table">
-                <caption>每股账户贡献：已结算盈亏及其占本次起始资金比例</caption>
-                <thead><tr className="pbt-tr pbt-th"><th scope="col">股票</th><th scope="col">账户盈亏</th><th scope="col">贡献</th><th scope="col">自身收益</th><th scope="col">交易数</th><th scope="col">胜率</th></tr></thead>
-                <tbody>
-                  {contributions.map((row) => (
-                    <tr className="pbt-tr" key={row.code}>
-                      <th scope="row"><button className="pbt-security-action" onClick={() => onOpenSecurity?.({ code: row.code, name: row.name, secid: "" })} disabled={!onOpenSecurity} aria-label={`查看${row.name}（${row.code}）`}><b>{row.name}</b><small>{row.code}</small></button></th>
-                      <td className={toneFor(row.pnl)}>{formatMoney(row.pnl)}</td>
-                      <td className={toneFor(row.contributionPercent)}>{formatPercent(row.contributionPercent)}</td>
-                      <td className={toneFor(row.returnPercent)}>{formatPercent(row.returnPercent)}</td>
-                      <td>{row.tradeCount === null ? "--" : Math.round(row.tradeCount)}</td>
-                      <td>{formatPercent(row.winRatePercent, 1)}</td>
-                    </tr>
-                  ))}
-                  {!contributions.length && <tr><td colSpan={6} className="pbt-table-empty">接口未返回每股贡献明细</td></tr>}
-                </tbody>
-              </table>
-            </div>
+            {(() => {
+              const pageSize = 100;
+              const totalPages = Math.max(1, Math.ceil(contributions.length / pageSize));
+              const safePage = Math.min(contributionPage, totalPages);
+              const visibleContributions = contributions.slice((safePage - 1) * pageSize, safePage * pageSize);
+              return (
+                <>
+                  <div className="pbt-semantic-table-scroll" tabIndex={0} role="region" aria-label="每股账户贡献，可横向滚动">
+                    <table className="pbt-data-table pbt-contribution-table pbt-semantic-table">
+                      <caption>每股账户贡献：已结算盈亏及其占本次起始资金比例</caption>
+                      <thead><tr className="pbt-tr pbt-th"><th scope="col">股票</th><th scope="col">账户盈亏</th><th scope="col">贡献</th><th scope="col">自身收益</th><th scope="col">交易数</th><th scope="col">胜率</th></tr></thead>
+                      <tbody>
+                        {visibleContributions.map((row) => (
+                          <tr className="pbt-tr" key={row.code}>
+                            <th scope="row"><button className="pbt-security-action" onClick={() => onOpenSecurity?.({ code: row.code, name: row.name, secid: "" })} disabled={!onOpenSecurity} aria-label={`查看${row.name}（${row.code}）`}><b>{row.name}</b><small>{row.code}</small></button></th>
+                            <td className={toneFor(row.pnl)}>{formatMoney(row.pnl)}</td>
+                            <td className={toneFor(row.contributionPercent)}>{formatPercent(row.contributionPercent)}</td>
+                            <td className={toneFor(row.returnPercent)}>{formatPercent(row.returnPercent)}</td>
+                            <td>{row.tradeCount === null ? "--" : Math.round(row.tradeCount)}</td>
+                            <td>{formatPercent(row.winRatePercent, 1)}</td>
+                          </tr>
+                        ))}
+                        {!contributions.length && <tr><td colSpan={6} className="pbt-table-empty">接口未返回每股贡献明细</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                  {totalPages > 1 && (
+                    <nav className="pbt-signal-pager" aria-label="每股账户贡献分页">
+                      <button
+                        type="button"
+                        onClick={() => setContributionPage((current) => Math.max(1, current - 1))}
+                        disabled={safePage <= 1}
+                        aria-label="上一页每股贡献"
+                      ><ChevronLeft size={15} />上一页</button>
+                      <span>第 {safePage} / {totalPages} 页，每页 {pageSize} 只</span>
+                      <button
+                        type="button"
+                        onClick={() => setContributionPage((current) => Math.min(totalPages, current + 1))}
+                        disabled={safePage >= totalPages}
+                        aria-label="下一页每股贡献"
+                      >下一页<ChevronRight size={15} /></button>
+                    </nav>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
           <div className="panel pbt-table-panel">
@@ -1692,25 +1734,52 @@ export default function PortfolioBacktestView({
               <div><b>账户交易明细</b><small>按实际入场顺序记录；同时信号会受可用现金和最大持仓数限制</small></div>
               <em>{trades.length} 笔</em>
             </div>
-            <div className="pbt-trade-scroll" tabIndex={0} role="region" aria-label="账户交易明细，可横向滚动">
-              <table className="pbt-data-table pbt-trade-table pbt-semantic-table">
-                <caption>账户交易明细：实际入场与退出、价格、数量、盈亏及原因</caption>
-                <thead><tr className="pbt-tr pbt-th"><th scope="col">股票</th><th scope="col">入场 / 退出</th><th scope="col">入场 / 退出价格</th><th scope="col">股数</th><th scope="col">盈亏 / 收益率</th><th scope="col">策略 / 原因</th></tr></thead>
-                <tbody>
-                {trades.map((trade) => (
-                  <tr className="pbt-tr" key={trade.id}>
-                    <th scope="row"><b>{trade.name}</b><small>{trade.code}</small></th>
-                    <td><b>{trade.entryDate || "--"}</b><small>{trade.exitDate || "--"}</small></td>
-                    <td><b>{formatNumber(trade.entryPrice)}</b><small>→ {formatNumber(trade.exitPrice)}</small></td>
-                    <td>{trade.shares === null ? "--" : Math.round(trade.shares)}</td>
-                    <td className={toneFor(trade.pnl)}><b>{formatMoney(trade.pnl)}</b><small>{formatPercent(trade.pnlPercent)}</small></td>
-                    <td><b>{trade.strategies.slice(0, 2).join(" / ") || "策略投票"}</b><small>{trade.exitReason}</small></td>
-                  </tr>
-                ))}
-                {!trades.length && <tr><td colSpan={6} className="pbt-table-empty">没有满足资金、票数与可成交条件的交易</td></tr>}
-                </tbody>
-              </table>
-            </div>
+            {(() => {
+              const pageSize = 100;
+              const totalPages = Math.max(1, Math.ceil(trades.length / pageSize));
+              const safePage = Math.min(tradePage, totalPages);
+              const visibleTrades = trades.slice((safePage - 1) * pageSize, safePage * pageSize);
+              return (
+                <>
+                  <div className="pbt-trade-scroll" tabIndex={0} role="region" aria-label="账户交易明细，可横向滚动">
+                    <table className="pbt-data-table pbt-trade-table pbt-semantic-table">
+                      <caption>账户交易明细：实际入场与退出、价格、数量、盈亏及原因</caption>
+                      <thead><tr className="pbt-tr pbt-th"><th scope="col">股票</th><th scope="col">入场 / 退出</th><th scope="col">入场 / 退出价格</th><th scope="col">股数</th><th scope="col">盈亏 / 收益率</th><th scope="col">策略 / 原因</th></tr></thead>
+                      <tbody>
+                        {visibleTrades.map((trade) => (
+                          <tr className="pbt-tr" key={trade.id}>
+                            <th scope="row"><b>{trade.name}</b><small>{trade.code}</small></th>
+                            <td><b>{trade.entryDate || "--"}</b><small>{trade.exitDate || "--"}</small></td>
+                            <td><b>{formatNumber(trade.entryPrice)}</b><small>→ {formatNumber(trade.exitPrice)}</small></td>
+                            <td>{trade.shares === null ? "--" : Math.round(trade.shares)}</td>
+                            <td className={toneFor(trade.pnl)}><b>{formatMoney(trade.pnl)}</b><small>{formatPercent(trade.pnlPercent)}</small></td>
+                            <td><b>{trade.strategies.slice(0, 2).join(" / ") || "策略投票"}</b><small>{trade.exitReason}</small></td>
+                          </tr>
+                        ))}
+                        {!trades.length && <tr><td colSpan={6} className="pbt-table-empty">没有满足资金、票数与可成交条件的交易</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                  {totalPages > 1 && (
+                    <nav className="pbt-signal-pager" aria-label="账户交易明细分页">
+                      <button
+                        type="button"
+                        onClick={() => setTradePage((current) => Math.max(1, current - 1))}
+                        disabled={safePage <= 1}
+                        aria-label="上一页交易明细"
+                      ><ChevronLeft size={15} />上一页</button>
+                      <span>第 {safePage} / {totalPages} 页，每页 {pageSize} 笔</span>
+                      <button
+                        type="button"
+                        onClick={() => setTradePage((current) => Math.min(totalPages, current + 1))}
+                        disabled={safePage >= totalPages}
+                        aria-label="下一页交易明细"
+                      >下一页<ChevronRight size={15} /></button>
+                    </nav>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
           <div className="pbt-method-note">

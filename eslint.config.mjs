@@ -84,12 +84,21 @@ export default [
 
   {
     files: ["src/**/*.{ts,tsx}"],
-    languageOptions: { ecmaVersion: 2022, sourceType: "module" },
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: "module",
+      parserOptions: {
+        project: ["./tsconfig.json", "./tsconfig.review.json"],
+        tsconfigRootDir: import.meta.dirname
+      }
+    },
     // 100% of renderer TypeScript files are strictly checked (no legacy `any` carve-outs).
     rules: {
       "no-undef": "off",
       "@typescript-eslint/no-require-imports": "error",
-      "@typescript-eslint/no-explicit-any": "error"
+      "@typescript-eslint/no-explicit-any": "error",
+      "@typescript-eslint/await-thenable": "error",
+      "@typescript-eslint/no-floating-promises": "error"
     }
   },
 

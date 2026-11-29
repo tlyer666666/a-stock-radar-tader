@@ -158,6 +158,7 @@ contextBridge.exposeInMainWorld("stockApi", {
   getHoldings: () => invoke("holdings:get"),
   // ERR-03：查询本次启动是否发生过本地数据损坏（只读诊断）
   getCorruptedOnLoad: () => invoke("diagnostics:corrupted-on-load"),
+  reportRendererError: (payload) => invoke("diagnostics:report-renderer-error", payload),
   saveHoldings: (items) => invoke("holdings:save", items),
   getSettings: () => invoke("settings:get"),
   saveSettings: (settings) => invoke("settings:save", settings),

@@ -1759,7 +1759,7 @@ function HistoricalStatsPanel({
 let rememberedChartFrame: ChartFrameValue = "time";
 const chartFrameDefaults: Record<ChartFrameValue, string> = { time: "1d", "1": "1d", "5": "3d", "15": "10d", "30": "20d", "60": "20d", "120": "1m", "101": "3m", "102": "3y", "103": "10y" };
 
-function TrendChartPanel({
+const TrendChartPanel = memo(function TrendChartPanel({
   security,
   dailyHistory,
   eventDate,
@@ -1774,6 +1774,12 @@ function TrendChartPanel({
   trendLabel?: string | undefined;
   live?: boolean | undefined;
 }) {
+  const securityRef = useRef(security);
+  securityRef.current = security;
+  const securityCode = security.code;
+  const securitySecid = security.secid;
+  const securityAssetType = security.assetType;
+  const securityName = security.name;
   const frames: ChartFrameOption[] = [
     { value: "time", label: "分时", defaultRange: "1d", ranges: [] },
     { value: "1", label: "1分钟", defaultRange: "1d", ranges: [["1d", "1日"], ["3d", "3日"], ["5d", "5日"], ["10d", "10日"]] },
@@ -1870,7 +1876,7 @@ function TrendChartPanel({
     setChartFailure(null);
     try {
       // 分时：同花顺实时分时接口（后端失败时退回当日 1 分钟线），始终是最新交易日。
-      const response = await window.stockApi.getChart(security, isTimeShare ? "time" : frame, isTimeShare
+      const response = await window.stockApi.getChart(securityRef.current, isTimeShare ? "time" : frame, isTimeShare
         ? { forceRefresh: !silent }
         : { range, adjustment });
       const rows = Array.isArray(response) ? response : response?.rows || [];
@@ -1891,7 +1897,7 @@ function TrendChartPanel({
       if (chartPending.current === requestId) chartPending.current = null;
       if (requestId === chartRequest.current) setChartLoading(false);
     }
-  }, [security, frame, range, adjustment, chartContext, isTimeShare]);
+  }, [securityCode, securitySecid, securityAssetType, securityName, frame, range, adjustment, chartContext, isTimeShare]);
 
   useEffect(() => {
     if (pendingReset.current && pendingReset.current !== `${frame}|${range}`) return;
@@ -2054,7 +2060,7 @@ function TrendChartPanel({
       </div>}
     </div>
   );
-}
+});
 
 function linePoints(values: number[], x: (index: number) => number, y: (value: number) => number) {
   return values

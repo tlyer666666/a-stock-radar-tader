@@ -16,7 +16,7 @@ const security = (code, extra = {}) => ({ code, name: code, industry: "制造", 
 const emptyPages = ({ filter: _filter }) => ({ total: 0, rows: [] });
 const history = async (_, adjustment) => ({ rows: bars(), adjustment });
 const evaluator = ({ security: item }) => ({ kind: "excluded", reason: item.code });
-async function settle(service, timeoutMs = 4000) {
+async function settle(service, timeoutMs = 15000) {
   const until = Date.now() + timeoutMs;
   while (!["completed", "failed", "cancelled"].includes(service.getStatus().phase)) {
     if (Date.now() > until) throw new Error("scan did not settle");

@@ -20,8 +20,10 @@
 const { spawnSync, execFileSync } = require("node:child_process");
 const path = require("node:path");
 
-// 2026-10-24 实测 lines 83.5 / branches 76.9 / functions 82.7：行与函数门槛上调，留出 App.tsx SSR 波动余量。
-const FLOORS = { lines: 75, branches: 74, functions: 80 };
+// 2026-11-29 排除 qa/**、src/preview/**、*.test.cjs 与 *.d.ts，仅统计生产代码
+// （electron/**/*.cjs、src/**/*.{ts,tsx}）；实测 lines 84.35 / branches 78.03 / functions 81.09。
+// 注：Node 内置 V8 覆盖率只统计本次测试加载到的生产文件，已通过 include/exclude 防止测试与 preview mock 虚增覆盖率。
+const FLOORS = { lines: 78, branches: 75, functions: 80 };
 // 与 `pnpm test` 同源：单测清单来自 qa/test-manifest.cjs 的磁盘自动发现，
 // 不再正则解析 package.json，清单遗漏即覆盖率盲区的问题随之消除。
 const root = path.resolve(__dirname, "..");
@@ -39,7 +41,12 @@ const args = [
   "--require", "./qa/test-env.cjs",
   "--test",
   "--experimental-test-coverage",
+  "--test-coverage-include=electron/**/*.cjs",
+  "--test-coverage-include=src/**/*.{ts,tsx}",
+  "--test-coverage-exclude=qa/**",
+  "--test-coverage-exclude=src/preview/**",
   "--test-coverage-exclude=**/*.test.cjs",
+  "--test-coverage-exclude=**/*.d.ts",
   `--test-coverage-lines=${FLOORS.lines}`,
   `--test-coverage-branches=${FLOORS.branches}`,
   `--test-coverage-functions=${FLOORS.functions}`,

@@ -95,3 +95,14 @@ test("failed rotation never grows the active log or removes an unknown obstacle,
   assert.ok(fs.statSync(active).size <= RUNTIME_LOG_MAX_BYTES);
   assert.equal(fs.statSync(obstacle).size, RUNTIME_LOG_MAX_BYTES);
 });
+
+test("M3: runtimeErrorLog refuses to write through or rotate a symlinked runtime-errors.log", (t) => {
+  const { directory, log } = fixture(t);
+  const target = path.join(directory, "outside-target.txt");
+  const active = path.join(directory, "runtime-errors.log");
+  fs.writeFileSync(target, "SENTINEL", "utf8");
+  fs.symlinkSync(target, active);
+  assert.doesNotThrow(() => log("symlink-attack", new Error("must not clobber target")));
+  assert.equal(fs.readFileSync(target, "utf8"), "SENTINEL");
+  assert.equal(fs.lstatSync(active).isSymbolicLink(), true);
+});

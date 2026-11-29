@@ -71,14 +71,17 @@ test('the view runs in its own sandboxed session, denies permissions and opens t
   assert.equal(children.size, 0);
 });
 
-test('off-site links go to the system browser; THS popups stay in the view; logout clears only this session', async () => {
+test('off-site will-navigate is denied silently; off-site popups go to the system browser; THS popups stay in the view; logout clears only this session', async () => {
   const { manager, log, listeners } = harness();
   manager.show({ bounds: { x: 0, y: 0, width: 900, height: 600 } });
   let prevented = false;
   listeners['will-navigate']({ preventDefault: () => { prevented = true; } }, 'https://example.com/ad');
   assert.equal(prevented, true);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(log.external, ['https://example.com/ad']);
+  assert.deepEqual(log.external, [], 'will-navigate must deny off-site URLs silently without auto-launching openExternal');
+  assert.deepEqual(listeners.open({ url: 'https://example.com/popup', disposition: 'foreground-tab', userGesture: true }), { action: 'deny' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(log.external, ['https://example.com/popup']);
   assert.deepEqual(listeners.open({ url: 'https://stockpage.10jqka.com.cn/600519/' }), { action: 'deny' });
   assert.equal(log.loads.at(-1), 'https://stockpage.10jqka.com.cn/600519/');
   await manager.command({ action: 'logout' });
@@ -301,9 +304,13 @@ test('H-3: will-redirect never launches openExternal; will-navigate & setWindowO
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(log.external, ['https://example.com/first']);
 
-  // After cooldown, another legitimate click opens
+  // After cooldown, will-navigate still denies silently while legitimate popup opens
   clock += 2000;
-  listeners['will-navigate']({ preventDefault() {} }, 'https://example.com/after-cooldown');
+  listeners['will-navigate']({ preventDefault() {} }, 'https://example.com/after-cooldown-nav');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(log.external, ['https://example.com/first']);
+
+  listeners.open({ url: 'https://example.com/after-cooldown', disposition: 'foreground-tab', userGesture: true });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(log.external, ['https://example.com/first', 'https://example.com/after-cooldown']);
 

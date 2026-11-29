@@ -250,7 +250,9 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
       if (!evaluation.shouldAlert) return;
       const triggeredAt = new Date(evaluation.runtime.lastAlertAt!).toISOString();
       const alert: StockMonitorAlert = { id: `${item.code}-${triggeredAt}`, code: item.code, name: item.name, triggeredAt, detail: evaluation.detail };
-      const nextSaved = { ...savedRef.current, alerts: [alert, ...savedRef.current.alerts].slice(0, 20) };
+      // 警报写入也是整文档落盘（含 configs）：先重读磁盘，不能把复盘窗口刚保存的规则覆盖回去。
+      const disk = loadMonitors();
+      const nextSaved = { ...disk, alerts: [alert, ...disk.alerts].slice(0, 20) };
       if (!saveSafeLocalJson(STOCK_MONITOR_STORAGE_KEY, nextSaved, isUsableMonitorStorage)) setStorageError("提醒记录保存失败；本次提醒仍已显示，请检查本机存储空间。");
       savedRef.current = nextSaved;
       setSaved(nextSaved);
@@ -313,10 +315,34 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
 
   useEffect(() => () => { pollerRef.current?.stop(); }, []);
 
+  // 跨窗口同步：复盘窗口（同源 file://）编辑的盯盘规则经 storage 事件进入；
+  // 不监听的话，本窗口拿着启动时的旧快照做整文档读-改-写，会把那边保存的规则静默覆盖掉。
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== STOCK_MONITOR_STORAGE_KEY) return;
+      const fresh = loadMonitors();
+      // 合并而不是整取：本窗口在事件到达前刚写入的内容（同一 tick 里 storage 事件先于写后读）可能被对面旧值覆盖，
+      // 以「磁盘值」为准即可——两窗口都是写完立刻落盘，磁盘整表就是最新事实。
+      savedRef.current = fresh;
+      setSaved(fresh);
+    };
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  // 写入前重读磁盘：另一个窗口（复盘页）可能刚改过规则——用旧快照整表写回会覆盖掉对方的修改。
+  const reloadDisk = () => {
+    const fresh = loadMonitors();
+    savedRef.current = fresh;
+    return fresh;
+  };
+
   const save = useCallback((code: string, config: StockMonitorConfig): boolean => {
     const normalized = normalizeStockMonitorConfig(config);
     if (!/^\d{6}$/.test(code) || !normalized) { setStorageError("监控条件无效，请检查数值后重试。"); return false; }
-    const next = { ...savedRef.current, configs: { ...savedRef.current.configs, [code]: normalized } };
+    const disk = reloadDisk();
+    const next = { ...disk, configs: { ...disk.configs, [code]: normalized } };
     if (!saveSafeLocalJson(STOCK_MONITOR_STORAGE_KEY, next, isUsableMonitorStorage)) { setStorageError("监控条件保存失败，已保留原配置。请检查本机存储空间。"); return false; }
     savedRef.current = next;
     setSaved(next);
@@ -325,9 +351,10 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
   }, []);
 
   const remove = useCallback((code: string): boolean => {
-    const configs = { ...savedRef.current.configs };
+    const disk = reloadDisk();
+    const configs = { ...disk.configs };
     delete configs[code];
-    const next = { ...savedRef.current, configs };
+    const next = { ...disk, configs };
     if (!saveSafeLocalJson(STOCK_MONITOR_STORAGE_KEY, next, isUsableMonitorStorage)) { setStorageError("移除监控条件失败，已保留原配置。"); return false; }
     savedRef.current = next;
     setSaved(next);
@@ -336,22 +363,24 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
   }, []);
 
   const ackAlert = useCallback((alertId: string) => {
-    const nextAlerts = savedRef.current.alerts.filter(item => item.id !== alertId);
-    const next = { ...savedRef.current, alerts: nextAlerts };
+    const disk = reloadDisk();
+    const nextAlerts = disk.alerts.filter(item => item.id !== alertId);
+    const next = { ...disk, alerts: nextAlerts };
     saveSafeLocalJson(STOCK_MONITOR_STORAGE_KEY, next, isUsableMonitorStorage);
     savedRef.current = next;
     setSaved(next);
   }, []);
 
   const clearAlerts = useCallback((codes?: string[]) => {
-    if (!savedRef.current.alerts.length) return;
+    const disk = reloadDisk();
+    if (!disk.alerts.length) return;
     const codeSet = Array.isArray(codes) ? new Set(codes) : null;
     if (codeSet && codeSet.size === 0) return;
     const nextAlerts = codeSet
-      ? savedRef.current.alerts.filter(item => !codeSet.has(item.code))
+      ? disk.alerts.filter(item => !codeSet.has(item.code))
       : [];
-    if (nextAlerts.length === savedRef.current.alerts.length) return;
-    const next = { ...savedRef.current, alerts: nextAlerts };
+    if (nextAlerts.length === disk.alerts.length) return;
+    const next = { ...disk, alerts: nextAlerts };
     saveSafeLocalJson(STOCK_MONITOR_STORAGE_KEY, next, isUsableMonitorStorage);
     savedRef.current = next;
     setSaved(next);

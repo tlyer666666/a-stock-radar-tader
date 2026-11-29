@@ -50,28 +50,36 @@ function normalizeConfig(raw = {}) {
 const weekKey = date => { const d = new Date(`${date}T00:00:00Z`); const monday = new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * 86_400_000); return monday.toISOString().slice(0, 10); };
 const periodKey = (date, rebalance) => rebalance === "monthly" ? date.slice(0, 7) : weekKey(date);
 
-/** 把各 ETF 的日线对齐到统一日期轴；缺的日子用前一个有效收盘价补（最多 5 根），补不上就是 null。 */
+/** 把各 ETF 的日线对齐到统一日期轴；缺失交易日保持 null（不前值填充，避免停牌日按旧价误成交）。 */
 function alignPrices(seriesByCode) {
   const dates = [...new Set(Object.values(seriesByCode).flatMap(rows => rows.map(row => row.date)))].sort();
   const prices = {};
   for (const [code, rows] of Object.entries(seriesByCode)) {
     const map = new Map(rows.map(row => [row.date, row.close]));
-    let last = null, gap = 0;
     prices[code] = dates.map(date => {
       const value = map.get(date);
-      if (value !== undefined) { last = value; gap = 0; return value; }
-      gap += 1;
-      return last !== null && gap <= 5 ? last : null;
+      return value !== undefined ? value : null;
     });
   }
   return { dates, prices };
+}
+
+/** 取 index 及其前最多 maxGap 个交易日内最近一根真实收盘价（用于动量计算，不影响成交判定）。 */
+function recentClose(series, index, maxGap = 5) {
+  if (!Array.isArray(series) || index < 0) return null;
+  for (let i = index, gap = 0; i >= 0 && gap <= maxGap; i -= 1, gap += 1) {
+    const value = series[i];
+    if (value !== null && value !== undefined) return value;
+  }
+  return null;
 }
 
 /** 某一天的目标组合：返回入选的风险 ETF（按动量降序）和动量排名。 */
 function selectTargets({ prices, index, config, held }) {
   const ranking = [];
   for (const code of config.pool) {
-    const now = prices[code]?.[index], then = index - config.lookback >= 0 ? prices[code]?.[index - config.lookback] : null;
+    const now = recentClose(prices[code], index, 5);
+    const then = index - config.lookback >= 0 ? recentClose(prices[code], index - config.lookback, 5) : null;
     if (now === null || now === undefined || then === null || then === undefined || !(then > 0)) continue;
     ranking.push({ code, momentumPct: (now / then - 1) * 100 });
   }

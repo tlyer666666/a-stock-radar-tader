@@ -333,12 +333,19 @@ function AnswerCard({ message, latest, disabled, savedMemory, onSaveMemory, onOp
   onRetry: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => { if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current); }, []);
   const [savingCandidate, setSavingCandidate] = useState<string | null>(null);
   const [locallySaved, setLocallySaved] = useState<Record<string, boolean>>({});
   const steps = message.steps || [];
   const summary = stepsSummary(steps);
   const copy = async () => {
-    try { await navigator.clipboard.writeText(markdownToPlainText(message.content)); setCopied(true); window.setTimeout(() => setCopied(false), 1600); } catch { /* 剪贴板不可用 */ }
+    try {
+      await navigator.clipboard.writeText(markdownToPlainText(message.content));
+      setCopied(true);
+      if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => { copyTimerRef.current = undefined; setCopied(false); }, 1600);
+    } catch { /* 剪贴板不可用 */ }
   };
   if (message.error) return <article className="ai-agent-msg assistant failed">
     <header><span className="ai-agent-failed"><CircleAlert size={15} />{message.cancelled ? "已停止" : "这次没有完成"}</span><small>{message.model}</small></header>
@@ -485,6 +492,8 @@ function StockPicker({ focus, onChange, disabled }: { focus: AgentFocus | null; 
     return () => { cancelled = true; stop(); };
   }, [focus, quoteApi]);
 
+  const blurTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => { if (blurTimerRef.current !== undefined) window.clearTimeout(blurTimerRef.current); }, []);
   const visibleOptions = suggestionQuery === query.trim() ? options : [];
   const choose = (option: PickerOption | undefined) => {
     if (!option) return;
@@ -514,7 +523,15 @@ function StockPicker({ focus, onChange, disabled }: { focus: AgentFocus | null; 
         onChange={event => { searchSeq.current += 1; setQuery(event.target.value); setOptions([]); setSuggestionQuery(""); setOpen(true); }}
         onCompositionStart={() => { composingRef.current = true; }}
         onCompositionEnd={() => { composingRef.current = false; }}
-        onFocus={() => setOpen(true)} onBlur={() => window.setTimeout(() => setOpen(false), 150)} onKeyDown={onKeyDown} />
+        onFocus={() => {
+          if (blurTimerRef.current !== undefined) { window.clearTimeout(blurTimerRef.current); blurTimerRef.current = undefined; }
+          setOpen(true);
+        }}
+        onBlur={() => {
+          if (blurTimerRef.current !== undefined) window.clearTimeout(blurTimerRef.current);
+          blurTimerRef.current = window.setTimeout(() => { blurTimerRef.current = undefined; setOpen(false); }, 150);
+        }}
+        onKeyDown={onKeyDown} />
       {open && visibleOptions.length > 0 && <ul role="listbox" className="ai-agent-options">{visibleOptions.map((option, index) => <li key={`${option.focus.kind || "stock"}:${option.focus.code || option.focus.name}`} role="option" aria-selected={index === active}>
         <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => choose(option)}><b>{option.label}</b><small>{option.sub}</small></button>
       </li>)}</ul>}

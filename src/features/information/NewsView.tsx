@@ -130,9 +130,15 @@ export function NewsView({
   const [loading, setLoading] = useState(true);
   const [hasLoadedFeed, setHasLoadedFeed] = useState(false);
   const [impactById, setImpactById] = useState<Record<string, { loading?: boolean; error?: string; data?: NewsAiImpact }>>({});
+  const mountedRef = useRef(true);
+  const impactInFlightRef = useRef(new Set<string>());
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const analyzeImpact = useCallback(async (item: NewsFeedItem) => {
     const id = String(item?.id || "");
-    if (!id) return;
+    if (!id || impactInFlightRef.current.has(id)) return;
     if (impactById[id]?.data) {
       setImpactById(prev => {
         const next = { ...prev };
@@ -146,15 +152,22 @@ export function NewsView({
       setImpactById(prev => ({ ...prev, [id]: { error: "需在桌面版配置 AI 模型后使用公告/供应链影响拆解。" } }));
       return;
     }
+    impactInFlightRef.current.add(id);
     setImpactById(prev => ({ ...prev, [id]: { loading: true } }));
     try {
       const data = await runner({ item, holdings, watchlist, favorites });
-      setImpactById(prev => ({ ...prev, [id]: { data } }));
+      if (mountedRef.current) {
+        setImpactById(prev => ({ ...prev, [id]: { data } }));
+      }
     } catch (reason) {
-      setImpactById(prev => ({
-        ...prev,
-        [id]: { error: reason instanceof Error ? reason.message : String(reason || "AI 影响拆解失败") }
-      }));
+      if (mountedRef.current) {
+        setImpactById(prev => ({
+          ...prev,
+          [id]: { error: reason instanceof Error ? reason.message : String(reason || "AI 影响拆解失败") }
+        }));
+      }
+    } finally {
+      impactInFlightRef.current.delete(id);
     }
   }, [favorites, holdings, impactById, watchlist]);
   const [error, setError] = useState("");
@@ -220,7 +233,7 @@ export function NewsView({
 
   useEffect(() => {
     setError("");
-    loadFeed(false);
+    void loadFeed(false);
     return () => { feedRequestId.current += 1; };
   }, [loadFeed]);
 

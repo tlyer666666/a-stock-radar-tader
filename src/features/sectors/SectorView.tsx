@@ -636,7 +636,7 @@ export function SectorGainersTable({
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
         const item = sortedRef.current[Number((entry.target as HTMLElement).dataset.countIndex)];
-        if (item) onCountVisible(item);
+        if (item) void onCountVisible(item);
       }
     }, { rootMargin: "180px" });
     bodyRef.current.querySelectorAll("[data-count-index]").forEach(row => observer.observe(row));
@@ -787,6 +787,10 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
   const [conceptChain, setConceptChain] = useState<ConceptChainData | null>(null);
   const [conceptChainLoading, setConceptChainLoading] = useState(false);
   const sectorSearchTimer = useRef<number | undefined>(undefined);
+  const sectorBlurTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => {
+    if (sectorBlurTimer.current !== undefined) window.clearTimeout(sectorBlurTimer.current);
+  }, []);
   const sectorSearchRequest = useRef(0);
   const sectorAnalysisRequest = useRef(0);
   const selectedSnapshot = useRef<BoardSnapshotRef | undefined>(undefined);
@@ -1236,7 +1240,7 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
           <Search size={22} />
           <div><b>搜索任意板块</b><small>输入板块名称或代码查看成分股</small></div>
         </div>
-        <form onSubmit={(event) => { event.preventDefault(); if (composing.current) return; if (sectorSuggestions[0]) openSector(sectorSuggestions[0]); else if (sectorQuery.trim()) openSector(sectorQuery.trim()); }}>
+        <form onSubmit={(event) => { event.preventDefault(); if (composing.current) return; if (sectorSuggestions[0]) void openSector(sectorSuggestions[0]); else if (sectorQuery.trim()) void openSector(sectorQuery.trim()); }}>
           <Search size={18} />
           <input
             value={sectorQuery}
@@ -1244,8 +1248,14 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
             onCompositionEnd={() => { composing.current = false; }}
             onKeyDown={(event) => { if (event.key === "Enter" && (composing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }}
             onChange={(event) => changeSectorQuery(event.target.value)}
-            onFocus={() => setSectorSearchFocused(true)}
-            onBlur={() => window.setTimeout(() => setSectorSearchFocused(false), 150)}
+            onFocus={() => {
+              if (sectorBlurTimer.current !== undefined) { window.clearTimeout(sectorBlurTimer.current); sectorBlurTimer.current = undefined; }
+              setSectorSearchFocused(true);
+            }}
+            onBlur={() => {
+              if (sectorBlurTimer.current !== undefined) window.clearTimeout(sectorBlurTimer.current);
+              sectorBlurTimer.current = window.setTimeout(() => { sectorBlurTimer.current = undefined; setSectorSearchFocused(false); }, 150);
+            }}
             placeholder="输入 PCB、CPO、机器人、算力、低空经济等"
           />
           {sectorSearching && <LoaderCircle size={17} className="spin" />}
@@ -1261,7 +1271,7 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
           )}
         </form>
         <div className="sector-quick-search">
-          {["PCB", "CPO", "机器人", "算力", "低空经济"].map((item) => <button key={item} onClick={() => { changeSectorQuery(item); openSector(item); }}>{item}</button>)}
+          {["PCB", "CPO", "机器人", "算力", "低空经济"].map((item) => <button key={item} onClick={() => { changeSectorQuery(item); void openSector(item); }}>{item}</button>)}
         </div>
       </div>
 

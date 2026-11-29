@@ -96,6 +96,7 @@ async function readResponseBytesWithinLimit(response, limit = DEFAULT_MAX_RESPON
 }
 
 function isRetryableRequestError(error) {
+  if (error instanceof TypeError || error?.name === "TypeError") return false;
   if (error instanceof SyntaxError || error?.name === 'SyntaxError' || error?.code === 'ERR_INVALID_URL') return false;
   if (["QUEUE_FULL", "QUEUE_TIMEOUT", "RESPONSE_TOO_LARGE", "INVALID_CONTENT_ENCODING", "PUBLIC_IP_REQUIRED"].includes(error?.code)) return false;
   const status = Number(error?.status || 0);

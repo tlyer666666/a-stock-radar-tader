@@ -271,7 +271,9 @@ async function findSector(industry) {
   const key = String(industry).trim().toLowerCase();
   const cached = sectorLookupCache.get(key);
   let stale = false;
-  return serviceRuntime.cached(sectorLookupCache, key, () => stale ? 0 : 6 * 60 * 60 * 1000, async () => {
+  // 空结果只缓存 10 分钟：东财限流时返回 200+空 Data 不抛异常，6 小时缓存会把限流毒化一整天；
+  // 真不存在的板块名 10 分钟后多查一次也无妨。命中的正常结果仍缓存 6 小时。
+  return serviceRuntime.cached(sectorLookupCache, key, value => stale ? 0 : value ? 6 * 60 * 60 * 1000 : 10 * 60 * 1000, async () => {
     try {
       const json = await fetchJson(`${SEARCH_API}?input=${encodeURIComponent(industry)}&count=20&type=14`);
       const items = json?.QuotationCodeTable?.Data || [];

@@ -9,11 +9,13 @@ async function invoke(channel, ...args) {
   throw Object.assign(new Error(`[${code}] ${message}${retryable ? "（可重试）" : ""}`), { code, retryable });
 }
 // The independent review window receives only its required read APIs.
+const RENDERER_ERROR_CHANNEL = 'diagnostics:report-renderer-error';
 contextBridge.exposeInMainWorld('stockApi', {
   search: query => invoke('review-window:search', query),
   analyze: (security, options) => options === undefined ? invoke('review-window:analyze', security) : invoke('review-window:analyze', security, options),
   getProfessionalReview: (options = {}) => invoke('review-window:market', options),
   getReviewTheme: () => invoke('review-window:theme'),
+  reportRendererError: payload => invoke(RENDERER_ERROR_CHANNEL, payload),
   onThemeChange: handler => {
     if (typeof handler !== 'function') return () => {};
     const listener = (_event, theme) => handler(theme);

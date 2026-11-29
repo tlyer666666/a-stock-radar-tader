@@ -528,3 +528,20 @@ test("H-1: resolveStoredSecret and encryptSecretForStorage reject clearing an ex
   assert.equal(resolveStoredSecret(undefined, "safe:EXISTING", encrypt, lockedStorage), "safe:EXISTING");
   assert.equal(resolveStoredSecret("", "", encrypt, lockedStorage), "");
 });
+
+test("M1: redactRuntimeText redacts JSON-quoted authorization, proxy-authorization, cookie, and set-cookie keys", () => {
+  const input = JSON.stringify({
+    authorization: "Basic dXNlcjpwYXNz",
+    "proxy-authorization": "Basic cHJveHk6c2VjcmV0",
+    cookie: "sid=abc123; token=xyz",
+    "set-cookie": "session=def456; HttpOnly",
+    safeField: "keep-me"
+  });
+  const redacted = redactRuntimeText(input);
+  for (const secret of ["dXNlcjpwYXNz", "cHJveHk6c2VjcmV0", "sid=abc123", "session=def456"]) {
+    assert.equal(redacted.includes(secret), false, `leaked ${secret}`);
+  }
+  assert.equal(redacted.includes("keep-me"), true);
+  assert.match(redacted, /"authorization":"\[REDACTED\]"/);
+  assert.match(redacted, /"cookie":"\[REDACTED\]"/);
+});

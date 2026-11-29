@@ -20,7 +20,7 @@ function createShutdownGate({ cleanup, complete, onError = () => {}, timeoutMs =
       }, timeoutMs);
     });
     const pending = Promise.resolve().then(cleanup).catch(report);
-    completion = Promise.race([pending, timeout]).then(() => new Promise((resolve, reject) => {
+    completion = Promise.race([pending, timeout]).then(() => new Promise((resolve) => {
       clearTimeout(timer);
       // Native before-quit emits a microtask checkpoint before Browser::Quit
       // records the prevented event. Re-entering from that checkpoint can have
@@ -29,10 +29,10 @@ function createShutdownGate({ cleanup, complete, onError = () => {}, timeoutMs =
         finished = true;
         try {
           complete();
-          resolve();
         } catch (error) {
-          reject(error);
+          report(error);
         }
+        resolve();
       });
     }));
     return completion;

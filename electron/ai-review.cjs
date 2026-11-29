@@ -313,7 +313,7 @@ function createAiReview({ ai }) {
         args: clip(JSON.stringify(call.args), 60)
       }));
       emitSteps(round, { thought, pendingStep: { thought, calls: pendingCalls } });
-      const outcome = await Promise.all(calls.map(call => skills.runSkill(call.skill, call.args)));
+      const outcome = await Promise.all(calls.map(call => skills.runSkill(call.skill, call.args, { signal })));
       results.push(...outcome);
       steps.push({ thought, calls: outcome.map((item, index) => ({ skill: item.skill, name: item.name, ok: item.ok, summary: item.summary, args: clip(JSON.stringify(calls[index].args), 60) })) });
       emitSteps(round, { thought });

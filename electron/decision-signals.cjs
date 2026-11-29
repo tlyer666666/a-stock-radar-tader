@@ -267,80 +267,112 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
     return { removed: before - state.signals.length };
   }
 
+  const makeAbortError = sig => sig?.reason ?? Object.assign(new Error("建议验证已取消"), { name: "AbortError" });
+
+  function attachEvaluateSubscriber(flight, callerSignal) {
+    if (callerSignal?.aborted) return Promise.reject(makeAbortError(callerSignal));
+    const token = {};
+    flight.subscribers.add(token);
+    if (!callerSignal) return flight.promise;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        flight.subscribers.delete(token);
+        if (flight.subscribers.size === 0 && !flight.controller.signal.aborted) {
+          flight.controller.abort(makeAbortError(callerSignal));
+        }
+        reject(makeAbortError(callerSignal));
+      };
+      callerSignal.addEventListener("abort", onAbort, { once: true });
+      flight.promise.then(
+        value => {
+          if (settled) return;
+          settled = true;
+          callerSignal.removeEventListener("abort", onAbort);
+          flight.subscribers.delete(token);
+          resolve(value);
+        },
+        error => {
+          if (settled) return;
+          settled = true;
+          callerSignal.removeEventListener("abort", onAbort);
+          flight.subscribers.delete(token);
+          reject(error);
+        }
+      );
+    });
+  }
+
   /** 给还没评完的建议补事后验证。每只股票只读一次日线；读不到的跳过，下次再试。 */
   async function evaluatePending({ signal: abort } = {}) {
     if (typeof loadBars !== "function") return { evaluated: 0, failed: 0 };
-    if (evaluating) {
-      if (!abort) return evaluating;
-      if (abort.aborted) throw abort.reason ?? Object.assign(new Error("建议验证已取消"), { name: "AbortError" });
-      return new Promise((resolve, reject) => {
-        const onAbort = () => reject(abort.reason ?? Object.assign(new Error("建议验证已取消"), { name: "AbortError" }));
-        abort.addEventListener("abort", onAbort, { once: true });
-        evaluating.then(
-          value => { abort.removeEventListener("abort", onAbort); resolve(value); },
-          error => { abort.removeEventListener("abort", onAbort); reject(error); }
-        );
-      });
-    }
-    const task = (async () => {
-      const snapshot = read();
-      const currentMs = now();
-      const cutoff = currentMs - 60 * DAY_MS; // 两个月前的建议不再补评
-      // 昨天及以前的建议，或今天盘前（09:30 前）给出且已收盘（15:05 后）的建议，才有可评的交易日；其余不为它们读日线。最老的优先：一次最多 60 只，避免老建议排不上队直到过期。
-      const today = cnDate(currentMs);
-      const closedToday = cnMinutes(currentMs) >= 15 * 60 + 5;
-      const pending = snapshot.signals
-        .filter(item => {
-          const createdMs = Date.parse(item.createdAt);
-          if (!Number.isFinite(createdMs) || createdMs < cutoff) return false;
-          if (!EVAL_DAYS.some(days => !item.outcomes?.[days])) return false;
-          const createdDate = cnDate(createdMs);
-          if (createdDate < today) return true;
-          return createdDate === today && closedToday && cnMinutes(createdMs) < 9 * 60 + 30;
-        })
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-      const codes = [...new Set(pending.map(item => item.code))].slice(0, 60);
-      const updates = new Map(); // id → 新评出的结果
-      let failed = 0;
-      // 4 路并发读日线；一只失败不影响其他，中断时立刻停。
-      for (let start = 0; start < codes.length; start += 4) {
-        if (abort?.aborted) break;
-        const chunk = codes.slice(start, start + 4);
-        const loaded = await Promise.all(chunk.map(async code => {
-          try { return { code, bars: closedBars(await loadBars({ code, assetType: pending.find(item => item.code === code)?.assetType || "stock" }, { signal: abort })) }; }
-          catch (error) {
-            if (abort?.aborted || error?.name === "AbortError") return { code, aborted: true };
-            return { code, failed: true };
-          }
-        }));
-        if (loaded.some(item => item.aborted)) break;
-        for (const item of loaded) {
-          if (item.failed) { failed += 1; continue; }
-          if (!item.bars) continue;
-          for (const signal of pending.filter(entry => entry.code === item.code)) {
-            const outcomes = evaluateSignal(signal, item.bars);
-            if (Object.keys(outcomes).length) updates.set(signal.id, outcomes);
+    if (abort?.aborted) throw makeAbortError(abort);
+    if (!evaluating) {
+      const controller = new AbortController();
+      const runSignal = controller.signal;
+      const task = (async () => {
+        const snapshot = read();
+        const currentMs = now();
+        const cutoff = currentMs - 60 * DAY_MS; // 两个月前的建议不再补评
+        // 昨天及以前的建议，或今天盘前（09:30 前）给出且已收盘（15:05 后）的建议，才有可评的交易日；其余不为它们读日线。最老的优先：一次最多 60 只，避免老建议排不上队直到过期。
+        const today = cnDate(currentMs);
+        const closedToday = cnMinutes(currentMs) >= 15 * 60 + 5;
+        const pending = snapshot.signals
+          .filter(item => {
+            const createdMs = Date.parse(item.createdAt);
+            if (!Number.isFinite(createdMs) || createdMs < cutoff) return false;
+            if (!EVAL_DAYS.some(days => !item.outcomes?.[days])) return false;
+            const createdDate = cnDate(createdMs);
+            if (createdDate < today) return true;
+            return createdDate === today && closedToday && cnMinutes(createdMs) < 9 * 60 + 30;
+          })
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        const codes = [...new Set(pending.map(item => item.code))].slice(0, 60);
+        const updates = new Map(); // id → 新评出的结果
+        let failed = 0;
+        // 4 路并发读日线；一只失败不影响其他，所有订阅者都取消时立刻停。
+        for (let start = 0; start < codes.length; start += 4) {
+          if (runSignal.aborted) break;
+          const chunk = codes.slice(start, start + 4);
+          const loaded = await Promise.all(chunk.map(async code => {
+            try { return { code, bars: closedBars(await loadBars({ code, assetType: pending.find(item => item.code === code)?.assetType || "stock" }, { signal: runSignal })) }; }
+            catch (error) {
+              if (runSignal.aborted || error?.name === "AbortError") return { code, aborted: true };
+              return { code, failed: true };
+            }
+          }));
+          if (loaded.some(item => item.aborted)) break;
+          for (const item of loaded) {
+            if (item.failed) { failed += 1; continue; }
+            if (!item.bars) continue;
+            for (const signal of pending.filter(entry => entry.code === item.code)) {
+              const outcomes = evaluateSignal(signal, item.bars);
+              if (Object.keys(outcomes).length) updates.set(signal.id, outcomes);
+            }
           }
         }
-      }
-      // 读日线期间可能有新建议入库或用户点了关闭 / 反馈：重新读一遍最新数据，只把评分结果按 id 合并进去。
-      const state = read();
-      const expired = expireStale(state);
-      let evaluated = 0;
-      for (const signal of state.signals) {
-        const outcomes = updates.get(signal.id);
-        if (!outcomes) continue;
-        signal.outcomes = { ...outcomes, ...(signal.outcomes || {}) };
-        signal.evaluatedAt = new Date(now()).toISOString();
-        evaluated += 1;
-      }
-      if (evaluated || expired) save(state);
-      return { evaluated, failed };
-    })();
-    evaluating = task;
-    const clearEvaluating = () => { if (evaluating === task) evaluating = null; };
-    task.then(clearEvaluating, clearEvaluating);
-    return task;
+        // 读日线期间可能有新建议入库或用户点了关闭 / 反馈：重新读一遍最新数据，只把评分结果按 id 合并进去。
+        const state = read();
+        const expired = expireStale(state);
+        let evaluated = 0;
+        for (const signal of state.signals) {
+          const outcomes = updates.get(signal.id);
+          if (!outcomes) continue;
+          signal.outcomes = { ...outcomes, ...(signal.outcomes || {}) };
+          signal.evaluatedAt = new Date(now()).toISOString();
+          evaluated += 1;
+        }
+        if (evaluated || expired) save(state);
+        return { evaluated, failed };
+      })();
+      const flight = { promise: task, controller, subscribers: new Set() };
+      evaluating = flight;
+      const clearEvaluating = () => { if (evaluating === flight) evaluating = null; };
+      task.then(clearEvaluating, clearEvaluating);
+    }
+    return attachEvaluateSubscriber(evaluating, abort);
   }
 
   /** 只用已收盘的日线评分：盘中（15:05 前）丢掉当天那根，否则会用没走完的价格下结论，而且结论不会再改。 */

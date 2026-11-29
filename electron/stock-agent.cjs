@@ -436,8 +436,8 @@ async function runAgentTurn({ ai, tools, history = [], question, focus = null, p
     signal?.throwIfAborted();
     let reply;
     const onJsonToken = typeof onStream === "function" ? (_delta, acc, meta) => {
-      const preview = extractStreamPreview(acc || meta?.reasoning || "");
-      if (preview) onStream({ phase: "token", text: preview });
+      const raw = acc || meta?.reasoning || "";
+      if (raw) onStream({ phase: "token", raw, mode: "json" });
     } : undefined;
     const messageBudget = Math.max(4000, effectiveContextChars - system.length);
     const budgetedMessages = trimMessagesToBudget(messages, messageBudget, turns.length);
@@ -508,8 +508,7 @@ async function runAgentTurn({ ai, tools, history = [], question, focus = null, p
   // 兜底：模型一直没给结论（或没按 JSON 回答），用已查到的数据直接写正文。
   signal?.throwIfAborted();
   const onPlainToken = typeof onStream === "function" ? (_delta, acc) => {
-    const preview = clip(acc, MAX_ANSWER);
-    if (preview) onStream({ phase: "token", text: preview });
+    if (acc) onStream({ phase: "token", raw: acc, mode: "plain" });
   } : undefined;
   const text = await ai.chat({ system: FINAL_ONLY_SYSTEM, json: false, temperature: 0.3, maxTokens: 3500, signal, ...(onPlainToken ? { onToken: onPlainToken } : {}),
     user: fitJson({ question: clip(question, MAX_QUESTION), ...(focus ? { focus } : {}), ...(skills.length ? { skills: skills.map(skill => skill.name) } : {}), conversation: turns.slice(-4),
@@ -658,7 +657,7 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
       content: item.role === "user" && item.focus ? `${item.content}（当时关注：${item.focus.name}${item.focus.code ? ` ${item.focus.code}` : ""}）` : item.content }));
     thread.messages.push({ id: id(), role: "user", content: question, at: createdAt, ...(focus ? { focus } : {}), ...(skillTags.length ? { skills: skillTags } : {}) });
     thread.updatedAt = createdAt;
-    persist(current, { pinIds: [thread.id] });
+    persist(current, { pinIds: [thread.id], owned: true });
 
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, shutdownController.signal]);
@@ -671,31 +670,38 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
     const userContext = allowPersonalContext ? sanitizeUserContext(input.userContext) : null;
     // Each model transport and each tool subscription belongs to this producer.
     // Logical cancellation updates the UI promptly; .drained retains admission.
-    // 节流合帧：模型每个 token 都回调一次，逐 token 全量经 IPC 发送既贵又让界面逐字卡帧。
-    // 120ms 一批，期间只保留最新文本；正常完成时先 flush 再关闭，失败/取消时直接丢弃缓冲并关闭，
-    // 防止中止后的定时器或迟到分片在 error/done 事件之后继续发出 token。
+    // 节流合帧：模型每个 token 都回调一次，逐 token 解析/截断并经 IPC 发送既贵又让界面逐字卡帧。
+    // 回调里只做 O(1) 引用赋值，每 120ms 在 flush 里统一做一次 extractStreamPreview + clip；
+    // 正常完成时先 flush 再关闭，失败/取消时直接丢弃缓冲并关闭，防止中止后的定时器或迟到分片在 error/done 之后继续发出 token。
     const streamPump = (() => {
-      let pendingText = "";
+      let pendingRaw = "";
+      let pendingMode = "json";
       let timer = null;
       let closed = false;
       const flush = () => {
         if (timer) { clearTimeout(timer); timer = null; }
-        if (closed || !pendingText) return;
-        const text = pendingText;
-        pendingText = "";
+        if (closed || !pendingRaw) return;
+        const raw = pendingRaw;
+        const mode = pendingMode;
+        pendingRaw = "";
+        const text = mode === "plain" ? clip(raw, MAX_ANSWER) : extractStreamPreview(raw);
+        if (!text) return;
+        run.streamText = text;
         emitEvent({ channel: "agent", runId: run.id, conversationId: thread.id, phase: "token", text });
       };
       const close = (flushPending = false) => {
         if (closed) return;
         if (flushPending) flush();
         if (timer) { clearTimeout(timer); timer = null; }
-        pendingText = "";
+        pendingRaw = "";
         closed = true;
       };
       return Object.assign(evt => {
-        if (closed || typeof evt?.text !== "string" || !evt.text) return;
-        run.streamText = clip(evt.text, MAX_ANSWER);
-        pendingText = run.streamText;
+        if (closed) return;
+        const raw = typeof evt?.raw === "string" ? evt.raw : typeof evt?.text === "string" ? evt.text : "";
+        if (!raw) return;
+        pendingRaw = raw;
+        pendingMode = evt?.mode === "plain" ? "plain" : "json";
         if (!timer) timer = setTimeout(flush, 120);
         if (timer && typeof timer.unref === "function") timer.unref();
       }, { flush, close });
@@ -727,7 +733,7 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
       if (message.focus && !liveThread.focus) liveThread.focus = message.focus;
       liveThread.messages.push(message);
       liveThread.updatedAt = message.at;
-      try { persist(candidate, { keepOnFailure: true }); }
+      try { persist(candidate, { keepOnFailure: true, owned: true }); }
       catch { unsavedMessages.add(message.id); } // Visible answer retained for retry.
     };
     const turn = task.then(result => {
@@ -786,7 +792,7 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
     const current = structuredClone(read());
     const target = String(conversationId || "");
     current.conversations = current.conversations.filter(item => item.id !== target);
-    persist(current);
+    persist(current, { owned: true });
     for (const run of runs.values()) if (run.conversationId === target && run.status === "running") run.controller.abort();
     return state();
   }
@@ -800,7 +806,7 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
       current.profileId = input.profileId;
     }
     if (Array.isArray(input.skillIds)) current.skillIds = skillLib.resolveSkills(input.skillIds, current.skills).map(skill => skill.id);
-    persist(current);
+    persist(current, { owned: true });
     return state();
   }
 
@@ -813,7 +819,7 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
     const skill = skillLib.normalizeCustomSkill(input, { toolIds: new Set(tools.catalog.map(tool => tool.id)), id: existing?.id || `sk_${id().replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 16).padEnd(6, "0")}` });
     if (current.skills.some(other => other.id !== skill.id && other.name === skill.name) || skillLib.BUILTIN_SKILLS.some(other => other.name === skill.name)) throw agentError(`已经有叫「${skill.name}」的打法了，换个名字`);
     current.skills = existing ? current.skills.map(other => other.id === skill.id ? skill : other) : [...current.skills, skill];
-    persist(current);
+    persist(current, { owned: true });
     return { ...state(), savedSkillId: skill.id };
   }
 
@@ -821,7 +827,7 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
     const current = structuredClone(read());
     current.skills = current.skills.filter(skill => skill.id !== String(skillId || ""));
     current.skillIds = current.skillIds.filter(item => item !== String(skillId || ""));
-    persist(current);
+    persist(current, { owned: true });
     return state();
   }
 

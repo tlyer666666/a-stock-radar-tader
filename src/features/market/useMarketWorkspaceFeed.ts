@@ -353,13 +353,18 @@ export function useMarketWorkspaceFeed({
     };
   }, [query, searchComposing, fetchSecuritySuggestions]);
 
+  const sourceHealthJsonRef = useRef("");
   useEffect(() => {
     if (settingsLoadState !== "ready" || typeof window.stockApi?.getMarketSourceHealth !== "function") return;
     let active = true;
     const readHealth = async () => {
       try {
         const next = await window.stockApi.getMarketSourceHealth!();
-        if (active) setSourceHealth(next);
+        if (!active) return;
+        const serialized = JSON.stringify(next ?? null);
+        if (serialized === sourceHealthJsonRef.current) return;
+        sourceHealthJsonRef.current = serialized;
+        setSourceHealth(next);
       } catch {
         // 健康度只用于提示，读取失败不影响行情本身。
       }

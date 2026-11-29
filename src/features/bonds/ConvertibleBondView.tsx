@@ -1,3 +1,4 @@
+import { mutateWatchlist } from "../collections/watchlistIO";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Coins, Copy, RefreshCw, Search, X } from "lucide-react";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
@@ -201,8 +202,7 @@ export default function ConvertibleBondView({
       return;
     }
     if (typeof api?.getWatchlist !== "function" || typeof api?.saveWatchlist !== "function") return;
-    void api.getWatchlist().then(async current => {
-      const list = Array.isArray(current) ? current : [];
+    void mutateWatchlist(list => {
       const existing = list.find(item => item.code === sec.code);
       const isFav = Boolean(existing && (existing.favorite || !existing.autoAdded));
       const now = new Date().toISOString();
@@ -218,9 +218,10 @@ export default function ConvertibleBondView({
         : existing
           ? list.map(item => item.code === sec.code ? { ...item, favorite: true, favoriteAddedAt: now } : item)
           : [...list, { ...sec, createdAt: now, favoriteAddedAt: now, favorite: true, autoAdded: false, note: "" }];
-      const saved = await api.saveWatchlist(next);
-      if (alive.current) setLocalFavCodes(new Set(saved.filter(item => item.favorite || !item.autoAdded).map(item => item.code)));
-      onShowToast?.(isFav ? `已将 ${sec.name} 移出自选` : `已将 ${sec.name} 加入自选`);
+      return next;
+    }, { accept: saved => { if (alive.current) setLocalFavCodes(new Set(saved.filter(item => item.favorite || !item.autoAdded).map(item => item.code))); } }).then(saved => {
+      const isFav = saved.some(item => item.code === sec.code && (item.favorite || !item.autoAdded));
+      onShowToast?.(isFav ? `已将 ${sec.name} 加入自选` : `已将 ${sec.name} 移出自选`);
     }).catch(() => {
       onShowToast?.("自选保存失败");
     });

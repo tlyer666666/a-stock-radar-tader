@@ -252,9 +252,6 @@ function App() {
     setSettingsRequestSeq(seq => seq + 1);
     setView("settings");
   }, []);
-  if (typeof window !== "undefined") {
-    window.__aStockOpenSettings = openSettings;
-  }
 
   useEffect(() => {
     applySavedVisualPreferences();
@@ -776,7 +773,7 @@ function App() {
     return [...merged.values()];
   }, [payload?.security, limitUps, holdings, favoriteItems, observationItems]);
 
-  const navItems = [
+  const navItems = useMemo(() => [
     { id: "cockpit" as View, label: "今日驾驶舱", icon: Radar },
     { id: "dashboard" as View, label: "涨停监控", icon: LayoutDashboard },
     { id: "t-assistant" as View, label: "做T助手", icon: ArrowDownUp },
@@ -799,7 +796,12 @@ function App() {
     { id: "compare" as View, label: "多股同列", icon: BarChart3 },
     { id: "review" as View, label: "专业复盘", icon: BookOpenCheck },
     { id: "backtest" as View, label: "回测中心", icon: LineChart }
-  ];
+  ], []);
+
+  const navCounts = useMemo(
+    () => ({ favorites: favoriteItems.length, holdings: holdings.length, notes: notes.awaitingCount }),
+    [favoriteItems.length, holdings.length, notes.awaitingCount]
+  );
 
   const providerLabel = (provider: unknown) => {
     if (provider === "ths") return "同花顺";
@@ -851,7 +853,7 @@ function App() {
       <WorkspaceNavigation
         items={navItems}
         active={view}
-        counts={{ favorites: favoriteItems.length, holdings: holdings.length, notes: notes.awaitingCount }}
+        counts={navCounts}
         collapsed={navigationCollapsed}
         coreOnly={sidebarCoreOnly}
         onToggleCoreOnly={toggleSidebarCoreOnly}
@@ -1075,6 +1077,7 @@ function App() {
           refreshPaperPositions,
           settingsCategory,
           settingsRequestSeq,
+          sourceHealth,
           openSettings
         })}
 

@@ -550,9 +550,18 @@ async function discoverLimitUps(options = {}) {
   };
 }
 
+function isTradingDayCn(dateStr) {
+  const session = _backtest.dailyBarCalendar?.isSession?.(dateStr);
+  if (typeof session === "boolean") return session;
+  const day = new Date(`${dateStr}T00:00:00Z`).getUTCDay();
+  return day !== 0 && day !== 6;
+}
+
 async function discoverRecentLimitUpSnapshot(days = 10, options = {}) {
   const count = Math.max(1, Math.min(20, Number(days) || 10));
-  const pools = await recentLimitUpPools(count, options);
+  const pools = typeof options?.loadPools === "function"
+    ? await options.loadPools(count, options)
+    : await recentLimitUpPools(count, options);
   const poolProviders = [
     ...new Set(pools.flatMap((day) =>
       Array.isArray(day.providers) && day.providers.length
@@ -560,8 +569,18 @@ async function discoverRecentLimitUpSnapshot(days = 10, options = {}) {
         : [String(day.provider || "")]
     ).filter(Boolean))
   ];
+  // T+N 按「池日期距今天隔了几个交易日」算，不能用池数组下标：
+  // 今天是交易日但盘前池未确认时，数组从昨天开始排——下标会比真实的交易日间隔小 1，
+  // 最新一批涨停股会被错标成 T（小于 1）而整批掉出观察池。
+  // 周末/法定节假日休市时今天不是交易日，不能把周五涨停股提前标成 T+1。
+  // 北京时间今天（不能用 UTC 日期：盘后 15:00-24:00 会差一天）；池日期已是 YYYY-MM-DD 或 YYYYMMDD，统一归一。
+  const todayCn = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+  const latestPoolDate = displayDate(pools[0]?.date || "");
+  const todayUnconfirmed = Boolean(latestPoolDate && latestPoolDate < todayCn && isTradingDayCn(todayCn));
   const unique = new Map();
-  for (const [tradingDaysSince, day] of pools.entries()) {
+  for (const [poolIndex, day] of pools.entries()) {
+    // 池日期是已确认序列里的第 poolIndex 个最近交易日；今天未确认时它距今天还要再多隔一天。
+    const tradingDaysSince = poolIndex + (todayUnconfirmed ? 1 : 0);
     for (const item of day.pool) {
       const code = String(item.code || "");
       const name = String(item.name || "");

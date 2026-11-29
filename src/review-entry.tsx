@@ -8,24 +8,78 @@ import { allowPreviewRuntime } from "./runtimePreview";
 import "./styles/review-index.css";
 
 let mountedRoot: Root | null = null;
+let globalErrorHandlersInstalled = false;
+
+function redactErrorText(raw: unknown, maxLen = 1000): string {
+  const text = String(raw || "")
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]")
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "sk-[REDACTED]")
+    .replace(/([?&](?:token|key|apikey|api_key|secret|password|refresh_token)=)[^&\s]+/gi, "$1[REDACTED]");
+  return text.slice(0, maxLen);
+}
+
+function reportGlobalRendererError(source: string, message: unknown, stack?: unknown) {
+  try {
+    const reporter = window.stockApi?.reportRendererError;
+    if (typeof reporter !== "function") return;
+    const stackText = stack ? redactErrorText(stack, 2000) : "";
+    const maybePromise = reporter({
+      source,
+      message: redactErrorText(message || "Unknown renderer error", 500),
+      ...(stackText ? { stack: stackText } : {})
+    });
+    if (maybePromise && typeof maybePromise.catch === "function") {
+      void maybePromise.catch(() => undefined);
+    }
+  } catch {
+    // Never throw from global error reporting.
+  }
+}
+
+function installGlobalErrorHandlers() {
+  if (globalErrorHandlersInstalled || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  globalErrorHandlersInstalled = true;
+  window.addEventListener("error", (event) => {
+    const err = event.error as Error | undefined;
+    reportGlobalRendererError("review:window:error", err?.message || event.message, err?.stack);
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    const reason = event.reason as Error | unknown;
+    const message = reason instanceof Error ? reason.message : String(reason || "Unhandled rejection");
+    const stack = reason instanceof Error ? reason.stack : undefined;
+    reportGlobalRendererError("review:window:unhandledrejection", message, stack);
+  });
+}
 
 export function mountProfessionalReview(container: Element): () => void {
   if (mountedRoot) {
     throw new Error("专业复盘模块已经挂载；请先卸载再重新挂载。");
   }
-  const apiAvailable = !!window.stockApi || initializeStockApi(allowPreviewRuntime());
+  installGlobalErrorHandlers();
   const root = createRoot(container);
   mountedRoot = root;
-  root.render(
-    <React.StrictMode>
-      {apiAvailable ? (
-        <AppErrorBoundary>
-          <ProfessionalReview />
-        </AppErrorBoundary>
-      ) : <DataBridgeFailure />}
-    </React.StrictMode>
-  );
   let disposed = false;
+  const renderReview = (apiAvailable: boolean) => {
+    if (disposed) return;
+    root.render(
+      <React.StrictMode>
+        {apiAvailable ? (
+          <AppErrorBoundary>
+            <ProfessionalReview />
+          </AppErrorBoundary>
+        ) : <DataBridgeFailure />}
+      </React.StrictMode>
+    );
+  };
+  if (window.stockApi) {
+    renderReview(true);
+  } else if (allowPreviewRuntime()) {
+    void import("./previewApi")
+      .then(({ createPreviewApi }) => renderReview(initializeStockApi(true, createPreviewApi)))
+      .catch(() => renderReview(initializeStockApi(false)));
+  } else {
+    renderReview(initializeStockApi(false));
+  }
   return () => {
     if (disposed) return;
     disposed = true;

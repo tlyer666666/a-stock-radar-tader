@@ -235,3 +235,68 @@ test("H5, H6, M4 & L2: flat RSI is 50, abort does not write degraded/lastRunAt, 
   await api2.run();
   assert.equal(state2.history.length, 1, "degraded dedup uses Beijing date, not UTC date");
 });
+
+test("M5: aborting Caller A on a shared alert-rules run leaves Caller B completing normally; aborting all callers aborts the producer", async () => {
+  let state = { version: 1, rules: [rule("ma_cross", { direction: "above", window: 5 })], history: [], cooldowns: {}, lastRunAt: "" };
+  let producerSignal = null;
+  let releaseBars;
+  const barsGate = new Promise(resolve => { releaseBars = resolve; });
+  let loadCalls = 0;
+  const api = createAlertRules({
+    store: { read: () => structuredClone(state), write: value => { state = structuredClone(value); } },
+    loadBars: async (_target, { signal } = {}) => {
+      loadCalls += 1;
+      producerSignal = signal;
+      await new Promise((resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason || Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+        barsGate.then(resolve, reject);
+      });
+      return series([...Array(25).fill(10), 9.8, 10.6]);
+    },
+    loadTargets: async () => ({ watchlist: [], holdings: [] }),
+    loadBoard: async () => null,
+    now: () => cn("2026-11-26T15:30:00")
+  });
+
+  const acA = new AbortController();
+  const acB = new AbortController();
+  const pA = api.run({ signal: acA.signal });
+  const pB = api.run({ signal: acB.signal });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(loadCalls, 1, "concurrent runs share a single producer");
+
+  acA.abort(Object.assign(new Error("caller A aborted"), { name: "AbortError" }));
+  await assert.rejects(pA, /caller A aborted/);
+  assert.equal(producerSignal.aborted, false, "producer must stay alive while Caller B is active");
+
+  releaseBars();
+  const resB = await pB;
+  assert.equal(resB.results.length, 1);
+  assert.equal(resB.results[0].status, "triggered", "Caller B receives full evaluation results");
+
+  // Second run: both Caller 1 and Caller 2 abort -> producer aborts and both reject promptly
+  let producerSignal2 = null;
+  const api2 = createAlertRules({
+    store: { read: () => structuredClone(state), write: value => { state = structuredClone(value); } },
+    loadBars: (_target, { signal } = {}) => {
+      producerSignal2 = signal;
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason || Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+      });
+    },
+    loadTargets: async () => ({ watchlist: [], holdings: [] }),
+    loadBoard: async () => null,
+    now: () => cn("2026-11-27T15:30:00")
+  });
+  const c1 = new AbortController();
+  const c2 = new AbortController();
+  const r1 = api2.run({ signal: c1.signal });
+  const r2 = api2.run({ signal: c2.signal });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  c1.abort(Object.assign(new Error("c1 abort"), { name: "AbortError" }));
+  await assert.rejects(r1, /c1 abort/);
+  assert.equal(producerSignal2.aborted, false, "producer still alive while c2 is subscribed");
+  c2.abort(Object.assign(new Error("c2 abort"), { name: "AbortError" }));
+  await assert.rejects(r2, /c2 abort/);
+  assert.equal(producerSignal2.aborted, true, "producer aborts once all subscribers abort");
+});

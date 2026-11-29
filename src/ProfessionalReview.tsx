@@ -1148,6 +1148,7 @@ export function resolveStockReviewPlanRows(data: StockReviewSnapshot | null | un
 }
 
 type ProfessionalReviewProps = {
+  active?: boolean;
   onOpenStock?: (stock: { code: string; name: string; secid: string }) => void;
   onAddToT?: (stock: { code: string; name: string; secid: string }) => void;
   onAddQuickPlan?: ((security: { code: string; name: string; secid: string }, latestPrice?: number | null) => void) | undefined;
@@ -1157,6 +1158,7 @@ type ProfessionalReviewProps = {
 };
 
 export default function ProfessionalReview({
+  active = true,
   onOpenStock,
   onAddToT,
   onAddQuickPlan,
@@ -1237,16 +1239,50 @@ export default function ProfessionalReview({
     return () => { active = false; };
   }, [archiveKey, previewMode]);
 
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const prevActiveRef = useRef(active);
+  const dirtySyncRef = useRef({ archive: false, plans: false });
+
+  useEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = active;
+    if (!wasActive && active) {
+      if (dirtySyncRef.current.archive) {
+        dirtySyncRef.current.archive = false;
+        setArchive(loadCurrentArchive(previewMode));
+      }
+      if (dirtySyncRef.current.plans) {
+        dirtySyncRef.current.plans = false;
+        setPlanVersion(v => v + 1);
+      }
+    }
+  }, [active, previewMode]);
+
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key === REVIEW_ARCHIVE_KEY || event.key === archiveKey || event.key === null) {
-        setArchive(loadCurrentArchive(previewMode));
+        if (activeRef.current) {
+          setArchive(loadCurrentArchive(previewMode));
+        } else {
+          dirtySyncRef.current.archive = true;
+        }
       }
       if (event.key === TREND_PLAN_STORAGE_KEY || event.key === null) {
-        setPlanVersion(v => v + 1);
+        if (activeRef.current) {
+          setPlanVersion(v => v + 1);
+        } else {
+          dirtySyncRef.current.plans = true;
+        }
       }
     };
-    const syncPlans = () => setPlanVersion(v => v + 1);
+    const syncPlans = () => {
+      if (activeRef.current) {
+        setPlanVersion(v => v + 1);
+      } else {
+        dirtySyncRef.current.plans = true;
+      }
+    };
     window.addEventListener("storage", sync);
     window.addEventListener("a-stock-radar:trend-plans-updated", syncPlans);
     return () => {

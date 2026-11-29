@@ -32,12 +32,14 @@ const BacktestView = lazy(() =>
 const ProfessionalReview = lazy(() => import("../ProfessionalReview").then((module) => ({ default: memo(module.default) })));
 
 function KeepAliveProfessionalReview({
+  active,
   openAnalysis,
   addNoteToT,
   openBacktest,
   navigateTo,
   holdings
 }: {
+  active: boolean;
   openAnalysis: AppWorkspaceRoutesProps["openAnalysis"];
   addNoteToT: AppWorkspaceRoutesProps["addNoteToT"];
   openBacktest: AppWorkspaceRoutesProps["openBacktest"];
@@ -60,11 +62,46 @@ function KeepAliveProfessionalReview({
   );
   return (
     <ProfessionalReview
+      active={active}
       onOpenStock={handleOpenStock}
       onAddToT={addNoteToT}
       onOpenBacktest={handleOpenBacktest}
       onNavigate={handleNavigate}
       holdings={holdings}
+    />
+  );
+}
+
+function KeepAlivePortfolioBacktest({
+  active,
+  initialStrategyContext,
+  initialSecurities,
+  onBack,
+  backLabel,
+  onOpenSingle,
+  onOpenSecurity
+}: {
+  active: boolean;
+  initialStrategyContext: NonNullable<BacktestViewProps["draft"]["strategyContext"]> | null;
+  initialSecurities: Security[];
+  onBack: () => void;
+  backLabel: string;
+  onOpenSingle: () => void;
+  onOpenSecurity: (security: Security) => void;
+}) {
+  const frozenPropsRef = useRef({ backLabel, initialStrategyContext });
+  if (active) {
+    frozenPropsRef.current = { backLabel, initialStrategyContext };
+  }
+  return (
+    <PortfolioBacktestView
+      active={active}
+      initialStrategyContext={frozenPropsRef.current.initialStrategyContext}
+      initialSecurities={initialSecurities}
+      onBack={onBack}
+      backLabel={frozenPropsRef.current.backLabel}
+      onOpenSingle={onOpenSingle}
+      onOpenSecurity={onOpenSecurity}
     />
   );
 }
@@ -216,6 +253,7 @@ type AppWorkspaceRoutesProps = {
   refreshPaperPositions?: (() => Promise<void> | void) | undefined;
   settingsCategory?: string | undefined;
   settingsRequestSeq?: number | undefined;
+  sourceHealth?: MarketSourceHealth | null | undefined;
   openSettings?: ((category?: string) => void) | undefined;
 };
 
@@ -778,6 +816,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           <WorkspaceErrorBoundary key="review" label="专业复盘" onReturnHome={() => navigateTo("signals")}>
             <Suspense fallback={<LoadingState />}>
               <KeepAliveProfessionalReview
+                active={view === "review"}
                 openAnalysis={openAnalysis}
                 addNoteToT={addNoteToT}
                 openBacktest={openBacktest}
@@ -792,7 +831,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
         <div hidden={!portfolioActive}>
           <WorkspaceErrorBoundary key="portfolio" label="组合回测" onReturnHome={() => navigateTo("signals")}>
             <Suspense fallback={<LoadingState />}>
-              <PortfolioBacktestView
+              <KeepAlivePortfolioBacktest
                 active={portfolioActive}
                 initialStrategyContext={backtestDraft.strategyContext || null}
                 initialSecurities={portfolioInitialSecurities}
@@ -861,6 +900,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               loadState={settingsLoadState}
               initialCategory={settingsCategory}
               categoryRequestSeq={settingsRequestSeq}
+              sourceHealth={props.sourceHealth}
               onSave={async (next) => {
                 const analysisGeneration = analysisRequestId.current;
                 const refreshTarget = latestAnalysis.current?.security;

@@ -253,6 +253,9 @@ export function createPreviewApi(): Window["stockApi"] {
         picks: []
       };
     },
+    async reportRendererError() {
+      return { ok: true };
+    },
     ...(aiAndWorkspace.ai ? {
       ai: {
         ...aiAndWorkspace.ai,

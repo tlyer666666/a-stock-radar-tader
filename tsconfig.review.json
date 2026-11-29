@@ -2,7 +2,7 @@
   "extends": "./tsconfig.json",
   "include": [
     "src/vite-env.d.ts",
-    "src/AppErrorBoundary.tsx",
+    "src/components/AppErrorBoundary.tsx",
     "src/ProfessionalReview.tsx",
     "src/previewApi.ts",
     "src/review-entry.tsx",

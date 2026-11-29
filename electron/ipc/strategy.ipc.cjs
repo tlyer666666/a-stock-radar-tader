@@ -30,15 +30,17 @@ function registerStrategyIpc({
   handleTrustedIpc("strategy:scan", (event, options = {}) => {
     const safeOptions = options && typeof options === "object" && !Array.isArray(options) ? options : {};
     if (safeOptions.statusOnly === true) {
-      const progress = typeof getStrategyScanProgress === "function"
-        ? getStrategyScanProgress()
-        : { active: false, processed: 0, total: 0, hits: 0, fetched: 0, startedAt: null, etaSeconds: null };
-      const barSummary = typeof getDailyBarCoverage === "function" ? getDailyBarCoverage() : null;
-      return {
-        statusOnly: true,
-        progress,
-        ...(barSummary ? { dailyBarsCount: barSummary.fileCount, estimatedCoverageRatio: barSummary.estimatedRatio } : {})
-      };
+      return (async () => {
+        const progress = typeof getStrategyScanProgress === "function"
+          ? getStrategyScanProgress()
+          : { active: false, processed: 0, total: 0, hits: 0, fetched: 0, startedAt: null, etaSeconds: null };
+        const barSummary = typeof getDailyBarCoverage === "function" ? await getDailyBarCoverage() : null;
+        return {
+          statusOnly: true,
+          progress,
+          ...(barSummary ? { dailyBarsCount: barSummary.fileCount, estimatedCoverageRatio: barSummary.estimatedRatio } : {})
+        };
+      })();
     }
     const runtime = serviceRequestRuntime(event, safeOptions);
     const settings = settingsForService();

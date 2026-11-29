@@ -134,8 +134,10 @@ function getHexinToken(forceRefresh = false) {
   if (!factory) return "";
   try {
     const token = String(factory() || "");
-    if (token.length < 20) {
-      recordError("token-too-short", new Error(`hexin-v token 长度异常（${token.length}）`));
+    // 形态校验：生成异常时 vendored 外层 catch 会把 Error 对象当返回值返回，String() 后长度也能超过 20——
+    // 不严校验就会把「Error: …」写进 Cookie 缓存 55 秒，全部接口 401 且不留痕。
+    if (!/^[A-Za-z0-9_+-]{20,200}$/.test(token)) {
+      recordError("token-malformed", new Error(`hexin-v token 形态异常（长度 ${token.length}）`));
       return "";
     }
     cachedToken = token;

@@ -100,7 +100,7 @@ test("edgeGateFromStats evaluates sample thresholds, win rate, average return, a
   assert.equal(strong.penalty, 0);
 });
 
-test("analyzeSecurity still computes limit-up events and AVWAP when unadjusted replayHistory fails and core.history is forward-adjusted", async (t) => {
+test("analyzeSecurity fails closed with a degraded marker when unadjusted replayHistory fails (no forward-adjusted fallback)", async (t) => {
   const { resetMarketSourceHealth } = require("./market-source-health.cjs");
   const originalFetch = global.fetch;
   resetMarketSourceHealth();
@@ -157,9 +157,12 @@ test("analyzeSecurity still computes limit-up events and AVWAP when unadjusted r
     { code: "600999", secid: "1.600999", name: "回归测试股" },
     { provider: "eastmoney", fallbackEnabled: true }
   );
-  assert.ok(result.analysis.limitEvent, "limitEvent must still be detected when unadjusted replayHistory fails");
-  assert.equal(result.analysis.limitEvent.date, dates[25]);
-  assert.ok(Number.isFinite(result.analysis.avwap) && result.analysis.avwap > 0, `AVWAP must be finite and positive, got ${result.analysis.avwap}`);
+  // fail-closed 语义（2026-11-29 修正）：不复权源失败时不得退回前复权序列——
+  // 除权附近的涨停目标价用前复权价算是错的。「未识别事件」必须带着 degraded 标记，
+  // 让界面知道这是取数失败而不是真的没有涨停事件。
+  assert.equal(result.analysis.limitEvent ?? null, null, "unadjusted history missing must fail closed, not fall back to forward-adjusted prices");
+  assert.ok(result.degradedSources.includes("unadjusted_history"), "degraded source must be surfaced");
+  assert.match(String(result.warning || ""), /不复权历史行情获取失败/);
 });
 
 test("C-4 & C-5: edgeGateFromStats deducts costs for gross stats, uses settled independent samples, and never coerces null metrics to zero", () => {

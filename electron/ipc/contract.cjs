@@ -67,6 +67,7 @@ const MAIN_IPC_CHANNELS = Object.freeze([
   "backup:status",
   "bond:list",
   "diagnostics:corrupted-on-load",
+  "diagnostics:report-renderer-error",
   "etf:list",
   "etf:rotation",
   "holdings:get",
@@ -295,6 +296,15 @@ const VALIDATORS = new Map([
     if (input.status !== undefined && !["closed", "invalidated"].includes(input.status)) return "AI 建议状态无效";
     if (input.feedback !== undefined && input.feedback !== null && !["useful", "not_useful"].includes(input.feedback)) return "AI 建议反馈值无效";
     if (input.remove !== undefined && typeof input.remove !== "boolean") return "AI 建议删除参数无效";
+    return null;
+  }],
+  ["diagnostics:report-renderer-error", args => {
+    const input = args[0];
+    if (!isPlainObject(input)) return "渲染进程错误上报参数必须为对象";
+    if (input.source !== undefined && (typeof input.source !== "string" || input.source.length > 120)) return "错误来源字段无效";
+    if (input.message !== undefined && (typeof input.message !== "string" || input.message.length > 4000)) return "错误消息字段无效";
+    if (input.stack !== undefined && (typeof input.stack !== "string" || input.stack.length > 16000)) return "错误堆栈字段无效";
+    if (input.componentStack !== undefined && (typeof input.componentStack !== "string" || input.componentStack.length > 16000)) return "组件堆栈字段无效";
     return null;
   }]
 ]);

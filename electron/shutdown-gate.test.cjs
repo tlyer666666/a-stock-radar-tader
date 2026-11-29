@@ -100,15 +100,18 @@ test("native quit microtask checkpoint cannot re-enter quit before the original 
   assert.equal(shutdowns, 1, "the first prevented quit must not overwrite the final quit state");
 });
 
-test("a deferred complete failure rejects completion without another cleanup or uncaught callback", async () => {
+test("L2: a deferred complete failure routes through onError without unhandled rejection or another cleanup", async () => {
   const error = new Error("quit failed");
+  const reported = [];
   let cleanups = 0;
   const gate = createShutdownGate({
     cleanup() { cleanups++; },
-    complete() { throw error; }
+    complete() { throw error; },
+    onError(err) { reported.push(err); }
   });
   const completion = gate({ preventDefault() {} });
-  await assert.rejects(completion, actual => actual === error);
+  await completion;
+  assert.deepEqual(reported, [error]);
   assert.equal(gate({ preventDefault() { assert.fail("final quit must not be prevented"); } }), completion);
   assert.equal(cleanups, 1);
 });

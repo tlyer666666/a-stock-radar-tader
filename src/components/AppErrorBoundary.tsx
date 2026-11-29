@@ -20,6 +20,24 @@ type WorkspaceErrorBoundaryState = {
   attempt: number;
 };
 
+function reportBoundaryError(source: string, error: Error, componentStack?: string | null) {
+  try {
+    const reporter = typeof window !== "undefined" ? window.stockApi?.reportRendererError : undefined;
+    if (typeof reporter !== "function") return;
+    const maybePromise = reporter({
+      source,
+      message: error?.message || String(error || "Unknown error"),
+      ...(error?.stack ? { stack: error.stack } : {}),
+      ...(componentStack ? { componentStack } : {})
+    });
+    if (maybePromise && typeof maybePromise.catch === "function") {
+      void maybePromise.catch(() => undefined);
+    }
+  } catch {
+    // Diagnostic reporting must never throw inside an error boundary.
+  }
+}
+
 export class WorkspaceErrorBoundary extends Component<
   WorkspaceErrorBoundaryProps,
   WorkspaceErrorBoundaryState
@@ -32,6 +50,7 @@ export class WorkspaceErrorBoundary extends Component<
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error(`工作区模块异常 (${this.props.label || "未知模块"})`, error, info.componentStack);
+    reportBoundaryError(`WorkspaceErrorBoundary:${this.props.label || "unknown"}`, error, info.componentStack);
   }
 
   private retry = () => {
@@ -91,6 +110,7 @@ export default class AppErrorBoundary extends Component<
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error("A股雷达界面发生未捕获异常", error, info.componentStack);
+    reportBoundaryError("AppErrorBoundary", error, info.componentStack);
   }
 
   private reload = () => {

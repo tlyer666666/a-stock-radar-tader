@@ -198,3 +198,63 @@ test("H2 & M5: safeAsset is excluded from pool, topN is clamped to pool length, 
   const delayed = runRetry.rebalances.find(item => item.in.includes("510500") && item.tradeDate === d2[mondayIdx + 1]);
   assert.ok(delayed || runRetry.rebalances.some(item => item.in.includes("510500")), "rebalance executes on the next tradable day after a short suspension");
 });
+
+test("H1: a 1-5 day suspended ETF keeps null in alignPrices, defers rebalance, and never trades at a stale forward-filled price", () => {
+  const dates = weekdays(140);
+  // Find a Monday after index 60 where 510500 has clearly overtaken 510300.
+  const mondayIdx = dates.findIndex((date, i) => i >= 80 && new Date(`${date}T00:00:00Z`).getUTCDay() === 1);
+  // Suspend 510500 for 2 trading days (Monday and Tuesday — strictly inside the old 1-5 day forward-fill window).
+  const suspendedDays = new Set([dates[mondayIdx], dates[mondayIdx + 1]]);
+  const sA = dates.map((date, i) => ({ date, close: i < 55 ? 1 * 1.003 ** i : 1 * 1.003 ** 55 * 0.997 ** (i - 55) }));
+  // Give 510500 a sharp +20% jump on Wednesday (resume day) so executing at stale Friday price vs real Wednesday price is unmistakably different.
+  const sB = dates
+    .map((date, i) => {
+      const base = i < 55 ? 1 * 0.999 ** i : 1 * 0.999 ** 55 * 1.006 ** (i - 55);
+      return { date, close: i >= mondayIdx + 2 ? base * 1.2 : base };
+    })
+    .filter(row => !suspendedDays.has(row.date));
+  const safe = line(dates, 100, 0.005);
+
+  // alignPrices must NOT forward-fill missing bars
+  const aligned = alignPrices({ "510300": sA, "510500": sB, "511880": safe });
+  assert.equal(aligned.prices["510500"][mondayIdx], null, "suspended Monday must stay null, not forward-filled");
+  assert.equal(aligned.prices["510500"][mondayIdx + 1], null, "suspended Tuesday must stay null, not forward-filled");
+  assert.ok(aligned.prices["510500"][mondayIdx + 2] > 0, "resumed Wednesday has a real traded price");
+
+  // Backtest must NEVER execute a buy/sell of 510500 on either suspended day
+  const run = backtest(
+    { "510300": sA, "510500": sB, "511880": safe },
+    normalizeConfig({ pool: ["510300", "510500"], safeAsset: "511880", lookback: 20, rebalance: "weekly", topN: 1, bufferPct: 0, costBps: 0 })
+  );
+  assert.ok(run);
+  for (const rb of run.rebalances) {
+    assert.ok(!suspendedDays.has(rb.tradeDate), `rebalance must never execute on suspended date ${rb.tradeDate}`);
+  }
+  const buyB = run.rebalances.find(rb => rb.in.includes("510500"));
+  assert.ok(buyB, "rebalance into 510500 still executes once tradable");
+  assert.ok(!suspendedDays.has(buyB.tradeDate), "entry into 510500 happens on a real traded bar");
+
+  // Also test selling a HELD ETF that is suspended for 2 days on a scheduled rebalance Monday/Tuesday:
+  const sellDates = weekdays(140);
+  const sellMon = sellDates.findIndex((date, i) => i >= 85 && new Date(`${date}T00:00:00Z`).getUTCDay() === 1);
+  const sellSuspended = new Set([sellDates[sellMon], sellDates[sellMon + 1]]);
+  // 510300 leads early (so it is held), then drops so 510500 takes over right before sellMon; 510300 is suspended on sellMon & sellMon+1.
+  const holdA = sellDates
+    .map((date, i) => ({ date, close: i < 65 ? 1 * 1.004 ** i : 1 * 1.004 ** 65 * 0.994 ** (i - 65) }))
+    .filter(row => !sellSuspended.has(row.date));
+  const riseB = sellDates.map((date, i) => ({ date, close: i < 65 ? 1 * 0.999 ** i : 1 * 0.999 ** 65 * 1.005 ** (i - 65) }));
+  const runSell = backtest(
+    { "510300": holdA, "510500": riseB, "511880": line(sellDates, 100, 0.005) },
+    normalizeConfig({ pool: ["510300", "510500"], safeAsset: "511880", lookback: 20, rebalance: "weekly", topN: 1, bufferPct: 0, costBps: 0 })
+  );
+  assert.ok(runSell);
+  for (const rb of runSell.rebalances) {
+    if (rb.out.includes("510300") || rb.in.includes("510300")) {
+      assert.ok(!sellSuspended.has(rb.tradeDate), `held 510300 must not be sold on suspended date ${rb.tradeDate}`);
+    }
+  }
+  // Mark-to-market equity during the 2-day suspension must stay continuous (no fake crash to 0)
+  for (let i = 1; i < runSell.equity.length; i += 1) {
+    assert.ok(runSell.equity[i] / runSell.equity[i - 1] - 1 > -0.1, "mark-to-market uses lastPrice during suspension without fake drawdown");
+  }
+});
