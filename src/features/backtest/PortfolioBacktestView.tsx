@@ -804,6 +804,7 @@ export default function PortfolioBacktestView({
   const [contributionPage, setContributionPage] = useState(1);
   const [tradePage, setTradePage] = useState(1);
   useEffect(() => {
+    setSignalTimelinePage(1);
     setContributionPage(1);
     setTradePage(1);
   }, [result]);
@@ -1658,13 +1659,13 @@ export default function PortfolioBacktestView({
                 {signalDateGroups.length > SIGNAL_DATES_PER_PAGE && (
                   <nav className="pbt-signal-pagination" aria-label="策略信号日期分页">
                     <button
-                      onClick={() => setSignalTimelinePage((current) => Math.max(1, current - 1))}
+                      onClick={() => setSignalTimelinePage(Math.max(1, safeSignalTimelinePage - 1))}
                       disabled={safeSignalTimelinePage <= 1}
                       aria-label="上一页信号日期"
                     ><ChevronLeft size={15} />上一页</button>
                     <span>第 {safeSignalTimelinePage} / {signalTimelinePages} 页，每页 {SIGNAL_DATES_PER_PAGE} 个日期</span>
                     <button
-                      onClick={() => setSignalTimelinePage((current) => Math.min(signalTimelinePages, current + 1))}
+                      onClick={() => setSignalTimelinePage(Math.min(signalTimelinePages, safeSignalTimelinePage + 1))}
                       disabled={safeSignalTimelinePage >= signalTimelinePages}
                       aria-label="下一页信号日期"
                     >下一页<ChevronRight size={15} /></button>
@@ -1710,14 +1711,14 @@ export default function PortfolioBacktestView({
                     <nav className="pbt-signal-pager" aria-label="每股账户贡献分页">
                       <button
                         type="button"
-                        onClick={() => setContributionPage((current) => Math.max(1, current - 1))}
+                        onClick={() => setContributionPage(Math.max(1, safePage - 1))}
                         disabled={safePage <= 1}
                         aria-label="上一页每股贡献"
                       ><ChevronLeft size={15} />上一页</button>
                       <span>第 {safePage} / {totalPages} 页，每页 {pageSize} 只</span>
                       <button
                         type="button"
-                        onClick={() => setContributionPage((current) => Math.min(totalPages, current + 1))}
+                        onClick={() => setContributionPage(Math.min(totalPages, safePage + 1))}
                         disabled={safePage >= totalPages}
                         aria-label="下一页每股贡献"
                       >下一页<ChevronRight size={15} /></button>
@@ -1764,14 +1765,14 @@ export default function PortfolioBacktestView({
                     <nav className="pbt-signal-pager" aria-label="账户交易明细分页">
                       <button
                         type="button"
-                        onClick={() => setTradePage((current) => Math.max(1, current - 1))}
+                        onClick={() => setTradePage(Math.max(1, safePage - 1))}
                         disabled={safePage <= 1}
                         aria-label="上一页交易明细"
                       ><ChevronLeft size={15} />上一页</button>
                       <span>第 {safePage} / {totalPages} 页，每页 {pageSize} 笔</span>
                       <button
                         type="button"
-                        onClick={() => setTradePage((current) => Math.min(totalPages, current + 1))}
+                        onClick={() => setTradePage(Math.min(totalPages, safePage + 1))}
                         disabled={safePage >= totalPages}
                         aria-label="下一页交易明细"
                       >下一页<ChevronRight size={15} /></button>

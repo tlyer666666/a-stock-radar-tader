@@ -188,6 +188,21 @@ function capItemsPreservingFavorites(items, limit = 500, isFavorite = (item) => 
   return retained;
 }
 
+// rename 提交后 fsync 目录项：只 fsync 文件不够——掉电时目录里的 rename 记录可能没落盘，
+// 主文件回滚成旧版。Windows 上目录 fsync 可能失败，best-effort。
+function fsyncDirectoryBestEffortSync(directory) {
+  try {
+    const handle = fs.openSync(directory, "r");
+    try { fs.fsyncSync(handle); } finally { fs.closeSync(handle); }
+  } catch { /* Windows 或特殊文件系统不支持目录 fsync，忽略 */ }
+}
+async function fsyncDirectoryBestEffortAsync(directory) {
+  try {
+    const handle = await fs.promises.open(directory, "r");
+    try { await handle.sync(); } finally { await handle.close(); }
+  } catch { /* best-effort */ }
+}
+
 function writeJsonAtomic(filePath, backupPath, value, validator, onBackupError, options = {}) {
   if (typeof validator === "function" && !validator(value)) throw jsonSchemaError();
   const directory = path.dirname(filePath);
@@ -259,6 +274,7 @@ function writeJsonAtomic(filePath, backupPath, value, validator, onBackupError, 
     try {
       renameWithRetrySync(temporaryPath, filePath);
       safeChmod(filePath, 0o600);
+      fsyncDirectoryBestEffortSync(directory);
     } catch (error) {
       // A failed primary commit must not make a newly prepared recovery copy
       // look like an accepted save on the next load, especially when the old
@@ -419,6 +435,7 @@ async function performWriteJsonAtomicAsync(filePath, backupPath, value, serializ
     try {
       await renameWithRetryAsync(temporaryPath, filePath);
       await safeChmodAsync(filePath, 0o600);
+      await fsyncDirectoryBestEffortAsync(path.dirname(filePath));
     } catch (error) {
       if (backupWasReplaced) {
         try {

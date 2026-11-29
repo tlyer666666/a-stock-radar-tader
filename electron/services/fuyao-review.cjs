@@ -61,11 +61,11 @@ async function getFuyaoReviewData(options = {}) {
 
 async function getFuyaoReviewSnapshot(options = {}) {
   if (!fuyao.configured()) return { review: { available: false, reason: "未配置同花顺扶摇 API Key（数据源设置里填写后即可显示）" }, industryPool: null };
-  const signal = serviceSignal();
   // 交易时段 60 秒刷新；收盘后、午休和休市日数据不再变化，改为 20 分钟，避免页面定时刷新反复调用按次计费的扶摇接口。
   // 两种时段各用一个固定键：开盘时不沿用休市缓存或订阅尚未完成的休市请求。
   const cacheKey = fuyaoDataMayChange() ? "review:live" : "review:closed";
   return serviceRuntime.cached(fuyaoReviewCache, cacheKey, () => (fuyaoDataMayChange() ? 60 * 1000 : 20 * 60 * 1000), async () => {
+    const signal = serviceSignal();
     const parts = {
       limitUp: () => fuyao.limitUpPool({ signal }),
       limitBreak: () => fuyao.limitBreakPool({ signal }),
@@ -80,6 +80,7 @@ async function getFuyaoReviewSnapshot(options = {}) {
     };
     const names = Object.keys(parts);
     const settled = await Promise.allSettled(names.map((name) => serviceRuntime.track(() => trackServiceRequest(parts[name]()))));
+    signal.throwIfAborted();
     const labels = { limitUp: "涨停池", limitBreak: "炸板池", limitDown: "跌停池", ladder: "连板天梯", hot: "24小时热股榜", skyrocket: "24小时飙升榜", hotHour: "1小时热股榜", skyrocketHour: "1小时飙升榜", dragonTiger: "龙虎榜", anomalies: "异动解读" };
     const clock = fuyaoClock(), live = fuyaoDataMayChange();
     // 只在本轮有其他分块成功时才沿用：全部失败仍按失败处理；也只沿用同一天、同一时段（盘中/休市）的数据，开盘时不拿开盘前的数据顶替。
@@ -144,7 +145,7 @@ async function getFuyaoReviewSnapshot(options = {}) {
       total: value.limitUp.total,
       stocks: value.limitUp.rows.map(({ code, name, boards, reason, isSt }) => ({ code, name, boards, reason, isSt }))
     } : null };
-  }, { forceRefresh: options?.forceRefresh === true });
+  }, { forceRefresh: options?.forceRefresh === true, ...(options?.signal ? { signal: options.signal } : {}) });
 }
 
 /**

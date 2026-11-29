@@ -44,14 +44,20 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
   const ai = createAiClient({ ...clientOptions, getConfig: activeConfig });
   let forceSeq = 0;
   const flightKey = (key, force) => (force === true ? `${key}:force:${++forceSeq}` : key);
-  const shared = (key, produce) => {
+  // subscriberSignal 是「这一位调用方」的取消信号：只决定他自己什么时候解脱。
+  // 共享 flight 的生产信号必须独立（服务级），否则第一个调用方取消会把底层请求杀掉、
+  // 搭车的其余调用方全部陪葬；反过来搭车者的取消也必须能解脱他自己（ref 计数生效）。
+  const shared = (key, produce, subscriberSignal = null) => {
     const signal = runtime.signal();
-    return runtime.track(() => producerContext.run(undefined, () => sharedRuntime.run("scan", key, { signal }, async () => {
-      runtime.checkpoint();
-      const value = await produce();
-      runtime.checkpoint();
-      return value;
-    })));
+    const signals = [signal, subscriberSignal].filter(item => Boolean(item && typeof item.aborted === "boolean" && typeof item.addEventListener === "function"));
+    const subSignal = signals.length > 1 ? AbortSignal.any(signals) : (signals[0] || undefined);
+    return runtime.track(() => producerContext.run(undefined, () => sharedRuntime.run("scan", key,
+      subSignal ? { signal: subSignal } : {}, async () => {
+        runtime.checkpoint();
+        const value = await produce();
+        runtime.checkpoint();
+        return value;
+      })));
   };
 
   // 本机缓存文件只由本服务读写：读一次后留在内存里，写入时同步更新（打开个股页、切换历史时不必反复解析整个文件）。
@@ -637,10 +643,13 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
     const { config, instructions, key } = keyedCacheKey(kind, asOfDate, extra, snap);
     if (!force) { const hit = readEntries().find(entry => entry.key === key); if (hit) return { ...hit.value, cached: true }; }
     return shared(flightKey(key, force === true), async () => {
-      const value = await produce(createAiReview({ ai: clientFor(config) }), instructions, options);
+      // 生产侧用 flight 自己的信号（producerContext 此时就是 flight 上下文）：全部订阅者取消或超时才中止。
+      // 调用方的 options.signal 只属于订阅层——传给 produce 会让「第一个调用方取消」杀掉共享 flight、搭车者陪葬。
+      const flightSignal = producerContext.getStore()?.signal;
+      const value = await produce(createAiReview({ ai: clientFor(config) }), instructions, flightSignal ? { signal: flightSignal } : {});
       writeEntry(reviewKey(kind, value.asOfDate || asOfDate, config, extra, instructions), kind, value);
       return { ...value, cached: false };
-    });
+    }, options.signal || null);
   }
   const cachedKeyed = (kind, asOfDate, extra = "", snap = {}) => {
     const { key } = keyedCacheKey(kind, asOfDate, extra, snap);
@@ -662,7 +671,7 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
   const service = {
     // skills：复盘技能（由主进程按当次数据源创建）；有技能时 AI 会自主调用技能再写复盘。
     marketReview: ({ snapshot, force, skills, onProgress } = {}, snap, options = {}) => keyedReview("market", String(snapshot?.date || ""), "", force === true,
-      async (review, instructions) => {
+      async (review, instructions, flightOptions) => {
         const lb = snapshot && !snapshot.previousLookback ? latestLookbackUpTo(snapshot?.date) : null;
         const recentSelectionLessons = snapshot && !snapshot.recentSelectionLessons ? await recentMissLessons(String(snapshot?.date || ""), 4) : [];
         const enriched = snapshot && (lb || recentSelectionLessons.length) ? {
@@ -670,7 +679,7 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
           ...(lb ? { previousLookback: { date: lb.asOfDate, hitRatePct: lb.hitRatePct, summary: lb.summary, lessons: lb.lessons } } : {}),
           ...(recentSelectionLessons.length ? { recentSelectionLessons } : {})
         } : snapshot;
-        return review.marketReview({ snapshot: enriched, instructions, skills, onProgress }, options);
+        return review.marketReview({ snapshot: enriched, instructions, skills, onProgress }, flightOptions);
       }, snap, options),
     outcomesLeaderboard: ({ days = 30 } = {}) => collectOutcomeStats({ days }),
     analyzeNewsImpact: async (payload = {}, snap = {}) => {
@@ -731,12 +740,12 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
     lookback: ({ snapshot, force } = {}, snap, options = {}) => {
       const date = String(snapshot?.date || "");
       const previous = previousMarketReview(date);
-      return keyedReview("lookback", date, String(previous?.asOfDate || ""), force === true, review => review.lookback({ previous, snapshot }, options), snap, options);
+      return keyedReview("lookback", date, String(previous?.asOfDate || ""), force === true, (review, _instructions, flightOptions) => review.lookback({ previous, snapshot }, flightOptions), snap, options);
     },
     cachedLookback: asOfDate => cachedKeyed("lookback", String(asOfDate || ""), String(previousMarketReview(asOfDate)?.asOfDate || "")),
     previousMarketReview,
     interpret: ({ kind, data, asOfDate, force, onProgress } = {}, snap, options = {}) => keyedReview(`interpret-${kind}`, String(asOfDate || ""), "", force === true,
-      (review, instructions) => review.interpret({ kind, data, asOfDate, instructions, onProgress }, options), snap, options),
+      (review, instructions, flightOptions) => review.interpret({ kind, data, asOfDate, instructions, onProgress }, flightOptions), snap, options),
     cachedInterpret: (kind, asOfDate) => cachedKeyed(`interpret-${kind}`, String(asOfDate || "")),
     history,
     historyDay,

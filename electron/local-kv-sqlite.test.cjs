@@ -6,10 +6,12 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {
+  CORRUPT_BACKUP_LIMIT,
   DEFAULT_DB_FILENAME,
   MAX_KEY_LENGTH,
   MAX_VALUE_BYTES,
-  createLocalKvStore
+  createLocalKvStore,
+  isSqliteCorruptionError
 } = require("./local-kv-sqlite.cjs");
 
 function tempDir(t) {
@@ -168,4 +170,64 @@ test("H-2 & M-2: enforces key-count cap, total byte quota, control-char rejectio
   const reopened = track(createLocalKvStore({ filePath }));
   assert.equal(reopened.get("k1"), "11");
   assert.equal(reopened.get("k4"), "44");
+});
+
+test("M2: quarantines corrupt sqlite + wal/shm files, recreates a working DB, prunes old corrupt copies, and reports corruption", (t) => {
+  assert.equal(isSqliteCorruptionError({ code: "SQLITE_CORRUPT" }), true);
+  assert.equal(isSqliteCorruptionError({ code: "SQLITE_NOTADB" }), true);
+  assert.equal(isSqliteCorruptionError({ code: "ERR_SQLITE_ERROR", errcode: 26, message: "file is not a database" }), true);
+  assert.equal(isSqliteCorruptionError({ code: "ERR_SQLITE_ERROR", message: "database disk image is malformed" }), true);
+  assert.equal(isSqliteCorruptionError({ code: "EACCES", message: "permission denied" }), false);
+
+  const { dir, track } = tempDir(t);
+  const dbPath = path.join(dir, DEFAULT_DB_FILENAME);
+  const walPath = `${dbPath}-wal`;
+  const shmPath = `${dbPath}-shm`;
+  fs.writeFileSync(dbPath, "NOT_A_VALID_SQLITE_DATABASE_HEADER_BYTES");
+  fs.writeFileSync(walPath, "CORRUPT_WAL_BYTES");
+  fs.writeFileSync(shmPath, "CORRUPT_SHM_BYTES");
+
+  const corruptReports = [];
+  let clock = 1_750_000_000_000;
+  const recovered = track(createLocalKvStore({
+    userDataDir: dir,
+    now: () => clock,
+    onCorrupt: (info) => corruptReports.push(info)
+  }));
+
+  assert.equal(recovered.corruptedOnLoad, true);
+  assert.equal(corruptReports.length, 1);
+  assert.equal(corruptReports[0].filePath, dbPath);
+  assert.equal(corruptReports[0].quarantined.length, 3);
+  assert.ok(corruptReports[0].quarantined.some((p) => path.basename(p).startsWith(`${DEFAULT_DB_FILENAME}.corrupt-`)));
+  assert.ok(corruptReports[0].quarantined.some((p) => path.basename(p).startsWith(`${DEFAULT_DB_FILENAME}-wal.corrupt-`)));
+  assert.ok(corruptReports[0].quarantined.some((p) => path.basename(p).startsWith(`${DEFAULT_DB_FILENAME}-shm.corrupt-`)));
+
+  const mainBackup = corruptReports[0].quarantined.find((p) => path.basename(p).startsWith(`${DEFAULT_DB_FILENAME}.corrupt-`));
+  assert.equal(fs.readFileSync(mainBackup, "utf8"), "NOT_A_VALID_SQLITE_DATABASE_HEADER_BYTES");
+
+  // Recreated DB works cleanly for set/get and backup:restore (replaceKeys)
+  assert.equal(recovered.set("a-stock-radar:notes:v1", "[\"restored-note\"]"), true);
+  assert.equal(recovered.get("a-stock-radar:notes:v1"), "[\"restored-note\"]");
+  assert.equal(recovered.replaceKeys([["a-stock-radar:plan:v1", "{\"ok\":true}"]], ["a-stock-radar:notes:v1"]), true);
+  assert.equal(recovered.get("a-stock-radar:notes:v1"), null);
+  assert.equal(recovered.get("a-stock-radar:plan:v1"), "{\"ok\":true}");
+  recovered.close();
+
+  // Reopening healthy DB reports corruptedOnLoad === false
+  const healthy = track(createLocalKvStore({ userDataDir: dir, now: () => clock }));
+  assert.equal(healthy.corruptedOnLoad, false);
+  assert.equal(healthy.get("a-stock-radar:plan:v1"), "{\"ok\":true}");
+  healthy.close();
+
+  // Repeated corruption prunes .corrupt-* copies to CORRUPT_BACKUP_LIMIT (5)
+  for (let i = 0; i < CORRUPT_BACKUP_LIMIT + 3; i += 1) {
+    clock += 1000;
+    fs.writeFileSync(dbPath, `GARBAGE_${i}`);
+    const s = createLocalKvStore({ userDataDir: dir, now: () => clock });
+    assert.equal(s.corruptedOnLoad, true);
+    s.close();
+  }
+  const mainCorruptCopies = fs.readdirSync(dir).filter((name) => name.startsWith(`${DEFAULT_DB_FILENAME}.corrupt-`));
+  assert.equal(mainCorruptCopies.length, CORRUPT_BACKUP_LIMIT);
 });

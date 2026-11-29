@@ -31,9 +31,12 @@ function createServiceRuntime({ controller = new AbortController(), jobOptions =
   function cached(cache, key, ttlMs, loader, options = {}) {
     try {
       checkpoint();
+      const opts = options && typeof options === 'object' ? options : {};
+      const callerSignal = opts.signal && typeof opts.signal.aborted === "boolean" && typeof opts.signal.addEventListener === "function" ? opts.signal : undefined;
+      callerSignal?.throwIfAborted();
       const parent = producerContext.getStore();
       const previous = cache.get(key);
-      const forceRefresh = options === true || options.forceRefresh === true;
+      const forceRefresh = options === true || opts.forceRefresh === true;
       if (!forceRefresh && previous && Object.hasOwn(previous, 'value') && previous.expiresAt > now()) return Promise.resolve(previous.value);
       let record = previous?.promise;
       if (!record || !records.has(record) || record.signal?.aborted || (forceRefresh && !record.forceRefresh)) {
@@ -53,9 +56,9 @@ function createServiceRuntime({ controller = new AbortController(), jobOptions =
             ctx.throwIfAborted();
             const value = await ctx.track(loader);
             ctx.throwIfAborted();
-            if (!options.shouldCache || options.shouldCache(value)) {
+            if (!opts.shouldCache || opts.shouldCache(value)) {
               const expiresAt = now() + Math.max(0, Number(typeof ttlMs === 'function' ? ttlMs(value) : ttlMs) || 0);
-              record.result = { value, expiresAt, ...(options.staleTtlMs ? { staleUntil: now() + options.staleTtlMs } : {}) };
+              record.result = { value, expiresAt, ...(opts.staleTtlMs ? { staleUntil: now() + opts.staleTtlMs } : {}) };
               if (cache.get(key)?.promise === record) cache.set(key, record.result);
             }
             return value;
@@ -64,7 +67,7 @@ function createServiceRuntime({ controller = new AbortController(), jobOptions =
         cache.set(key, { ...settled, promise: record, forceRefresh, expiresAt: previous?.expiresAt || 0 });
       }
       const subscription = cacheJobs.subscribe({ operation: 'cache', key: record.id, owner: 'cache-subscriber',
-        requestId: `sub:${++sequence}`, signal: signal() }, record.producer);
+        requestId: `sub:${++sequence}`, signal: signal(callerSignal) }, record.producer);
       // A cancelled producer may still be physically draining. Its record can
       // no longer be shared, including when cancellation happened while queued.
       // An independent replacement must not reuse the old loader/restore guard.

@@ -201,3 +201,72 @@ test("H3, H4 & M2: top is clamped before bar loads, off-session/weekend/holiday/
   assert.equal(resC.funnel.universe, 2);
   assert.equal(quoteCalls, 1, "concurrent callers share single-flight quotes");
 });
+
+test("L3-factor: aborting the sole caller aborts the underlying fetchJson and readQuotes signals and immediately evicts the aborted flight", async () => {
+  const sampleRows = [
+    { SECURITY_CODE: "600001", SECURITY_NAME_ABBR: "稳健股", DATATYPE: "2026年三季报", BASIC_EPS: 1, YSTZ: 15, SJLTZ: 20, WEIGHTAVG_ROE: 22, XSMLL: 35, BPS: 8, MGJYXJJE: 1.2, PUBLISHNAME: "测试", NOTICE_DATE: "2026-10-30" }
+  ];
+  let fetchCount = 0;
+  let firstFetchSignal = null;
+  let settleFirstFetch = null;
+  let quoteCount = 0;
+  let firstQuoteSignal = null;
+  let settleFirstQuote = null;
+
+  const svc = createFactorScreen({
+    now: () => NOW,
+    fetchJson: (url, opts) => {
+      fetchCount += 1;
+      if (fetchCount === 1) {
+        firstFetchSignal = opts?.signal;
+        // Intentionally slow-settling upstream to also verify immediate eviction on sole abort
+        return new Promise((_resolve, reject) => {
+          settleFirstFetch = () => reject(opts?.signal?.reason || Object.assign(new Error("slow fetch abort"), { name: "AbortError" }));
+        });
+      }
+      if (url.includes("2026-09-30")) return Promise.resolve({ result: { pages: 1, data: sampleRows } });
+      return Promise.resolve({ result: { pages: 1, data: [] } });
+    },
+    readQuotes: (securities, opts) => {
+      quoteCount += 1;
+      if (quoteCount === 1) {
+        firstQuoteSignal = opts?.signal;
+        return new Promise((_resolve, reject) => {
+          settleFirstQuote = () => reject(opts?.signal?.reason || Object.assign(new Error("slow quote abort"), { name: "AbortError" }));
+        });
+      }
+      return Promise.resolve({
+        quotes: new Map(securities.map(s => [s.code, { latest: 20, changePct: 1, amount: 2e8, floatMarketCap: 1e10, totalMarketCap: 1.5e10, pe: 12, pb: 1.5, tradeStatus: "trading" }]))
+      });
+    },
+    loadBars: async () => bars(70, 0.2)
+  });
+
+  // 1) Sole caller aborts during reports() -> fetchJson signal aborts immediately
+  const acReport = new AbortController();
+  const p1 = svc.screen({ strategyId: "quality_value", top: 5, signal: acReport.signal });
+  assert.ok(firstFetchSignal instanceof AbortSignal, "fetchJson must receive flight signal");
+  assert.equal(firstFetchSignal.aborted, false);
+  acReport.abort(Object.assign(new Error("report cancelled"), { name: "AbortError" }));
+  await assert.rejects(p1, /report cancelled/);
+  assert.equal(firstFetchSignal.aborted, true, "aborting sole caller must abort underlying fetchJson signal");
+
+  // 2) Next caller arrives BEFORE firstFetch settles -> starts fresh reports(), then aborts during quotes()
+  const acQuote = new AbortController();
+  const p2 = svc.screen({ strategyId: "quality_value", top: 5, signal: acQuote.signal });
+  for (let i = 0; i < 20 && !firstQuoteSignal; i += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.ok(firstQuoteSignal instanceof AbortSignal, "readQuotes must receive flight signal");
+  assert.equal(firstQuoteSignal.aborted, false);
+  acQuote.abort(Object.assign(new Error("quote cancelled"), { name: "AbortError" }));
+  await assert.rejects(p2, /quote cancelled/);
+  assert.equal(firstQuoteSignal.aborted, true, "aborting sole caller must abort underlying readQuotes signal");
+
+  // 3) Third caller arrives BEFORE firstQuote settles -> starts fresh quotes() and succeeds cleanly
+  const res3 = await svc.screen({ strategyId: "quality_value", top: 5 });
+  assert.equal(res3.picks.length, 1);
+  assert.equal(res3.picks[0].code, "600001");
+
+  settleFirstFetch?.();
+  settleFirstQuote?.();
+  await new Promise(resolve => setImmediate(resolve));
+});

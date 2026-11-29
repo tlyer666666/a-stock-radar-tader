@@ -95,10 +95,38 @@ async function readResponseBytesWithinLimit(response, limit = DEFAULT_MAX_RESPON
   return bytes;
 }
 
+const NON_RETRYABLE_CODES = new Set([
+  "ERR_INVALID_URL",
+  "UND_ERR_INVALID_ARG",
+  "UND_ERR_INVALID_RETURN_VALUE",
+  "UND_ERR_NOT_SUPPORTED",
+  "QUEUE_FULL",
+  "QUEUE_TIMEOUT",
+  "RESPONSE_TOO_LARGE",
+  "INVALID_CONTENT_ENCODING",
+  "PUBLIC_IP_REQUIRED"
+]);
+
 function isRetryableRequestError(error) {
-  if (error instanceof TypeError || error?.name === "TypeError") return false;
-  if (error instanceof SyntaxError || error?.name === 'SyntaxError' || error?.code === 'ERR_INVALID_URL') return false;
-  if (["QUEUE_FULL", "QUEUE_TIMEOUT", "RESPONSE_TOO_LARGE", "INVALID_CONTENT_ENCODING", "PUBLIC_IP_REQUIRED"].includes(error?.code)) return false;
+  if (error instanceof TypeError || error?.name === "TypeError") {
+    // WHATWG fetch / undici 底层网络传输故障统一包成 TypeError("fetch failed", { cause })，
+    // 只有带非参数/非语法 cause 的传输错误才允许重试；纯参数或策略 TypeError 仍不重试。
+    const cause = error?.cause;
+    if (
+      error?.message === "fetch failed"
+      && cause
+      && typeof cause === "object"
+      && !(cause instanceof SyntaxError)
+      && cause.name !== "SyntaxError"
+      && !(cause instanceof TypeError)
+      && cause.name !== "TypeError"
+      && !NON_RETRYABLE_CODES.has(cause.code)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (error instanceof SyntaxError || error?.name === "SyntaxError" || NON_RETRYABLE_CODES.has(error?.code)) return false;
   const status = Number(error?.status || 0);
   return !status || status === 408 || status === 425 || status === 429 || status >= 500;
 }

@@ -100,15 +100,24 @@ function createThsSealSource({ fetchJson, thsQuote, thsFiveRange, tencentBatch =
     if (callerSignal?.aborted) return Promise.reject(makeAbortError(callerSignal));
     const token = {};
     flight.subscribers.add(token);
-    if (!callerSignal) return flight.promise;
+    if (!callerSignal) {
+      flight.promise.then(
+        () => { flight.subscribers.delete(token); },
+        () => { flight.subscribers.delete(token); }
+      );
+      return flight.promise;
+    }
     return new Promise((resolve, reject) => {
       let settled = false;
       const onAbort = () => {
         if (settled) return;
         settled = true;
         flight.subscribers.delete(token);
-        if (flight.subscribers.size === 0 && !flight.controller.signal.aborted) {
-          flight.controller.abort(makeAbortError(callerSignal));
+        if (flight.subscribers.size === 0) {
+          if (poolPending.get(flight.path) === flight) poolPending.delete(flight.path);
+          if (!flight.controller.signal.aborted) {
+            flight.controller.abort(makeAbortError(callerSignal));
+          }
         }
         reject(makeAbortError(callerSignal));
       };
@@ -137,15 +146,20 @@ function createThsSealSource({ fetchJson, thsQuote, thsFiveRange, tencentBatch =
     const hit = poolCaches.get(path);
     if (hit && hit.expiresAt > now()) return Promise.resolve(hit.value);
     let flight = poolPending.get(path);
+    if (flight && flight.controller.signal.aborted) {
+      poolPending.delete(path);
+      flight = null;
+    }
     if (!flight) {
       const controller = new AbortController();
       const subscribers = new Set();
       const promise = fetchPool(path, controller.signal).then(value => {
+        if (controller.signal.aborted) throw makeAbortError(controller.signal);
         const entry = { value: { ...value, fetchedAt: new Date(now()).toISOString() }, expiresAt: now() + ttl };
         poolCaches.set(path, entry);
         return entry.value;
       });
-      flight = { promise, controller, subscribers };
+      flight = { path, promise, controller, subscribers };
       poolPending.set(path, flight);
       const cleanup = () => { if (poolPending.get(path) === flight) poolPending.delete(path); };
       promise.then(cleanup, cleanup);

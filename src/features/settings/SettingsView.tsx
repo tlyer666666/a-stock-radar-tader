@@ -251,7 +251,7 @@ export function SettingsView({
     minExecutionRatePercent: clampNumber(draft.minExecutionRatePercent, 40, 100, 90),
     trailingStopPercent: clampNumber(draft.trailingStopPercent, 0, 25, 3),
     minProjectedNetEdgePercent: clampNumber(draft.minProjectedNetEdgePercent, -2, 10, 0.2),
-    minExpectancyPoints: clampNumber(draft.minExpectancyPoints, -2, 5, 0.2),
+    minExpectancyPoints: clampNumber(draft.minExpectancyPoints, -2, 8, 0.2),
     maxConsecutiveLossesForStop: Math.round(clampNumber(draft.maxConsecutiveLossesForStop, 2, 12, 4)),
     lossStreakStepPercent: clampNumber(draft.lossStreakStepPercent, 2, 60, 18),
     lossStreakFloorPercent: clampNumber(draft.lossStreakFloorPercent, 10, 80, 30),
@@ -270,10 +270,10 @@ export function SettingsView({
     minPaperRiskRewardRatio: clampNumber(draft.minPaperRiskRewardRatio, 1, 3, 1.15),
     maxPositionPercent: clampNumber(draft.maxPositionPercent, 5, 90, 28),
     maxRiskPerTradePercent: clampNumber(draft.maxRiskPerTradePercent, 0.2, 5, 1),
-    stopLossATRMultiple: Math.max(clampNumber(draft.stopLossATRMultiple, 0.8, 5, 1.8), 0.6),
+    stopLossATRMultiple: clampNumber(draft.stopLossATRMultiple, 0.8, 5, 1.8),
     takeProfitATRMultiple: Math.max(
       clampNumber(draft.takeProfitATRMultiple, 0.8, 10, 3.2),
-      clampNumber(draft.stopLossATRMultiple, 0.8, 5, 1.8) + 0.2
+      Math.max(2, clampNumber(draft.stopLossATRMultiple, 0.8, 5, 1.8) + 0.4)
     ),
     maxHoldingBars: Math.round(clampNumber(draft.maxHoldingBars, 3, 120, 30)),
     alertScore: clampNumber(draft.alertScore, 50, 95, 75),

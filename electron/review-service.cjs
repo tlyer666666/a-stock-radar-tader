@@ -4,7 +4,7 @@ const { buildMarketReviewDecision, marketScenarios, validBreadth } = require("./
 
 const { BoundedCache, credentialFingerprint } = require("./bounded-cache.cjs");
 const { busyError } = require("./worker-runner.cjs");
-const reviewCache = new BoundedCache({ maxEntries: 8 });
+const reviewCache = new BoundedCache({ maxEntries: 8, maxBytes: 4 * 1024 * 1024 });
 const reviewInFlight = new Map();
 const activeReviews = new Set();
 let reviewGeneration = 0;
@@ -460,20 +460,89 @@ function reviewSettingsKey(settings) {
       : value));
 }
 
+function makeReviewAbortError(signal) {
+  return signal?.reason ?? Object.assign(new Error("复盘请求已取消"), { name: "AbortError" });
+}
+
+function isReviewAbortError(error, signal) {
+  return Boolean(signal?.aborted || error?.name === "AbortError" || error?.code === "JOB_CANCELLED" || error?.code === "ABORT_ERR");
+}
+
+function attachReviewSubscriber(key, entry, callerSignal) {
+  if (callerSignal?.aborted) return Promise.reject(makeReviewAbortError(callerSignal));
+  const token = {};
+  entry.subscribers.add(token);
+  if (!callerSignal) {
+    entry.promise.then(
+      () => { entry.subscribers.delete(token); },
+      () => { entry.subscribers.delete(token); }
+    );
+    return entry.promise;
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      entry.subscribers.delete(token);
+      if (entry.subscribers.size === 0) {
+        if (reviewInFlight.get(key) === entry) reviewInFlight.delete(key);
+        if (!entry.controller.signal.aborted) {
+          entry.controller.abort(makeReviewAbortError(callerSignal));
+        }
+      }
+      reject(makeReviewAbortError(callerSignal));
+    };
+    callerSignal.addEventListener("abort", onAbort, { once: true });
+    entry.promise.then(
+      value => {
+        if (settled) return;
+        settled = true;
+        callerSignal.removeEventListener("abort", onAbort);
+        entry.subscribers.delete(token);
+        resolve(value);
+      },
+      error => {
+        if (settled) return;
+        settled = true;
+        callerSignal.removeEventListener("abort", onAbort);
+        entry.subscribers.delete(token);
+        reject(error);
+      }
+    );
+  });
+}
+
+const isAbortSignal = value => Boolean(value && typeof value.aborted === "boolean" && typeof value.addEventListener === "function");
+
 async function getProfessionalReview(input = {}) {
   const options = input && typeof input === "object" ? input : {};
+  const callerSignal = isAbortSignal(options.signal) ? options.signal : null;
+  if (callerSignal?.aborted) throw makeReviewAbortError(callerSignal);
   const settings = options.settings && typeof options.settings === "object" ? { ...options.settings } : {};
   const key = reviewSettingsKey(settings);
-  const active = reviewInFlight.get(key);
-  if (active && (!options.refresh || active.refresh)) return active.promise;
+  let active = reviewInFlight.get(key);
+  if (active?.controller?.signal?.aborted) {
+    reviewInFlight.delete(key);
+    active = undefined;
+  }
+  if (active && (!options.refresh || active.refresh)) return attachReviewSubscriber(key, active, callerSignal);
   const cached = reviewCache.get(key);
   if (!options.refresh && cached?.value && cached.expiresAt > Date.now()) return cached.value;
   if (activeReviews.size >= 4) throw busyError("复盘任务繁忙，请稍后重试");
-  const entry = { generation: reviewGeneration, refresh: options.refresh === true };
+  const controller = new AbortController();
+  const entry = {
+    generation: reviewGeneration,
+    refresh: options.refresh === true,
+    controller,
+    subscribers: new Set(),
+    promise: null
+  };
   activeReviews.add(entry);
   // Keep the aggregate identity separate from its result cache: a reset or a
   // newer forced generation must never be overwritten by late dependencies.
-  entry.promise = loadProfessionalReview({ ...options, settings }).then(value => {
+  entry.promise = loadProfessionalReview({ ...options, settings, signal: controller.signal }).then(value => {
+    if (controller.signal.aborted) throw makeReviewAbortError(controller.signal);
     if (reviewInFlight.get(key) === entry && entry.generation === reviewGeneration) {
       reviewCache.set(key, { value, expiresAt: Date.now() + 45 * 1000 });
     }
@@ -483,35 +552,48 @@ async function getProfessionalReview(input = {}) {
     if (reviewInFlight.get(key) === entry) reviewInFlight.delete(key);
   });
   reviewInFlight.set(key, entry);
-  return entry.promise;
+  return attachReviewSubscriber(key, entry, callerSignal);
 }
 
 async function loadProfessionalReview(options) {
+  const flightSignal = isAbortSignal(options.signal) ? options.signal : null;
+  const rethrowAbort = (error, fallback) => {
+    if (isReviewAbortError(error, flightSignal)) throw (flightSignal?.aborted ? makeReviewAbortError(flightSignal) : error);
+    return fallback;
+  };
   const indexPromises = INDEX_DEFINITIONS.map(async (definition) => {
     const chart = await services.getReviewIndexChart(definition.secid, {
       range: "3m",
       limit: 90,
-      forceRefresh: options.refresh === true
-    }).catch(() => ({ rows: [] }));
+      forceRefresh: options.refresh === true,
+      ...(flightSignal ? { signal: flightSignal } : {})
+    }).catch((error) => rethrowAbort(error, { rows: [] }));
     return { definition, chart };
   });
   const marketOptions = {
     ...(options.settings || {}),
-    forceRefresh: options.refresh === true
+    forceRefresh: options.refresh === true,
+    // 取消信号并入采集阶段：复盘快照有数秒的多路网络请求，用户关窗/跳转后不应继续白跑。
+    ...(flightSignal ? { signal: flightSignal } : {})
   };
   // 同花顺扶摇复盘数据（连板天梯、涨停原因、热股榜、龙虎榜、异动解读）：独立加载，失败不影响复盘主体。
   const fuyaoPromise = typeof services.getFuyaoReviewData === "function"
-    ? services.getFuyaoReviewData({ forceRefresh: options.refresh === true })
-      .catch((error) => ({ available: false, reason: `同花顺扶摇复盘数据暂不可用：${String(error?.message || error).slice(0, 120)}` }))
+    ? services.getFuyaoReviewData({
+        forceRefresh: options.refresh === true,
+        ...(flightSignal ? { signal: flightSignal } : {})
+      })
+      .catch((error) => rethrowAbort(error, { available: false, reason: `同花顺扶摇复盘数据暂不可用：${String(error?.message || error).slice(0, 120)}` }))
     : Promise.resolve(null);
+  fuyaoPromise.catch(() => {});
   const [emotion, market, ladderPools, sectors, limitUpSnapshot, indices] = await Promise.all([
-    services.marketEmotionSnapshot(marketOptions).catch(() => null),
-    services.wholeMarketSnapshot(marketOptions).catch(() => null),
-    services.currentLadderPools(marketOptions).catch(() => null),
-    services.getLimitUpSectorBoard(marketOptions).catch(() => []),
-    services.discoverLimitUps(marketOptions).catch(() => null),
+    services.marketEmotionSnapshot(marketOptions).catch((error) => rethrowAbort(error, null)),
+    services.wholeMarketSnapshot(marketOptions).catch((error) => rethrowAbort(error, null)),
+    services.currentLadderPools(marketOptions).catch((error) => rethrowAbort(error, null)),
+    services.getLimitUpSectorBoard(marketOptions).catch((error) => rethrowAbort(error, [])),
+    services.discoverLimitUps(marketOptions).catch((error) => rethrowAbort(error, null)),
     Promise.all(indexPromises)
   ]);
+  if (flightSignal?.aborted) throw makeReviewAbortError(flightSignal);
   const limitUps = Array.isArray(limitUpSnapshot?.rows) ? limitUpSnapshot.rows : [];
   const latestIndexDate = Array.isArray(indices)
     ? indices.map((item) => String(item?.date || item?.chart?.rows?.at?.(-1)?.date || "").slice(0, 10)).find((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
@@ -536,7 +618,9 @@ async function loadProfessionalReview(options) {
     indices,
     sourceAvailability: { emotion: Boolean(emotion), market: Boolean(market || sectors[0]?.marketSnapshot) }
   });
-  return integrateFuyaoReview(value, await fuyaoPromise);
+  const fuyao = await fuyaoPromise;
+  if (flightSignal?.aborted) throw makeReviewAbortError(flightSignal);
+  return integrateFuyaoReview(value, fuyao);
 }
 
 function resetProfessionalReviewCache() {

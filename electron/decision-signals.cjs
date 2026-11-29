@@ -273,15 +273,24 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
     if (callerSignal?.aborted) return Promise.reject(makeAbortError(callerSignal));
     const token = {};
     flight.subscribers.add(token);
-    if (!callerSignal) return flight.promise;
+    if (!callerSignal) {
+      flight.promise.then(
+        () => { flight.subscribers.delete(token); },
+        () => { flight.subscribers.delete(token); }
+      );
+      return flight.promise;
+    }
     return new Promise((resolve, reject) => {
       let settled = false;
       const onAbort = () => {
         if (settled) return;
         settled = true;
         flight.subscribers.delete(token);
-        if (flight.subscribers.size === 0 && !flight.controller.signal.aborted) {
-          flight.controller.abort(makeAbortError(callerSignal));
+        if (flight.subscribers.size === 0) {
+          if (evaluating === flight) evaluating = null;
+          if (!flight.controller.signal.aborted) {
+            flight.controller.abort(makeAbortError(callerSignal));
+          }
         }
         reject(makeAbortError(callerSignal));
       };
@@ -309,6 +318,7 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
   async function evaluatePending({ signal: abort } = {}) {
     if (typeof loadBars !== "function") return { evaluated: 0, failed: 0 };
     if (abort?.aborted) throw makeAbortError(abort);
+    if (evaluating && evaluating.controller.signal.aborted) evaluating = null;
     if (!evaluating) {
       const controller = new AbortController();
       const runSignal = controller.signal;
@@ -353,6 +363,7 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
             }
           }
         }
+        if (runSignal.aborted) throw makeAbortError(runSignal);
         // 读日线期间可能有新建议入库或用户点了关闭 / 反馈：重新读一遍最新数据，只把评分结果按 id 合并进去。
         const state = read();
         const expired = expireStale(state);

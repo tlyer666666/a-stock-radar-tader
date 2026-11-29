@@ -61,6 +61,7 @@ import { NoteReminderStack } from "./features/notes/NoteReminderStack";
 import { WorkspaceErrorBoundary } from "./components/AppErrorBoundary";
 import WorkspaceNavigation from "./components/WorkspaceNavigation";
 import { QuickMonitorModal } from "./components/QuickMonitorModal";
+import type { StockMonitorConfig } from "./stockMonitorRules";
 import { MasterPasswordUnlockModal } from "./components/MasterPasswordUnlockModal";
 import { useReportHsgtOverlay } from "./features/hsgt/overlayContext";
 import { applySavedVisualPreferences, applyUiScale, normalizeSettingsCategory, normalizeUiScale, stepUiScale, UI_SCALE_STORAGE_KEY } from "./domain/visualPreferences";
@@ -847,6 +848,14 @@ function App() {
     showToast(`已将 ${next.length} 只股票送入多股同列`);
   }, [showToast]);
 
+  const handleSaveMonitor = useCallback(async (config: StockMonitorConfig, security: Security) => {
+    const ok = stockMonitors.save(security.code, config);
+    if (ok && !favoriteCodes.has(security.code) && !holdings.some(h => h.code === security.code)) {
+      await addFavoriteSecurity(security);
+    }
+    return ok;
+  }, [stockMonitors.save, favoriteCodes, holdings, addFavoriteSecurity]);
+
   return (
     <div className="app-shell terminal-shell" data-workspace={view} data-view={view} data-nav-collapsed={navigationCollapsed}>
       <WindowTitleBar />
@@ -1004,6 +1013,7 @@ function App() {
           addFavoriteSecurity,
           addFavoriteSecurities,
           onOpenMonitor: setQuickMonitorTarget,
+          onSaveMonitor: handleSaveMonitor,
           onBatchCompare: handleBatchCompare,
           handleQuickHoldingTrade,
           showToast,

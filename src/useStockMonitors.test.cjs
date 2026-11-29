@@ -340,3 +340,72 @@ test('L8: ackAlert and clearAlerts reload from disk so concurrent localStorage w
     else Object.defineProperty(global, 'navigator', { value: prevNavigator, configurable: true });
   }
 });
+
+
+test('H5: same-window custom event STOCK_MONITORS_UPDATED_EVENT reloads monitor configs from disk', () => {
+  const { createHookHarness } = require('../qa/research-hook-harness.cjs');
+  const subject = require('./useStockMonitors.ts');
+  const { resetSafeStorageCache } = require('./safeStorage.ts');
+  const useStockMonitors = subject.default;
+  const prevWindow = global.window;
+  const prevDocument = global.document;
+  const prevNavigator = global.navigator;
+
+  const store = new Map();
+  const listeners = new Map();
+  global.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  Object.defineProperty(global, 'navigator', { value: { onLine: true }, configurable: true });
+  global.window = {
+    localStorage: {
+      getItem: k => store.get(k) ?? null,
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: k => { store.delete(k); }
+    },
+    setInterval: () => 1,
+    clearInterval() {},
+    addEventListener: (type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener: (type, fn) => {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent: (event) => {
+      const fns = listeners.get(event.type);
+      if (fns) for (const fn of [...fns]) fn(event);
+      return true;
+    },
+    stockApi: {}
+  };
+  resetSafeStorageCache();
+
+  const harness = createHookHarness(() => useStockMonitors({
+    items: [],
+    live: false,
+    refreshSeconds: 10
+  }));
+  try {
+    harness.render();
+    assert.deepEqual(harness.tree.configs, {});
+
+    // Write directly to localStorage (simulating same-window fallback save) and dispatch custom event
+    store.set(subject.STOCK_MONITOR_STORAGE_KEY, JSON.stringify({
+      configs: {
+        '600519': { enabled: true, mode: 'all', cooldownMinutes: 5, conditions: [{ id: 'p', field: 'latest', operator: 'gte', value: 1500 }] }
+      },
+      alerts: []
+    }));
+    resetSafeStorageCache();
+    global.window.dispatchEvent({ type: subject.STOCK_MONITORS_UPDATED_EVENT });
+    harness.render();
+    assert.equal(harness.tree.configs['600519']?.enabled, true);
+    assert.equal(harness.tree.configs['600519']?.conditions[0]?.value, 1500);
+  } finally {
+    harness.dispose();
+    resetSafeStorageCache();
+    if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
+    if (prevDocument === undefined) delete global.document; else global.document = prevDocument;
+    if (prevNavigator === undefined) delete global.navigator;
+    else Object.defineProperty(global, 'navigator', { value: prevNavigator, configurable: true });
+  }
+});

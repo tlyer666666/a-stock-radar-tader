@@ -12,6 +12,7 @@ import type { NotesApi } from "../features/notes/useNotes";
 import type { NoteCondition } from "../features/notes/notesModel";
 import type { TAssistantApi } from "../features/t-assistant/useTAssistant";
 import type useStockMonitors from "../useStockMonitors";
+import type { StockMonitorConfig } from "../stockMonitorRules";
 import type { CopilotAlertItem, resolveMarketSessionPhase } from "../copilotBriefing";
 import type { WorkspaceView as View } from "../workspaceView";
 import type { ExecutionDecisionLog, PaperSimulationState } from "../features/paper-simulation/paperSimulationTypes";
@@ -35,6 +36,7 @@ function KeepAliveProfessionalReview({
   active,
   openAnalysis,
   addNoteToT,
+  onSaveMonitor,
   openBacktest,
   navigateTo,
   holdings
@@ -42,12 +44,13 @@ function KeepAliveProfessionalReview({
   active: boolean;
   openAnalysis: AppWorkspaceRoutesProps["openAnalysis"];
   addNoteToT: AppWorkspaceRoutesProps["addNoteToT"];
+  onSaveMonitor?: AppWorkspaceRoutesProps["onSaveMonitor"];
   openBacktest: AppWorkspaceRoutesProps["openBacktest"];
   navigateTo: AppWorkspaceRoutesProps["navigateTo"];
   holdings: HoldingItem[];
 }) {
-  const handlersRef = useRef({ openAnalysis, openBacktest, navigateTo });
-  handlersRef.current = { openAnalysis, openBacktest, navigateTo };
+  const handlersRef = useRef({ openAnalysis, openBacktest, navigateTo, onSaveMonitor });
+  handlersRef.current = { openAnalysis, openBacktest, navigateTo, onSaveMonitor };
   const handleOpenStock = useCallback(
     (stock: Security) => handlersRef.current.openAnalysis(stock, { view: "review", label: "返回专业复盘" }),
     []
@@ -60,11 +63,17 @@ function KeepAliveProfessionalReview({
     (next: string) => (next === "backtest" ? handlersRef.current.openBacktest() : handlersRef.current.navigateTo(next as View)),
     []
   );
+  const hasOnSaveMonitor = Boolean(onSaveMonitor);
+  const handleSaveMonitor = useCallback(
+    (config: StockMonitorConfig, security: Security) => handlersRef.current.onSaveMonitor?.(config, security),
+    []
+  );
   return (
     <ProfessionalReview
       active={active}
       onOpenStock={handleOpenStock}
       onAddToT={addNoteToT}
+      onSaveMonitor={hasOnSaveMonitor ? handleSaveMonitor : undefined}
       onOpenBacktest={handleOpenBacktest}
       onNavigate={handleNavigate}
       holdings={holdings}
@@ -176,6 +185,7 @@ type AppWorkspaceRoutesProps = {
   addFavoriteSecurity: (security: Security) => Promise<void>;
   addFavoriteSecurities?: ((securities: Security[]) => Promise<void>) | undefined;
   onOpenMonitor?: ((security: Security) => void) | undefined;
+  onSaveMonitor?: ((config: StockMonitorConfig, security: Security) => boolean | Promise<boolean> | void) | undefined;
   onBatchCompare?: ((securities: Security[]) => void) | undefined;
   handleQuickHoldingTrade: ReturnType<typeof useWorkspaceCollections>["handleQuickHoldingTrade"];
   showToast: (message: string) => void;
@@ -300,6 +310,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
     addFavoriteSecurity,
     addFavoriteSecurities,
     onOpenMonitor,
+    onSaveMonitor,
     onBatchCompare,
     handleQuickHoldingTrade,
     showToast,
@@ -445,7 +456,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               onOpen={(security: Security) => openAnalysis(security, { view: "dashboard", label: "返回涨停池" }, limitUpQueue)}
               onAdd={(stock: Security) => {
                 // 涨停池里的「监控」只加入自选，已在自选的不会被取消。
-                if (!favoriteItems.some((item) => item.code === stock.code)) void toggleFavorite(stock);
+                void addFavoriteSecurity(stock);
               }}
               isFavorite={(code: string) => favoriteItems.some((item) => item.code === code)}
               holdings={holdings}
@@ -486,7 +497,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
                 label: "返回炸板观察"
               })}
               onAdd={(stock) => {
-                if (!favoriteItems.some((item) => item.code === stock.code)) void toggleFavorite(stock);
+                void addFavoriteSecurity(stock);
               }}
               onToggleFavorite={handleToggleFavoriteSecurity}
               onOpenMonitor={onOpenMonitor}
@@ -819,6 +830,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
                 active={view === "review"}
                 openAnalysis={openAnalysis}
                 addNoteToT={addNoteToT}
+                onSaveMonitor={onSaveMonitor}
                 openBacktest={openBacktest}
                 navigateTo={navigateTo}
                 holdings={holdings}

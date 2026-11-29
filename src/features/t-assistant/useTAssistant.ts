@@ -55,7 +55,11 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
       && previous.share.points.length === patch.share.points.length
       && lastOf(previous.share)?.price === lastOf(patch.share)?.price
       && lastOf(previous.share)?.slot === lastOf(patch.share)?.slot
-      && lastOf(previous.share)?.time === lastOf(patch.share)?.time;
+      && lastOf(previous.share)?.time === lastOf(patch.share)?.time
+      // 量与均价必须参与比较：分钟进行中的成交量随逐笔增长、VWAP 漂移，
+      // 横盘放量/缩量正是信号翻转的场景——不比它们会把整个一分钟内的刷新全部丢弃。
+      && lastOf(previous.share)?.volume === lastOf(patch.share)?.volume
+      && lastOf(previous.share)?.average === lastOf(patch.share)?.average;
     const nextEntry = sameShare && previous.share && patch.share
       ? { ...patch, share: previous.share }
       : patch;
@@ -344,13 +348,14 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
     commit(current => {
       const others = current.items.filter(item => item.code !== code);
       const base = exists ? exists.config : null;
-      const merged = normalizeTConfig({ ...(base || {}), ...(config || {}) }, code);
+      const resolvedName = security.name || exists?.name || code;
+      const merged = normalizeTConfig({ ...(base || {}), ...(config || {}) }, code, resolvedName);
       const rolledTradeIds = config?.baseShares !== undefined
         ? collectRolledTradeIdsThrough(current, code, shanghaiDay())
         : exists?.rolledTradeIds;
       const next: TItem = {
         code,
-        name: security.name || exists?.name || code,
+        name: resolvedName,
         secid: security.secid || exists?.secid || secidForCode(code),
         config: merged,
         addedAt: exists?.addedAt || new Date().toISOString(),
@@ -383,7 +388,7 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
           : item.rolledTradeIds;
         return {
           ...item,
-          config: normalizeTConfig({ ...item.config, ...patch }, code),
+          config: normalizeTConfig({ ...item.config, ...patch }, code, item.name),
           ...(rolledTradeIds ? { rolledTradeIds } : {})
         };
       })

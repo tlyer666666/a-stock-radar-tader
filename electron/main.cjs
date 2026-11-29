@@ -1371,31 +1371,62 @@ function readAiProfileStore() {
   }
 }
 
-function directoryBytesBounded(rootDir, maxDepth = 3) {
+const STORAGE_SCAN_CONCURRENCY = 8;
+
+async function directoryBytesBounded(rootDir, maxDepth = 3, concurrency = STORAGE_SCAN_CONCURRENCY) {
   if (!rootDir || maxDepth < 0) return 0;
   let total = 0;
-  try {
-    const entries = fs.readdirSync(rootDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
-      const fullPath = path.join(rootDir, entry.name);
-      if (entry.isFile()) {
-        try { total += fs.statSync(fullPath).size; } catch { /* ignore */ }
-      } else if (entry.isDirectory() && maxDepth > 0) {
-        total += directoryBytesBounded(fullPath, maxDepth - 1);
-      }
+  const queue = [{ type: "dir", fullPath: rootDir, depth: maxDepth }];
+  const workerCount = Math.max(1, Number(concurrency) || STORAGE_SCAN_CONCURRENCY);
+  let active = 0;
+  let doneResolve;
+  const donePromise = new Promise(resolve => { doneResolve = resolve; });
+
+  const pump = () => {
+    while (active < workerCount && queue.length > 0) {
+      const item = queue.shift();
+      active += 1;
+      void (async () => {
+        try {
+          if (item.type === "file") {
+            const stat = await fs.promises.lstat(item.fullPath);
+            if (!stat.isSymbolicLink() && stat.isFile()) total += stat.size;
+          } else {
+            const entries = await fs.promises.readdir(item.fullPath, { withFileTypes: true });
+            for (const entry of entries) {
+              if (entry.isSymbolicLink()) continue;
+              const fullPath = path.join(item.fullPath, entry.name);
+              if (entry.isFile()) {
+                queue.push({ type: "file", fullPath });
+              } else if (entry.isDirectory() && item.depth > 0) {
+                queue.push({ type: "dir", fullPath, depth: item.depth - 1 });
+              }
+            }
+          }
+        } catch {
+          /* ignore inaccessible or vanished entries */
+        } finally {
+          active -= 1;
+          if (queue.length > 0) pump();
+          else if (active === 0) doneResolve();
+        }
+      })();
     }
-  } catch {
-    return 0;
-  }
+    if (active === 0 && queue.length === 0) doneResolve();
+  };
+
+  pump();
+  await donePromise;
   return total;
 }
 
 const STORAGE_SUMMARY_TTL_MS = 60_000;
 let cachedStorageSummary = null;
+let storageSummaryGeneration = 0;
 
 async function computeStorageSummary() {
   const userDataDir = app.getPath("userData");
+  const gen = storageSummaryGeneration;
   const nowMs = Date.now();
   if (
     cachedStorageSummary
@@ -1404,17 +1435,8 @@ async function computeStorageSummary() {
   ) {
     return { ...cachedStorageSummary.value };
   }
-  let userDataBytes = 0;
-  try {
-    const entries = fs.readdirSync(userDataDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isSymbolicLink() || !entry.isFile()) continue;
-      try { userDataBytes += fs.statSync(path.join(userDataDir, entry.name)).size; } catch { /* ignore */ }
-    }
-  } catch {
-    userDataBytes = 0;
-  }
-  userDataBytes += directoryBytesBounded(path.join(userDataDir, "Local Storage"), 2);
+  let userDataBytes = await directoryBytesBounded(userDataDir, 0);
+  userDataBytes += await directoryBytesBounded(path.join(userDataDir, "Local Storage"), 2);
   const barStats = typeof dailyBarStore?.getStorageStatsAsync === "function"
     ? await dailyBarStore.getStorageStatsAsync()
     : (typeof dailyBarStore?.getStorageStats === "function"
@@ -1430,7 +1452,7 @@ async function computeStorageSummary() {
   }
   let webCacheBytes = 0;
   for (const cacheRoot of cacheRoots) {
-    webCacheBytes += directoryBytesBounded(cacheRoot, 3);
+    webCacheBytes += await directoryBytesBounded(cacheRoot, 3);
   }
   const value = {
     userDataBytes,
@@ -1438,14 +1460,26 @@ async function computeStorageSummary() {
     dailyBarsCount: barStats.fileCount,
     webCacheBytes
   };
-  cachedStorageSummary = { userDataDir, computedAt: nowMs, value };
+  if (gen === storageSummaryGeneration) {
+    cachedStorageSummary = { userDataDir, computedAt: Date.now(), value };
+  }
   return { ...value };
 }
 
 let localKvStoreInstance = null;
 function localKvStore() {
   if (!localKvStoreInstance) {
-    localKvStoreInstance = createLocalKvStore({ userDataDir: app.getPath("userData") });
+    localKvStoreInstance = createLocalKvStore({
+      userDataDir: app.getPath("userData"),
+      onCorrupt: ({ error, quarantined }) => {
+        corruptedOnLoad.add("radar-store");
+        runtimeErrorLog(
+          "kv-store-corrupted",
+          new Error(`本地键值库已损坏并自动重建（原文件已留档：${(quarantined || []).join(", ") || "(留档失败)"}）：${error?.message || error}`),
+          "radar-store"
+        );
+      }
+    });
   }
   return localKvStoreInstance;
 }
@@ -1453,11 +1487,15 @@ function localKvStore() {
 async function cleanupStorageCache(input) {
   const target = String(input?.target || "").trim();
   const userDataDir = app.getPath("userData");
-  cachedStorageSummary = null;
+  const invalidateSummaryCache = () => {
+    storageSummaryGeneration += 1;
+    cachedStorageSummary = null;
+  };
+  invalidateSummaryCache();
   if (target === "web-cache") {
     try { await session?.defaultSession?.clearCache?.(); } catch { /* ignore */ }
     try { await session?.fromPartition?.("persist:ths-web")?.clearCache?.(); } catch { /* ignore */ }
-    cachedStorageSummary = null;
+    invalidateSummaryCache();
     return { ok: true, message: "已清理内置浏览器与资源缓存", summary: await computeStorageSummary() };
   }
   if (target === "stale-bars") {
@@ -1466,7 +1504,7 @@ async function cleanupStorageCache(input) {
       : { removedTmp: 0, removedOrphans: 0 };
     const removedTmp = res?.removedTmp ?? 0;
     const removedOrphans = res?.removedOrphans ?? 0;
-    cachedStorageSummary = null;
+    invalidateSummaryCache();
     return {
       ok: true,
       message: `已清理 ${removedTmp} 个临时文件与 ${removedOrphans} 份过期/退市日线`,
@@ -1477,7 +1515,7 @@ async function cleanupStorageCache(input) {
     const res = typeof dailyBarStore?.clearAllBars === "function"
       ? await dailyBarStore.clearAllBars()
       : { removedFiles: 0, freedBytes: 0 };
-    cachedStorageSummary = null;
+    invalidateSummaryCache();
     return {
       ok: true,
       message: `已重建日线库：清理 ${res.removedFiles} 只标的缓存，下次选股按需恢复`,
@@ -1498,7 +1536,7 @@ async function cleanupStorageCache(input) {
         removedCount += 1;
       } catch { /* absent or inaccessible */ }
     }
-    cachedStorageSummary = null;
+    invalidateSummaryCache();
     return {
       ok: true,
       message: removedCount > 0 ? `已清理 ${removedCount} 个旧版本残余配置目录` : "未检测到旧版本配置残留",
@@ -1733,13 +1771,20 @@ function screenFactors(input = {}) {
 const etfRotationCache = new Map();
 const etfRotationPending = new Map();
 async function getEtfRotation(rawConfig = {}, options = {}) {
+  const callerSignal = options?.signal;
+  if (callerSignal?.aborted) throw callerSignal.reason ?? createCancelError();
   const { buildReport, normalizeConfig } = require("./etf-rotation.cjs");
   const config = normalizeConfig(rawConfig);
   const key = JSON.stringify(config);
   const hit = etfRotationCache.get(key);
   if (hit && hit.expiresAt > Date.now()) return hit.value;
-  if (!etfRotationPending.has(key)) {
+  let flight = etfRotationPending.get(key);
+  if (!flight || flight.controller.signal.aborted) {
+    const controller = new AbortController();
+    const flightSignal = controller.signal;
+    flight = { controller, refs: 0, settled: false, promise: null };
     const task = (async () => {
+      flightSignal.throwIfAborted();
       const cn = new Date(Date.now() + 8 * 3600_000);
       const today = cn.toISOString().slice(0, 10);
       const closedToday = cn.getUTCHours() * 60 + cn.getUTCMinutes() >= 15 * 60 + 5;
@@ -1748,29 +1793,71 @@ async function getEtfRotation(rawConfig = {}, options = {}) {
       const failed = [];
       const unadjusted = [];
       const names = {};
-      try { for (const item of (await getEtfMarket())?.items || []) if (codes.includes(item.code)) names[item.code] = item.name; } catch { /* 名称取不到用内置名 */ }
+      try {
+        const market = await raceWithSignal(Promise.resolve(getEtfMarket()), flightSignal);
+        for (const item of market?.items || []) if (codes.includes(item.code)) names[item.code] = item.name;
+      } catch {
+        flightSignal.throwIfAborted();
+        /* 名称取不到用内置名 */
+      }
       const queue = [...codes];
       await Promise.all(Array.from({ length: 3 }, async () => {
-        while (queue.length) {
+        while (queue.length && !flightSignal.aborted) {
           const code = queue.shift();
           try {
-            const chart = await getChart({ code, name: names[code] || code, secid: `${/^5/.test(code) ? 1 : 0}.${code}`, assetType: "etf" }, "101", { limit: Math.min(3000, config.years * 250 + config.lookback + 20) });
+            const chart = await getChart(
+              { code, name: names[code] || code, secid: `${/^5/.test(code) ? 1 : 0}.${code}`, assetType: "etf" },
+              "101",
+              { limit: Math.min(3000, config.years * 250 + config.lookback + 20) },
+              { signal: flightSignal }
+            );
+            if (flightSignal.aborted) return;
             if (String(chart?.adjustment || "").includes("不复权")) unadjusted.push(code);
             series[code] = (chart?.rows || []).map(row => ({ date: String(row.date || "").slice(0, 10), close: Number(row.close) })).filter(row => row.date < today || (row.date === today && closedToday));
-          } catch { failed.push(code); series[code] = []; }
+          } catch {
+            if (flightSignal.aborted) return;
+            failed.push(code);
+            series[code] = [];
+          }
         }
       }));
+      flightSignal.throwIfAborted();
       const isTradingDate = date => require("./market-time-rules.cjs").tradingDateStatus(date) !== false;
       const value = { ...buildReport(series, config, { names, failed, unadjusted, isTradingDate }), generatedAt: new Date().toISOString() };
-      if (value.signal) etfRotationCache.set(key, { value, expiresAt: Date.now() + 10 * 60_000 });
+      if (value.signal && !flightSignal.aborted) etfRotationCache.set(key, { value, expiresAt: Date.now() + 10 * 60_000 });
       while (etfRotationCache.size > 12) etfRotationCache.delete(etfRotationCache.keys().next().value);
       return value;
     })();
-    const clearPending = () => { if (etfRotationPending.get(key) === task) etfRotationPending.delete(key); };
+    flight.promise = task;
+    const clearPending = () => {
+      flight.settled = true;
+      if (etfRotationPending.get(key) === flight) etfRotationPending.delete(key);
+    };
     task.then(clearPending, clearPending);
-    etfRotationPending.set(key, task);
+    task.catch(() => {});
+    etfRotationPending.set(key, flight);
   }
-  return raceWithSignal(etfRotationPending.get(key), options?.signal);
+  flight.refs += 1;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    flight.refs -= 1;
+    if (flight.refs <= 0 && !flight.settled) {
+      if (etfRotationPending.get(key) === flight) etfRotationPending.delete(key);
+      if (!flight.controller.signal.aborted) {
+        flight.controller.abort(callerSignal?.reason ?? createCancelError());
+      }
+    }
+  };
+  const onCallerAbort = () => release();
+  callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
+  try {
+    return await raceWithSignal(flight.promise, callerSignal);
+  } finally {
+    callerSignal?.removeEventListener("abort", onCallerAbort);
+    release();
+  }
 }
 
 // 指标预警：按已收盘日线评估均线/RSI/MACD/KDJ/CCI 和大盘红绿灯；收盘后自动跑一次，盘中每 10 分钟只看大盘规则。
@@ -2024,6 +2111,15 @@ function thsWebView() {
   return thsWebViewManager;
 }
 
+function handleDefaultSessionDownload(event, item, webContents) {
+  const url = typeof item?.getURL === "function" ? String(item.getURL() || "") : "";
+  const isTrustedSender = Boolean(
+    webContents && (webContents === trustedMainWebContents() || webContents === reviewWindows.getWebContents())
+  );
+  if (isTrustedSender && url.startsWith("blob:")) return;
+  event?.preventDefault?.();
+}
+
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
 if (!hasSingleInstanceLock) {
@@ -2039,7 +2135,7 @@ if (!hasSingleInstanceLock) {
 
   app.whenReady().then(() => {
   debugLog("app ready");
-  session?.defaultSession?.on?.("will-download", e => e.preventDefault());
+  session?.defaultSession?.on?.("will-download", handleDefaultSessionDownload);
   if (keychainMigrationPending) {
     // 把钥匙串密文迁回本机加密（设置、AI 模型配置与备份密码）；下次启动起不再访问钥匙串。
     try { loadStoredSettings(); readAiProfileStore(); readMigratedBackupConfig(); debugLog("keychain secrets moved back to local storage"); }

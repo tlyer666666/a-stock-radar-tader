@@ -507,3 +507,136 @@ test('C4: ReviewJournal saves exact typed draft immediately without prior blur a
     if (prevDocument === undefined) delete global.document; else global.document = prevDocument;
   }
 });
+
+
+test('H5: ProfessionalReview delegates monitor save to onSaveMonitor when provided and dispatches same-window event on fallback', async () => {
+  const { createHookHarness } = require('../qa/research-hook-harness.cjs');
+  const { resetSafeStorageCache } = require('./safeStorage.ts');
+  const { STOCK_MONITOR_STORAGE_KEY, STOCK_MONITORS_UPDATED_EVENT } = require('./useStockMonitors.ts');
+  const find = (node, pred) => {
+    if (!node || typeof node !== 'object') return null;
+    if (pred(node)) return node;
+    const children = Array.isArray(node.props?.children) ? node.props.children : [node.props?.children];
+    for (const child of children) {
+      if (Array.isArray(child)) {
+        for (const item of child) { const hit = find(item, pred); if (hit) return hit; }
+      } else {
+        const hit = find(child, pred); if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  const text = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    const children = Array.isArray(node.props?.children) ? node.props.children : [node.props?.children];
+    return children.map(c => Array.isArray(c) ? c.map(text).join('') : text(c)).join('');
+  };
+
+  const prevWindow = global.window;
+  const prevDocument = global.document;
+  const map = new Map();
+  const dispatched = [];
+  const marketSnapshot = {
+    ...require('../electron/review-service.cjs').buildProfessionalReviewSnapshot({ generatedAt: '2026-10-01T08:00:00Z' }),
+    dataNature: 'market'
+  };
+  const validConfig = {
+    enabled: true,
+    mode: 'all',
+    cooldownMinutes: 5,
+    conditions: [{ id: 'rule-1', field: 'latest', operator: 'gte', value: 15.5 }]
+  };
+
+  global.window = {
+    location: { protocol: 'file:' },
+    localStorage: {
+      getItem: k => map.get(k) ?? null,
+      setItem: (k, v) => { map.set(k, String(v)); },
+      removeItem: k => { map.delete(k); }
+    },
+    stockApi: {
+      getProfessionalReview: async () => marketSnapshot,
+      analyze: async () => ({ ...stockFixture(), actualProvider: 'eastmoney' }),
+      kvGet: async () => null,
+      kvSet: async () => true
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent: (event) => { dispatched.push(event.type); return true; },
+    setTimeout: () => 1,
+    clearTimeout() {}
+  };
+  global.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  resetSafeStorageCache();
+
+  // Case 1: onSaveMonitor prop provided -> delegates to onSaveMonitor instead of localStorage fallback
+  const savedViaProp = [];
+  const harness1 = createHookHarness(ProfessionalReview, {
+    props: {
+      onSaveMonitor: async (config, security) => {
+        savedViaProp.push({ config, security });
+        return true;
+      }
+    }
+  });
+  try {
+    harness1.render();
+    await harness1.flush();
+    const marketEl = find(harness1.tree, n => typeof n.type === 'function' && n.type.name === 'MarketReview');
+    await marketEl.props.onOpenStock({ code: '600001', name: '合成测试证券', secid: '1.600001' });
+    await harness1.flush();
+    const stockEl = find(harness1.tree, n => typeof n.type === 'function' && n.type.name === 'StockReview');
+    const stockHarness = createHookHarness(stockEl.type, { props: stockEl.props });
+    try {
+      stockHarness.render();
+      const openBtn = find(stockHarness.tree, n => n.type === 'button' && /自定义盯盘/.test(text(n)));
+      assert.ok(openBtn, 'custom monitor toggle button must exist');
+      openBtn.props.onClick();
+      stockHarness.render();
+      const editor = find(stockHarness.tree, n => typeof n.type === 'function' && n.type.name === 'StockMonitorEditor');
+      assert.ok(editor, 'StockMonitorEditor should open');
+      const ok = await editor.props.onSave(validConfig);
+      assert.equal(ok, true);
+      assert.equal(savedViaProp.length, 1);
+      assert.equal(savedViaProp[0].security.code, '600001');
+      assert.equal(savedViaProp[0].config.conditions[0].value, 15.5);
+      assert.equal(map.has(STOCK_MONITOR_STORAGE_KEY), false, 'delegated save should not write fallback storage directly');
+    } finally {
+      stockHarness.dispose();
+    }
+  } finally {
+    harness1.dispose();
+  }
+
+  // Case 2: onSaveMonitor omitted -> writes STOCK_MONITOR_STORAGE_KEY and dispatches STOCK_MONITORS_UPDATED_EVENT
+  const harness2 = createHookHarness(ProfessionalReview, { props: {} });
+  try {
+    harness2.render();
+    await harness2.flush();
+    const marketEl = find(harness2.tree, n => typeof n.type === 'function' && n.type.name === 'MarketReview');
+    await marketEl.props.onOpenStock({ code: '600001', name: '合成测试证券', secid: '1.600001' });
+    await harness2.flush();
+    const stockEl = find(harness2.tree, n => typeof n.type === 'function' && n.type.name === 'StockReview');
+    const stockHarness = createHookHarness(stockEl.type, { props: stockEl.props });
+    try {
+      stockHarness.render();
+      const openBtn = find(stockHarness.tree, n => n.type === 'button' && /自定义盯盘/.test(text(n)));
+      openBtn.props.onClick();
+      stockHarness.render();
+      const editor = find(stockHarness.tree, n => typeof n.type === 'function' && n.type.name === 'StockMonitorEditor');
+      const ok = await editor.props.onSave(validConfig);
+      assert.equal(ok, true);
+      const persisted = JSON.parse(map.get(STOCK_MONITOR_STORAGE_KEY));
+      assert.equal(persisted.configs['600001']?.enabled, true);
+      assert.ok(dispatched.includes(STOCK_MONITORS_UPDATED_EVENT), 'fallback save must dispatch same-window custom event');
+    } finally {
+      stockHarness.dispose();
+    }
+  } finally {
+    harness2.dispose();
+    resetSafeStorageCache();
+    if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
+    if (prevDocument === undefined) delete global.document; else global.document = prevDocument;
+  }
+});

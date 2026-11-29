@@ -1263,3 +1263,145 @@ test('M2: recentMissLessons deduplicates concurrent evaluations, never negative-
   await service.marketReview({ snapshot: { date: '2026-10-09' }, force: true });
   assert.equal(evalCalls, callsBeforeEmpty + 1, '!hasHistory path re-evaluates cleanly after TTL instead of hitting a leaked in-flight promise');
 });
+
+test('H2: cancelling Subscriber 1 on a shared keyedReview flight (marketReview/lookback/interpret) lets Subscriber 2 succeed and passes flightSignal to skills', async t => {
+  const { createReviewSkills } = require('./review-skills.cjs');
+  let stored = {
+    version: 1,
+    entries: [
+      {
+        key: 'market:2026-11-10:deepseek-chat:prev',
+        kind: 'market',
+        savedAt: '2026-11-10T15:10:00Z',
+        value: {
+          asOfDate: '2026-11-10',
+          headline: '前日复盘',
+          cycle: { phase: '修复', reason: '放量' },
+          mainlines: [{ name: '机器人', comment: '强势' }],
+          nextDay: { posture: '观察', focus: ['机器人'], avoid: ['高位'] },
+          risks: ['分歧']
+        }
+      }
+    ]
+  };
+  let fuyaoGate = deferred();
+  let fuyaoEntered = deferred();
+  let fuyaoFlightSignal = null;
+  let llmRound = 0;
+  let lookbackGate = deferred();
+  let lookbackEntered = deferred();
+  let interpretGate = deferred();
+  let interpretEntered = deferred();
+  const fetchCalls = { market: 0, lookback: 0, interpret: 0 };
+
+  const service = createAiService({
+    getConfig: () => config,
+    store: { read: () => stored, write: next => { stored = next; } },
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const sys = body.messages?.[0]?.content || '';
+      if (/事后核对/.test(sys)) {
+        fetchCalls.lookback += 1;
+        lookbackEntered.resolve();
+        await new Promise((resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+          lookbackGate.promise.then(resolve, reject);
+        });
+        return reply({ summary: '回看完成', verdicts: [{ claim: '机器人延续', result: '兑现', evidence: '板块继续走强' }], lessons: ['控节奏'] });
+      }
+      if (/涨停生态/.test(sys) && /points/.test(sys)) {
+        fetchCalls.interpret += 1;
+        interpretEntered.resolve();
+        await new Promise((resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+          interpretGate.promise.then(resolve, reject);
+        });
+        return reply({ headline: '生态健康', points: ['封板率高'], risks: ['注意分化'], watch: ['看前排'] });
+      }
+      fetchCalls.market += 1;
+      llmRound += 1;
+      if (llmRound === 1) {
+        return reply({ thought: '先查涨停原因', calls: [{ skill: 'limit_reasons', args: { top: 5 } }] });
+      }
+      return reply({
+        thought: '信息足够',
+        final: {
+          headline: '主线清晰',
+          cycle: { phase: '发酵', reason: '涨停 80 家' },
+          market: '情绪回暖',
+          mainlines: [{ name: '机器人', comment: '领涨' }],
+          ladder: '5板高度',
+          indices: '震荡上行',
+          nextDay: { posture: '聚焦前排', focus: ['机器人'], avoid: ['后排跟风'] },
+          risks: ['分歧'],
+          confidence: '高'
+        }
+      });
+    }
+  });
+  t.after(async () => {
+    fuyaoGate.resolve();
+    lookbackGate.resolve();
+    interpretGate.resolve();
+    await service.shutdown();
+  });
+
+  const makeSkills = () => createReviewSkills({
+    loadFuyao: async ({ signal } = {}) => {
+      fuyaoFlightSignal = signal;
+      fuyaoEntered.resolve();
+      await new Promise((resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        fuyaoGate.promise.then(resolve, reject);
+      });
+      return { available: true, limitUp: { count: 80, maxBoards: 5, reasons: [{ reason: '机器人', count: 15, stocks: [{ code: '600001', name: '甲', boards: 5 }] }] } };
+    },
+    loadSectorBoard: async () => ({ industries: [], concepts: [] }),
+    analyzeSector: async () => ({}),
+    loadProfiles: async () => ({ profiles: [] }),
+    previousReviews: () => [],
+    situationOf: () => []
+  });
+
+  // 1) marketReview: two subscribers with distinct snapshot timestamps hit distinct runtime jobs but share one keyedReview flight
+  const ac1 = new AbortController();
+  const ac2 = new AbortController();
+  const mr1 = service.marketReview({ snapshot: { date: '2026-11-12', generatedAt: '2026-11-12T07:00:01Z' }, skills: makeSkills() }, { owner: 'u1', requestId: 'mr-1', signal: ac1.signal });
+  const mr2 = service.marketReview({ snapshot: { date: '2026-11-12', generatedAt: '2026-11-12T07:00:02Z' }, skills: makeSkills() }, { owner: 'u2', requestId: 'mr-2', signal: ac2.signal });
+  await fuyaoEntered.promise;
+  assert.ok(fuyaoFlightSignal instanceof AbortSignal, 'review skill must receive flightSignal from keyedReview');
+  ac1.abort(Object.assign(new Error('sub1 cancelled'), { name: 'AbortError', code: 'JOB_CANCELLED' }));
+  await assert.rejects(mr1, /sub1 cancelled/);
+  assert.equal(fuyaoFlightSignal.aborted, false, 'flightSignal must stay alive while Subscriber 2 is subscribed');
+  fuyaoGate.resolve();
+  const mrResult = await mr2;
+  assert.equal(mrResult.headline, '主线清晰');
+  assert.equal(mrResult.mode, 'skills');
+  assert.equal(fetchCalls.market, 2, 'only one shared marketReview flight ran (2 rounds)');
+
+  // 2) lookback: Subscriber 1 aborts, Subscriber 2 succeeds on the shared flight
+  const lbAc1 = new AbortController();
+  const lbAc2 = new AbortController();
+  const lb1 = service.lookback({ snapshot: { date: '2026-11-12', generatedAt: '2026-11-12T07:01:01Z' } }, { owner: 'u1', requestId: 'lb-1', signal: lbAc1.signal });
+  const lb2 = service.lookback({ snapshot: { date: '2026-11-12', generatedAt: '2026-11-12T07:01:02Z' } }, { owner: 'u2', requestId: 'lb-2', signal: lbAc2.signal });
+  await lookbackEntered.promise;
+  lbAc1.abort(Object.assign(new Error('lb1 cancelled'), { name: 'AbortError', code: 'JOB_CANCELLED' }));
+  await assert.rejects(lb1, /lb1 cancelled/);
+  lookbackGate.resolve();
+  const lbResult = await lb2;
+  assert.equal(lbResult.summary, '回看完成');
+  assert.equal(fetchCalls.lookback, 1);
+
+  // 3) interpret: Subscriber 1 aborts, Subscriber 2 succeeds on the shared flight
+  const inAc1 = new AbortController();
+  const inAc2 = new AbortController();
+  const in1 = service.interpret({ kind: 'ecology', asOfDate: '2026-11-12', data: { limitUpCount: 80, seq: 1 } }, { owner: 'u1', requestId: 'in-1', signal: inAc1.signal });
+  const in2 = service.interpret({ kind: 'ecology', asOfDate: '2026-11-12', data: { limitUpCount: 80, seq: 2 } }, { owner: 'u2', requestId: 'in-2', signal: inAc2.signal });
+  await interpretEntered.promise;
+  inAc1.abort(Object.assign(new Error('in1 cancelled'), { name: 'AbortError', code: 'JOB_CANCELLED' }));
+  await assert.rejects(in1, /in1 cancelled/);
+  interpretGate.resolve();
+  const inResult = await in2;
+  assert.equal(inResult.headline, '生态健康');
+  assert.equal(fetchCalls.interpret, 1);
+});

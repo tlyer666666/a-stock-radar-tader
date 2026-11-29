@@ -496,3 +496,143 @@ test("missing market breadth source leaves market averageReturn and breadth null
     resetProfessionalReviewCache();
   }
 });
+
+test("H3: aborting sole getProfessionalReview rejects with AbortError, aborts sub-loaders including fuyao, and does not poison reviewCache", async () => {
+  const keys = [
+    "getReviewIndexChart",
+    "marketEmotionSnapshot",
+    "wholeMarketSnapshot",
+    "currentLadderPools",
+    "getLimitUpSectorBoard",
+    "discoverLimitUps",
+    "getFuyaoReviewData"
+  ];
+  const originals = Object.fromEntries(keys.map(key => [key, services[key]]));
+  let emotionCalls = 0;
+  let fuyaoCalls = 0;
+  let chartCalls = 0;
+  let fuyaoSignal = null;
+  let emotionSignal = null;
+  let releaseFirst;
+  const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+  try {
+    services.getReviewIndexChart = async (_secid, opts) => {
+      chartCalls += 1;
+      if (chartCalls <= 5) {
+        return new Promise((resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () => reject(opts.signal.reason || Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+          firstGate.then(() => resolve(chart(100)));
+        });
+      }
+      return chart(100);
+    };
+    services.marketEmotionSnapshot = async opts => {
+      emotionCalls += 1;
+      if (emotionCalls === 1) {
+        emotionSignal = opts?.signal;
+        return new Promise((resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () => reject(opts.signal.reason || Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+          firstGate.then(() => resolve({ date: "2026-09-30", limitUpCount: 1, limitDownCount: 99, score: 10 }));
+        });
+      }
+      return { date: "2026-09-30", limitUpCount: 68, limitDownCount: 3, score: 78 };
+    };
+    services.wholeMarketSnapshot = async () => ({ stockCount: 5000, upCount: 3500, downCount: 1300, flatCount: 200, averageReturn: 1.2 });
+    services.currentLadderPools = async () => ({ currentPool: [], previousPool: [], failedPool: [], failedPoolAvailable: true });
+    services.getLimitUpSectorBoard = async () => [];
+    services.discoverLimitUps = async () => ({ rows: [] });
+    services.getFuyaoReviewData = async opts => {
+      fuyaoCalls += 1;
+      if (fuyaoCalls === 1) {
+        fuyaoSignal = opts?.signal;
+        return new Promise((resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () => reject(opts.signal.reason || Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+          firstGate.then(() => resolve({ available: true, sealRate: 0.8 }));
+        });
+      }
+      return { available: true, sealRate: 0.82 };
+    };
+    resetProfessionalReviewCache();
+
+    const ac = new AbortController();
+    const aborted = getProfessionalReview({ settings: {}, signal: ac.signal });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(emotionSignal instanceof AbortSignal);
+    assert.ok(fuyaoSignal instanceof AbortSignal, "fuyao loader must receive flight signal");
+    ac.abort(Object.assign(new Error("用户关闭复盘页"), { name: "AbortError" }));
+    await assert.rejects(aborted, { name: "AbortError" });
+    assert.equal(emotionSignal.aborted, true, "sole caller abort must abort market sub-loader");
+    assert.equal(fuyaoSignal.aborted, true, "sole caller abort must abort fuyao sub-loader");
+
+    // Next call must NOT see a poisoned degraded snapshot from reviewCache and must start a fresh flight even before old settles
+    const fresh = await getProfessionalReview({ settings: {} });
+    assert.equal(emotionCalls, 2);
+    assert.equal(fresh.emotion.limitUpCount, 68, "fresh call gets complete un-degraded snapshot");
+    assert.equal(fresh.fuyao.sealRate, 0.82);
+  } finally {
+    releaseFirst?.();
+    Object.assign(services, originals);
+    resetProfessionalReviewCache();
+  }
+});
+
+test("H3: when Caller 1 aborts a shared getProfessionalReview flight, piggybacking Caller 2 still receives the full un-degraded snapshot", async () => {
+  const keys = [
+    "getReviewIndexChart",
+    "marketEmotionSnapshot",
+    "wholeMarketSnapshot",
+    "currentLadderPools",
+    "getLimitUpSectorBoard",
+    "discoverLimitUps",
+    "getFuyaoReviewData"
+  ];
+  const originals = Object.fromEntries(keys.map(key => [key, services[key]]));
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let emotionCalls = 0;
+  let flightSignal = null;
+  let fuyaoSignal = null;
+  try {
+    services.getReviewIndexChart = async () => { await gate; return chart(100); };
+    services.marketEmotionSnapshot = async opts => {
+      emotionCalls += 1;
+      flightSignal = opts?.signal;
+      await gate;
+      return { date: "2026-09-30", limitUpCount: 77, limitDownCount: 2, score: 80 };
+    };
+    services.wholeMarketSnapshot = async () => { await gate; return { stockCount: 5000, upCount: 3800, downCount: 1000, flatCount: 200, averageReturn: 1.5 }; };
+    services.currentLadderPools = async () => { await gate; return { currentPool: [{ code: "600001", name: "龙头", consecutiveBoards: 3 }], previousPool: [], failedPool: [], failedPoolAvailable: true }; };
+    services.getLimitUpSectorBoard = async () => { await gate; return []; };
+    services.discoverLimitUps = async () => { await gate; return { rows: [] }; };
+    services.getFuyaoReviewData = async opts => {
+      fuyaoSignal = opts?.signal;
+      await gate;
+      return { available: true, sealRate: 0.85, limitUp: { count: 77, maxBoards: 3, reasons: [], leaders: [], byCode: {} }, limitBreak: { count: 10 } };
+    };
+    resetProfessionalReviewCache();
+
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const p1 = getProfessionalReview({ settings: {}, signal: ac1.signal });
+    const p2 = getProfessionalReview({ settings: {}, signal: ac2.signal });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(emotionCalls, 1, "Caller 1 and Caller 2 share a single flight");
+
+    ac1.abort(Object.assign(new Error("caller 1 cancelled"), { name: "AbortError" }));
+    await assert.rejects(p1, /caller 1 cancelled/);
+    assert.equal(flightSignal.aborted, false, "flight signal stays alive while Caller 2 is subscribed");
+    assert.equal(fuyaoSignal.aborted, false, "fuyao flight signal stays alive while Caller 2 is subscribed");
+
+    release();
+    const res2 = await p2;
+    assert.equal(res2.emotion.limitUpCount, 77);
+    assert.equal(res2.market.available, true);
+    assert.equal(res2.market.upCount, 3800);
+    assert.equal(res2.fuyao.sealRate, 0.85);
+    assert.equal(emotionCalls, 1);
+  } finally {
+    release?.();
+    Object.assign(services, originals);
+    resetProfessionalReviewCache();
+  }
+});

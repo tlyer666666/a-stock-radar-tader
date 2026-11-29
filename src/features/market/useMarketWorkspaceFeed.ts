@@ -236,7 +236,9 @@ export function useMarketWorkspaceFeed({
     forceRefresh = false
   ) => {
     activeAnalysisLoads.current++;
-    const requestId = ++analysisRequestId.current;
+    // 静默刷新（后台周期/断网重连）不参与导航代际：否则用户点击新股票的途中，
+    // 后台刷新一触发就把这次导航的响应作废——导航无声消失、转圈停止。
+    const requestId = silent ? analysisRequestId.current : ++analysisRequestId.current;
     const submittedSearchVersion = searchEditVersion.current;
     if (!silent) {
       setAnalysisTarget(security);
@@ -254,7 +256,17 @@ export function useMarketWorkspaceFeed({
       const next = await window.stockApi.analyze(security, { forceRefresh });
       if (requestId !== analysisRequestId.current) return;
       const nextPayload = enrichAnalysisWithExecution(next, settingsRef.current);
-      setPayload(nextPayload);
+      // analyze 管道耗时数秒：完成时它开头的报价可能比轮询到的旧——
+      // 现有 payload 的报价更新就保留现价字段，不让界面价格倒退。
+      setPayload(previous => {
+        if (!previous?.quote?.updatedAt || !nextPayload.quote?.updatedAt) return nextPayload;
+        const prevMs = Date.parse(String(previous.quote.updatedAt));
+        const nextMs = Date.parse(String(nextPayload.quote.updatedAt));
+        if (Number.isFinite(prevMs) && Number.isFinite(nextMs) && prevMs > nextMs && previous.security?.code === nextPayload.security?.code) {
+          return { ...nextPayload, quote: { ...nextPayload.quote, latest: previous.quote.latest, price: previous.quote.price, changePct: previous.quote.changePct, high: previous.quote.high, low: previous.quote.low, updatedAt: previous.quote.updatedAt } };
+        }
+        return nextPayload;
+      });
       setAnalysisTarget(nextPayload.security);
       paperSyncRef.current(nextPayload);
       if (!silent && searchEditVersion.current === submittedSearchVersion) setQuery("");

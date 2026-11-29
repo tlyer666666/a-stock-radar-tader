@@ -266,29 +266,66 @@ async function runScreen({ universe, strategy, top = 20, loadBars, nowMs = null,
   };
 }
 
-function raceSignal(promise, signal) {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason ?? Object.assign(new Error("请求已取消"), { name: "AbortError" }));
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason ?? Object.assign(new Error("请求已取消"), { name: "AbortError" }));
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
-      error => { signal.removeEventListener("abort", onAbort); reject(error); }
-    );
-  });
-}
-
 function createFactorScreen({ fetchJson, readQuotes, loadBars, now = () => Date.now(), isTradingDate = null, log = () => {} } = {}) {
   if (typeof fetchJson !== "function" || typeof readQuotes !== "function" || typeof loadBars !== "function") throw new TypeError("fetchJson, readQuotes and loadBars are required");
   let reportCache = null, reportPending = null;
   let quoteCache = null, quotePending = null;
 
-  async function fetchPeriod(period) {
+  const makeAbortError = sig => sig?.reason ?? Object.assign(new Error("多因子选股已取消"), { name: "AbortError" });
+  const isAbortError = (error, sig) => Boolean(sig?.aborted || error?.name === "AbortError" || error?.code === "JOB_CANCELLED" || error?.code === "ABORT_ERR");
+
+  function attachFlightSubscriber(flight, callerSignal, evict) {
+    if (callerSignal?.aborted) return Promise.reject(makeAbortError(callerSignal));
+    const token = {};
+    flight.subscribers.add(token);
+    if (!callerSignal) {
+      flight.promise.then(
+        () => { flight.subscribers.delete(token); },
+        () => { flight.subscribers.delete(token); }
+      );
+      return flight.promise;
+    }
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        flight.subscribers.delete(token);
+        if (flight.subscribers.size === 0) {
+          evict(flight);
+          if (!flight.controller.signal.aborted) {
+            flight.controller.abort(makeAbortError(callerSignal));
+          }
+        }
+        reject(makeAbortError(callerSignal));
+      };
+      callerSignal.addEventListener("abort", onAbort, { once: true });
+      flight.promise.then(
+        value => {
+          if (settled) return;
+          settled = true;
+          callerSignal.removeEventListener("abort", onAbort);
+          flight.subscribers.delete(token);
+          resolve(value);
+        },
+        error => {
+          if (settled) return;
+          settled = true;
+          callerSignal.removeEventListener("abort", onAbort);
+          flight.subscribers.delete(token);
+          reject(error);
+        }
+      );
+    });
+  }
+
+  async function fetchPeriod(period, flightSignal) {
     const rows = [];
     for (let page = 1; page <= 16; page += 1) {
+      if (flightSignal?.aborted) throw makeAbortError(flightSignal);
       const url = `${REPORT_URL}?reportName=RPT_LICO_FN_CPD&columns=${REPORT_COLUMNS}&filter=(REPORTDATE%3D%27${period}%27)&pageSize=500&pageNumber=${page}&sortColumns=SECURITY_CODE&sortTypes=1`;
-      const json = await fetchJson(url, { headers: { Referer: "https://data.eastmoney.com/" } }, 12000);
+      const json = await fetchJson(url, { signal: flightSignal, headers: { Referer: "https://data.eastmoney.com/" } }, 12000);
+      if (flightSignal?.aborted) throw makeAbortError(flightSignal);
       const data = Array.isArray(json?.result?.data) ? json.result.data : [];
       rows.push(...data);
       if (!data.length || page >= Number(json?.result?.pages || 1)) break;
@@ -298,13 +335,23 @@ function createFactorScreen({ fetchJson, readQuotes, loadBars, now = () => Date.
 
   /** 最新一期报表：最近的报告期披露不到 3000 家（还在披露期）就退到上一期。 */
   async function reports(signal) {
+    if (signal?.aborted) throw makeAbortError(signal);
     if (reportCache && reportCache.expiresAt > now()) return reportCache.value;
+    if (reportPending && reportPending.controller.signal.aborted) reportPending = null;
     if (!reportPending) {
-      reportPending = (async () => {
+      const controller = new AbortController();
+      const flightSignal = controller.signal;
+      const promise = (async () => {
         let best = null;
         for (const period of recentPeriods(now())) {
+          if (flightSignal.aborted) throw makeAbortError(flightSignal);
           let rows;
-          try { rows = await fetchPeriod(period); } catch (error) { log(`factor-screen ${period} ${error?.message || error}`); continue; }
+          try { rows = await fetchPeriod(period, flightSignal); } catch (error) {
+            if (isAbortError(error, flightSignal)) throw (flightSignal.aborted ? makeAbortError(flightSignal) : error);
+            log(`factor-screen ${period} ${error?.message || error}`);
+            continue;
+          }
+          if (flightSignal.aborted) throw makeAbortError(flightSignal);
           const byCode = new Map();
           for (const row of rows) {
             const code = String(row?.SECURITY_CODE || "");
@@ -315,43 +362,59 @@ function createFactorScreen({ fetchJson, readQuotes, loadBars, now = () => Date.
           if (!best || usable.length > best.rows.length) best = { period, rows: usable };
           if (usable.length >= 3000) break;
         }
+        if (flightSignal.aborted) throw makeAbortError(flightSignal);
         if (!best || !best.rows.length) throw new Error("业绩报表没取到，暂时不能做多因子选股");
         const value = { period: best.period, complete: best.rows.length >= 3000, items: best.rows.map(row => ({
           code: String(row.SECURITY_CODE), name: String(row.SECURITY_NAME_ABBR || row.SECURITY_CODE), industry: String(row.PUBLISHNAME || ""),
           report: { period: best.period, label: String(row.DATATYPE || "").replace(/\s+/g, ""), noticeDate: String(row.NOTICE_DATE || "").slice(0, 10), eps: num(row.BASIC_EPS), revenueYoyPct: num(row.YSTZ), netProfitYoyPct: num(row.SJLTZ), roePct: num(row.WEIGHTAVG_ROE), grossMarginPct: num(row.XSMLL), bps: num(row.BPS), opCashPerShare: num(row.MGJYXJJE) }
         })) };
-        reportCache = { value, expiresAt: now() + REPORT_CACHE_MS };
+        if (!flightSignal.aborted) reportCache = { value, expiresAt: now() + REPORT_CACHE_MS };
         return value;
       })();
-      const clearPending = () => { reportPending = null; };
-      reportPending.then(clearPending, clearPending);
+      const flight = { promise, controller, subscribers: new Set() };
+      reportPending = flight;
+      const clearPending = () => { if (reportPending === flight) reportPending = null; };
+      promise.then(clearPending, clearPending);
     }
-    return raceSignal(reportPending, signal);
+    return attachFlightSubscriber(reportPending, signal, flight => { if (reportPending === flight) reportPending = null; });
   }
 
   async function quotes(codes, signal) {
+    if (signal?.aborted) throw makeAbortError(signal);
     if (quoteCache && quoteCache.expiresAt > now()) return quoteCache.value;
+    if (quotePending && quotePending.controller.signal.aborted) quotePending = null;
     if (!quotePending) {
-      quotePending = (async () => {
+      const controller = new AbortController();
+      const flightSignal = controller.signal;
+      const promise = (async () => {
         const map = new Map();
         let failed = 0;
         for (let offset = 0; offset < codes.length; offset += 1000) {
+          if (flightSignal.aborted) throw makeAbortError(flightSignal);
           try {
-            const result = await readQuotes(codes.slice(offset, offset + 1000).map(code => ({ code })), {});
+            const result = await readQuotes(codes.slice(offset, offset + 1000).map(code => ({ code })), { signal: flightSignal });
+            if (flightSignal.aborted) throw makeAbortError(flightSignal);
             for (const [code, quote] of result.quotes) map.set(code, quote);
             failed += Number(result.failedChunks) || 0; // 一批里部分分片失败也要算进提示
           }
-          catch (error) { failed += 1; log(`factor-screen quotes ${error?.message || error}`); }
+          catch (error) {
+            if (isAbortError(error, flightSignal)) throw (flightSignal.aborted ? makeAbortError(flightSignal) : error);
+            failed += 1;
+            log(`factor-screen quotes ${error?.message || error}`);
+          }
         }
+        if (flightSignal.aborted) throw makeAbortError(flightSignal);
         if (!map.size) throw new Error("全市场行情没取到，暂时不能做多因子选股");
         const value = { map, failedChunks: failed };
-        quoteCache = { value, expiresAt: now() + QUOTE_CACHE_MS };
+        if (!flightSignal.aborted) quoteCache = { value, expiresAt: now() + QUOTE_CACHE_MS };
         return value;
       })();
-      const clearQuotePending = () => { quotePending = null; };
-      quotePending.then(clearQuotePending, clearQuotePending);
+      const flight = { promise, controller, subscribers: new Set() };
+      quotePending = flight;
+      const clearQuotePending = () => { if (quotePending === flight) quotePending = null; };
+      promise.then(clearQuotePending, clearQuotePending);
     }
-    return raceSignal(quotePending, signal);
+    return attachFlightSubscriber(quotePending, signal, flight => { if (quotePending === flight) quotePending = null; });
   }
 
   async function screen({ strategyId = "quality_value", top = 20, signal } = {}) {

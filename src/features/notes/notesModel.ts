@@ -245,8 +245,20 @@ export function inspectReminder(text: string, now = Date.now()): ParsedRemind | 
     if (month && day && month <= 12 && day <= 31) {
       let year = Number(today.date.slice(0, 4));
       let candidate = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-      if (candidate < today.date) { year += md[1] ? 1 : 0; candidate = md[1] ? `${year}${candidate.slice(4)}` : addMonth(candidate); }
-      date = candidate; dateLabel = `${month}月${day}日`;
+      if (candidate < today.date) {
+        if (md[1]) {
+          year += 1;
+          candidate = `${year}${candidate.slice(4)}`;
+        } else {
+          for (let step = 0; step < 12; step += 1) {
+            candidate = addMonth(candidate);
+            if (validDate(candidate)) break;
+          }
+        }
+      }
+      const [, actualMonth, actualDay] = candidate.split("-").map(Number) as [number, number, number];
+      date = candidate;
+      dateLabel = `${actualMonth}月${actualDay}日`;
     } else return { problem: "日期无效，请修改日期或自选提醒时间" };
   }
   if (date && !validDate(date)) return { problem: "日期无效，请修改日期或自选提醒时间" };

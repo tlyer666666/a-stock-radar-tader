@@ -205,7 +205,7 @@ async function fetchNative(input, options = {}, limit = 32 * 1024 * 1024, depth 
         let streamController = null;
         const closeTransport = () => {
           if (closePromise) return closePromise;
-          const pending = allStreams.filter(stream => !stream.closed && !stream.destroyed).map(stream => new Promise(done => stream.once('close', done)));
+          const pending = allStreams.filter(stream => !stream.closed).map(stream => new Promise(done => stream.once('close', done)));
           try { request.destroy(); } catch { /* ignore */ }
           for (const stream of allStreams) { try { if (!stream.destroyed) stream.destroy(); } catch { /* ignore */ } }
           closePromise = Promise.all(pending).then(() => undefined);

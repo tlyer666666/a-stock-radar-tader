@@ -416,3 +416,160 @@ test("L4: agent:feeds op=test wraps withAbortableRuntime and forwards runtime si
   await assert.rejects(pending, { code: "FEED_ABORTED" });
   assert.equal(cleanupCalls, 1);
 });
+
+test("H2: ai:market-review, ai:lookback, and ai:interpret forward runtime as 2nd arg and reviewSkillsFor uses flight signal", async () => {
+  const { registerAiIpc } = require("./ipc/ai.ipc.cjs");
+  const handlers = new Map();
+  const calls = [];
+  const fuyaoSignals = [];
+  const profileSignals = [];
+  let capturedSkillSources = null;
+  let activeController = null;
+  let cleanupCalls = 0;
+
+  registerAiIpc({
+    handleTrustedIpc: (channel, handler) => handlers.set(channel, handler),
+    aiPayload: input => (input && typeof input === "object" ? input : {}),
+    aiService: () => ({
+      marketReview: async (...args) => {
+        calls.push({ method: "marketReview", args });
+        if (args[1]?.signal?.aborted) throw args[1].signal.reason;
+        return { ok: true, mode: "market" };
+      },
+      lookback: async (...args) => {
+        calls.push({ method: "lookback", args });
+        if (args[1]?.signal?.aborted) throw args[1].signal.reason;
+        return { ok: true, mode: "lookback" };
+      },
+      interpret: async (...args) => {
+        calls.push({ method: "interpret", args });
+        if (args[1]?.signal?.aborted) throw args[1].signal.reason;
+        return { ok: true, mode: "interpret" };
+      },
+      recentMarketReviews: () => []
+    }),
+    aiProfiles: () => ({}),
+    stockAgent: () => ({}),
+    AI_CUSTOM_MAX: 50,
+    loadAiStockProfiles: async (_list, opts) => {
+      profileSignals.push(opts?.signal);
+      return { profiles: [], failed: [] };
+    },
+    latestDate: () => "2026-11-28",
+    readAiCustomList: () => [],
+    normalizeAiCustomItem: x => x,
+    normalizeAiCustomItems: x => x,
+    isAiCustomList: () => true,
+    readAiFramework: () => ({}),
+    normalizeFrameworkState: x => x,
+    normalizeCustom: x => x,
+    frameworkCatalog: () => ({}),
+    isAiFrameworkState: () => true,
+    writeJson: () => {},
+    settingsForService: () => ({}),
+    resolveTestSecret: () => "",
+    sameOrigin: () => true,
+    getProfessionalReview: async () => ({ date: "2026-11-28" }),
+    recordExternalFactorSnapshot: () => {},
+    createReviewSkills: sources => {
+      capturedSkillSources = sources;
+      return { catalog: [], runSkill: async () => ({ ok: true }) };
+    },
+    getFuyaoReviewData: async opts => {
+      fuyaoSignals.push(opts?.signal);
+      return { available: true };
+    },
+    getSectorStrengthBoard: async () => ({}),
+    analyzeSector: async () => ({}),
+    situationOf: () => [],
+    emitAiStream: () => {},
+    setWorkspaceAgentSnapshot: () => {},
+    serviceRequestRuntime: (_event, input) => ({ owner: 9, requestId: input?.requestId }),
+    trackAbortableRequest: () => {
+      activeController = new AbortController();
+      return {
+        signal: activeController.signal,
+        abort: reason => activeController.abort(reason),
+        cleanup: () => { cleanupCalls += 1; }
+      };
+    }
+  });
+
+  await handlers.get("ai:market-review")({}, { requestId: "mr-1", force: false });
+  const callerSignal = activeController.signal;
+  await handlers.get("ai:lookback")({}, { requestId: "lb-1", force: false });
+  await handlers.get("ai:interpret")({}, { requestId: "in-1", kind: "ecology", data: { a: 1 }, asOfDate: "2026-11-28" });
+
+  assert.equal(calls.length, 3);
+  assert.equal(cleanupCalls, 3);
+  for (const [index, expected] of [["marketReview", "mr-1"], ["lookback", "lb-1"], ["interpret", "in-1"]].entries()) {
+    assert.equal(calls[index].method, expected[0]);
+    assert.equal(calls[index].args.length, 2, `${expected[0]} must receive exactly 2 args (input, runtime)`);
+    assert.equal(calls[index].args[1].owner, 9);
+    assert.equal(calls[index].args[1].requestId, expected[1]);
+    assert.equal(calls[index].args[1].signal instanceof AbortSignal, true);
+  }
+
+  // Verify reviewSkillsFor uses the flight signal passed into loadFuyao / loadProfiles, NOT callerSignal
+  const flightController = new AbortController();
+  await capturedSkillSources.loadFuyao({ signal: flightController.signal });
+  await capturedSkillSources.loadProfiles([{ code: "600519", name: "贵州茅台" }], { signal: flightController.signal });
+  assert.equal(fuyaoSignals[0], flightController.signal, "loadFuyao must forward flight signal");
+  assert.notEqual(fuyaoSignals[0], callerSignal);
+  assert.equal(profileSignals[0], flightController.signal, "loadProfiles must forward flight signal");
+  assert.notEqual(profileSignals[0], callerSignal);
+
+  // Verify cancellation during ai:interpret rejects with AbortError via runtime 2nd arg
+  const cancelHandlers = new Map();
+  let cancelController = null;
+  let cancelCleanups = 0;
+  registerAiIpc({
+    handleTrustedIpc: (channel, handler) => cancelHandlers.set(channel, handler),
+    aiPayload: input => (input && typeof input === "object" ? input : {}),
+    aiService: () => ({
+      interpret: async (_payload, runtime) => new Promise((_resolve, reject) => {
+        runtime.signal.addEventListener("abort", () => reject(runtime.signal.reason), { once: true });
+      })
+    }),
+    aiProfiles: () => ({}),
+    stockAgent: () => ({}),
+    AI_CUSTOM_MAX: 50,
+    loadAiStockProfiles: async () => ({ profiles: [], failed: [] }),
+    latestDate: () => "2026-11-28",
+    readAiCustomList: () => [],
+    normalizeAiCustomItem: x => x,
+    normalizeAiCustomItems: x => x,
+    isAiCustomList: () => true,
+    readAiFramework: () => ({}),
+    normalizeFrameworkState: x => x,
+    normalizeCustom: x => x,
+    frameworkCatalog: () => ({}),
+    isAiFrameworkState: () => true,
+    writeJson: () => {},
+    settingsForService: () => ({}),
+    resolveTestSecret: () => "",
+    sameOrigin: () => true,
+    getProfessionalReview: async () => ({ date: "2026-11-28" }),
+    recordExternalFactorSnapshot: () => {},
+    createReviewSkills: () => ({}),
+    getFuyaoReviewData: async () => ({}),
+    getSectorStrengthBoard: async () => ({}),
+    analyzeSector: async () => ({}),
+    situationOf: () => [],
+    emitAiStream: () => {},
+    setWorkspaceAgentSnapshot: () => {},
+    serviceRequestRuntime: (_event, input) => ({ owner: 9, requestId: input?.requestId }),
+    trackAbortableRequest: () => {
+      cancelController = new AbortController();
+      return {
+        signal: cancelController.signal,
+        abort: reason => cancelController.abort(reason),
+        cleanup: () => { cancelCleanups += 1; }
+      };
+    }
+  });
+  const pendingInterpret = cancelHandlers.get("ai:interpret")({}, { requestId: "in-cancel", kind: "ecology", data: { a: 1 }, asOfDate: "2026-11-28" });
+  cancelController.abort(Object.assign(new Error("解读已取消"), { name: "AbortError", code: "JOB_CANCELLED" }));
+  await assert.rejects(pendingInterpret, { code: "JOB_CANCELLED" });
+  assert.equal(cancelCleanups, 1);
+});

@@ -169,3 +169,74 @@ test('hot lists follow THS 1-hour / 24-hour tabs and keep the raw heat text', as
   assert.deepEqual(hour.map((row) => [row.code, row.rank, row.heat, row.heatText, row.rankChange]), [['600001', 1, 1.2e8, '1.2亿', 3], ['600002', 2, 86000, '8.6万', -1]]);
   await assert.rejects(c.hotStocks({ period: 'week' }), { code: 'FUYAO_UNSUPPORTED' });
 });
+
+test('M3: getFuyaoReviewData isolates single-flight signal inside serviceRuntime.cached so Caller A aborting does not abort Caller B, while sole abort aborts all endpoints', async t => {
+  const { loadServices } = require('../qa/service-fixture.cjs');
+  const s = loadServices('module.exports.probe = { fuyao: _runtime.fuyao };');
+  t.after(() => s.shutdownServiceResources());
+  s.configureFuyao({ getApiKey: () => KEY });
+
+  const fuyaoClient = s.probe.fuyao;
+  const endpointNames = ['limitUpPool', 'limitBreakPool', 'limitDownPool', 'limitUpLadder', 'hotStocks', 'skyrocket', 'dragonTiger', 'anomalies', 'snapshot'];
+  const originals = Object.fromEntries(endpointNames.map(name => [name, fuyaoClient[name]]));
+  t.after(() => Object.assign(fuyaoClient, originals));
+
+  let release;
+  let gate = new Promise(resolve => { release = resolve; });
+  let seenSignals = [];
+  let poolCalls = 0;
+
+  const waitGate = signal => {
+    seenSignals.push(signal);
+    return new Promise((resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason || Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+      gate.then(resolve, reject);
+    });
+  };
+  fuyaoClient.limitUpPool = async ({ signal } = {}) => {
+    poolCalls += 1;
+    await waitGate(signal);
+    return { total: 1, rows: [{ code: '600001', name: '甲', isSt: false, boards: 3, boardsText: '3连板', reason: '机器人', sealMoney: 1e8, limitUpTime: '09:35' }], fetchedAt: new Date(NOW).toISOString() };
+  };
+  fuyaoClient.limitBreakPool = async ({ signal } = {}) => { await waitGate(signal); return { total: 0, rows: [] }; };
+  fuyaoClient.limitDownPool = async ({ signal } = {}) => { await waitGate(signal); return { total: 0, rows: [] }; };
+  fuyaoClient.limitUpLadder = async ({ signal } = {}) => { await waitGate(signal); return { days: [] }; };
+  fuyaoClient.hotStocks = async ({ signal } = {}) => { await waitGate(signal); return []; };
+  fuyaoClient.skyrocket = async ({ signal } = {}) => { await waitGate(signal); return []; };
+  fuyaoClient.dragonTiger = async ({ signal } = {}) => { await waitGate(signal); return { date: '2026-10-23', count: 0, stocks: [], desks: [] }; };
+  fuyaoClient.anomalies = async ({ signal } = {}) => { await waitGate(signal); return { rows: [] }; };
+  fuyaoClient.snapshot = async () => new Map();
+
+  // 1) Shared single-flight: Caller A aborts, Caller B still completes with full review
+  const acA = new AbortController();
+  const acB = new AbortController();
+  const pA = s.getFuyaoReviewData({ signal: acA.signal });
+  const pB = s.getFuyaoReviewData({ signal: acB.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(poolCalls, 1, 'Caller A and Caller B share one Fuyao flight');
+  assert.equal(seenSignals.length, 10, 'all 10 Fuyao endpoints received the flight signal');
+  assert.ok(seenSignals.every(sig => sig instanceof AbortSignal && sig !== acA.signal && sig !== acB.signal));
+
+  acA.abort(Object.assign(new Error('caller A cancelled'), { name: 'AbortError' }));
+  await assert.rejects(pA, /caller A cancelled/);
+  assert.ok(seenSignals.every(sig => !sig.aborted), 'flight signals stay alive while Caller B is still subscribed');
+
+  release();
+  const reviewB = await pB;
+  assert.equal(reviewB.available, true);
+  assert.equal(reviewB.limitUp.count, 1);
+
+  // 2) Sole caller aborts on forceRefresh -> all 10 endpoint signals abort and cache is not overwritten with degraded data
+  let release2;
+  gate = new Promise(resolve => { release2 = resolve; });
+  seenSignals = [];
+  const acSole = new AbortController();
+  const sole = s.getFuyaoReviewData({ forceRefresh: true, signal: acSole.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(seenSignals.length, 10);
+  acSole.abort(Object.assign(new Error('sole cancelled'), { name: 'AbortError' }));
+  await assert.rejects(sole, /sole cancelled/);
+  assert.ok(seenSignals.every(sig => sig.aborted), 'aborting the sole subscriber aborts all 10 Fuyao endpoints');
+  release2();
+  await new Promise(resolve => setImmediate(resolve));
+});
