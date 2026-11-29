@@ -205,6 +205,10 @@ export function BacktestView({
   }, [draft.customEntryPrice]);
   const [verifiedStrategies, setVerifiedStrategies] = useState<StrategyDefinitionItem[]>([]);
   const [strategyDefinitionError, setStrategyDefinitionError] = useState("");
+  const [tradeLedgerPage, setTradeLedgerPage] = useState(1);
+  useEffect(() => {
+    setTradeLedgerPage(1);
+  }, [result]);
 
   useEffect(() => {
     let active = true;
@@ -771,7 +775,7 @@ export function BacktestView({
                         if (active) chooseSecurity(active);
                         return;
                       }
-                      runWithResolvedSecurity(onRun);
+                      void runWithResolvedSecurity(onRun);
                     }
                   }}
                   placeholder="输入股票名称或6位代码，例如 贵州茅台 / 600519"
@@ -1116,37 +1120,62 @@ export function BacktestView({
                   <div><strong>组合逐笔买卖与收益</strong><small>{result.entryPriceMode === "custom_limit_price" ? "策略命中后，下一交易日触达自定义买入价才成交" : "策略命中后下一交易日开盘买入"}；固定持有五个交易日卖出，收益已扣除佣金与滑点。</small></div>
                   <em>{tradeLedger.length} 笔</em>
                 </div>
-                {tradeLedger.length ? (
-                  <div className="backtest-trade-table-wrap">
-                    <table className="backtest-trade-table">
-                      <thead>
-                        <tr><th>序号</th><th>命中策略</th><th>信号日</th><th>买入日 / 价</th><th>卖出日 / 价</th><th>单笔净收益</th><th>单笔盈亏</th><th>累计收益</th></tr>
-                      </thead>
-                      <tbody>
-                        {tradeLedger.map((trade) => (
-                          <tr key={`${String(trade.sequence)}-${String(trade.signalDate)}-${String(trade.entryDate)}`}>
-                            <td>{String(trade.sequence ?? "")}</td>
-                            <td>
-                              {(Array.isArray(trade.strategyIds) ? (trade.strategyIds as string[]) : [])
-                                .slice(0, 2)
-                                .map((id: string) => verifiedStrategyNameById.get(id) || id)
-                                .join("、") || "组合信号"}
-                              {Array.isArray(trade.strategyIds) && trade.strategyIds.length > 2
-                                ? <small>+{trade.strategyIds.length - 2} 套</small>
-                                : null}
-                            </td>
-                            <td>{String(trade.signalDate ?? "")}</td>
-                            <td>{String(trade.entryDate ?? "")}<small>{format(trade.entryPrice, 3)}</small></td>
-                            <td>{String(trade.exitDate ?? "")}<small>{format(trade.exitPrice, 3)}</small></td>
-                            <td className={Number(trade.netReturnPercent) >= 0 ? "red" : "green"}>{format(trade.netReturnPercent)}%</td>
-                            <td className={Number(trade.profitAmount) >= 0 ? "red" : "green"}>{fmt(typeof trade.profitAmount === "number" ? trade.profitAmount : null)}</td>
-                            <td className={Number(trade.cumulativeReturnPercent) >= 0 ? "red" : "green"}>{format(trade.cumulativeReturnPercent)}%</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
+                {tradeLedger.length ? (() => {
+                  const pageSize = 100;
+                  const totalPages = Math.max(1, Math.ceil(tradeLedger.length / pageSize));
+                  const safePage = Math.min(tradeLedgerPage, totalPages);
+                  const visibleTrades = tradeLedger.slice((safePage - 1) * pageSize, safePage * pageSize);
+                  return (
+                    <>
+                      <div className="backtest-trade-table-wrap">
+                        <table className="backtest-trade-table">
+                          <thead>
+                            <tr><th>序号</th><th>命中策略</th><th>信号日</th><th>买入日 / 价</th><th>卖出日 / 价</th><th>单笔净收益</th><th>单笔盈亏</th><th>累计收益</th></tr>
+                          </thead>
+                          <tbody>
+                            {visibleTrades.map((trade) => (
+                              <tr key={`${String(trade.sequence)}-${String(trade.signalDate)}-${String(trade.entryDate)}`}>
+                                <td>{String(trade.sequence ?? "")}</td>
+                                <td>
+                                  {(Array.isArray(trade.strategyIds) ? (trade.strategyIds as string[]) : [])
+                                    .slice(0, 2)
+                                    .map((id: string) => verifiedStrategyNameById.get(id) || id)
+                                    .join("、") || "组合信号"}
+                                  {Array.isArray(trade.strategyIds) && trade.strategyIds.length > 2
+                                    ? <small>+{trade.strategyIds.length - 2} 套</small>
+                                    : null}
+                                </td>
+                                <td>{String(trade.signalDate ?? "")}</td>
+                                <td>{String(trade.entryDate ?? "")}<small>{format(trade.entryPrice, 3)}</small></td>
+                                <td>{String(trade.exitDate ?? "")}<small>{format(trade.exitPrice, 3)}</small></td>
+                                <td className={Number(trade.netReturnPercent) >= 0 ? "red" : "green"}>{format(trade.netReturnPercent)}%</td>
+                                <td className={Number(trade.profitAmount) >= 0 ? "red" : "green"}>{fmt(typeof trade.profitAmount === "number" ? trade.profitAmount : null)}</td>
+                                <td className={Number(trade.cumulativeReturnPercent) >= 0 ? "red" : "green"}>{format(trade.cumulativeReturnPercent)}%</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      {totalPages > 1 && (
+                        <nav className="pbt-signal-pager" aria-label="逐笔买卖分页">
+                          <button
+                            type="button"
+                            onClick={() => setTradeLedgerPage((current) => Math.max(1, current - 1))}
+                            disabled={safePage <= 1}
+                            aria-label="上一页逐笔买卖"
+                          >上一页</button>
+                          <span>第 {safePage} / {totalPages} 页，每页 {pageSize} 笔</span>
+                          <button
+                            type="button"
+                            onClick={() => setTradeLedgerPage((current) => Math.min(totalPages, current + 1))}
+                            disabled={safePage >= totalPages}
+                            aria-label="下一页逐笔买卖"
+                          >下一页</button>
+                        </nav>
+                      )}
+                    </>
+                  );
+                })() : (
                   <div className="empty-inline">所选策略在这只股票的所选日期范围内没有形成可完成的买卖，累计收益为 0。</div>
                 )}
               </div>

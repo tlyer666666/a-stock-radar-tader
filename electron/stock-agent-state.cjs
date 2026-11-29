@@ -33,11 +33,12 @@ function createStockAgentState({ store, normalize, pinned, limits }) {
     memo = normalize(structuredClone(value));
     return memo;
   }
-  function save(next, { keepOnFailure = false, pinIds = [] } = {}) {
+  function save(next, { keepOnFailure = false, pinIds = [], owned = false } = {}) {
     // Retention mutates in place: only keep an un-evicted clone when keepOnFailure needs it
-    // so a rejected disk write cannot evict retained memory, while ordinary saves clone once.
-    const pending = keepOnFailure ? structuredClone(next) : null;
-    const candidate = structuredClone(keepOnFailure ? pending : next);
+    // so a rejected disk write cannot evict retained memory, while ordinary saves clone once
+    // (or zero times when the caller transfers an already-cloned owned copy).
+    const pending = keepOnFailure ? (owned ? next : structuredClone(next)) : null;
+    const candidate = keepOnFailure ? structuredClone(pending) : (owned ? next : structuredClone(next));
     try {
       retainState(candidate, new Set([...pinned(), ...pinIds]), limits);
       store?.write?.(candidate);

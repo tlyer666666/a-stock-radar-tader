@@ -1901,7 +1901,7 @@ function replayStrategy(
     : new Map();
   const featureTimeline = Array.isArray(executionPolicy.featureTimeline)
     ? executionPolicy.featureTimeline
-    : buildFeatureTimeline(history, code, code, [...benchmarkByDate.values()]);
+    : buildFeatureTimeline(history, code, name, [...benchmarkByDate.values()]);
   const observationEndIndex = options.signalTo
     ? history.findLastIndex(row => row.date <= options.signalTo)
     : history.length - 1;
@@ -1911,7 +1911,7 @@ function replayStrategy(
   for (let index = startIndex; index < history.length; index += 1) {
     const feature = featureTimeline
       ? featureTimeline[index]
-      : featureSnapshot(history, index, code, code);
+      : featureSnapshot(history, index, code, name);
     if (history[index].isST === true || !feature || !definition.matches(feature)) continue;
     if (index - lastSignalIndex <= options.cooldownDays) continue;
     if (index < lastOccupiedExitIndex) continue;
@@ -1934,7 +1934,7 @@ function replayStrategy(
     let exitIndex = entryIndex + Math.max(2, options.horizonDays) - 1;
     const entry = entryIndex <= observationEndIndex ? history[entryIndex] : undefined;
     while (exitIndex <= observationEndIndex && ((!finite(history[exitIndex].volume) || Number(history[exitIndex].volume) <= 0) ||
-      isClosingLimitDownExit(history[exitIndex - 1]?.close, history[exitIndex], code, code))) exitIndex += 1;
+      isClosingLimitDownExit(history[exitIndex - 1]?.close, history[exitIndex], code, name))) exitIndex += 1;
     const exitRow = exitIndex <= observationEndIndex ? history[exitIndex] : undefined;
     const expectedEntryDate = requireNextMarketDay
       ? String(nextMarketDateByDate.get(signal.date) || "")
@@ -1973,7 +1973,7 @@ function replayStrategy(
       continue;
     }
     let entryPrice = Number(entry.open);
-    const nextDayOnePriceLimit = isOpeningLimitUpEntry(Number(signal.close), entry, code, code);
+    const nextDayOnePriceLimit = isOpeningLimitUpEntry(Number(signal.close), entry, code, name);
     if (nextDayOnePriceLimit) {
       untradeableCount += 1;
       untradeableReasons.nextDayOnePriceLimitUp += 1;
@@ -2044,7 +2044,7 @@ function replayStrategy(
       entryPrice = customEntryPrice;
     }
     const entryEvidence = { entryDate: entry.date, entryPrice, roundTripCostBps: options.roundTripCostBps };
-    const priceBasisIssue = intervalPriceBasisIssue(history, entryIndex, Math.min(exitIndex, observationEndIndex), code, code);
+    const priceBasisIssue = intervalPriceBasisIssue(history, entryIndex, Math.min(exitIndex, observationEndIndex), code, name);
     if (priceBasisIssue) {
       pendingSignals.push({ ...signalBase, ...entryEvidence, exitDate: "", status: "pending",
         reason: "corporate_action_unresolved", priceBasisIssue,
@@ -3393,7 +3393,7 @@ function buildSelectionHistoricalReview(definitions, candidates, historiesByCode
     const history = normalizeHistory(historyForCode(historiesByCode, identity.code), dataQuality, signalTo);
     if (history.length < 80) { dataQuality.insufficientHistories++; continue; }
     stocks += 1;
-    const featureTimeline = buildFeatureTimeline(history, identity.code, identity.code, benchmark);
+    const featureTimeline = buildFeatureTimeline(history, identity.code, identity.name, benchmark);
     const policy = { featureTimeline, requireNextMarketDay: marketDates.length > 0, nextMarketDateByDate, entryGapRule: policyUsesGapRule };
     definitions.forEach((definition, index) => {
       const replay = replayStrategy(definition, identity.code, identity.name, history, benchmarkByDate, options, policy);
@@ -3496,7 +3496,7 @@ function buildStrategyLeaderboardChunk(candidates = [], historiesByCode = {}, be
     const history = normalizeHistory(historyForCode(historiesByCode, identity.code), dataQuality, signalTo);
     if (history.length < 80) { dataQuality.insufficientHistories++; continue; }
     stockCount += 1;
-    const featureTimeline = buildFeatureTimeline(history, identity.code, identity.code, benchmark);
+    const featureTimeline = buildFeatureTimeline(history, identity.code, identity.name, benchmark);
     const policy = { featureTimeline, requireNextMarketDay: marketDates.length > 0, nextMarketDateByDate, entryGapRule: true };
     horizonOptions.forEach((options, horizonIndex) => {
       const bucket = horizons[String(LEADERBOARD_HORIZONS[horizonIndex])];
@@ -3772,7 +3772,7 @@ function buildStrategySignalReport(
   for (const [code, history] of replayHistories.entries()) {
     const candidateRecord = candidateByCode.get(code);
     const name = candidateRecord?.identity?.name || code;
-    const featureTimeline = buildFeatureTimeline(history, code, code, benchmark);
+    const featureTimeline = buildFeatureTimeline(history, code, name, benchmark);
     latestFeatureByCode.set(code, featureTimeline.at(-1) || null);
     for (const definition of ALL_STRATEGY_DEFINITIONS) {
       const replay = replayStrategy(
@@ -3938,7 +3938,8 @@ function stockReplayContext(security, rawHistory, benchmarkContext) {
   const historicalDataQuality = replayQuality();
   const history = normalizeHistory(rawHistory, historicalDataQuality);
   const code = String(security?.code || "").match(/\d{6}/)?.[0] || "";
-  return { ...benchmarkContext, history, historicalDataQuality, featureTimeline: buildFeatureTimeline(history, code, code, benchmarkContext.benchmark) };
+  const securityName = String(security?.name || security?.quote?.name || code);
+  return { ...benchmarkContext, history, historicalDataQuality, featureTimeline: buildFeatureTimeline(history, code, securityName, benchmarkContext.benchmark) };
 }
 
 function buildSelectedStrategyReplayBundle(strategyIds, security, history, benchmarkHistory, options = {}) {

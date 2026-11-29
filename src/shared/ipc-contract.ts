@@ -85,6 +85,7 @@ export const MAIN_IPC_CHANNELS = [
   "backup:status",
   "bond:list",
   "diagnostics:corrupted-on-load",
+  "diagnostics:report-renderer-error",
   "etf:list",
   "etf:rotation",
   "holdings:get",
@@ -562,6 +563,12 @@ export type StockApi = SectorExplorerApi & {
   saveWatchlist(items: WatchItem[]): Promise<WatchItem[]>;
   getHoldings(): Promise<HoldingItem[]>;
   getCorruptedOnLoad?(): Promise<string[]>;
+  reportRendererError?(payload: {
+    source: string;
+    message: string;
+    stack?: string | undefined;
+    componentStack?: string | undefined;
+  }): Promise<{ ok: boolean }>;
   saveHoldings(items: HoldingItem[]): Promise<HoldingItem[]>;
   getSettings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<Settings>;

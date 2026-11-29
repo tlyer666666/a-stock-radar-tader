@@ -161,11 +161,13 @@ async function eastChart(security, interval = "101", limit = 160, adjustment = 1
       enumerable: false
     });
     return rows;
-  } catch {
+  } catch (error) {
+    if (chainShouldStop()) throw error;
     if (klt === "101") {
       try {
         return await tencentHistory(security, limit, fqt);
-      } catch {
+      } catch (tencentError) {
+        if (chainShouldStop()) throw tencentError;
         return sinaKline(security, klt, limit);
       }
     }
@@ -175,7 +177,8 @@ async function eastChart(security, interval = "101", limit = 160, adjustment = 1
       let dailyRows;
       try {
         dailyRows = await tencentHistory(security, dailyLimit, fqt);
-      } catch {
+      } catch (tencentError) {
+        if (chainShouldStop()) throw tencentError;
         dailyRows = await sinaKline(security, "101", dailyLimit);
       }
       const aggregated = aggregateHistoryRows(

@@ -13,7 +13,7 @@ const { sameOrigin } = require("./ai-profile-store.cjs");
 const FORMAT = "a-stock-radar-backup";
 const VERSION = 1;
 const FILE_PREFIX = "A股雷达备份-";
-const FILE_PATTERN = /^A股雷达备份-(\d{8})-(\d{6})\.json$/;
+const FILE_PATTERN = /^A股雷达备份-(\d{8})-(\d{6})(?:-\d{1,3})?\.json$/;
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_KEEP = 30;
 /** 备份的本机数据（userData 下的 JSON）；行情缓存类（可转债名单、行业索引）不备份。 */
@@ -154,10 +154,15 @@ async function encryptPayload(text, password) {
     throw fail("BACKUP_PASSWORD_SHORT", "备份加密密码至少需要 8 位字符");
   }
   const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
-  const key = await deriveKeyAsync(pwd, salt);
-  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
-  const data = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
-  return { format: FORMAT, version: VERSION, encrypted: true, kdf: "scrypt", salt: salt.toString("base64"), iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), data: data.toString("base64") };
+  let key;
+  try {
+    key = await deriveKeyAsync(pwd, salt);
+    const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+    const data = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
+    return { format: FORMAT, version: VERSION, encrypted: true, kdf: "scrypt", salt: salt.toString("base64"), iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), data: data.toString("base64") };
+  } finally {
+    if (Buffer.isBuffer(key)) key.fill(0);
+  }
 }
 
 /** 编码成文件内容：有密码就加密整个备份。 */
@@ -182,13 +187,16 @@ async function decryptPayload(parsed, password) {
   const data = decodeEncryptedField(parsed?.data);
   if (!salt || !iv || !tag || !data) throw fail("BACKUP_INVALID", "备份加密字段损坏");
   if (!password) throw fail("BACKUP_PASSWORD_REQUIRED", "这个备份有密码，请输入备份密码");
+  let key;
   try {
-    const key = await deriveKeyAsync(String(password), salt);
+    key = await deriveKeyAsync(String(password), salt);
     const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
   } catch {
     throw fail("BACKUP_WRONG_PASSWORD", "备份密码不对");
+  } finally {
+    if (Buffer.isBuffer(key)) key.fill(0);
   }
 }
 
@@ -245,11 +253,45 @@ function suggestFolders({ home = os.homedir(), platform = process.platform, exis
   return list;
 }
 
+function writeTempFileDurableSync(fsApi, tempPath, content) {
+  if (
+    typeof fsApi.openSync === "function"
+    && typeof fsApi.writeFileSync === "function"
+    && typeof fsApi.fsyncSync === "function"
+    && typeof fsApi.closeSync === "function"
+  ) {
+    const fd = fsApi.openSync(tempPath, "wx", 0o600);
+    try {
+      fsApi.writeFileSync(fd, content, "utf8");
+      fsApi.fsyncSync(fd);
+    } finally {
+      fsApi.closeSync(fd);
+    }
+    return;
+  }
+  fsApi.writeFileSync(tempPath, content, { mode: 0o600, flag: "wx" });
+}
+
+function resolveUniqueBackupName(fsApi, folder, baseName) {
+  const exists = name => {
+    const fullPath = path.join(folder, name);
+    return typeof fsApi.existsSync === "function" ? fsApi.existsSync(fullPath) : false;
+  };
+  if (!exists(baseName)) return baseName;
+  const stem = baseName.replace(/\.json$/, "");
+  for (let index = 1; index <= 999; index += 1) {
+    const candidate = `${stem}-${index}.json`;
+    if (!exists(candidate)) return candidate;
+  }
+  throw fail("BACKUP_COLLISION", "同一秒内的备份文件数量过多，请稍后重试");
+}
+
 /**
  * 备份服务：readStore/writeStore 读写 userData 里的 JSON（带校验），config 记文件夹、自动备份开关、密码（已加密）。
  */
 function createBackupService({ readStore, writeStore, validateStore, removeStore, readConfig, writeConfig, encryptSecret, decryptSecret, appVersion, getStorageSummary, localMirror = null, isSecretLocked = () => false, now = Date.now, fsApi = fs }) {
   const MIRROR_KEY_RE = /^[a-zA-Z0-9:._-]{1,128}$/;
+  let runInFlight = false;
   const secretLocked = () => Boolean(typeof isSecretLocked === "function" && isSecretLocked());
   const lockedError = () => fail("SECRET_STORAGE_LOCKED", "密钥库已锁定，请先输入主密码解锁");
   const resolveSavedPassword = (current, explicitPassword) => {
@@ -448,9 +490,11 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
     },
     /** local：渲染进程本地存储里本软件的键值。 */
     async run(local, { reason = "manual" } = {}) {
+      if (runInFlight) throw fail("BACKUP_BUSY", "正在执行备份，请稍后再试");
       const current = config();
       if (!current.folder) throw fail("BACKUP_FOLDER", "还没有选择备份文件夹");
       if (current.password && secretLocked()) throw lockedError();
+      runInFlight = true;
       try {
         fsApi.mkdirSync(current.folder, { recursive: true });
         const stores = {};
@@ -481,11 +525,11 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
         const backup = buildBackup({ stores, local: mergedLocal, appVersion, now: now(), encrypted: Boolean(password) });
         const content = await encodeBackup(backup, password);
         if (Buffer.byteLength(content) > MAX_FILE_BYTES) throw fail("BACKUP_TOO_LARGE", "备份超过 64MB，请先清理 AI 对话或回测历史");
-        const name = backupFileName(now());
+        const name = resolveUniqueBackupName(fsApi, current.folder, backupFileName(now()));
         const file = path.join(current.folder, name);
         const temp = path.join(current.folder, `.${name}.${process.pid}.${crypto.randomUUID()}.part`);
         try {
-          fsApi.writeFileSync(temp, content, { mode: 0o600, flag: "wx" });
+          writeTempFileDurableSync(fsApi, temp, content);
           renameWithRetrySync(fsApi, temp, file);
         } finally {
           try {
@@ -493,20 +537,25 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
           } catch { /* 清理临时文件失败不覆盖原始错误 */ }
         }
         // 只保留最近 keep 份（只删本软件按规则命名的备份文件）。
-        for (const old of listFiles(current.folder).slice(current.keep)) {
+        const keepLimit = config().keep;
+        for (const old of listFiles(current.folder).slice(keepLimit)) {
           try { fsApi.unlinkSync(path.join(current.folder, old.name)); } catch { /* 网盘占用时下次再删 */ }
         }
-        writeConfig({ ...current, lastBackupAt: new Date(now()).toISOString(), lastError: "" });
+        const latest = config();
+        writeConfig({ ...latest, lastBackupAt: new Date(now()).toISOString(), lastError: "" });
         return { name, size: Buffer.byteLength(content), reason, status: status() };
       } catch (error) {
         if (error?.code !== "SECRET_STORAGE_LOCKED") {
           try {
-            writeConfig({ ...current, lastError: String(error?.message || error).slice(0, 200) });
+            const latest = config();
+            writeConfig({ ...latest, lastError: String(error?.message || error).slice(0, 200) });
           } catch {
             // 写配置失败不能覆盖原始备份错误
           }
         }
         throw error;
+      } finally {
+        runInFlight = false;
       }
     },
     /** 读出备份内容（不写入），用于恢复前预览。 */

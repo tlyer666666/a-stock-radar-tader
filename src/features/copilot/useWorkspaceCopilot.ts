@@ -276,6 +276,7 @@ export function useWorkspaceCopilot({
   }, [copilotOpen]);
 
   useEffect(() => {
+    if (view !== "signals" || launchStripDismissed) return;
     const readArchive = typeof window !== "undefined" ? window.stockApi?.getExternalFactorArchive : undefined;
     if (typeof readArchive !== "function") return;
     let active = true;
@@ -287,7 +288,7 @@ export function useWorkspaceCopilot({
         // Optional external factor summary banner; stay silent if unavailable.
       });
     return () => { active = false; };
-  }, [view]);
+  }, [view, launchStripDismissed]);
 
   const tAssistantItemsRef = useRef(tAssistant.store.items);
   tAssistantItemsRef.current = tAssistant.store.items;
@@ -348,12 +349,16 @@ export function useWorkspaceCopilot({
     onOpenStock(security, "notes", "返回随心记");
   }, [addFavoriteSecurity, favoriteCodes, holdings, onOpenStock, showToast, stockMonitors]);
 
-  const [sessionClock, setSessionClock] = useState(Date.now);
+  const [copilotPhase, setCopilotPhase] = useState(() => resolveMarketSessionPhase(Date.now()));
   useEffect(() => {
-    return startVisibleInterval(() => setSessionClock(Date.now()), 30_000, { resumeOnVisible: true });
+    return startVisibleInterval(() => {
+      const next = resolveMarketSessionPhase(Date.now());
+      setCopilotPhase(current =>
+        current.id === next.id && current.label === next.label && current.tip === next.tip ? current : next
+      );
+    }, 30_000, { resumeOnVisible: true });
   }, []);
   const sourceNotice = settingsLoadState === "ready" ? describeSourceHealth(sourceHealth) : null;
-  const copilotPhase = useMemo(() => resolveMarketSessionPhase(sessionClock), [sessionClock]);
   const [ackedAlertIds, setAckedAlertIds] = useState<Set<string>>(() => new Set());
   const rawCopilotAlerts = useMemo(
     () => buildCopilotAlerts({

@@ -380,7 +380,26 @@ function analyzeHistory(
     return factor && Number.isFinite(factor) && factor > 0 && Number(raw.volume) > 0 ? Number(raw.volume) / factor : row.volume;
   };
   const avgVol5 = average(history.slice(-6, -1).map(comparableVolume));
-  const volumeRatio = avgVol5 ? comparableVolume(latest) / avgVol5 : 0;
+  const rawVolumeRatio = avgVol5 ? comparableVolume(latest) / avgVol5 : 0;
+  // 盘中未收盘 bar 的成交量只是全天的一部分：按已交易分钟占比归一到全天等效，否则早盘量比系统性偏低
+  //（缩量形态假匹配、放量硬否决失效）。盘后/非当日 bar 不缩放。
+  const sessionVolumeFraction = (() => {
+    try {
+      const cnNow = new Date(Date.now() + 8 * 3600_000);
+      const todayCn = cnNow.toISOString().slice(0, 10);
+      if (String(latest?.date || "") !== todayCn) return 1;
+      const minutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes();
+      // 连续竞价：09:30-11:30（120 分钟）+ 13:00-15:00（120 分钟），全天 240 分钟
+      const traded = minutes < 9 * 60 + 30 ? 0
+        : minutes <= 11 * 60 + 30 ? minutes - (9 * 60 + 30)
+        : minutes < 13 * 60 ? 120
+        : minutes <= 15 * 60 ? 120 + (minutes - 13 * 60)
+        : 240;
+      if (traded <= 0 || traded >= 240) return 1;
+      return Math.max(0.05, traded / 240);
+    } catch { return 1; }
+  })();
+  const volumeRatio = avgVol5 ? comparableVolume(latest) / (sessionVolumeFraction * avgVol5) : 0;
   const avgTurn20 = average(history.slice(-21, -1).map((x) => x.turnover).filter((v) => Number.isFinite(v) && v > 0));
   const latestTurnover = finiteOrNull(latest.turnover);
   const relativeTurnover = avgTurn20 && latestTurnover !== null && latestTurnover > 0 ? latestTurnover / avgTurn20 : null;
@@ -486,6 +505,8 @@ function analyzeHistory(
     limitIndices: events.map((item) => item.index),
     closePosition,
     volumeRatio,
+    rawVolumeRatio,
+    volumeRatioNormalized: sessionVolumeFraction < 1,
     heldSupport
   });
 
@@ -972,6 +993,9 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
         options: settings
       }).catch(() => null)
     : null;
+  // 不复权历史拿不到时必须传空数组而不是 undefined：
+  // analyzeHistory 的 eventHistory 默认参数是 history（前复权），把 fqt=1 序列当成不复权事件序列消费，
+  // 除权附近涨停目标价和事件判定都会失真。空数组按「无涨停事件」fail-closed，并在 warning 标注。
   const analysis = analyzeHistory(
     security,
     core.quote,
@@ -979,7 +1003,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
     sector,
     marketEmotion,
     replayBenchmarkHistory,
-    safeReplayHistory.length ? safeReplayHistory : undefined
+    safeReplayHistory
   );
   const isSearchOnlyAsset =
     security.assetType === "etf" || security.assetType === "convertibleBond";
@@ -1254,6 +1278,8 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
   );
   analysis.tradeExecutionReadiness = tradeExecutionReadiness;
   analysis.executionReadiness = tradeExecutionReadiness;
+  // 不复权事件源缺失要在结果里留痕：涨停事件「未识别」在这种情况下是取数失败，不是没有事件。
+  const replayDegraded = isStockAsset && !safeReplayHistory.length;
   return {
     security: { ...security, name: core.quote.name },
     quote: core.quote,
@@ -1263,7 +1289,12 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
     dataFederation,
     announcements: news,
     actualProvider: core.actualProvider,
-    warning: core.warning,
+    warning: [core.warning, replayDegraded ? "不复权历史行情获取失败：涨停事件与部分量价指标按「无事件」处理，且量比为盘中近似口径" : ""].filter(Boolean).join("；") || null,
+    degradedSources: [
+      ...(replayDegraded ? ["unadjusted_history"] : []),
+      ...(isStockAsset && !marketEmotion ? ["market_emotion"] : []),
+      ...(isStockAsset && !sector ? ["sector_strength"] : [])
+    ],
     updatedAt: new Date().toISOString()
   };
 }

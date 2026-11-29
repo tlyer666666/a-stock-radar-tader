@@ -45,6 +45,7 @@ test("release workflow uses four native runners and one final publisher", () => 
   assert.match(workflow, /pnpm verify:release/);
   assert.match(workflow, /--appimage-extract/);
   assert.match(workflow, /Embedded macOS version mismatch/);
+  assert.match(workflow, /Embedded Windows version mismatch/);
   assert.match(workflow, /gh release upload/);
   assert.match(workflow, /gh release create[^\n]*--draft/);
   assert.match(workflow, /gh release edit[^\n]*--draft=false --latest/);

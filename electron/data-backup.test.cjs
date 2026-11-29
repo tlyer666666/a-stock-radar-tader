@@ -599,3 +599,54 @@ test("L1: 未加密备份脱敏 RSS URL 中的敏感查询参数，加密备份�
   const encDecoded = await backup.decodeBackup(encText, "StrongPass#2026");
   assert.equal(encDecoded.stores["rss-feeds"].feeds[0].url, "https://feeds.example.com/rss?category=finance&keyword=chip&keywords=ai&author=research&token=sec123&api_key=k999&access_token=at1&sig=s1&author_token=at2");
 });
+
+test("H3: concurrent backup.run rejects with BACKUP_BUSY, preserves concurrent configure() changes, fsyncs temp file, and resolves same-second filename collisions", async () => {
+  const dir = tempDir();
+  const dir2 = tempDir();
+  let saved = { folder: dir, password: "", auto: true, keep: 30, lastBackupAt: "", lastError: "" };
+  let fsyncCalls = 0;
+  const fsTracked = {
+    ...fs,
+    fsyncSync: (fd) => {
+      fsyncCalls += 1;
+      return fs.fsyncSync(fd);
+    }
+  };
+  const api = backup.createBackupService({
+    readStore: name => structuredClone(STORES[name] ?? null),
+    writeStore: () => {},
+    readConfig: () => saved,
+    writeConfig: value => { saved = value; },
+    encryptSecret: value => `enc:${value}`,
+    decryptSecret: value => value.replace(/^enc:/, ""),
+    appVersion: "1.6.71",
+    now: () => NOW,
+    fsApi: fsTracked
+  });
+  api.configure({ password: "ConcurrentPass#2026" });
+
+  // 1) Launch first run (async scrypt keeps it in-flight), trigger concurrent run & concurrent configure()
+  const firstRun = api.run({ "a-stock-radar:notes:v1": "v1" });
+  await assert.rejects(() => api.run({}), { code: "BACKUP_BUSY" });
+  api.configure({ folder: dir2, auto: false, keep: 12 });
+
+  const firstRes = await firstRun;
+  assert.equal(firstRes.name, "A股雷达备份-20261112-160509.json");
+  assert.equal(fsyncCalls >= 1, true, "temp file descriptor must be fsyncSync'd before rename");
+  // Concurrent configure() changes must NOT be overwritten by stale snapshot in run()
+  assert.equal(saved.folder, dir2);
+  assert.equal(saved.auto, false);
+  assert.equal(saved.keep, 12);
+  assert.ok(saved.lastBackupAt);
+  assert.equal(saved.lastError, "");
+
+  // 2) Same-second filename collision gets -1, -2 suffixes and remains inspectable
+  api.configure({ folder: dir, password: "" });
+  const secondRes = await api.run({ "a-stock-radar:notes:v1": "v2" });
+  const thirdRes = await api.run({ "a-stock-radar:notes:v1": "v3" });
+  assert.equal(secondRes.name, "A股雷达备份-20261112-160509-1.json");
+  assert.equal(thirdRes.name, "A股雷达备份-20261112-160509-2.json");
+  assert.equal(backup.FILE_PATTERN.test(secondRes.name), true);
+  assert.equal((await api.inspect(secondRes.name)).localKeys, 1);
+  assert.equal(api.status().files.length, 3);
+});

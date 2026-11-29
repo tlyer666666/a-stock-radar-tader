@@ -202,8 +202,9 @@ export function usePaperTrading({
       clearQuotePersistTimer();
       const queuedPayloads = pendingPollPayloadsRef.current.splice(0);
       if (queuedPayloads.length > 0) {
-        const base = pendingQuoteFlushRef.current?.state ?? paperStateRef.current;
-        const folded = foldPaperPayloads(base, queuedPayloads, settingsRef.current);
+        // 基线永远用 ref 镜像的已提交状态，不用提交前的 preview 快照：
+        // 否则 updater 被丢弃的窗口里，落盘会把「尚未提交/已被覆盖」的状态当成事实写回。
+        const folded = foldPaperPayloads(paperStateRef.current, queuedPayloads, settingsRef.current);
         if (folded.changed) {
           const next = normalizePaperState(folded.state);
           const signature = JSON.stringify(next);
@@ -271,7 +272,6 @@ export function usePaperTrading({
         : advancePaperSimulationByQuote(current, nextPayload, settingsRef.current);
       const changed = res.changed ?? res.state !== current;
       if (!changed) return current;
-      paperStateRef.current = res.state;
       return res.state;
     });
     if (previewChanged && preview.message) {
@@ -468,7 +468,7 @@ export function usePaperTrading({
 
   const closePaperTradeForCode = (code: string, reason: PaperClosedPosition["closeReason"] = "MANUAL") => {
     const currentPaperState = paperStateRef.current;
-    const position = paperSummary.normalized.openPositions.find(item => item.code === code);
+    const position = normalizePaperState(currentPaperState).openPositions.find(item => item.code === code);
     if (!position) {
       showToast("当前标的无持仓可平");
       return;
@@ -545,10 +545,11 @@ export function usePaperTrading({
         pendingQuoteFlushRef.current = { state: normalizedPreview, signature: previewSignature };
       }
       // 通过函数式 setPaperState 原子折入本批评估，避免巡检 await 期间的渲染或 showToast 覆盖 paperStateRef。
+      // updater 必须保持纯函数：React 可以丢弃或重跑 updater，里面写 ref 会让 ref 与提交态分叉——
+      // 卸载/pagehide 落盘就可能用未提交的旧基线把已完成的风控平仓回滚。ref 由渲染期镜像（paperState → ref）负责。
       setPaperState(current => {
         const folded = foldPaperPayloads(current, batch, currentSettings);
         if (!folded.changed) return current;
-        paperStateRef.current = folded.state;
         return folded.state;
       });
       previewBase = preview.state;

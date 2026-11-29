@@ -30,7 +30,8 @@ function createHookHarness(Component, { props = {}, bindRefs = () => {}, runEffe
       const i = cursor++, previous = slots[i];
       if (!previous || !dependencies || dependencies.some((value, index) => value !== previous[index])) { slots[i] = dependencies; pending.push(() => { cleanups[i]?.(); cleanups[i] = effect(); }); }
     };
-    try { tree = Component(props); }
+    const renderComponent = typeof Component === 'function' ? Component : Component?.type;
+    try { tree = renderComponent(props); }
     finally { Object.assign(React, original); }
     bindRefs(tree);
     if (runEffects) pending.forEach(effect => effect());

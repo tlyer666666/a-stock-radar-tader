@@ -42,13 +42,15 @@ export function SettingsView({
   loadState,
   onSave,
   initialCategory,
-  categoryRequestSeq
+  categoryRequestSeq,
+  sourceHealth: externalSourceHealth
 }: {
   value: Settings;
   loadState: "loading" | "ready" | "failed";
   onSave: (next: Partial<Settings>) => Promise<Settings>;
   initialCategory?: string | undefined;
   categoryRequestSeq?: number | undefined;
+  sourceHealth?: MarketSourceHealth | null | undefined;
 }) {
   const [draft, setDraft] = useState<Settings>({ ...value, provider: "ths" });
   const [category, setCategory] = useState(() => normalizeSettingsCategory(initialCategory));
@@ -119,19 +121,28 @@ export function SettingsView({
   } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
-  const [sourceHealth, setSourceHealth] = useState<MarketSourceHealth | null>(null);
+  const [polledSourceHealth, setPolledSourceHealth] = useState<MarketSourceHealth | null>(null);
+  const hasExternalSourceHealth = externalSourceHealth !== undefined;
+  useEffect(() => {
+    if (hasExternalSourceHealth) setPolledSourceHealth(null);
+  }, [externalSourceHealth, hasExternalSourceHealth]);
   useEffect(() => {
     if (category !== "sources" || typeof window.stockApi?.getMarketSourceHealth !== "function") return;
     let active = true;
     const read = async () => {
       try {
         const next = await window.stockApi.getMarketSourceHealth!();
-        if (active) setSourceHealth(next);
+        if (active) setPolledSourceHealth(next);
       } catch { /* 状态读取失败时保留上次结果 */ }
     };
+    if (hasExternalSourceHealth) {
+      if (testResult) void read();
+      return () => { active = false; };
+    }
     const stop = startVisibleInterval(() => { void read(); }, 10_000, { immediate: true });
     return () => { active = false; stop(); };
-  }, [category, testResult]);
+  }, [category, testResult, hasExternalSourceHealth]);
+  const sourceHealth = hasExternalSourceHealth ? (polledSourceHealth ?? externalSourceHealth) : polledSourceHealth;
   const healthById = new Map((sourceHealth?.quotes || []).map((entry) => [entry.id, entry]));
   const laneDetail = (id: string, fallback: string) => {
     const entry = healthById.get(id);

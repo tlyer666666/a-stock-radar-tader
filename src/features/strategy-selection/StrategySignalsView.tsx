@@ -32,6 +32,7 @@ import {
   type StockSummaryRow
 } from "../../domain/strategySelectionReport";
 import { userErrorText } from "../../userErrorText";
+import { mutateWatchlist } from "../collections/watchlistIO";
 export {
   normalizeSignalReport,
   defaultStrategyId,
@@ -674,8 +675,7 @@ export default function StrategySignalsView({
       return;
     }
     if (typeof window === "undefined" || typeof window.stockApi?.getWatchlist !== "function" || typeof window.stockApi?.saveWatchlist !== "function") return;
-    void window.stockApi.getWatchlist().then(async current => {
-      const list = Array.isArray(current) ? current : [];
+    void mutateWatchlist(list => {
       const existing = list.find(item => item.code === sec.code);
       const isFav = Boolean(existing && (existing.favorite || !existing.autoAdded));
       const now = new Date().toISOString();
@@ -691,9 +691,10 @@ export default function StrategySignalsView({
         : existing
           ? list.map(item => item.code === sec.code ? { ...item, favorite: true, favoriteAddedAt: now } : item)
           : [...list, { ...sec, createdAt: now, favoriteAddedAt: now, favorite: true, autoAdded: false, note: "" }];
-      const saved = await window.stockApi.saveWatchlist(next);
-      setLocalFavCodes(new Set(saved.filter(item => item.favorite || !item.autoAdded).map(item => item.code)));
-      emitFeedback(isFav ? `已将 ${sec.name} 移出自选监控` : `已将 ${sec.name} 加入自选监控`);
+      return next;
+    }, { accept: saved => setLocalFavCodes(new Set(saved.filter(item => item.favorite || !item.autoAdded).map(item => item.code))) }).then(saved => {
+      const isFav = saved.some(item => item.code === sec.code && (item.favorite || !item.autoAdded));
+      emitFeedback(isFav ? `已将 ${sec.name} 加入自选监控` : `已将 ${sec.name} 移出自选监控`);
     }).catch(() => {
       emitFeedback("自选保存失败");
     });
@@ -754,29 +755,26 @@ export default function StrategySignalsView({
       return;
     }
     if (typeof window === "undefined" || typeof window.stockApi?.getWatchlist !== "function" || typeof window.stockApi?.saveWatchlist !== "function") return;
-    void window.stockApi.getWatchlist().then(async current => {
-      const list = Array.isArray(current) ? [...current] : [];
-      const byCode = new Map(list.map(item => [item.code, item]));
+    let addedCount = 0;
+    void mutateWatchlist(current => {
+      const list = [...current];
+      const byCode = new Map(list.map((item, idx) => [item.code, idx]));
       const now = new Date().toISOString();
-      let addedCount = 0;
       for (const sec of toAdd) {
-        const existing = byCode.get(sec.code);
+        const idx = byCode.get(sec.code);
+        const existing = idx === undefined ? undefined : list[idx];
         if (existing && (existing.favorite || !existing.autoAdded)) continue;
-        if (existing) {
-          byCode.set(sec.code, { ...existing, favorite: true, favoriteAddedAt: now });
+        if (existing && idx !== undefined) {
+          list[idx] = { ...existing, favorite: true, favoriteAddedAt: now };
         } else {
-          byCode.set(sec.code, { ...sec, createdAt: now, favoriteAddedAt: now, favorite: true, autoAdded: false, note: "" });
+          byCode.set(sec.code, list.length);
+          list.push({ ...sec, createdAt: now, favoriteAddedAt: now, favorite: true, autoAdded: false, note: "" });
         }
         addedCount += 1;
       }
-      if (!addedCount) {
-        emitFeedback("所选股票均已在自选监控中");
-        setSelectedCodes(new Set());
-        return;
-      }
-      const saved = await window.stockApi.saveWatchlist([...byCode.values()]);
-      setLocalFavCodes(new Set(saved.filter(item => item.favorite || !item.autoAdded).map(item => item.code)));
-      emitFeedback(`已批量加入自选 ${addedCount} 只`);
+      return list;
+    }, { accept: saved => setLocalFavCodes(new Set(saved.filter(item => item.favorite || !item.autoAdded).map(item => item.code))) }).then(() => {
+      emitFeedback(addedCount ? `已批量加入自选 ${addedCount} 只` : "所选股票均已在自选监控中");
       setSelectedCodes(new Set());
     }).catch(() => {
       emitFeedback("自选保存失败");

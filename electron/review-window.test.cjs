@@ -52,9 +52,9 @@ test('independent review preload exposes only the review read capabilities', asy
     on(channel, listener) { listeners.set(channel, listener); },
     removeListener(channel, listener) { if (listeners.get(channel) === listener) listeners.delete(channel); }
   } }) });
-  assert.deepEqual(Object.keys(exposed).sort(), ['analyze', 'getProfessionalReview', 'getReviewTheme', 'onThemeChange', 'search']);
-  await exposed.search('600000'); await exposed.analyze({ code: '600000' }); await exposed.getProfessionalReview({ refresh: true }); await exposed.getReviewTheme();
-  assert.deepEqual(calls.map(row => row[0]), ['review-window:search', 'review-window:analyze', 'review-window:market', 'review-window:theme']);
+  assert.deepEqual(Object.keys(exposed).sort(), ['analyze', 'getProfessionalReview', 'getReviewTheme', 'onThemeChange', 'reportRendererError', 'search']);
+  await exposed.search('600000'); await exposed.analyze({ code: '600000' }); await exposed.getProfessionalReview({ refresh: true }); await exposed.getReviewTheme(); await exposed.reportRendererError({ source: 'review', message: 'boom' });
+  assert.deepEqual(calls.map(row => row[0]), ['review-window:search', 'review-window:analyze', 'review-window:market', 'review-window:theme', 'diagnostics:report-renderer-error']);
   // 主题推送：只订阅主进程通道，且退订后不再回调。
   const themes = []; const off = exposed.onThemeChange(theme => themes.push(theme));
   listeners.get('review-window:theme-changed')({}, 'dark');
@@ -137,5 +137,23 @@ test('review window persists/restores clamped bounds, applies zoom factor, and e
   windows[0].emit('move');
   await new Promise((resolve) => setTimeout(resolve, 320));
   assert.deepEqual(JSON.parse(fs.readFileSync(boundsPath, 'utf8')), { x: 100, y: 80, width: 1000, height: 700 });
+
+  // L5: closing within 250ms of resize immediately persists bounds
+  windows[0].bounds = { x: 120, y: 90, width: 1040, height: 720 };
+  windows[0].emit('resize');
+  windows[0].emit('close');
+  assert.deepEqual(JSON.parse(fs.readFileSync(boundsPath, 'utf8')), { x: 120, y: 90, width: 1040, height: 720 });
+
+  // M4: will-redirect and will-frame-navigate block disallowed URLs
+  let redirectPrevented = false;
+  windows[0].webContents.emit('will-redirect', { preventDefault() { redirectPrevented = true; } }, 'https://evil.example/x');
+  assert.equal(redirectPrevented, true);
+  let framePrevented = false;
+  windows[0].webContents.emit('will-frame-navigate', { preventDefault() { framePrevented = true; } }, 'https://evil.example/iframe');
+  assert.equal(framePrevented, true);
+  let blankPrevented = false;
+  windows[0].webContents.emit('will-frame-navigate', { preventDefault() { blankPrevented = true; } }, 'about:blank');
+  assert.equal(blankPrevented, false);
+
   manager.closeWindow();
 });

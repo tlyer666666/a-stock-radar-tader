@@ -305,3 +305,73 @@ test("H1, M1 & L4: pre-open signal without referencePrice uses prior close, eval
   assert.equal(preAfter.outcomes[1].returnPct, 5);
   assert.equal(intraAfter.outcomes[1], undefined, "intraday signal waits until next trading day");
 });
+
+test("M5: aborting Caller A on a shared evaluatePending flight leaves Caller B completing normally; aborting all callers aborts the producer", async () => {
+  let state = null;
+  let clock = cn("2026-11-19T10:00:00");
+  let seq = 0;
+  let releaseBars;
+  const barsGate = new Promise(resolve => { releaseBars = resolve; });
+  const producerSignals = [];
+  const api = createDecisionSignals({
+    store: { read: () => state, write: value => { state = structuredClone(value); } },
+    loadBars: async ({ code }, { signal } = {}) => {
+      producerSignals.push(signal);
+      await new Promise((resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason || Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+        barsGate.then(resolve, reject);
+      });
+      return [bar("2026-11-19", 10), bar("2026-11-20", code === "600519" ? 10.6 : 10.4, 9.9, 10.7)];
+    },
+    now: () => clock,
+    id: () => `m5_${++seq}`
+  });
+  api.record({ code: "600519", name: "贵州茅台", ...plan(), referencePrice: 10 });
+  api.record({ code: "000001", name: "平安银行", ...plan(), referencePrice: 10 });
+  clock = cn("2026-11-20T15:30:00");
+
+  const acA = new AbortController();
+  const acB = new AbortController();
+  const pA = api.evaluatePending({ signal: acA.signal });
+  const pB = api.evaluatePending({ signal: acB.signal });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(producerSignals.length, 2, "both codes share one producer flight");
+
+  acA.abort(Object.assign(new Error("caller A aborted"), { name: "AbortError" }));
+  await assert.rejects(pA, /caller A aborted/);
+  assert.ok(producerSignals.every(sig => !sig.aborted), "producer must not abort while Caller B is active");
+
+  releaseBars();
+  const resB = await pB;
+  assert.deepEqual(resB, { evaluated: 2, failed: 0 }, "Caller B completes with full results (no truncation)");
+
+  // Second scenario: all subscribers abort -> producer aborts and Caller 2 rejects promptly
+  const signals2 = [];
+  let state2 = null;
+  clock = cn("2026-11-19T10:00:00");
+  const api2 = createDecisionSignals({
+    store: { read: () => state2, write: value => { state2 = structuredClone(value); } },
+    loadBars: (_target, { signal } = {}) => {
+      signals2.push(signal);
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason || Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+      });
+    },
+    now: () => clock,
+    id: () => `m5b_${++seq}`
+  });
+  api2.record({ code: "600519", name: "贵州茅台", ...plan(), referencePrice: 10 });
+  clock = cn("2026-11-20T15:30:00");
+
+  const c1 = new AbortController();
+  const c2 = new AbortController();
+  const r1 = api2.evaluatePending({ signal: c1.signal });
+  const r2 = api2.evaluatePending({ signal: c2.signal });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  c1.abort(Object.assign(new Error("c1 abort"), { name: "AbortError" }));
+  await assert.rejects(r1, /c1 abort/);
+  assert.ok(signals2.every(sig => !sig.aborted), "producer still alive while c2 is subscribed");
+  c2.abort(Object.assign(new Error("c2 abort"), { name: "AbortError" }));
+  await assert.rejects(r2, /c2 abort/);
+  assert.ok(signals2.every(sig => sig.aborted), "producer aborts once all subscribers abort");
+});

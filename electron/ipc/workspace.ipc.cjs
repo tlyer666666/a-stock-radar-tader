@@ -10,6 +10,8 @@ function registerWorkspaceIpc({
   BrowserWindow,
   getMainWindow,
   trustedMainWebContents,
+  trustedAnyRendererTarget,
+  runtimeErrorLog = () => {},
   readJson,
   writeJson,
   flushHotWrites = async () => {},
@@ -77,6 +79,34 @@ function registerWorkspaceIpc({
   });
   handleTrustedIpc("holdings:get", () => normalizeHoldings(readJson("holdings", [], usableHoldings)));
   handleTrustedIpc("diagnostics:corrupted-on-load", () => getCorruptedOnLoad());
+  const rendererErrorTimestamps = [];
+  const RENDERER_ERROR_WINDOW_MS = 60_000;
+  const RENDERER_ERROR_MAX_PER_WINDOW = 20;
+  const reportRendererErrorHandler = (_, input) => {
+    const nowMs = Date.now();
+    while (rendererErrorTimestamps.length && nowMs - rendererErrorTimestamps[0] >= RENDERER_ERROR_WINDOW_MS) {
+      rendererErrorTimestamps.shift();
+    }
+    if (rendererErrorTimestamps.length >= RENDERER_ERROR_MAX_PER_WINDOW) {
+      return { ok: true, throttled: true };
+    }
+    rendererErrorTimestamps.push(nowMs);
+    const payload = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+    const redact = typeof redactRuntimeText === "function" ? redactRuntimeText : (v => String(v ?? ""));
+    const source = redact(String(payload.source || "renderer")).replace(/[\r\n]+/g, " ").slice(0, 120);
+    const message = redact(String(payload.message || "Unknown renderer error")).slice(0, 2000);
+    const stack = typeof payload.stack === "string" && payload.stack.trim() ? redact(payload.stack).slice(0, 8000) : "";
+    const componentStack = typeof payload.componentStack === "string" && payload.componentStack.trim()
+      ? redact(payload.componentStack).slice(0, 4000)
+      : "";
+    const err = new Error(message);
+    if (stack || componentStack) {
+      err.stack = [stack || `Error: ${message}`, componentStack ? `ComponentStack:\n${componentStack}` : ""].filter(Boolean).join("\n");
+    }
+    runtimeErrorLog("renderer-error", err, source);
+    return { ok: true };
+  };
+  handleTrustedIpc("diagnostics:report-renderer-error", reportRendererErrorHandler, typeof trustedAnyRendererTarget === "function" ? trustedAnyRendererTarget : undefined);
   handleTrustedIpc("holdings:save", (_, items) => {
     if (!Array.isArray(items)) throw Object.assign(new TypeError("持仓保存参数必须为数组"), { code: "INVALID_IPC_PAYLOAD" });
     if (!usableHoldings(items)) throw Object.assign(new Error("持仓列表没有有效股票"), { code: "INVALID_IPC_PAYLOAD" });
@@ -172,10 +202,32 @@ function registerWorkspaceIpc({
     readConfig: () => readMigratedBackupConfig(),
     writeConfig: value => writeJson("backup-config", value, isSettingsRecord, true),
     encryptSecret, decryptSecret, isSecretLocked, appVersion: app.getVersion(),
-    ...(typeof getStorageSummary === "function" ? { getStorageSummary } : {}),
     ...(localKvMirror ? { localMirror: localKvMirror } : {})
   });
-  const backupStatus = () => ({ ...backup.status(), suggestions: backup.suggestions() });
+  const backupStatus = async () => {
+    const base = backup.status();
+    let storageSummary = base?.storageSummary;
+    if (!storageSummary && typeof getStorageSummary === "function") {
+      try {
+        const raw = await getStorageSummary();
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+          storageSummary = {
+            userDataBytes: Math.max(0, Math.trunc(Number(raw.userDataBytes) || 0)),
+            dailyBarsBytes: Math.max(0, Math.trunc(Number(raw.dailyBarsBytes) || 0)),
+            dailyBarsCount: Math.max(0, Math.trunc(Number(raw.dailyBarsCount) || 0)),
+            webCacheBytes: Math.max(0, Math.trunc(Number(raw.webCacheBytes) || 0))
+          };
+        }
+      } catch {
+        storageSummary = undefined;
+      }
+    }
+    return {
+      ...base,
+      ...(storageSummary ? { storageSummary } : {}),
+      suggestions: backup.suggestions()
+    };
+  };
   const backupLocal = input => {
     const value = input && typeof input === "object" && !Array.isArray(input) ? input : {};
     const local = {};
@@ -212,6 +264,7 @@ function registerWorkspaceIpc({
 
   let stagedRestore = null;
   let restoreExpiry;
+  let clearStagedSenderListeners = null;
   let restorePreparing = false;
   let restoreCommitting = false;
   const restoreBusy = () => Object.assign(new Error("正在恢复备份，请稍后再试"), { code: "BACKUP_BUSY" });
@@ -221,14 +274,36 @@ function registerWorkspaceIpc({
     await flushHotWrites();
     if (restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
     const res = await backup.run(backupLocal(local), { reason });
-    return { ...res, status: { ...res.status, suggestions: backup.suggestions() } };
+    return { ...res, status: await backupStatus() };
   });
   handleTrustedIpc("backup:inspect", (_, name, password) => backup.inspect(String(name || ""), typeof password === "string" ? password : ""));
   const clearStagedRestore = () => {
     clearTimeout(restoreExpiry);
     restoreExpiry = undefined;
+    if (typeof clearStagedSenderListeners === "function") {
+      const detach = clearStagedSenderListeners;
+      clearStagedSenderListeners = null;
+      try { detach(); } catch { /* sender may already be destroyed */ }
+    }
     stagedRestore = null;
     setRestoreInProgress(false);
+  };
+  const bindStagedSenderCleanup = sender => {
+    if (!sender || typeof sender.once !== "function" || typeof sender.removeListener !== "function") return null;
+    const onSenderLost = () => clearStagedRestore();
+    const onNavigation = (details, _url, legacySameDocument, legacyMainFrame) => {
+      const isMainFrame = typeof details?.isMainFrame === "boolean" ? details.isMainFrame : legacyMainFrame;
+      const isSameDocument = typeof details?.isSameDocument === "boolean" ? details.isSameDocument : legacySameDocument;
+      if (isMainFrame !== false && isSameDocument !== true) clearStagedRestore();
+    };
+    sender.once("destroyed", onSenderLost);
+    sender.once("render-process-gone", onSenderLost);
+    if (typeof sender.on === "function") sender.on("did-start-navigation", onNavigation);
+    return () => {
+      sender.removeListener("destroyed", onSenderLost);
+      sender.removeListener("render-process-gone", onSenderLost);
+      sender.removeListener("did-start-navigation", onNavigation);
+    };
   };
   handleTrustedIpc("backup:prepare-restore", async (event, name, password) => {
     if (restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
@@ -239,7 +314,12 @@ function registerWorkspaceIpc({
       const snapshot = await backup.prepareRestore(String(name || ""), typeof password === "string" ? password : "");
       const token = require("node:crypto").randomUUID();
       clearTimeout(restoreExpiry);
+      if (typeof clearStagedSenderListeners === "function") {
+        try { clearStagedSenderListeners(); } catch { /* ignore */ }
+        clearStagedSenderListeners = null;
+      }
       stagedRestore = { token, owner: event.sender.id, snapshot };
+      clearStagedSenderListeners = bindStagedSenderCleanup(event.sender);
       restoreExpiry = setTimeout(clearStagedRestore, 60_000);
       restoreExpiry.unref?.();
       return { token, local: snapshot.local };
@@ -302,9 +382,20 @@ function registerWorkspaceIpc({
     });
     return testProvider(merged);
   });
+  const externalOpenTimestamps = [];
+  const EXTERNAL_OPEN_WINDOW_MS = 10_000;
+  const EXTERNAL_OPEN_MAX_PER_WINDOW = 5;
   handleTrustedIpc("shell:open-external", (_, url) => {
     const safeUrl = normalizeExternalHttpsUrl(url);
     if (!safeUrl) throw new Error("仅允许打开不含账号凭据的 HTTPS 链接");
+    const nowMs = Date.now();
+    while (externalOpenTimestamps.length && nowMs - externalOpenTimestamps[0] >= EXTERNAL_OPEN_WINDOW_MS) {
+      externalOpenTimestamps.shift();
+    }
+    if (externalOpenTimestamps.length >= EXTERNAL_OPEN_MAX_PER_WINDOW) {
+      throw Object.assign(new Error("打开外部链接过于频繁，请稍后再试"), { code: "RATE_LIMITED" });
+    }
+    externalOpenTimestamps.push(nowMs);
     return shell.openExternal(safeUrl);
   });
   handleTrustedIpc("app:version", () => app.getVersion());

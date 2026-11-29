@@ -175,10 +175,30 @@ export default function AiPicksView({
   const strategyCounts = useMemo(() => (report?.strategies || []).filter(group => group.stocks.length).map(group => ({ name: group.name, count: group.stocks.length })), [report]);
   const input = useMemo<AiSelectionInput>(() => ({ asOfDate, picks, strategyCounts }), [asOfDate, picks, strategyCounts]);
 
+  const mountedRef = useRef(true);
+  const historySeqRef = useRef(0);
+  const profileActionBusyRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      historySeqRef.current += 1;
+    };
+  }, []);
+
   const loadHistory = useCallback(() => {
+    const seq = ++historySeqRef.current;
     // Optional AI metadata caches: ignore transient IPC/config absence so manual scoring remains available.
-    if (api?.history) void api.history().then(setHistory).catch(() => undefined);
-    if (api?.outcomesLeaderboard) void api.outcomesLeaderboard({ days: 30 }).then(setLeaderboard).catch(() => undefined);
+    if (api?.history) {
+      void api.history()
+        .then(value => { if (mountedRef.current && historySeqRef.current === seq) setHistory(value); })
+        .catch(() => undefined);
+    }
+    if (api?.outcomesLeaderboard) {
+      void api.outcomesLeaderboard({ days: 30 })
+        .then(value => { if (mountedRef.current && historySeqRef.current === seq) setLeaderboard(value); })
+        .catch(() => undefined);
+    }
   }, [api]);
   useEffect(() => { loadHistory(); }, [loadHistory]);
 
@@ -240,16 +260,38 @@ export default function AiPicksView({
     } finally { if (generation.current === current) setBusy(""); }
   };
   const toggleRankModel = async (id: string) => {
-    if (!api?.setRankModels || busy || !profiles) return;
+    if (!api?.setRankModels || busy || profileActionBusyRef.current || !profiles) return;
     const current = profiles.rankIds || [profiles.activeId];
     const next = current.includes(id) ? current.filter(item => item !== id) : [...current, id];
     if (!next.length) { setError("至少选择一套模型参与打分"); return; }
     if (next.length > 4) { setError("最多同时用 4 套模型打分"); return; }
-    try { setProfiles(await api.setRankModels(next)); setReload(value => value + 1); } catch (reason) { setError(aiErrorMessage(reason)); }
+    profileActionBusyRef.current = true;
+    try {
+      const updated = await api.setRankModels(next);
+      if (mountedRef.current) {
+        setProfiles(updated);
+        setReload(value => value + 1);
+      }
+    } catch (reason) {
+      if (mountedRef.current) setError(aiErrorMessage(reason));
+    } finally {
+      profileActionBusyRef.current = false;
+    }
   };
   const switchProfile = async (id: string) => {
-    if (!api?.activateProfile || busy || id === profiles?.activeId) return;
-    try { setProfiles(await api.activateProfile(id)); setReload(value => value + 1); } catch (reason) { setError(aiErrorMessage(reason)); }
+    if (!api?.activateProfile || busy || profileActionBusyRef.current || id === profiles?.activeId) return;
+    profileActionBusyRef.current = true;
+    try {
+      const updated = await api.activateProfile(id);
+      if (mountedRef.current) {
+        setProfiles(updated);
+        setReload(value => value + 1);
+      }
+    } catch (reason) {
+      if (mountedRef.current) setError(aiErrorMessage(reason));
+    } finally {
+      profileActionBusyRef.current = false;
+    }
   };
   const sendStrategy = () => {
     const text = strategyText.trim();

@@ -25,13 +25,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.16.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: pnpm
@@ -71,13 +71,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.16.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: pnpm
@@ -116,13 +116,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.16.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: pnpm
@@ -136,6 +136,12 @@ jobs:
         run: pnpm build
       - name: Verify independent review build
         run: node qa/verify-review-build.cjs
+      # pnpm build produces unpacked release/win-unpacked/resources/app (not release-builder/.../app.asar),
+      # so verify the packaged Windows review assets, main-process review modules, CSP and stylesheets directly.
+      - name: Verify packaged Windows review build
+        shell: bash
+        run: |
+          node -e "const fs=require('node:fs'),path=require('node:path'),{verifyPackagedCsp,verifyStylesheets}=require('./qa/verify-review-build.cjs'); const appDir=path.resolve('release/win-unpacked/resources/app'); const walk=(d,b='')=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(path.join(d,e.name),b?b+'/'+e.name:e.name):[b?b+'/'+e.name:e.name]); const files=walk(appDir); const read=f=>fs.readFileSync(path.join(appDir,f),'utf8'); for(const f of ['dist/index.html','dist/review/review.html','dist/review/review-module.js','dist/review/review-style.css','electron/failed-board-history.cjs','electron/review-preload.cjs','electron/review-window.cjs']){if(!files.includes(f)||!read(f).trim()) throw new Error('Missing packaged file: '+f);} verifyPackagedCsp(read('dist/review/review.html'),'packaged dist/review/review.html'); verifyPackagedCsp(read('dist/index.html'),'packaged dist/index.html'); verifyStylesheets(files,read); console.log(JSON.stringify({passed:true,source:appDir}));"
       - name: Run packaged desktop E2E
         env:
           PACKAGED_E2E_VISIBLE: "1"

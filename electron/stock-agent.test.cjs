@@ -1253,3 +1253,30 @@ test("L1: streamPump drops buffered tokens on cancellation and never emits token
     await okService.shutdown();
   }
 });
+
+test("L6: stock-agent-state owned save preserves rollback on failure and un-evicted retention on keepOnFailure", () => {
+  const { createStockAgentState } = require("./stock-agent-state.cjs");
+  let disk = { conversations: [{ id: "c1", updatedAt: "2026-11-26T01:00:00Z", messages: [{ id: "m1", content: "old" }] }] };
+  let failWrite = false;
+  const stateStore = createStockAgentState({
+    store: { read: () => disk, write: val => { if (failWrite) throw new Error("ENOSPC"); disk = structuredClone(val); } },
+    normalize: val => val,
+    pinned: () => [],
+    limits: { maxConversations: 1, maxMessages: 10, maxBytes: 1024 * 1024 }
+  });
+  const initial = stateStore.read();
+  assert.equal(initial.conversations.length, 1);
+
+  // Ordinary owned save failure leaves previous memo intact
+  failWrite = true;
+  const bad = structuredClone(stateStore.read());
+  bad.conversations.push({ id: "c2", updatedAt: "2026-11-26T02:00:00Z", messages: [] });
+  assert.throws(() => stateStore.save(bad, { owned: true }), { code: "AGENT_PERSISTENCE" });
+  assert.deepEqual(stateStore.read().conversations.map(c => c.id), ["c1"], "failed ordinary owned save rolls back cleanly");
+
+  // keepOnFailure + owned retains un-evicted copy even though retainState evicted c1 on candidate
+  const withAnswer = structuredClone(stateStore.read());
+  withAnswer.conversations.push({ id: "c2", updatedAt: "2026-11-26T02:00:00Z", messages: [{ id: "m2", content: "answer" }] });
+  assert.throws(() => stateStore.save(withAnswer, { keepOnFailure: true, owned: true }), { code: "AGENT_PERSISTENCE" });
+  assert.deepEqual(stateStore.read().conversations.map(c => c.id), ["c1", "c2"], "keepOnFailure retains un-evicted state");
+});

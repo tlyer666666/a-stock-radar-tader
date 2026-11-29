@@ -139,3 +139,64 @@ test("viewing an ordinary stock, a limit-down stock, or a null-latest quote neve
   await source.read({ codes: ["002149"], detailCodes: ["002149"] });
   assert.ok(urls.some(url => url.includes("limit_up_pool")), "a stock that touched limit-up today gets the THS pool for its seal size");
 });
+
+test("M5: aborting Caller A on a shared THS pool flight rejects A promptly without aborting Caller B; aborting all callers aborts the producer", async () => {
+  const gates = [];
+  const producerSignals = [];
+  const source = createThsSealSource({
+    now: () => NOW,
+    fetchJson: (url, opts) => {
+      producerSignals.push(opts?.signal);
+      return new Promise((resolve, reject) => {
+        opts?.signal?.addEventListener("abort", () => reject(opts.signal.reason || Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+        gates.push({ url, resolve });
+      });
+    },
+    thsQuote: async () => ({}),
+    thsFiveRange: async () => ({ bids: [], asks: [] }),
+    tencentBatch: async () => ({ quotes: new Map() })
+  });
+
+  const acA = new AbortController();
+  const acB = new AbortController();
+  const pA = source.read({ codes: ["002565"] }, { signal: acA.signal });
+  const pB = source.read({ codes: ["002565"] }, { signal: acB.signal });
+
+  assert.equal(gates.length, 2, "concurrent callers share one limit_up_pool + one open_limit_pool flight");
+  acA.abort(Object.assign(new Error("caller A cancelled"), { name: "AbortError" }));
+  await assert.rejects(pA, /caller A cancelled/);
+  assert.ok(producerSignals.every(sig => !sig.aborted), "producer must stay alive while Caller B is still subscribed");
+
+  for (const gate of gates) {
+    gate.resolve(gate.url.includes("open_limit_pool") ? poolJson([openRow]) : poolJson([limitRow]));
+  }
+  const resB = await pB;
+  assert.equal(resB.quotes.get("002565")?.source, "同花顺涨停池", "Caller B completes normally with full pool results");
+
+  // Second scenario: all subscribers abort → producer controller aborts and Caller B rejects promptly
+  const gates2 = [];
+  const producerSignals2 = [];
+  const source2 = createThsSealSource({
+    now: () => NOW,
+    fetchJson: (url, opts) => {
+      producerSignals2.push(opts?.signal);
+      return new Promise((resolve, reject) => {
+        opts?.signal?.addEventListener("abort", () => reject(opts.signal.reason || Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+        gates2.push({ url, resolve });
+      });
+    },
+    thsQuote: async () => ({}),
+    thsFiveRange: async () => ({ bids: [], asks: [] }),
+    tencentBatch: async () => ({ quotes: new Map() })
+  });
+  const ac1 = new AbortController();
+  const ac2 = new AbortController();
+  const r1 = source2.read({ codes: ["002565"] }, { signal: ac1.signal });
+  const r2 = source2.read({ codes: ["002565"] }, { signal: ac2.signal });
+  ac1.abort(Object.assign(new Error("c1 abort"), { name: "AbortError" }));
+  await assert.rejects(r1, /c1 abort/);
+  assert.ok(producerSignals2.every(sig => !sig.aborted), "producer still alive with 1 subscriber");
+  ac2.abort(Object.assign(new Error("c2 abort"), { name: "AbortError" }));
+  await assert.rejects(r2, /c2 abort/);
+  assert.ok(producerSignals2.every(sig => sig.aborted), "producer aborts once all subscribers have aborted");
+});

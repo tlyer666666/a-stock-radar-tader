@@ -234,7 +234,44 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
     store.write(state);
   };
   let running = null;
-  let runningMode = "";
+
+  const makeAbortError = sig => sig?.reason ?? Object.assign(new Error("指标预警评估已取消"), { name: "AbortError", code: "JOB_CANCELLED" });
+
+  function attachRunSubscriber(flight, callerSignal) {
+    if (callerSignal?.aborted) return Promise.reject(makeAbortError(callerSignal));
+    const token = {};
+    flight.subscribers.add(token);
+    if (!callerSignal) return flight.promise;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        flight.subscribers.delete(token);
+        if (flight.subscribers.size === 0 && !flight.controller.signal.aborted) {
+          flight.controller.abort(makeAbortError(callerSignal));
+        }
+        reject(makeAbortError(callerSignal));
+      };
+      callerSignal.addEventListener("abort", onAbort, { once: true });
+      flight.promise.then(
+        value => {
+          if (settled) return;
+          settled = true;
+          callerSignal.removeEventListener("abort", onAbort);
+          flight.subscribers.delete(token);
+          resolve(value);
+        },
+        error => {
+          if (settled) return;
+          settled = true;
+          callerSignal.removeEventListener("abort", onAbort);
+          flight.subscribers.delete(token);
+          reject(error);
+        }
+      );
+    });
+  }
 
   function list() {
     const state = read();
@@ -272,12 +309,25 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
    * 评估所有启用的规则。dryRuleId 给出时只试跑那一条：不写历史、不发通知、不记冷却。
    */
   async function run({ dryRuleId = "", onlyMarket = false, signal } = {}) {
-    if (running && !dryRuleId) {
-      // 同一种评估正在跑就等它的结果；正在跑的是「只看大盘」而这次要完整评估时，等它跑完再跑完整的。
-      if (onlyMarket || runningMode === "full") return running;
-      await running.catch(() => undefined);
-      if (running) return running;
+    if (signal?.aborted) throw makeAbortError(signal);
+    if (!dryRuleId) {
+      while (running) {
+        // 同一种评估正在跑就等它的结果；正在跑的是「只看大盘」而这次要完整评估时，等它跑完再跑完整的。
+        if (onlyMarket || running.mode === "full") return attachRunSubscriber(running, signal);
+        const current = running;
+        await new Promise((resolve, reject) => {
+          if (!signal) { current.promise.then(resolve, resolve); return; }
+          if (signal.aborted) { reject(makeAbortError(signal)); return; }
+          const onAbort = () => reject(makeAbortError(signal));
+          signal.addEventListener("abort", onAbort, { once: true });
+          const done = () => { signal.removeEventListener("abort", onAbort); resolve(); };
+          current.promise.then(done, done);
+        });
+        if (signal?.aborted) throw makeAbortError(signal);
+      }
     }
+    const controller = dryRuleId ? null : new AbortController();
+    const runSignal = dryRuleId ? signal : controller.signal;
     const task = (async () => {
       const snapshot = read();
       const rules = snapshot.rules.filter(rule => dryRuleId ? rule.id === dryRuleId : rule.enabled && (!onlyMarket || rule.type === "market_light"));
@@ -285,17 +335,17 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
       const iso = new Date(at).toISOString();
       const barCache = new Map();
       const barsOf = async target => {
-        if (!barCache.has(target.code)) barCache.set(target.code, Promise.resolve().then(() => loadBars(target, { signal })).then(closedBars, error => { if (isAbortError(error, signal)) throw error; return null; }));
+        if (!barCache.has(target.code)) barCache.set(target.code, Promise.resolve().then(() => loadBars(target, { signal: runSignal })).then(closedBars, error => { if (isAbortError(error, runSignal)) throw error; return null; }));
         return barCache.get(target.code);
       };
       let targets = null;
       const results = [];
       const notices = [];
       for (const rule of rules) {
-        if (signal?.aborted) throw signal.reason ?? Object.assign(new Error("指标预警评估已取消"), { name: "AbortError", code: "JOB_CANCELLED" });
+        if (runSignal?.aborted) throw makeAbortError(runSignal);
         if (rule.type === "market_light") {
           let light = null;
-          try { light = marketLight(await loadBoard({ signal })); } catch (error) { if (isAbortError(error, signal)) throw error; light = null; }
+          try { light = marketLight(await loadBoard({ signal: runSignal })); } catch (error) { if (isAbortError(error, runSignal)) throw error; light = null; }
           if (!light) { results.push({ ruleId: rule.id, target: "大盘", code: "", status: "degraded", detail: "大盘数据没取到" }); continue; }
           const hit = rule.params.statuses.includes(light.status);
           // 行情没带交易日时用北京时间的今天，保证「同一天只记一次」的去重始终生效。
@@ -313,7 +363,7 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
         // 4 路并发读日线（barCache 是 Promise 缓存，天然合并同代码）；一只失败不影响其他。
         const slice = unique.slice(0, MAX_TARGETS);
         for (let start = 0; start < slice.length; start += 4) {
-          if (signal?.aborted) throw signal.reason ?? Object.assign(new Error("指标预警评估已取消"), { name: "AbortError", code: "JOB_CANCELLED" });
+          if (runSignal?.aborted) throw makeAbortError(runSignal);
           const chunk = slice.slice(start, start + 4);
           const rowsList = await Promise.all(chunk.map(target => barsOf(target)));
           for (let index = 0; index < chunk.length; index += 1) {
@@ -325,7 +375,7 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
         }
         if (unique.length > MAX_TARGETS) results.push({ ruleId: rule.id, target: "名单", code: "", status: "degraded", detail: `名单超过 ${MAX_TARGETS} 只，只评估了前 ${MAX_TARGETS} 只` });
       }
-      if (signal?.aborted) throw signal.reason ?? Object.assign(new Error("指标预警评估已取消"), { name: "AbortError", code: "JOB_CANCELLED" });
+      if (runSignal?.aborted) throw makeAbortError(runSignal);
       if (dryRuleId) return { results, at: iso, dry: true };
       // 评估期间用户可能增删改了规则或清空了历史：重新读最新数据，只往里追加这次的历史、冷却和评估时间。
       const state = read();
@@ -363,10 +413,11 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
       return { results, at: iso, dry: false, triggered: notices.length };
     })();
     if (!dryRuleId) {
-      runningMode = onlyMarket ? "market" : "full";
-      running = task;
-      const clearRunning = () => { if (running === task) { running = null; runningMode = ""; } };
+      const flight = { promise: task, controller, subscribers: new Set(), mode: onlyMarket ? "market" : "full" };
+      running = flight;
+      const clearRunning = () => { if (running === flight) running = null; };
       task.then(clearRunning, clearRunning);
+      return attachRunSubscriber(flight, signal);
     }
     return task;
   }

@@ -260,3 +260,8 @@ test("market reads ask intermediate caches to revalidate so a manual refresh is 
   assert.equal(seen[0].pragma, "no-cache");
   assert.equal(seen[1]["cache-control"], "max-age=30");
 });
+
+test("L4: isRetryableRequestError returns false for TypeError instances and TypeError-named errors", () => {
+  assert.equal(isRetryableRequestError(new TypeError("invalid header")), false);
+  assert.equal(isRetryableRequestError({ name: "TypeError", message: "cross-realm type error" }), false);
+});

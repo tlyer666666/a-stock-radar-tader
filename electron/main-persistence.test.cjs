@@ -304,14 +304,18 @@ test("storage:kv-set is a no-op during post-restore restart window and settings:
   } finally { h.cleanup(); }
 });
 
-test("main.cjs closes SQLite synchronously on before-quit and defensively on will-quit, saves bounds on every close, scopes reviewSkills per run, and hardens debugLog", () => {
+test("main.cjs closes SQLite strictly after finishShutdown drains pending writes and defensively on will-quit, saves bounds on every close, scopes reviewSkills per run, and hardens debugLog", () => {
   const mainSource = fs.readFileSync(path.join(__dirname, "main.cjs"), "utf8");
   const beforeQuitBlock = mainSource.match(/app\.on\("before-quit",\s*\(event\)\s*=>\s*\{([\s\S]*?)\n\}\);/);
   assert.ok(beforeQuitBlock);
-  const quitFlagIdx = beforeQuitBlock[1].indexOf("isQuitting = true;");
-  const closeIdx = beforeQuitBlock[1].indexOf("localKvStoreInstance?.close?.()");
-  const finishIdx = beforeQuitBlock[1].indexOf("finishShutdown(event);");
-  assert.ok(quitFlagIdx >= 0 && closeIdx > quitFlagIdx && closeIdx < finishIdx, "SQLite must close synchronously right after isQuitting = true before async finishShutdown");
+  assert.equal(beforeQuitBlock[1].includes("localKvStoreInstance?.close?.()"), false, "M8: before-quit must not close SQLite prematurely before finishShutdown drains pending operations");
+  assert.match(beforeQuitBlock[1], /finishShutdown\(event\)\)\.catch\(/);
+
+  const cleanupBlock = mainSource.match(/const finishShutdown = createShutdownGate\(\{([\s\S]*?)\n\}\);/);
+  assert.ok(cleanupBlock);
+  const flushIdx = cleanupBlock[1].indexOf("await flushHotWrites()");
+  const closeIdx = cleanupBlock[1].indexOf("localKvStoreInstance?.close?.()");
+  assert.ok(flushIdx > 0 && closeIdx > flushIdx, "M8: SQLite must close inside finishShutdown strictly after flushHotWrites()");
 
   const willQuitBlock = mainSource.match(/app\.on\("will-quit",\s*\(\)\s*=>\s*\{([\s\S]*?)\n\}\);/);
   assert.ok(willQuitBlock && willQuitBlock[1].includes("localKvStoreInstance?.close?.()"));
@@ -564,4 +568,143 @@ test("C1 & C2: backup:run flushes hot writes before reading, backup:restore flus
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("H4: writeJsonHot evicts stale asyncWriteMirrors entry on failed write (only if generation matches) and logs persistence-write-failed", async () => {
+  const os = require("node:os");
+  const vm = require("node:vm");
+  const mainSource = fs.readFileSync(path.join(__dirname, "main.cjs"), "utf8");
+  const startIdx = mainSource.indexOf("const asyncWriteMirrors = new Map();");
+  const endIdx = mainSource.indexOf("\nfunction isSettingsRecord(", startIdx);
+  assert.ok(startIdx > 0 && endIdx > startIdx);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "astock-hot-gen-"));
+  try {
+    const persistence = require("./persistence.cjs");
+    fs.writeFileSync(path.join(dir, "ai-selection.json"), JSON.stringify({ version: 1, entries: [{ key: "on-disk" }] }));
+    const logged = [];
+    let pendingReject = null;
+    let shouldFail = true;
+    const ctx = {
+      Map, Error, Object,
+      restoredProfilePendingRestart: false,
+      restoreCommitting: false,
+      jsonPath: name => path.join(dir, `${name}.json`),
+      backupJsonPath: name => path.join(dir, `${name}.last-good.json`),
+      readJson: (name, fallback, validator) => persistence.readJsonWithBackup(
+        path.join(dir, `${name}.json`), path.join(dir, `${name}.last-good.json`), fallback, validator
+      ).value,
+      writeJsonAtomicAsync: () => {
+        if (shouldFail) {
+          return new Promise((_resolve, reject) => { pendingReject = reject; });
+        }
+        return Promise.resolve();
+      },
+      flushAsyncWrites: () => Promise.resolve(),
+      runtimeErrorLog: (event, err, name) => logged.push({ event, code: err?.code, name })
+    };
+    vm.runInNewContext(mainSource.slice(startIdx, endIdx), ctx);
+    const isAi = v => v && typeof v === "object" && Array.isArray(v.entries);
+
+    // 1) Failed write with matching generation evicts mirror so readJsonHot falls back to actual disk state
+    ctx.writeJsonHot("ai-selection", { version: 1, entries: [{ key: "failed-write" }] }, isAi);
+    assert.equal(ctx.readJsonHot("ai-selection", null, isAi).entries[0].key, "failed-write");
+    pendingReject(Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ctx.readJsonHot("ai-selection", null, isAi).entries[0].key, "on-disk");
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0].event, "persistence-write-failed");
+    assert.equal(logged[0].name, "ai-selection");
+
+    // 2) Older failed write must NOT evict a newer generation's mirror
+    ctx.writeJsonHot("ai-selection", { version: 1, entries: [{ key: "gen2-fail" }] }, isAi);
+    const rejectGen2 = pendingReject;
+    shouldFail = false;
+    ctx.writeJsonHot("ai-selection", { version: 1, entries: [{ key: "gen3-ok" }] }, isAi);
+    rejectGen2(Object.assign(new Error("EIO"), { code: "EIO" }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ctx.readJsonHot("ai-selection", null, isAi).entries[0].key, "gen3-ok");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("M7, H10 & M4: workspace.ipc cleans stagedRestore on sender loss, rate-limits diagnostics:report-renderer-error and shell:open-external", async () => {
+  const { EventEmitter } = require("node:events");
+  const { registerWorkspaceIpc } = require("./ipc/workspace.ipc.cjs");
+  const handlers = new Map();
+  const logged = [];
+  let restoreInProgress = false;
+  let openedUrls = [];
+  registerWorkspaceIpc({
+    handleTrustedIpc: (channel, handler) => handlers.set(channel, handler),
+    app: { getVersion: () => "1.0.0" },
+    fs: { unlinkSync: () => {} },
+    dialog: {},
+    shell: { openExternal: async (url) => { openedUrls.push(url); } },
+    powerMonitor: { on: () => {} },
+    BrowserWindow: {},
+    getMainWindow: () => null,
+    trustedMainWebContents: () => sender,
+    runtimeErrorLog: (event, err, meta) => logged.push({ event, message: err.message, stack: err.stack, meta }),
+    redactRuntimeText: require("./security-policy.cjs").redactRuntimeText,
+    normalizeExternalHttpsUrl: require("./security-policy.cjs").normalizeExternalHttpsUrl,
+    readJson: () => null,
+    writeJson: () => {},
+    jsonPath: n => n,
+    backupJsonPath: n => n,
+    isSettingsRecord: () => true,
+    usableWatchlist: () => true,
+    usableHoldings: () => true,
+    isCustomStrategyStore: () => true,
+    isAiProfileStore: () => true,
+    isAiFrameworkState: () => true,
+    isAiCustomList: () => true,
+    isAiStore: () => true,
+    isAgentStore: () => true,
+    createBackupService: () => ({
+      status: () => ({}),
+      suggestions: () => [],
+      prepareRestore: async () => ({ local: {}, stores: {} }),
+      applyRestore: async () => {}
+    }),
+    readMigratedBackupConfig: () => ({}),
+    loadStoredSettings: () => ({}),
+    settingsForService: () => ({}),
+    intervalReminders: { tick: () => {} },
+    getRestoredProfilePendingRestart: () => false,
+    setRestoredProfilePendingRestart: () => {},
+    setRestoreInProgress: value => { restoreInProgress = Boolean(value); },
+    setRestoreCommitting: () => {}
+  });
+
+  // M7: sender navigation clears stagedRestore and releases restoreInProgress
+  const sender = Object.assign(new EventEmitter(), { id: 55, session: { flushStorageData: async () => {} } });
+  const { token } = await handlers.get("backup:prepare-restore")({ sender }, "backup.json", "");
+  assert.equal(restoreInProgress, true);
+  assert.equal(sender.listenerCount("destroyed"), 1);
+  sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  assert.equal(restoreInProgress, false);
+  assert.equal(sender.listenerCount("destroyed"), 0);
+  await assert.rejects(() => handlers.get("backup:restore")({ sender }, token), { code: "BACKUP_EXPIRED" });
+
+  // H10: diagnostics:report-renderer-error redacts secrets and rate-limits at 20/min
+  const report = handlers.get("diagnostics:report-renderer-error");
+  const res1 = report({}, { source: "AppErrorBoundary", message: "failed with token=SECRET123", stack: "at render" });
+  assert.equal(res1.ok, true);
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0].event, "renderer-error");
+  assert.equal(logged[0].message.includes("SECRET123"), false);
+  for (let i = 0; i < 25; i += 1) {
+    const r = report({}, { source: "window.error", message: `err-${i}` });
+    assert.equal(r.ok, true);
+  }
+  assert.equal(logged.length, 20, "rate limit must cap renderer error logs at 20 per minute");
+
+  // M4: shell:open-external rate-limits at 5 per 10s
+  const openExt = handlers.get("shell:open-external");
+  for (let i = 0; i < 5; i += 1) {
+    await openExt({}, `https://example.com/p/${i}`);
+  }
+  assert.equal(openedUrls.length, 5);
+  assert.throws(() => openExt({}, "https://example.com/p/6"), { code: "RATE_LIMITED" });
 });

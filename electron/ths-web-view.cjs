@@ -147,14 +147,9 @@ function createThsWebViewManager({
       if (view !== createdView) { event.preventDefault(); return; }
       const target = typeof url === "string" ? url : event.url;
       if (allowedThsUrl(target)) { loadGeneration++; lastError = ""; pendingUrl = String(target || ""); return; }
+      // Electron's will-navigate event does not provide a reliable userGesture;
+      // deny off-site top-level navigations silently instead of auto-launching shell.openExternal.
       event.preventDefault();
-      const blockedByGesture = event?.userGesture === false || event?.isUserGesture === false;
-      const blockedByFrame = typeof event?.isMainFrame === "boolean" && !event.isMainFrame;
-      const blockedBySameDoc = event?.isSameDocument === true;
-      const blockedByLoading = Boolean(contents.isLoading?.());
-      if (!blockedByGesture && !blockedByFrame && !blockedBySameDoc && !blockedByLoading) {
-        safeExternal(target);
-      }
     });
     contents.on("will-redirect", (event, url, _isInPlace, isMainFrame) => {
       if (view !== createdView) {

@@ -379,3 +379,37 @@ test('M-10: bars > maxRows preserves identical row counts across fresh download 
   const cached = await store(dir, { maxRows }).history(security, '2026-10-20', async () => { throw Error('must hit cache'); }, { bars: 20 });
   assert.equal(cached.rows.length, 25);
 });
+
+test('H7: getStorageStatsAsync and getCoverageSummaryAsync match sync versions across >32 files and universe file', async t => {
+  const dir = tempDir(t);
+  const day = store(dir);
+
+  // Empty directory matches sync
+  assert.deepEqual(await day.getStorageStatsAsync(), day.getStorageStats());
+  assert.deepEqual(await day.getCoverageSummaryAsync(), day.getCoverageSummary());
+
+  // Write 40 valid 6-digit bar files (exceeding STAT_CONCURRENCY=32) plus non-bar noise files
+  for (let i = 0; i < 40; i += 1) {
+    const code = String(600000 + i);
+    fs.writeFileSync(path.join(dir, `${code}.json`), JSON.stringify({ v: 1, rows: [{ date: '2026-10-20', close: 10 + i }] }));
+  }
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'ignored');
+  fs.writeFileSync(path.join(dir, '600000.json.tmp'), 'ignored');
+
+  const asyncStats = await day.getStorageStatsAsync();
+  const syncStats = day.getStorageStats();
+  assert.equal(asyncStats.fileCount, 40);
+  assert.deepEqual(asyncStats, syncStats);
+
+  // Without selection-universe.json
+  assert.deepEqual(await day.getCoverageSummaryAsync(), day.getCoverageSummary());
+
+  // With selection-universe.json (> 4000 codes)
+  const universeRows = Array.from({ length: 4500 }, (_, i) => ({ code: String(300000 + i) }));
+  fs.writeFileSync(path.join(dir, 'selection-universe.json'), JSON.stringify({ v: 1, savedAt: Date.now(), boards: { all: universeRows } }));
+  const asyncCov = await day.getCoverageSummaryAsync();
+  const syncCov = day.getCoverageSummary();
+  assert.deepEqual(asyncCov, syncCov);
+  assert.equal(asyncCov.fileCount, 40);
+  assert.equal(asyncCov.estimatedRatio, Math.round((40 / 4500) * 1000) / 1000);
+});

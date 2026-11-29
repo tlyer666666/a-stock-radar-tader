@@ -12,7 +12,8 @@ const {
   session,
   powerMonitor,
   Notification,
-  screen
+  screen,
+  crashReporter
 } = require("electron");
 const path = require("path");
 const fs = require("fs");
@@ -250,9 +251,25 @@ function debugLog(message) {
 }
 
 const runtimeErrorLog = createRuntimeLogger({
-  isEnabled: () => app.isPackaged,
+  isEnabled: () => app.isPackaged || process.env.ASTOCK_DEBUG === "1",
   getDirectory: () => app.getPath("userData"),
   debugLog
+});
+
+if (app.isPackaged && typeof crashReporter?.start === "function") {
+  try {
+    crashReporter.start({ uploadToServer: false });
+  } catch (error) {
+    runtimeErrorLog("crash-reporter-start", error);
+  }
+}
+
+app.on?.("child-process-gone", (_event, details) => {
+  runtimeErrorLog("child-process-gone", new Error(details?.reason || "gone"), details?.type || "");
+});
+
+app.on?.("web-contents-created", (_event, contents) => {
+  contents?.on?.("will-attach-webview", e => e.preventDefault());
 });
 
 process.on("uncaughtExceptionMonitor", (error, origin) =>
@@ -316,6 +333,7 @@ function writeJson(name, value, validator, synchronizeBackup = false, options = 
 // 一致性靠内存镜像（同一文件名随后的读先看镜像）以及退出前/备份前/恢复前的 flushHotWrites 排空；
 // AI 问股（stock-agent）已受 MAX_STORE_BYTES 限制且依赖同步抛错实现事务回滚、persistenceError 与 unsavedMessages 钉住，继续使用同步 writeJson(..., true)。
 const asyncWriteMirrors = new Map(); // 文件名 → 最新已受理的值
+const asyncWriteGenerations = new Map(); // 文件名 → 最新写代数
 function writeJsonHot(name, value, validator, synchronizeBackup = false) {
   if (restoredProfilePendingRestart) {
     throw Object.assign(new Error("备份恢复完成，应用正在重启"), { code: "BACKUP_RESTARTING" });
@@ -326,10 +344,15 @@ function writeJsonHot(name, value, validator, synchronizeBackup = false) {
   if (typeof validator === "function" && !validator(value)) {
     throw Object.assign(new Error(`${name} 数据不符合结构约定，拒绝写入`), { code: "JSON_SCHEMA" });
   }
+  const gen = (asyncWriteGenerations.get(name) || 0) + 1;
+  asyncWriteGenerations.set(name, gen);
   asyncWriteMirrors.set(name, value);
   writeJsonAtomicAsync(jsonPath(name), backupJsonPath(name), value, validator,
     error => runtimeErrorLog("persistence-backup-degraded", error, name), { synchronizeBackup })
-    .catch(error => runtimeErrorLog("persistence-write-failed", error, name));
+    .catch(error => {
+      if (asyncWriteGenerations.get(name) === gen) asyncWriteMirrors.delete(name);
+      runtimeErrorLog("persistence-write-failed", error, name);
+    });
   return value;
 }
 function readJsonHot(name, fallback, validator) {
@@ -938,6 +961,20 @@ function trustedMainWebContents() {
   return contents;
 }
 
+function trustedAnyRendererTarget() {
+  const dev = process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5173";
+  const mainEntry = app.isPackaged
+    ? pathToFileURL(path.join(__dirname, "..", "dist", "index.html")).href
+    : new URL(dev).href;
+  const reviewEntry = app.isPackaged
+    ? pathToFileURL(path.join(__dirname, "..", "dist", "review/review.html")).href
+    : new URL("review.html", dev.replace(/\/?$/, "/")).href;
+  return [
+    { webContents: trustedMainWebContents(), entryUrl: mainEntry },
+    { webContents: reviewWindows.getWebContents(), entryUrl: reviewEntry }
+  ];
+}
+
 function handleTrustedIpc(channel, rawHandler, getTrustedWebContents = trustedMainWebContents) {
   const review = getTrustedWebContents === reviewWindows.getWebContents;
   const file = review ? "review/review.html" : "index.html";
@@ -949,7 +986,7 @@ function handleTrustedIpc(channel, rawHandler, getTrustedWebContents = trustedMa
     return rawHandler(event, ...args);
   };
   const checked = createTrustedIpcHandler(handler, getTrustedWebContents, channel, entry);
-  ipcMain.handle(channel, withIpcResult(checked, code => runtimeErrorLog("ipc-error", new Error(code), channel)));
+  ipcMain.handle(channel, withIpcResult(checked, (code, reason) => runtimeErrorLog("ipc-error", reason instanceof Error ? reason : new Error(code), channel)));
 }
 
 function serviceRequestId(value, required = false) {
@@ -1266,9 +1303,19 @@ function createWindow() {
   const devUrl = process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5173";
   const file = path.join(__dirname, "..", "dist", "index.html");
   const rendererEntryUrl = app.isPackaged ? pathToFileURL(file).href : devUrl;
+  const externalOpenTimestamps = [];
+  const EXTERNAL_OPEN_WINDOW_MS = 10_000;
+  const EXTERNAL_OPEN_MAX_PER_WINDOW = 5;
   const openSafeExternalUrl = (url) => {
     const safeUrl = normalizeExternalHttpsUrl(url);
-    if (safeUrl) shell.openExternal(safeUrl).catch((error) => debugLog(`openExternal ${error.stack || error}`));
+    if (!safeUrl) return;
+    const nowMs = Date.now();
+    while (externalOpenTimestamps.length && nowMs - externalOpenTimestamps[0] >= EXTERNAL_OPEN_WINDOW_MS) {
+      externalOpenTimestamps.shift();
+    }
+    if (externalOpenTimestamps.length >= EXTERNAL_OPEN_MAX_PER_WINDOW) return;
+    externalOpenTimestamps.push(nowMs);
+    shell.openExternal(safeUrl).catch((error) => debugLog(`openExternal ${error.stack || error}`));
   };
   createdWindow.webContents.setWindowOpenHandler(({ url }) => {
     openSafeExternalUrl(url);
@@ -1278,6 +1325,15 @@ function createWindow() {
     if (isAllowedRendererNavigation(url, rendererEntryUrl)) return;
     event.preventDefault();
     openSafeExternalUrl(url);
+  });
+  createdWindow.webContents.on("will-redirect", (event, url) => {
+    const nextUrl = typeof url === "string" ? url : String(event?.url || "");
+    if (!isAllowedRendererNavigation(nextUrl, rendererEntryUrl)) event?.preventDefault?.();
+  });
+  createdWindow.webContents.on("will-frame-navigate", (event, url) => {
+    const nextUrl = typeof url === "string" ? url : String(event?.url || "");
+    if (nextUrl === "about:blank" || isAllowedRendererNavigation(nextUrl, rendererEntryUrl)) return;
+    event?.preventDefault?.();
   });
   createdWindow.webContents.session.setPermissionCheckHandler(() => false);
   createdWindow.webContents.session.setPermissionRequestHandler((_, __, callback) => callback(false));
@@ -1338,7 +1394,7 @@ function directoryBytesBounded(rootDir, maxDepth = 3) {
 const STORAGE_SUMMARY_TTL_MS = 60_000;
 let cachedStorageSummary = null;
 
-function computeStorageSummary() {
+async function computeStorageSummary() {
   const userDataDir = app.getPath("userData");
   const nowMs = Date.now();
   if (
@@ -1359,9 +1415,11 @@ function computeStorageSummary() {
     userDataBytes = 0;
   }
   userDataBytes += directoryBytesBounded(path.join(userDataDir, "Local Storage"), 2);
-  const barStats = typeof dailyBarStore?.getStorageStats === "function"
-    ? dailyBarStore.getStorageStats()
-    : { fileCount: 0, totalBytes: 0 };
+  const barStats = typeof dailyBarStore?.getStorageStatsAsync === "function"
+    ? await dailyBarStore.getStorageStatsAsync()
+    : (typeof dailyBarStore?.getStorageStats === "function"
+      ? dailyBarStore.getStorageStats()
+      : { fileCount: 0, totalBytes: 0 });
   let sessionDir = "";
   try { sessionDir = app.getPath("sessionData"); } catch { sessionDir = ""; }
   const cacheRoots = new Set();
@@ -1400,7 +1458,7 @@ async function cleanupStorageCache(input) {
     try { await session?.defaultSession?.clearCache?.(); } catch { /* ignore */ }
     try { await session?.fromPartition?.("persist:ths-web")?.clearCache?.(); } catch { /* ignore */ }
     cachedStorageSummary = null;
-    return { ok: true, message: "已清理内置浏览器与资源缓存", summary: computeStorageSummary() };
+    return { ok: true, message: "已清理内置浏览器与资源缓存", summary: await computeStorageSummary() };
   }
   if (target === "stale-bars") {
     const res = typeof dailyBarStore?.cleanupStaleBars === "function"
@@ -1412,7 +1470,7 @@ async function cleanupStorageCache(input) {
     return {
       ok: true,
       message: `已清理 ${removedTmp} 个临时文件与 ${removedOrphans} 份过期/退市日线`,
-      summary: computeStorageSummary()
+      summary: await computeStorageSummary()
     };
   }
   if (target === "daily-bars") {
@@ -1423,7 +1481,7 @@ async function cleanupStorageCache(input) {
     return {
       ok: true,
       message: `已重建日线库：清理 ${res.removedFiles} 只标的缓存，下次选股按需恢复`,
-      summary: computeStorageSummary()
+      summary: await computeStorageSummary()
     };
   }
   if (target === "legacy-profile") {
@@ -1444,7 +1502,7 @@ async function cleanupStorageCache(input) {
     return {
       ok: true,
       message: removedCount > 0 ? `已清理 ${removedCount} 个旧版本残余配置目录` : "未检测到旧版本配置残留",
-      summary: computeStorageSummary()
+      summary: await computeStorageSummary()
     };
   }
   throw Object.assign(new TypeError("不支持的清理类型"), { code: "INVALID_IPC_PAYLOAD" });
@@ -1981,6 +2039,7 @@ if (!hasSingleInstanceLock) {
 
   app.whenReady().then(() => {
   debugLog("app ready");
+  session?.defaultSession?.on?.("will-download", e => e.preventDefault());
   if (keychainMigrationPending) {
     // 把钥匙串密文迁回本机加密（设置、AI 模型配置与备份密码）；下次启动起不再访问钥匙串。
     try { loadStoredSettings(); readAiProfileStore(); readMigratedBackupConfig(); debugLog("keychain secrets moved back to local storage"); }
@@ -2000,6 +2059,8 @@ if (!hasSingleInstanceLock) {
     BrowserWindow,
     getMainWindow: () => mainWindow,
     trustedMainWebContents,
+    trustedAnyRendererTarget,
+    runtimeErrorLog,
     serviceRequestId,
     serviceRequestRuntime,
     prepareSingleBacktestRequest,
@@ -2131,7 +2192,11 @@ if (!hasSingleInstanceLock) {
     scanStrategySignals,
     strategyLeaderboard,
     getStrategyLeaderboardProgress,
-    getDailyBarCoverage: () => dailyBarStore?.getCoverageSummary?.() || null,
+    getDailyBarCoverage: async () => (
+      typeof dailyBarStore?.getCoverageSummaryAsync === "function"
+        ? await dailyBarStore.getCoverageSummaryAsync()
+        : (dailyBarStore?.getCoverageSummary?.() || null)
+    ),
     cancelServiceJob: request => {
       const cancelledService = cancelServiceJob(request);
       const cancelledTracked = cancelAbortableRequest(request);
@@ -2202,11 +2267,6 @@ const finishShutdown = createShutdownGate({
 
 app.on("before-quit", (event) => {
   isQuitting = true;
-  try {
-    localKvStoreInstance?.close?.();
-  } catch (error) {
-    runtimeErrorLog("shutdown-resource", error);
-  }
   for (const owner of [...activeRequestControllers.keys()]) {
     cancelAbortableOwner(owner);
   }
@@ -2222,7 +2282,7 @@ app.on("before-quit", (event) => {
   dailyBarStore?.shutdown?.();
   noteWatcherInstance?.stop();
   intervalReminders.stop();
-  finishShutdown(event);
+  Promise.resolve(finishShutdown(event)).catch(error => runtimeErrorLog("shutdown-complete", error));
 });
 
 app.on("will-quit", () => {

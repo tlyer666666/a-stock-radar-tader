@@ -92,21 +92,71 @@ function createThsSealSource({ fetchJson, thsQuote, thsFiveRange, tencentBatch =
     return { rows, date: displayDate(date) };
   }
 
+  function makeAbortError(signal) {
+    return signal?.reason ?? Object.assign(new Error("同花顺池请求已取消"), { name: "AbortError" });
+  }
+
+  function attachPoolSubscriber(flight, callerSignal) {
+    if (callerSignal?.aborted) return Promise.reject(makeAbortError(callerSignal));
+    const token = {};
+    flight.subscribers.add(token);
+    if (!callerSignal) return flight.promise;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        flight.subscribers.delete(token);
+        if (flight.subscribers.size === 0 && !flight.controller.signal.aborted) {
+          flight.controller.abort(makeAbortError(callerSignal));
+        }
+        reject(makeAbortError(callerSignal));
+      };
+      callerSignal.addEventListener("abort", onAbort, { once: true });
+      flight.promise.then(
+        value => {
+          if (settled) return;
+          settled = true;
+          callerSignal.removeEventListener("abort", onAbort);
+          flight.subscribers.delete(token);
+          resolve(value);
+        },
+        error => {
+          if (settled) return;
+          settled = true;
+          callerSignal.removeEventListener("abort", onAbort);
+          flight.subscribers.delete(token);
+          reject(error);
+        }
+      );
+    });
+  }
+
   function cachedPool(path, ttl, signal) {
+    if (signal?.aborted) return Promise.reject(makeAbortError(signal));
     const hit = poolCaches.get(path);
     if (hit && hit.expiresAt > now()) return Promise.resolve(hit.value);
-    if (poolPending.has(path)) return poolPending.get(path);
-    const pending = fetchPool(path, signal).then(value => {
-      poolCaches.set(path, { value: { ...value, fetchedAt: new Date(now()).toISOString() }, expiresAt: now() + ttl });
-      return poolCaches.get(path).value;
-    }).finally(() => poolPending.delete(path));
-    poolPending.set(path, pending);
-    return pending;
+    let flight = poolPending.get(path);
+    if (!flight) {
+      const controller = new AbortController();
+      const subscribers = new Set();
+      const promise = fetchPool(path, controller.signal).then(value => {
+        const entry = { value: { ...value, fetchedAt: new Date(now()).toISOString() }, expiresAt: now() + ttl };
+        poolCaches.set(path, entry);
+        return entry.value;
+      });
+      flight = { promise, controller, subscribers };
+      poolPending.set(path, flight);
+      const cleanup = () => { if (poolPending.get(path) === flight) poolPending.delete(path); };
+      promise.then(cleanup, cleanup);
+    }
+    return attachPoolSubscriber(flight, signal);
   }
 
   /** 两个池合成一张表：代码 → 报价。涨停池失败时整张表视为不可用（交给腾讯兜底），炸板池失败只少一类状态。 */
   async function pools(signal) {
     const [limit, open] = await Promise.allSettled([cachedPool("limit_up_pool", LIMIT_POOL_CACHE_MS, signal), cachedPool("open_limit_pool", OPEN_POOL_CACHE_MS, signal)]);
+    if (signal?.aborted) throw makeAbortError(signal);
     const map = new Map();
     if (open.status === "fulfilled") for (const row of open.value.rows) map.set(String(row?.code || ""), quoteFromOpenPoolRow(row, { fetchedAt: open.value.fetchedAt, date: open.value.date }));
     if (limit.status === "fulfilled") for (const row of limit.value.rows) map.set(String(row?.code || ""), quoteFromLimitPoolRow(row, { fetchedAt: limit.value.fetchedAt, date: limit.value.date }));

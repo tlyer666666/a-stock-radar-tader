@@ -376,9 +376,15 @@ test("Track C regressions (H-11, M-11, M-13, M-14, M-15, M-16, L-5, L-6, L-7)", 
   assert.match(read("SectorExplorerPanel.tsx"), /openExternal\?\.\(target\)\)\.catch\(\(\) => \{\}\)/);
   const sigSrc = read("features/strategy-selection/StrategySignalsView.tsx");
   assert.match(sigSrc, /disabled=\{!url\}/);
-  assert.match(sigSrc, /saveWatchlist\(\[\.\.\.byCode\.values\(\)\]\)/);
+  // L-6/L-7（2026-11-29 升级）：自选写入全部走 watchlistIO 的共享串行队列——
+  // 不只是原子合并，跨模块（工作区/策略选股/可转债）的读-改-写竞态也一起消除。
+  // 守卫：三个写入方都必须经 mutateWatchlist，不得直接 saveWatchlist 整表覆盖。
+  assert.match(sigSrc, /mutateWatchlist/);
   const wcSrc = read("features/collections/useWorkspaceCollections.ts");
-  assert.match(wcSrc, /await watchlistWriter\.current!\(current => \{\s*const existing = current\.find\(item => item\.code === security\.code\);\s*const currentlyFavorite =/);
+  assert.match(wcSrc, /await mutateWatchlist\(current => \{\s*const existing = current\.find\(item => item\.code === security\.code\);\s*const currentlyFavorite =/);
+  assert.doesNotMatch(wcSrc, /saveWatchlist\(/);
+  const ioSrc = read("features/collections/watchlistIO.ts");
+  assert.match(ioSrc, /tail\.then/);
   const appSrc = read("App.tsx");
   assert.match(appSrc, /const \[view, setView\] = useState<View>\(\(\) => \{\s*try \{/);
 });

@@ -35,7 +35,15 @@ function describeRuntimeError(error) {
 function rotateIfNeeded(logPath, nextBytes) {
   try {
     if (nextBytes > RUNTIME_LOG_MAX_BYTES) return false;
-    if (!fs.existsSync(logPath) || fs.statSync(logPath).size + nextBytes <= RUNTIME_LOG_MAX_BYTES) return true;
+    let stat;
+    try {
+      stat = fs.lstatSync(logPath);
+    } catch (error) {
+      if (error?.code === "ENOENT") return true;
+      return false;
+    }
+    if (stat.isSymbolicLink() || !stat.isFile()) return false;
+    if (stat.size + nextBytes <= RUNTIME_LOG_MAX_BYTES) return true;
     const rotatedPath = `${logPath}.1`;
     if (fs.existsSync(rotatedPath)) fs.unlinkSync(rotatedPath);
     fs.renameSync(logPath, rotatedPath);
@@ -58,8 +66,16 @@ function createRuntimeLogger({ isEnabled, getDirectory, debugLog = () => {} }) {
       const detail = describeRuntimeError(error);
       const entry = `${new Date().toISOString()} ${event}${detailMetadata ? ` ${detailMetadata}` : ""}\n${detail}\n`;
       const logPath = path.join(getDirectory(), "runtime-errors.log");
-      if (!rotateIfNeeded(logPath, Buffer.byteLength(entry, "utf8"))) return;
-      fs.appendFileSync(logPath, entry, { encoding: "utf8", mode: 0o600 });
+      const payload = Buffer.from(entry, "utf8");
+      if (!rotateIfNeeded(logPath, payload.byteLength)) return;
+      const noFollow = fs.constants?.O_NOFOLLOW || 0;
+      const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | noFollow;
+      const fd = fs.openSync(logPath, flags, 0o600);
+      try {
+        fs.writeSync(fd, payload);
+      } finally {
+        fs.closeSync(fd);
+      }
       if (process.platform !== "win32") {
         try {
           if (!fs.lstatSync(logPath).isSymbolicLink()) fs.chmodSync(logPath, 0o600);

@@ -33,6 +33,43 @@ const isStore = (value: unknown) => Boolean(value) && typeof value === "object" 
 export function useTAssistant({ live, holdings, onAlert }: { live: boolean; holdings?: Array<{ code: string; shares?: number; costPrice?: number }> | undefined; onAlert: (message: string) => void }) {
   const [store, setStore] = useState<TStore>(() => normalizeTStore(loadSafeLocalJson<unknown>(T_STORE_KEY, EMPTY_T_STORE, isStore)));
   const [shares, setShares] = useState<Record<string, { share: TimeShare | null; loading: boolean; error: string; updatedAt: number | null; source: string }>>({});
+  // 分时按股陆续到达：每只一次根部 setState 会带着整棵应用树重渲染（本 hook 挂在 App 上）。
+  // 最新数据即时写 ref（信号计算不等 React），React 状态 250ms 合帧一次提交。
+  const sharesRef = useRef<Record<string, { share: TimeShare | null; loading: boolean; error: string; updatedAt: number | null; source: string }>>({});
+  type SharesFlushFn = (() => void) & { cancel?: () => void };
+  const sharesFlushRef = useRef<SharesFlushFn | null>(null);
+  if (!sharesFlushRef.current) {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const flush = () => { timer = null; setShares({ ...sharesRef.current }); };
+    const schedule: SharesFlushFn = () => { if (!timer) timer = setTimeout(flush, 250); };
+    schedule.cancel = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    sharesFlushRef.current = schedule;
+  }
+  useEffect(() => () => sharesFlushRef.current?.cancel?.(), []);
+  const patchShare = (code: string, patch: { share: TimeShare | null; loading: boolean; error: string; updatedAt: number | null; source: string }) => {
+    const previous = sharesRef.current[code];
+    // 价格与分时点没变就不换引用：下游按引用比较的行组件才不会被牵着渲染。
+    const lastOf = (share: TimeShare | null) => share?.points.at(-1);
+    const sameShare = previous?.share && patch.share
+      && previous.share.date === patch.share.date
+      && previous.share.points.length === patch.share.points.length
+      && lastOf(previous.share)?.price === lastOf(patch.share)?.price
+      && lastOf(previous.share)?.slot === lastOf(patch.share)?.slot
+      && lastOf(previous.share)?.time === lastOf(patch.share)?.time;
+    const nextEntry = sameShare && previous.share && patch.share
+      ? { ...patch, share: previous.share }
+      : patch;
+    if (previous
+      && previous.share === nextEntry.share
+      && previous.loading === nextEntry.loading
+      && previous.error === nextEntry.error
+      && previous.source === nextEntry.source) {
+      // 内容完全一样：连 updatedAt 的刷新都省掉（否则每轮都有一次全树渲染）
+      return;
+    }
+    sharesRef.current = { ...sharesRef.current, [code]: nextEntry };
+    sharesFlushRef.current?.();
+  };
   const [volatilities, setVolatilities] = useState<Record<string, number | null>>({});
   const volatilitiesRef = useRef(volatilities);
   volatilitiesRef.current = volatilities;
@@ -94,12 +131,12 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
     if (busy.current.has(item.code)) {
       if (!silent) {
         queuedManual.current.set(item.code, item);
-        setShares(current => ({ ...current, [item.code]: { ...(current[item.code] || { share: null, updatedAt: null, source: "" }), loading: true, error: "" } }));
+        patchShare(item.code, { ...(sharesRef.current[item.code] || { share: null, updatedAt: null, source: "" }), loading: true, error: "" });
       }
       return;
     }
     busy.current.add(item.code);
-    if (!silent) setShares(current => ({ ...current, [item.code]: { ...(current[item.code] || { share: null, updatedAt: null, source: "" }), loading: true, error: "" } }));
+    if (!silent) patchShare(item.code, { ...(sharesRef.current[item.code] || { share: null, updatedAt: null, source: "" }), loading: true, error: "" });
     try {
       const assetType = inferAssetType(item.code) === "etf" ? "etf" : "stock";
       const security: Security = { code: item.code, name: item.name, secid: item.secid, assetType };
@@ -111,7 +148,7 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
       if (!share) throw new Error("暂无分时数据");
       const hasItem = () => storeRef.current.items.some(entry => entry.code === item.code);
       if (mountedRef.current && hasItem()) {
-        setShares(current => ({ ...current, [item.code]: { share, loading: false, error: "", updatedAt: Date.now(), source: String(response?.source || "") } }));
+        patchShare(item.code, { share, loading: false, error: "", updatedAt: Date.now(), source: String(response?.source || "") });
       }
       if (hasItem() && volatilitiesRef.current[item.code] === undefined && window.stockApi?.getChart) {
         void window.stockApi.getChart(security, "101", { limit: 15 }).then((dailyRes) => {
@@ -134,7 +171,7 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
     } catch (reason) {
       if (mountedRef.current && storeRef.current.items.some(entry => entry.code === item.code)) {
         const message = userErrorText(reason);
-        setShares(current => ({ ...current, [item.code]: { ...(current[item.code] || { share: null, updatedAt: null, source: "" }), loading: false, error: message || "分时读取失败" } }));
+        patchShare(item.code, { ...(sharesRef.current[item.code] || { share: null, updatedAt: null, source: "" }), loading: false, error: message || "分时读取失败" });
       }
     } finally {
       busy.current.delete(item.code);
@@ -161,22 +198,23 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
   // 新加的股票、或打开软件时：读一次（非交易时段显示最近一个交易日的分时，方便复盘）。
   const codes = store.items.map(item => item.code).join(",");
   useEffect(() => {
-    const missing = storeRef.current.items.filter(item => !shares[item.code]);
+    const missing = storeRef.current.items.filter(item => !sharesRef.current[item.code]);
     missing.forEach(item => { void loadOne(item, false); });
   }, [codes, loadOne]);
 
   useEffect(() => {
     if (!live || !codes) return;
+    const bumpClock = () => setClockTick(current => Math.floor(Date.now() / 30_000) === Math.floor(current / 30_000) ? current : Date.now());
     const stopVisible = startVisibleInterval(() => {
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       const inSession = inTradingSession();
       if (inSession) {
         inSessionRef.current = true;
-        setClockTick(Date.now());
+        bumpClock();
         void loadAll(true);
       } else if (inSessionRef.current) {
         inSessionRef.current = false;
-        setClockTick(Date.now());
+        bumpClock();
         void loadAll(true);
       }
     }, REFRESH_MS);
@@ -193,11 +231,11 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
           const inSession = inTradingSession();
           if (inSession) {
             inSessionRef.current = true;
-            setClockTick(Date.now());
+            bumpClock();
             void loadAll(true);
           } else if (inSessionRef.current) {
             inSessionRef.current = false;
-            setClockTick(Date.now());
+            bumpClock();
             void loadAll(true);
           }
         }, 20_000)
@@ -328,6 +366,9 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
     queuedManual.current.delete(code);
     delete alerted.current[code];
     delete volatilitiesRef.current[code];
+    const nextShares = { ...sharesRef.current };
+    delete nextShares[code];
+    sharesRef.current = nextShares;
     setVolatilities(current => { const next = { ...current }; delete next[code]; return next; });
     setShares(current => { const next = { ...current }; delete next[code]; return next; });
   }, [commit]);

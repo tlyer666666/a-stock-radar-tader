@@ -481,6 +481,57 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
     return { removedFiles, freedBytes };
   }
 
+  const STAT_CONCURRENCY = 32;
+
+  async function getStorageStatsAsync() {
+    const base = dir();
+    if (!base) return { fileCount: 0, totalBytes: 0 };
+    let entries;
+    try {
+      entries = await fs.promises.readdir(base, { withFileTypes: true });
+    } catch {
+      return { fileCount: 0, totalBytes: 0 };
+    }
+    const targets = [];
+    for (const entry of entries) {
+      if (entry.isFile() && /^\d{6}\.json$/.test(entry.name)) {
+        targets.push(path.join(base, entry.name));
+      }
+    }
+    let fileCount = 0;
+    let totalBytes = 0;
+    let cursor = 0;
+    const workerCount = Math.min(STAT_CONCURRENCY, targets.length);
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (cursor < targets.length) {
+        const index = cursor;
+        cursor += 1;
+        try {
+          const stat = await fs.promises.stat(targets[index]);
+          fileCount += 1;
+          totalBytes += stat.size;
+        } catch {
+          // Ignore concurrently removed files.
+        }
+      }
+    }));
+    return { fileCount, totalBytes };
+  }
+
+  async function getCoverageSummaryAsync() {
+    const base = dir();
+    const [{ fileCount, totalBytes }, universeCodes] = await Promise.all([
+      getStorageStatsAsync(),
+      base ? readUniverseCodes(base) : Promise.resolve(null)
+    ]);
+    const universeCount = universeCodes ? universeCodes.size : 0;
+    const denominator = universeCount > 0 ? universeCount : DEFAULT_UNIVERSE_ESTIMATE;
+    const estimatedRatio = fileCount > 0
+      ? Math.min(1, Math.round((fileCount / denominator) * 1000) / 1000)
+      : 0;
+    return { fileCount, totalBytes, estimatedRatio };
+  }
+
   function getStorageStats() {
     const base = dir();
     if (!base) return { fileCount: 0, totalBytes: 0 };
@@ -549,7 +600,7 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
     return entry ? { rows: entry.rows.map(row => ({ ...row })), lastDate: entry.rows.at(-1)?.date || null, source: entry.source || "local-store" } : null;
   }
 
-  return { prepareDay, history, peek, listLocalCodes, readLocal, cleanupStaleBars, clearAllBars, getStorageStats, getCoverageSummary, shutdown, stats: () => ({ ...stats }) };
+  return { prepareDay, history, peek, listLocalCodes, readLocal, cleanupStaleBars, clearAllBars, getStorageStats, getStorageStatsAsync, getCoverageSummary, getCoverageSummaryAsync, shutdown, stats: () => ({ ...stats }) };
 }
 
 module.exports = { createDailyBarStore, STORE_VERSION, lotsConsistent };

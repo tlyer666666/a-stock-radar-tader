@@ -250,3 +250,93 @@ test('M6: useStockMonitors preserves latestQuotes reference on flat ticks, track
     else Object.defineProperty(global, 'navigator', { value: prevNavigator, configurable: true });
   }
 });
+
+test('L8: ackAlert and clearAlerts reload from disk so concurrent localStorage writes are not clobbered', () => {
+  const { createHookHarness } = require('../qa/research-hook-harness.cjs');
+  const subject = require('./useStockMonitors.ts');
+  const { resetSafeStorageCache } = require('./safeStorage.ts');
+  const useStockMonitors = subject.default;
+  const prevWindow = global.window;
+  const prevDocument = global.document;
+  const prevNavigator = global.navigator;
+
+  const alertA = { id: 'a-1', code: '600000', name: '浦发银行', triggeredAt: '2026-11-20T02:00:00.000Z', detail: '突破 12' };
+  const alertB = { id: 'b-1', code: '000001', name: '平安银行', triggeredAt: '2026-11-20T02:01:00.000Z', detail: '突破 15' };
+  const alertC = { id: 'c-1', code: '600519', name: '贵州茅台', triggeredAt: '2026-11-20T02:02:00.000Z', detail: '突破 1600' };
+
+  const store = new Map([[
+    subject.STOCK_MONITOR_STORAGE_KEY,
+    JSON.stringify({
+      configs: {
+        '600000': { enabled: true, mode: 'all', cooldownMinutes: 5, conditions: [{ id: 'p', field: 'latest', operator: 'gte', value: 12 }] }
+      },
+      alerts: [alertA, alertB]
+    })
+  ]]);
+
+  global.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  Object.defineProperty(global, 'navigator', { value: { onLine: true }, configurable: true });
+  global.window = {
+    localStorage: {
+      getItem: k => store.get(k) ?? null,
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: k => { store.delete(k); }
+    },
+    setInterval: () => 1,
+    clearInterval() {},
+    addEventListener() {},
+    removeEventListener() {},
+    stockApi: {}
+  };
+  resetSafeStorageCache();
+
+  const harness = createHookHarness(() => useStockMonitors({
+    items: [],
+    live: false,
+    refreshSeconds: 10
+  }));
+  try {
+    harness.render();
+    assert.equal(harness.tree.alerts.length, 2);
+
+    // Simulate another window/tab adding a new config (000001) and alertC to localStorage
+    store.set(subject.STOCK_MONITOR_STORAGE_KEY, JSON.stringify({
+      configs: {
+        '600000': { enabled: true, mode: 'all', cooldownMinutes: 5, conditions: [{ id: 'p', field: 'latest', operator: 'gte', value: 12 }] },
+        '000001': { enabled: true, mode: 'any', cooldownMinutes: 5, conditions: [{ id: 'p2', field: 'latest', operator: 'gte', value: 15 }] }
+      },
+      alerts: [alertA, alertB, alertC]
+    }));
+    resetSafeStorageCache();
+
+    // ackAlert('a-1') must reload disk first, preserving 000001 config and alertC
+    harness.tree.ackAlert('a-1');
+    harness.render();
+    const afterAck = JSON.parse(store.get(subject.STOCK_MONITOR_STORAGE_KEY));
+    assert.ok(afterAck.configs['000001'], 'ackAlert must preserve concurrent config written on disk');
+    assert.deepEqual(afterAck.alerts.map(a => a.id), ['b-1', 'c-1'], 'ackAlert must preserve concurrent alertC on disk');
+
+    // Simulate another concurrent config (600519) written on disk before clearAlerts(['000001'])
+    store.set(subject.STOCK_MONITOR_STORAGE_KEY, JSON.stringify({
+      configs: {
+        ...afterAck.configs,
+        '600519': { enabled: true, mode: 'any', cooldownMinutes: 5, conditions: [{ id: 'p3', field: 'latest', operator: 'gte', value: 1600 }] }
+      },
+      alerts: afterAck.alerts
+    }));
+    resetSafeStorageCache();
+
+    harness.tree.clearAlerts(['000001']);
+    harness.render();
+    const afterClear = JSON.parse(store.get(subject.STOCK_MONITOR_STORAGE_KEY));
+    assert.ok(afterClear.configs['600519'], 'clearAlerts must preserve concurrent config written on disk');
+    assert.deepEqual(afterClear.alerts.map(a => a.id), ['c-1'], 'clearAlerts should only remove alerts for specified codes');
+  } finally {
+    harness.dispose();
+    resetSafeStorageCache();
+    if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
+    if (prevDocument === undefined) delete global.document; else global.document = prevDocument;
+    if (prevNavigator === undefined) delete global.navigator;
+    else Object.defineProperty(global, 'navigator', { value: prevNavigator, configurable: true });
+  }
+});

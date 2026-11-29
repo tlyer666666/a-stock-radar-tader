@@ -633,11 +633,11 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
     const instructions = snapInstruction(snap, "summary");
     return { config, instructions, key: reviewKey(kind, asOfDate, config, extra, instructions) };
   };
-  async function keyedReview(kind, asOfDate, extra, force, produce, snap = {}) {
+  async function keyedReview(kind, asOfDate, extra, force, produce, snap = {}, options = {}) {
     const { config, instructions, key } = keyedCacheKey(kind, asOfDate, extra, snap);
     if (!force) { const hit = readEntries().find(entry => entry.key === key); if (hit) return { ...hit.value, cached: true }; }
     return shared(flightKey(key, force === true), async () => {
-      const value = await produce(createAiReview({ ai: clientFor(config) }), instructions);
+      const value = await produce(createAiReview({ ai: clientFor(config) }), instructions, options);
       writeEntry(reviewKey(kind, value.asOfDate || asOfDate, config, extra, instructions), kind, value);
       return { ...value, cached: false };
     });
@@ -661,7 +661,7 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
 
   const service = {
     // skills：复盘技能（由主进程按当次数据源创建）；有技能时 AI 会自主调用技能再写复盘。
-    marketReview: ({ snapshot, force, skills, onProgress } = {}, snap) => keyedReview("market", String(snapshot?.date || ""), "", force === true,
+    marketReview: ({ snapshot, force, skills, onProgress } = {}, snap, options = {}) => keyedReview("market", String(snapshot?.date || ""), "", force === true,
       async (review, instructions) => {
         const lb = snapshot && !snapshot.previousLookback ? latestLookbackUpTo(snapshot?.date) : null;
         const recentSelectionLessons = snapshot && !snapshot.recentSelectionLessons ? await recentMissLessons(String(snapshot?.date || ""), 4) : [];
@@ -670,8 +670,8 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
           ...(lb ? { previousLookback: { date: lb.asOfDate, hitRatePct: lb.hitRatePct, summary: lb.summary, lessons: lb.lessons } } : {}),
           ...(recentSelectionLessons.length ? { recentSelectionLessons } : {})
         } : snapshot;
-        return review.marketReview({ snapshot: enriched, instructions, skills, onProgress });
-      }, snap),
+        return review.marketReview({ snapshot: enriched, instructions, skills, onProgress }, options);
+      }, snap, options),
     outcomesLeaderboard: ({ days = 30 } = {}) => collectOutcomeStats({ days }),
     analyzeNewsImpact: async (payload = {}, snap = {}) => {
       const config = snap?.config || activeConfig();
@@ -728,15 +728,15 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
         });
     },
     cachedMarketReview: asOfDate => cachedKeyed("market", String(asOfDate || "")),
-    lookback: ({ snapshot, force } = {}, snap) => {
+    lookback: ({ snapshot, force } = {}, snap, options = {}) => {
       const date = String(snapshot?.date || "");
       const previous = previousMarketReview(date);
-      return keyedReview("lookback", date, String(previous?.asOfDate || ""), force === true, review => review.lookback({ previous, snapshot }), snap);
+      return keyedReview("lookback", date, String(previous?.asOfDate || ""), force === true, review => review.lookback({ previous, snapshot }, options), snap, options);
     },
     cachedLookback: asOfDate => cachedKeyed("lookback", String(asOfDate || ""), String(previousMarketReview(asOfDate)?.asOfDate || "")),
     previousMarketReview,
-    interpret: ({ kind, data, asOfDate, force, onProgress } = {}, snap) => keyedReview(`interpret-${kind}`, String(asOfDate || ""), "", force === true,
-      (review, instructions) => review.interpret({ kind, data, asOfDate, instructions, onProgress }), snap),
+    interpret: ({ kind, data, asOfDate, force, onProgress } = {}, snap, options = {}) => keyedReview(`interpret-${kind}`, String(asOfDate || ""), "", force === true,
+      (review, instructions) => review.interpret({ kind, data, asOfDate, instructions, onProgress }, options), snap, options),
     cachedInterpret: (kind, asOfDate) => cachedKeyed(`interpret-${kind}`, String(asOfDate || "")),
     history,
     historyDay,
