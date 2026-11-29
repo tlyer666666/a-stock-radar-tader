@@ -707,7 +707,9 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
       }, { flush, close });
     })();
     controller.signal.addEventListener("abort", () => streamPump.close(false), { once: true });
-    const task = runtime.run("selection", run.id, { signal }, () => {
+    // 单轮对话 12 分钟预算：推理模型多轮工具调用的上限。不传 timeoutMs 会继承 selection 的 25 分钟——
+    // 那是给全市场日线库首建设计的，聊天轮次顶到那个死线时用户已付了 20 多分钟 token，且文案指引无意义。
+    const task = runtime.run("selection", run.id, { signal, timeoutMs: 12 * 60_000 }, () => {
       const client = clientFor(config, { getSignal: () => runtime.signal(), track: factory => runtime.track(factory) });
       const ai = { chat: request => runtime.track(() => client.chat(request)), model: () => client.model() };
       const scopedTools = {
@@ -763,7 +765,11 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
       const cancelled = controller.signal.aborted || shutdownController.signal.aborted;
       const raw = oneLine(String(error?.message || error).replace(/^\[[A-Z_]+\]\s*/, ""), 200);
       const timeout = raw.match(/请求超时（(\d+) 秒）/);
-      const text = cancelled ? "已停止。" : timeout ? `模型 ${timeout[1]} 秒内没有回应（推理模型思考较久或接口拥堵）。可以点「重试」，或在右上角换一个响应更快的模型。` : raw || "分析失败，请重试";
+      const jobTimeout = error?.code === "JOB_TIMEOUT" || raw.includes("已达到总时限");
+      const text = cancelled ? "已停止。"
+        : jobTimeout ? "这轮分析用时超过 12 分钟被中止。已经查到的数据还在上方步骤里，可以直接引用它们继续追问；重试时建议缩小问题范围，或在右上角换一个响应更快的模型。"
+        : timeout ? `模型 ${timeout[1]} 秒内没有回应（推理模型思考较久或接口拥堵）。可以点「重试」，或在右上角换一个响应更快的模型。`
+        : raw || "分析失败，请重试";
       const message = { id: id(), role: "assistant", content: text, error: true, ...(cancelled ? { cancelled: true } : {}), steps: compactSteps(run.steps), model: run.model, at: stamp(), durationMs: now() - run.startedAtMs };
       append(message);
       Object.assign(run, { status: cancelled ? "cancelled" : "error", error: text, message, endedAt: now() });

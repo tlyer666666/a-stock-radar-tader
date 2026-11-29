@@ -25,10 +25,10 @@ function reportBoundaryError(source: string, error: Error, componentStack?: stri
     const reporter = typeof window !== "undefined" ? window.stockApi?.reportRendererError : undefined;
     if (typeof reporter !== "function") return;
     const maybePromise = reporter({
-      source,
-      message: error?.message || String(error || "Unknown error"),
-      ...(error?.stack ? { stack: error.stack } : {}),
-      ...(componentStack ? { componentStack } : {})
+      source: String(source || "renderer").slice(0, 120),
+      message: String(error?.message || error || "未知前端异常").slice(0, 2000),
+      ...(typeof error?.stack === "string" ? { stack: error.stack.slice(0, 8000) } : {}),
+      ...(typeof componentStack === "string" && componentStack ? { componentStack: componentStack.slice(0, 4000) } : {})
     });
     if (maybePromise && typeof maybePromise.catch === "function") {
       void maybePromise.catch(() => undefined);

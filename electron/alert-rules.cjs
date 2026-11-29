@@ -241,15 +241,24 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
     if (callerSignal?.aborted) return Promise.reject(makeAbortError(callerSignal));
     const token = {};
     flight.subscribers.add(token);
-    if (!callerSignal) return flight.promise;
+    if (!callerSignal) {
+      flight.promise.then(
+        () => { flight.subscribers.delete(token); },
+        () => { flight.subscribers.delete(token); }
+      );
+      return flight.promise;
+    }
     return new Promise((resolve, reject) => {
       let settled = false;
       const onAbort = () => {
         if (settled) return;
         settled = true;
         flight.subscribers.delete(token);
-        if (flight.subscribers.size === 0 && !flight.controller.signal.aborted) {
-          flight.controller.abort(makeAbortError(callerSignal));
+        if (flight.subscribers.size === 0) {
+          if (running === flight) running = null;
+          if (!flight.controller.signal.aborted) {
+            flight.controller.abort(makeAbortError(callerSignal));
+          }
         }
         reject(makeAbortError(callerSignal));
       };
@@ -312,15 +321,35 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
     if (signal?.aborted) throw makeAbortError(signal);
     if (!dryRuleId) {
       while (running) {
+        if (running.controller.signal.aborted) {
+          running = null;
+          break;
+        }
         // 同一种评估正在跑就等它的结果；正在跑的是「只看大盘」而这次要完整评估时，等它跑完再跑完整的。
         if (onlyMarket || running.mode === "full") return attachRunSubscriber(running, signal);
         const current = running;
         await new Promise((resolve, reject) => {
-          if (!signal) { current.promise.then(resolve, resolve); return; }
-          if (signal.aborted) { reject(makeAbortError(signal)); return; }
-          const onAbort = () => reject(makeAbortError(signal));
-          signal.addEventListener("abort", onAbort, { once: true });
-          const done = () => { signal.removeEventListener("abort", onAbort); resolve(); };
+          let finished = false;
+          const cleanup = () => {
+            signal?.removeEventListener("abort", onAbort);
+            current.controller.signal.removeEventListener("abort", done);
+          };
+          const done = () => {
+            if (finished) return;
+            finished = true;
+            cleanup();
+            resolve();
+          };
+          const onAbort = () => {
+            if (finished) return;
+            finished = true;
+            cleanup();
+            reject(makeAbortError(signal));
+          };
+          if (signal?.aborted) { onAbort(); return; }
+          if (current.controller.signal.aborted) { done(); return; }
+          signal?.addEventListener("abort", onAbort, { once: true });
+          current.controller.signal.addEventListener("abort", done, { once: true });
           current.promise.then(done, done);
         });
         if (signal?.aborted) throw makeAbortError(signal);

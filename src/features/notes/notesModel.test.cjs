@@ -339,3 +339,19 @@ test("只在盘中提醒的随心记：盘外到点不提醒而是顺延；按�
   const daily = { ...base, remindAt: iso("2026-11-13T21:00:00"), repeat: "daily", intervalMinutes: null, sessionOnly: true };
   assert.equal(model.markFired(daily, cn("2026-11-13T21:00:05")).remindAt, iso("2026-11-16T09:30:00"));
 });
+
+test("M9: 月末跨月滚期跳过无该日的月份并更新 dateLabel 月份", () => {
+  // 2026-01-31 + "30号提醒" -> 跳过 2026-02-30，落到 2026-03-30，label 显示 "3月30日 09:15"
+  const jan31 = cn("2026-01-31T10:00:00");
+  const r1 = model.parseRemind("30号提醒", jan31);
+  assert.ok(r1, "2026-01-31 + 30号提醒 must resolve instead of failing on Feb 30");
+  assert.equal(new Date(r1.at).toISOString(), iso("2026-03-30T09:15:00"));
+  assert.equal(r1.label, "3月30日 09:15");
+
+  // 2026-01-20 + "5号提醒" -> 落到 2026-02-05，label 显示 "2月5日 09:15"
+  const jan20 = cn("2026-01-20T10:00:00");
+  const r2 = model.parseRemind("5号提醒", jan20);
+  assert.ok(r2, "2026-01-20 + 5号提醒 must roll into February");
+  assert.equal(new Date(r2.at).toISOString(), iso("2026-02-05T09:15:00"));
+  assert.equal(r2.label, "2月5日 09:15");
+});

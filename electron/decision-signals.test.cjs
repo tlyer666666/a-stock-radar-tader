@@ -375,3 +375,45 @@ test("M5: aborting Caller A on a shared evaluatePending flight leaves Caller B c
   await assert.rejects(r2, /c2 abort/);
   assert.ok(signals2.every(sig => sig.aborted), "producer aborts once all subscribers abort");
 });
+
+test("H4: when Caller 1 aborts a slow-settling evaluatePending upstream and Caller 2 arrives before Caller 1 settles, Caller 2 starts a fresh flight and succeeds", async () => {
+  let state = null;
+  let clock = cn("2026-11-19T10:00:00");
+  let seq = 0;
+  let loadCalls = 0;
+  let settleSlow = null;
+  const api = createDecisionSignals({
+    store: { read: () => state, write: value => { state = structuredClone(value); } },
+    loadBars: async ({ code }, { signal } = {}) => {
+      loadCalls += 1;
+      if (loadCalls === 1) {
+        // Slow-settling upstream: ignores abort synchronously until explicitly released later
+        return new Promise((_resolve, reject) => {
+          settleSlow = () => reject(signal?.reason || Object.assign(new Error("slow abort"), { name: "AbortError" }));
+        });
+      }
+      assert.equal(signal?.aborted, false, "Caller 2's fresh flight must have a live signal");
+      return [bar("2026-11-19", 10), bar("2026-11-20", code === "600519" ? 10.6 : 10.4, 9.9, 10.7)];
+    },
+    now: () => clock,
+    id: () => `h4_${++seq}`
+  });
+  api.record({ code: "600519", name: "贵州茅台", ...plan(), referencePrice: 10 });
+  clock = cn("2026-11-20T15:30:00");
+
+  const ac1 = new AbortController();
+  const p1 = api.evaluatePending({ signal: ac1.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(loadCalls, 1);
+  ac1.abort(Object.assign(new Error("caller 1 aborted"), { name: "AbortError" }));
+  await assert.rejects(p1, /caller 1 aborted/);
+
+  // Caller 2 arrives BEFORE Caller 1's slow-settling loadBars settles
+  const res2 = await api.evaluatePending();
+  assert.equal(loadCalls, 2, "Caller 2 must start a fresh flight instead of piggybacking onto aborted flight");
+  assert.deepEqual(res2, { evaluated: 1, failed: 0 });
+  assert.equal(api.list({ code: "600519" })[0].outcomes[1].verdict, "hit");
+
+  settleSlow?.();
+  await new Promise(resolve => setImmediate(resolve));
+});

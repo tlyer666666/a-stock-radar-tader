@@ -56,11 +56,11 @@ function registerAiIpc({
     if (typeof recordExternalFactorSnapshot === "function") recordExternalFactorSnapshot({ review });
     return review;
   };
-  const reviewSkillsFor = (snapshot, signal) => createReviewSkills({
-    loadFuyao: () => getFuyaoReviewData(signal ? { signal } : undefined),
+  const reviewSkillsFor = (snapshot) => createReviewSkills({
+    loadFuyao: ({ signal } = {}) => getFuyaoReviewData(signal ? { signal } : undefined),
     loadSectorBoard: () => getSectorStrengthBoard(settingsForService()),
     analyzeSector: name => analyzeSector({ name }, settingsForService()),
-    loadProfiles: list => loadAiStockProfiles(list, signal ? { signal } : undefined),
+    loadProfiles: (list, opts) => loadAiStockProfiles(list, opts),
     previousReviews: count => aiService().recentMarketReviews(String(snapshot?.date || ""), count),
     situationOf
   });
@@ -93,10 +93,10 @@ function registerAiIpc({
 
   handleTrustedIpc("ai:market-review", async (event, input) => withAbortableRuntime(event, input, async runtime => {
     const snapshot = await reviewSnapshot(runtime?.signal);
-    return aiService().marketReview({ snapshot, force: aiPayload(input).force === true, skills: reviewSkillsFor(snapshot, runtime?.signal), onProgress: emitAiStream }, undefined, runtime);
+    return aiService().marketReview({ snapshot, force: aiPayload(input).force === true, skills: reviewSkillsFor(snapshot), onProgress: emitAiStream }, runtime);
   }));
   handleTrustedIpc("ai:lookback", async (event, input) => withAbortableRuntime(event, input, async runtime =>
-    aiService().lookback({ snapshot: await reviewSnapshot(runtime?.signal), force: aiPayload(input).force === true }, undefined, runtime)));
+    aiService().lookback({ snapshot: await reviewSnapshot(runtime?.signal), force: aiPayload(input).force === true }, runtime)));
   handleTrustedIpc("ai:market-review-cached", (_, asOfDate) => {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate || "")) ? String(asOfDate) : shanghaiToday();
     const previous = aiService().previousMarketReview(date);
@@ -107,7 +107,7 @@ function registerAiIpc({
     const kind = interpretKind(payload.kind);
     if (!kind) throw Object.assign(new TypeError("不支持的解读类型"), { code: "INVALID_IPC_PAYLOAD" });
     return withAbortableRuntime(event, input, async runtime =>
-      aiService().interpret({ kind, data: payload.data, asOfDate: interpretDate(payload.asOfDate), force: payload.force === true, onProgress: emitAiStream }, undefined, runtime));
+      aiService().interpret({ kind, data: payload.data, asOfDate: interpretDate(payload.asOfDate), force: payload.force === true, onProgress: emitAiStream }, runtime));
   });
   handleTrustedIpc("ai:interpret-cached", (_, input) => {
     const payload = aiPayload(input);

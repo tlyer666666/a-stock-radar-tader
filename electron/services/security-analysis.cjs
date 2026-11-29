@@ -945,7 +945,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
     replayHistory,
     replayBenchmarkHistory
   ] = await Promise.all([
-    isStockAsset ? announcements(security.code).catch(() => []) : Promise.resolve([]),
+    isStockAsset ? announcements(security.code).catch(() => null) : Promise.resolve([]),
     marketEmotionSnapshot(settings).catch(() => null),
     isStockAsset
       ? wholeMarketSnapshot(settings).catch(() => ({ breadth: null, averageReturn: null }))
@@ -1145,7 +1145,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
       analysis,
       sector: null,
       dataFederation,
-      announcements: news,
+      announcements: Array.isArray(news) ? news : [],
       actualProvider: core.actualProvider,
       warning: `${assetLabel} 支持行情与多周期 K 线；不参与A股涨停策略筛选`,
       updatedAt: new Date().toISOString()
@@ -1161,7 +1161,8 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
   analysis.sectorLadder = sector?.ladder || null;
   analysis.sectorLadderScore = sector?.ladder?.score || 0;
 
-  const recentNews = news.slice(0, 8);
+  const newsItems = Array.isArray(news) ? news : [];
+  const recentNews = newsItems.slice(0, 8);
   const positiveImpact = recentNews
     .filter((item) => item.direction === "positive")
     .reduce((max, item) => Math.max(max, Number(item.impactScore || item.score || 0)), 0);
@@ -1172,7 +1173,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
     (max, item) => Math.max(max, Number(item.riskSeverity || 0)),
     0
   );
-  analysis.infoScore = news.length
+  analysis.infoScore = newsItems.length
     ? Math.round(Math.max(0, Math.min(100, 50 + positiveImpact * 0.42 - negativeImpact * 0.48)))
     : 50;
   analysis.infoRiskPenalty =
@@ -1287,13 +1288,14 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
     analysis,
     sector,
     dataFederation,
-    announcements: news,
+    announcements: newsItems,
     actualProvider: core.actualProvider,
     warning: [core.warning, replayDegraded ? "不复权历史行情获取失败：涨停事件与部分量价指标按「无事件」处理，且量比为盘中近似口径" : ""].filter(Boolean).join("；") || null,
     degradedSources: [
       ...(replayDegraded ? ["unadjusted_history"] : []),
       ...(isStockAsset && !marketEmotion ? ["market_emotion"] : []),
-      ...(isStockAsset && !sector ? ["sector_strength"] : [])
+      ...(isStockAsset && !sector ? ["sector_strength"] : []),
+      ...(isStockAsset && news === null ? ["announcements"] : [])
     ],
     updatedAt: new Date().toISOString()
   };

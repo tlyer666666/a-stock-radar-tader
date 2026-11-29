@@ -460,7 +460,10 @@ async function announcements(code) {
     "https://np-anotice-stock.eastmoney.com/api/security/ann" +
     `?sr=-1&page_size=8&page_index=1&ann_type=A&client_source=web&stock_list=${encodeURIComponent(String(code))}`;
   const json = await fetchJson(url);
-  return (json?.data?.list || []).map(scoreAnnouncement);
+  // 响应必须带数组形态的 list：反爬页或错误 JSON 不能静默当成「零公告」，
+  // 否则一次瞬时失败会被缓存 15 分钟，期间该股全部公告查询拿到假空。
+  if (!Array.isArray(json?.data?.list)) throw new Error("公告接口返回异常");
+  return json.data.list.map(scoreAnnouncement);
 }
 
 function sourceFromQuote(id, name, quote, options = {}) {

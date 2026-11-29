@@ -1160,14 +1160,14 @@ export function BacktestView({
                         <nav className="pbt-signal-pager" aria-label="逐笔买卖分页">
                           <button
                             type="button"
-                            onClick={() => setTradeLedgerPage((current) => Math.max(1, current - 1))}
+                            onClick={() => setTradeLedgerPage(Math.max(1, safePage - 1))}
                             disabled={safePage <= 1}
                             aria-label="上一页逐笔买卖"
                           >上一页</button>
                           <span>第 {safePage} / {totalPages} 页，每页 {pageSize} 笔</span>
                           <button
                             type="button"
-                            onClick={() => setTradeLedgerPage((current) => Math.min(totalPages, current + 1))}
+                            onClick={() => setTradeLedgerPage(Math.min(totalPages, safePage + 1))}
                             disabled={safePage >= totalPages}
                             aria-label="下一页逐笔买卖"
                           >下一页</button>

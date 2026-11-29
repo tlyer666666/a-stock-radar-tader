@@ -116,3 +116,70 @@ test("H5: removeStock clears sharesRef, prevents 250ms flush resurrection, and r
     else Object.defineProperty(global, "navigator", { value: prevNavigator, configurable: true });
   }
 });
+
+test("H6: name-detected T+0 ETFs (513100 纳指ETF, 159934 黄金ETF) preserve tShares > sellableShares in addStock and updateConfig", () => {
+  const prevWindow = global.window;
+  const prevDocument = global.document;
+  const prevNavigator = global.navigator;
+  const store = new Map();
+
+  global.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  Object.defineProperty(global, "navigator", { value: { onLine: true }, configurable: true });
+  global.window = {
+    localStorage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: (k) => { store.delete(k); }
+    },
+    setInterval: () => 1,
+    clearInterval() {},
+    addEventListener() {},
+    removeEventListener() {},
+    stockApi: {
+      getChart: async () => ({ rows: [] })
+    }
+  };
+  resetSafeStorageCache();
+
+  const harness = createHookHarness(() => useTAssistant({ live: false, onAlert: () => {} }));
+  try {
+    harness.render();
+
+    // 1. Cross-border ETF: 513100 纳指ETF with sellableShares (0) < tShares (500)
+    const err1 = harness.tree.addStock(
+      { code: "513100", name: "纳指ETF", secid: "1.513100" },
+      { baseShares: 1000, sellableShares: 0, tShares: 500, tradingRule: "auto" }
+    );
+    assert.equal(err1, "");
+    harness.render();
+    const nasdaq = harness.tree.store.items.find((item) => item.code === "513100");
+    assert.equal(nasdaq?.config.tShares, 500, "addStock must preserve tShares for name-detected T+0 ETF 513100");
+
+    harness.tree.updateConfig("513100", { sellableShares: 100, tShares: 800 });
+    harness.render();
+    const nasdaqUpdated = harness.tree.store.items.find((item) => item.code === "513100");
+    assert.equal(nasdaqUpdated?.config.tShares, 800, "updateConfig must preserve tShares for name-detected T+0 ETF 513100");
+
+    // 2. Commodity ETF: 159934 黄金ETF with sellableShares (200) < tShares (600)
+    const err2 = harness.tree.addStock(
+      { code: "159934", name: "黄金ETF", secid: "0.159934" },
+      { baseShares: 1000, sellableShares: 200, tShares: 600, tradingRule: "auto" }
+    );
+    assert.equal(err2, "");
+    harness.render();
+    const gold = harness.tree.store.items.find((item) => item.code === "159934");
+    assert.equal(gold?.config.tShares, 600, "addStock must preserve tShares for name-detected T+0 ETF 159934");
+
+    harness.tree.updateConfig("159934", { sellableShares: 100, tShares: 900 });
+    harness.render();
+    const goldUpdated = harness.tree.store.items.find((item) => item.code === "159934");
+    assert.equal(goldUpdated?.config.tShares, 900, "updateConfig must preserve tShares for name-detected T+0 ETF 159934");
+  } finally {
+    harness.dispose();
+    resetSafeStorageCache();
+    if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
+    if (prevDocument === undefined) delete global.document; else global.document = prevDocument;
+    if (prevNavigator === undefined) delete global.navigator;
+    else Object.defineProperty(global, "navigator", { value: prevNavigator, configurable: true });
+  }
+});

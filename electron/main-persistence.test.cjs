@@ -708,3 +708,189 @@ test("M7, H10 & M4: workspace.ipc cleans stagedRestore on sender loss, rate-limi
   assert.equal(openedUrls.length, 5);
   assert.throws(() => openExt({}, "https://example.com/p/6"), { code: "RATE_LIMITED" });
 });
+
+test("H1: defaultSession will-download allows trusted main/review blob exports and prevents other URLs or senders", () => {
+  const vm = require("node:vm");
+  const mainSource = fs.readFileSync(path.join(__dirname, "main.cjs"), "utf8");
+  const fnMatch = mainSource.match(/function handleDefaultSessionDownload\([\s\S]*?\n\}/);
+  assert.ok(fnMatch, "main.cjs must define handleDefaultSessionDownload");
+  assert.match(mainSource, /session\?\.defaultSession\?\.on\?\.\("will-download",\s*handleDefaultSessionDownload\)/);
+  const thsSource = fs.readFileSync(path.join(__dirname, "ths-web-view.cjs"), "utf8");
+  assert.match(thsSource, /will-download[\s\S]*?preventDefault/);
+
+  const mainWebContents = { id: 1 };
+  const reviewWebContents = { id: 2 };
+  const untrustedWebContents = { id: 3 };
+  let activeMain = mainWebContents;
+  let activeReview = reviewWebContents;
+  const ctx = {
+    Boolean, String,
+    trustedMainWebContents: () => activeMain,
+    reviewWindows: { getWebContents: () => activeReview }
+  };
+  vm.runInNewContext(fnMatch[0], ctx);
+
+  const check = (url, sender) => {
+    let prevented = false;
+    ctx.handleDefaultSessionDownload(
+      { preventDefault: () => { prevented = true; } },
+      url === null ? null : { getURL: () => url },
+      sender
+    );
+    return prevented;
+  };
+
+  assert.equal(check("blob:file:///app/1234-export", mainWebContents), false);
+  assert.equal(check("blob:http://127.0.0.1:5173/review-csv", reviewWebContents), false);
+  assert.equal(check("https://example.com/download.exe", mainWebContents), true);
+  assert.equal(check("file:///etc/passwd", mainWebContents), true);
+  assert.equal(check("data:text/csv,a,b", mainWebContents), true);
+  assert.equal(check("blob:file:///app/untrusted", untrustedWebContents), true);
+  assert.equal(check(null, mainWebContents), true);
+
+  activeMain = undefined;
+  activeReview = undefined;
+  assert.equal(check("blob:file:///app/no-window", undefined), true);
+});
+
+test("M4: computeStorageSummary scans asynchronously with bounded depth and storageSummaryGeneration prevents stale cache writes", async () => {
+  const os = require("node:os");
+  const vm = require("node:vm");
+  const mainSource = fs.readFileSync(path.join(__dirname, "main.cjs"), "utf8");
+  const startIdx = mainSource.indexOf("const STORAGE_SCAN_CONCURRENCY =");
+  const endIdx = mainSource.indexOf("\nfunction setAppZoomFactor(", startIdx);
+  assert.ok(startIdx > 0 && endIdx > startIdx);
+  const snippet = mainSource.slice(startIdx, endIdx);
+  const computeBlock = snippet.match(/async function computeStorageSummary\([\s\S]*?\n\}/);
+  assert.ok(computeBlock);
+  assert.doesNotMatch(computeBlock[0], /readdirSync|statSync/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "astock-storage-summary-"));
+  try {
+    fs.writeFileSync(path.join(dir, "top.json"), "12345"); // 5 bytes
+    fs.mkdirSync(path.join(dir, "Local Storage", "leveldb"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "Local Storage", "leveldb", "a.ldb"), "1234567890"); // 10 bytes
+    fs.mkdirSync(path.join(dir, "Cache", "d1", "d2", "d3", "d4"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "Cache", "d1", "d2", "c.bin"), "1234567"); // 7 bytes (depth 1 -> included at maxDepth 3)
+    fs.writeFileSync(path.join(dir, "Cache", "d1", "d2", "d3", "d4", "too-deep.bin"), "123456789012345"); // beyond maxDepth 3 -> excluded
+
+    let resolveFirstBarStats;
+    let barStatsCall = 0;
+    const ctx = {
+      fs, path, Set, Promise, Math, Number, String, Date, Error, TypeError, Object,
+      app: { getPath: (name) => (name === "userData" ? dir : "") },
+      session: {
+        defaultSession: {
+          clearCache: async () => {
+            fs.rmSync(path.join(dir, "Cache", "d1", "d2", "c.bin"), { force: true });
+          }
+        },
+        fromPartition: () => ({ clearCache: async () => {} })
+      },
+      dailyBarStore: {
+        getStorageStatsAsync: async () => {
+          barStatsCall += 1;
+          if (barStatsCall === 1) {
+            return new Promise((resolve) => { resolveFirstBarStats = resolve; });
+          }
+          return { fileCount: 2, totalBytes: 200 };
+        }
+      },
+      createLocalKvStore: () => ({}),
+      corruptedOnLoad: new Set(),
+      runtimeErrorLog: () => {}
+    };
+    vm.runInNewContext(snippet, ctx);
+
+    // Start an in-flight computeStorageSummary before cleanup
+    const stalePromise = ctx.computeStorageSummary();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // Run cleanupStorageCache while the stale summary is still awaiting dailyBarStore
+    const cleaned = await ctx.cleanupStorageCache({ target: "web-cache" });
+    assert.equal(cleaned.ok, true);
+    assert.equal(cleaned.summary.userDataBytes, 15);
+    assert.equal(cleaned.summary.webCacheBytes, 0);
+    assert.equal(cleaned.summary.dailyBarsBytes, 200);
+
+    // Resolve the stale in-flight scan with huge pre-cleanup numbers
+    resolveFirstBarStats({ fileCount: 999, totalBytes: 999999 });
+    const staleResult = await stalePromise;
+    assert.equal(staleResult.dailyBarsBytes, 999999);
+
+    // Subsequent computeStorageSummary must still see the fresh post-cleanup cache, NOT the stale numbers
+    const afterRace = await ctx.computeStorageSummary();
+    assert.equal(afterRace.dailyBarsBytes, 200);
+    assert.equal(afterRace.webCacheBytes, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("L3-main: getEtfRotation uses ref-counted abortable single-flight and evicts aborted flights immediately", async () => {
+  const vm = require("node:vm");
+  const mainSource = fs.readFileSync(path.join(__dirname, "main.cjs"), "utf8");
+  const cancelFn = mainSource.match(/function createCancelError\(\)[\s\S]*?\n\}/);
+  const raceFn = mainSource.match(/function raceWithSignal\([\s\S]*?\n\}/);
+  const rotStart = mainSource.indexOf("const etfRotationCache = new Map();");
+  const rotEnd = mainSource.indexOf("\n// 指标预警：", rotStart);
+  assert.ok(cancelFn && raceFn && rotStart > 0 && rotEnd > rotStart);
+
+  const chartSignals = [];
+  let chartResolvers = [];
+  const makeRows = () => Array.from({ length: 30 }, (_, idx) => ({
+    date: `2026-01-${String(idx + 1).padStart(2, "0")}`,
+    close: 1 + idx * 0.01
+  }));
+  const ctx = {
+    Map, Array, Promise, Date, JSON, Math, Number, String, Error, Object, AbortController,
+    require: (id) => require(id.startsWith("./") ? path.join(__dirname, id) : id),
+    getEtfMarket: async () => ({ items: [] }),
+    getChart: (_sec, _klt, _opts, callOpts) => {
+      chartSignals.push(callOpts?.signal);
+      return new Promise((resolve, reject) => {
+        const onAbort = () => reject(callOpts.signal.reason || new Error("aborted"));
+        if (callOpts?.signal?.aborted) { onAbort(); return; }
+        callOpts?.signal?.addEventListener("abort", onAbort, { once: true });
+        chartResolvers.push(() => {
+          callOpts?.signal?.removeEventListener("abort", onAbort);
+          resolve({ adjustment: "前复权", rows: makeRows() });
+        });
+      });
+    }
+  };
+  vm.runInNewContext([cancelFn[0], raceFn[0], mainSource.slice(rotStart, rotEnd), "this.__etfRotationPending = etfRotationPending;"].join("\n"), ctx);
+
+  // 1) Two concurrent callers share one flight; aborting caller 1 keeps flight alive for caller 2
+  const c1 = new AbortController();
+  const c2 = new AbortController();
+  const cfg = { pool: ["510300", "510500"], safeAsset: "511010", years: 1, lookback: 20 };
+  const p1 = ctx.getEtfRotation(cfg, { signal: c1.signal });
+  const p2 = ctx.getEtfRotation(cfg, { signal: c2.signal });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(chartSignals.length >= 1);
+  const flight1Signal = chartSignals[0];
+  c1.abort(new Error("caller1 cancelled"));
+  await assert.rejects(p1, /caller1 cancelled/);
+  assert.equal(flight1Signal.aborted, false, "shared flight must stay alive while caller 2 is active");
+
+  // 2) Aborting caller 2 drops refcount to 0 -> aborts flight immediately and evicts pending entry
+  c2.abort(new Error("caller2 cancelled"));
+  await assert.rejects(p2, /caller2 cancelled/);
+  assert.equal(flight1Signal.aborted, true, "flight must abort as soon as last caller cancels");
+  assert.equal(ctx.__etfRotationPending.size, 0, "aborted flight must be evicted immediately");
+
+  // 3) A 3rd caller immediately after abort starts a brand-new un-aborted flight and resolves cleanly
+  const beforeCount = chartSignals.length;
+  const p3 = ctx.getEtfRotation(cfg);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(chartSignals.length > beforeCount);
+  assert.equal(chartSignals.at(-1).aborted, false);
+  while (chartResolvers.length) {
+    const fn = chartResolvers.shift();
+    fn();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  const result = await p3;
+  assert.ok(result && typeof result.generatedAt === "string");
+});

@@ -200,3 +200,39 @@ test("M5: aborting Caller A on a shared THS pool flight rejects A promptly witho
   await assert.rejects(r2, /c2 abort/);
   assert.ok(producerSignals2.every(sig => sig.aborted), "producer aborts once all subscribers have aborted");
 });
+
+test("H4: when Caller 1 aborts a slow-settling THS pool upstream and Caller 2 arrives before Caller 1 settles, Caller 2 starts a fresh flight and succeeds", async () => {
+  let slowRejects = [];
+  let fetchCount = 0;
+  const source = createThsSealSource({
+    now: () => NOW,
+    fetchJson: (url, opts) => {
+      fetchCount += 1;
+      // First 2 calls belong to Caller 1 (limit_up_pool + open_limit_pool): intentionally slow-settling after abort!
+      if (fetchCount <= 2) {
+        return new Promise((_resolve, reject) => {
+          slowRejects.push(() => reject(opts?.signal?.reason || Object.assign(new Error("slow aborted"), { name: "AbortError" })));
+        });
+      }
+      return Promise.resolve(url.includes("open_limit_pool") ? poolJson([openRow]) : poolJson([limitRow]));
+    },
+    thsQuote: async () => ({}),
+    thsFiveRange: async () => ({ bids: [], asks: [] }),
+    tencentBatch: async () => ({ quotes: new Map() })
+  });
+
+  const ac1 = new AbortController();
+  const p1 = source.read({ codes: ["002565"] }, { signal: ac1.signal });
+  assert.equal(fetchCount, 2);
+  ac1.abort(Object.assign(new Error("caller 1 aborted"), { name: "AbortError" }));
+  await assert.rejects(p1, /caller 1 aborted/);
+
+  // Caller 2 arrives BEFORE Caller 1's slow-settling upstream promises settle!
+  const res2 = await source.read({ codes: ["002565"] });
+  assert.equal(fetchCount, 4, "Caller 2 must start fresh limit_up_pool + open_limit_pool flights");
+  assert.equal(res2.quotes.get("002565")?.source, "同花顺涨停池");
+
+  // Cleanly settle Caller 1's old upstream promises afterwards and ensure no interference
+  for (const rejectSlow of slowRejects) rejectSlow();
+  await new Promise(resolve => setImmediate(resolve));
+});

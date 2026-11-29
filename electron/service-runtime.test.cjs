@@ -83,3 +83,25 @@ test('nested cache admission rejects overload instead of queuing a child behind 
  await assert.rejects(r.cached(cache,'parent',1000,()=>r.cached(cache,'child',1000,()=>1)),{code:'SERVICE_BUSY'});
  assert.equal(r.getDiagnostics().cache.pending,0);assert.equal(cache.size,0);
 });
+test('cached honors explicit caller signal isolation and aborts producer only when last subscriber aborts',async t=>{
+ const r=createServiceRuntime(),cache=new Map(),gate1=deferred(),gate2=deferred();t.after(()=>r.shutdown());
+ let loaderSignal=null,calls=0;
+ const ac1=new AbortController(),ac2=new AbortController();
+ const p1=r.cached(cache,'sig-shared',1000,async()=>{calls++;loaderSignal=r.signal();await gate1.promise;return 'ok';},{signal:ac1.signal});
+ const p2=r.cached(cache,'sig-shared',1000,async()=>{calls++;return 'dup';},{signal:ac2.signal});
+ await tick();
+ ac1.abort(Object.assign(new Error('c1 abort'),{name:'AbortError'}));
+ await assert.rejects(p1,/c1 abort/);
+ assert.equal(loaderSignal.aborted,false,'producer stays alive while c2 is subscribed');
+ gate1.resolve();
+ assert.equal(await p2,'ok');
+ assert.equal(calls,1);
+ const acSole=new AbortController();let soleSignal=null;
+ const sole=r.cached(cache,'sig-sole',1000,async()=>{soleSignal=r.signal();await gate2.promise;return 'stale';},{signal:acSole.signal});
+ await tick();
+ acSole.abort(Object.assign(new Error('sole abort'),{name:'AbortError'}));
+ await assert.rejects(sole,/sole abort/);
+ assert.equal(soleSignal.aborted,true,'sole caller abort cancels cacheJobs producer');
+ gate2.resolve();await sole.drained;
+ assert.equal(cache.has('sig-sole'),false,'aborted sole call never populates cache');
+});

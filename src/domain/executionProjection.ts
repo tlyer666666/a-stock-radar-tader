@@ -80,7 +80,7 @@ export const computeExecutionProjection = (
     ? historicalEdgePassed && Boolean(auditStrategyFit(src.qualification, src.strategyMatched, src.strategyTotal))
     : true;
   const minProjectedEdge = clampNumber(safe.minProjectedNetEdgePercent ?? 0.2, -2, 10, 0.2);
-  const minExpectancyPoints = clampNumber(safe.minExpectancyPoints ?? 0.2, -2, 5, 0.2);
+  const minExpectancyPoints = clampNumber(safe.minExpectancyPoints ?? 0.2, -2, 8, 0.2);
   const effectiveAlertScore = Math.max(safe.alertScore, 60);
   const qualifiesForEntry = src.alertQualified !== false && qualityIndex >= effectiveAlertScore && historicalEdgePassed && marketCapPassed && strictGatePassed;
   const signal = qualifiesForEntry && strictGatePassed ? "BUY" : "WAIT";

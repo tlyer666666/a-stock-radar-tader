@@ -46,7 +46,7 @@ import { strategyName } from "./trendStrategyConfig";
 import { reconcilePlansAfterClose, type PlanReconciliationRow } from "./features/cockpit/cockpitModel";
 import { canOpenAgent, openAgentFor, openAgentPage } from "./features/ai-agent/agentModel";
 import StockMonitorEditor from "./components/StockMonitorEditor";
-import { STOCK_MONITOR_STORAGE_KEY, isUsableMonitorStorage, loadMonitors } from "./useStockMonitors";
+import { STOCK_MONITOR_STORAGE_KEY, STOCK_MONITORS_UPDATED_EVENT, isUsableMonitorStorage, loadMonitors } from "./useStockMonitors";
 import { normalizeStockMonitorConfig, type StockMonitorConfig } from "./stockMonitorRules";
 
 type ReviewTab = "market" | "stock" | "archive";
@@ -1152,6 +1152,7 @@ type ProfessionalReviewProps = {
   onOpenStock?: (stock: { code: string; name: string; secid: string }) => void;
   onAddToT?: (stock: { code: string; name: string; secid: string }) => void;
   onAddQuickPlan?: ((security: { code: string; name: string; secid: string }, latestPrice?: number | null) => void) | undefined;
+  onSaveMonitor?: ((config: StockMonitorConfig, security: Security) => boolean | Promise<boolean> | void) | undefined;
   onOpenBacktest?: (stock?: { code: string; name: string; secid: string }) => void;
   onNavigate?: (view: string) => void;
   holdings?: Array<{ code?: string; shares?: number; costPrice?: number }>;
@@ -1162,6 +1163,7 @@ export default function ProfessionalReview({
   onOpenStock,
   onAddToT,
   onAddQuickPlan,
+  onSaveMonitor,
   onOpenBacktest,
   onNavigate,
   holdings
@@ -1647,6 +1649,7 @@ export default function ProfessionalReview({
           onOpenStock={onOpenStock}
           onAddToT={onAddToT}
           onAddQuickPlan={onAddQuickPlan ? handleAddQuickPlan : undefined}
+          onSaveMonitor={onSaveMonitor}
           onPlanSaved={(msg: string) => { setPlanVersion(v => v + 1); notify(msg); }}
           onNotify={notify}
           planVersion={planVersion}
@@ -1936,6 +1939,7 @@ type StockReviewProps = {
   onOpenStock?: ((stock: { code: string; name: string; secid: string }) => void) | undefined;
   onAddToT?: ((stock: { code: string; name: string; secid: string }) => void) | undefined;
   onAddQuickPlan?: ((stock: { code: string; name: string; secid: string }, latestPrice?: number | null) => void) | undefined;
+  onSaveMonitor?: ((config: StockMonitorConfig, security: Security) => boolean | Promise<boolean> | void) | undefined;
   onPlanSaved?: ((message: string) => void) | undefined;
   onNotify?: ((message: string) => void) | undefined;
   planVersion?: number | undefined;
@@ -1962,6 +1966,7 @@ function StockReview({
   onOpenStock,
   onAddToT,
   onAddQuickPlan,
+  onSaveMonitor,
   onPlanSaved,
   onNotify,
   planVersion = 0,
@@ -2208,9 +2213,17 @@ function StockReview({
               stock={{ code: stockSecurity.code, name: stockSecurity.name }}
               config={monitorConfigs[stockCode]}
               onCancel={() => setEditingMonitor(false)}
-              onSave={(nextConfig) => {
+              onSave={async (nextConfig) => {
                 const normalized = normalizeStockMonitorConfig(nextConfig);
                 if (!normalized) return false;
+                if (onSaveMonitor) {
+                  const res = await onSaveMonitor(normalized, stockSecurity);
+                  if (res === false) return false;
+                  setMonitorConfigs(prev => ({ ...prev, [stockCode]: normalized }));
+                  setEditingMonitor(false);
+                  onNotify?.(`已保存 ${stockName} 自定义盯盘规则`);
+                  return true;
+                }
                 const current = loadMonitors();
                 const nextStore = {
                   ...current,
@@ -2218,6 +2231,12 @@ function StockReview({
                 };
                 const ok = saveSafeLocalJson(STOCK_MONITOR_STORAGE_KEY, nextStore, isUsableMonitorStorage);
                 if (ok) {
+                  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+                    const event = typeof CustomEvent === "function"
+                      ? new CustomEvent(STOCK_MONITORS_UPDATED_EVENT)
+                      : ({ type: STOCK_MONITORS_UPDATED_EVENT } as Event);
+                    window.dispatchEvent(event);
+                  }
                   setMonitorConfigs(nextStore.configs);
                   setEditingMonitor(false);
                   onNotify?.(`已保存 ${stockName} 自定义盯盘规则`);

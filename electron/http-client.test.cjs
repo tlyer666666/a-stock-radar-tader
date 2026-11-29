@@ -265,3 +265,39 @@ test("L4: isRetryableRequestError returns false for TypeError instances and Type
   assert.equal(isRetryableRequestError(new TypeError("invalid header")), false);
   assert.equal(isRetryableRequestError({ name: "TypeError", message: "cross-realm type error" }), false);
 });
+
+test("M1: WHATWG/undici TypeError('fetch failed', { cause }) retries on network causes but not on invalid-arg/URL causes", async (t) => {
+  assert.equal(isRetryableRequestError(new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) })), true);
+  assert.equal(isRetryableRequestError(new TypeError("fetch failed", { cause: { code: "ECONNRESET" } })), true);
+  assert.equal(isRetryableRequestError(new TypeError("fetch failed")), false);
+  assert.equal(isRetryableRequestError(new TypeError("fetch failed", { cause: { code: "ERR_INVALID_URL" } })), false);
+  assert.equal(isRetryableRequestError(new TypeError("fetch failed", { cause: { code: "UND_ERR_INVALID_ARG" } })), false);
+  assert.equal(isRetryableRequestError(new TypeError("fetch failed", { cause: new SyntaxError("bad syntax") })), false);
+  assert.equal(isRetryableRequestError(new TypeError("invalid header")), false);
+
+  const originalFetch = global.fetch;
+  t.after(() => { global.fetch = originalFetch; });
+
+  let retryCalls = 0;
+  global.fetch = async () => {
+    retryCalls += 1;
+    if (retryCalls === 1) {
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+    }
+    return new Response("recovered", { status: 200 });
+  };
+  const okResponse = await fetchWithPolicy("https://m1-retry.test/data", {}, { retries: 1, timeoutMs: 2000 });
+  assert.equal(retryCalls, 2);
+  assert.equal(await okResponse.text(), "recovered");
+
+  let badUrlCalls = 0;
+  global.fetch = async () => {
+    badUrlCalls += 1;
+    throw new TypeError("fetch failed", { cause: { code: "ERR_INVALID_URL" } });
+  };
+  await assert.rejects(
+    fetchWithPolicy("https://m1-no-retry.test/data", {}, { retries: 2, timeoutMs: 2000 }),
+    TypeError
+  );
+  assert.equal(badUrlCalls, 1);
+});

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEven
 import { ArrowDownUp, CircleAlert, Eye, EyeOff, MessagesSquare, Plus, RefreshCw, Search, Trash2, Volume2, VolumeX, WalletCards, X } from "lucide-react";
 import { fmt, fmtMoney } from "../../domain/formatters";
 import { loadSafeLocalJson, saveSafeLocalJson } from "../../safeStorage";
+import { userErrorText } from "../../userErrorText";
 import { TIME_SHARE_SLOTS, timeShareSlot, type TimeShare } from "../market/timeShareModel";
 import { paperRoundShares } from "../paper-simulation/paperTradingRules";
 import { inferAssetType } from "../../domain/securityIdentifiers";
@@ -335,6 +336,9 @@ function StockDetail({ item, runtime, api, live, showReplay, onOpenStock, onToas
                     const nextMap = Object.fromEntries(entries);
                     saveSafeLocalJson(COST_SYNC_STORAGE_KEY, nextMap, isCostSyncMap);
                     if (detailMountedRef.current) setSyncedCostMap(nextMap);
+                  })
+                  .catch(error => {
+                    onToast(userErrorText(error, "成本同步到持仓失败"));
                   })
                   .finally(() => {
                     syncingCostRef.current = false;

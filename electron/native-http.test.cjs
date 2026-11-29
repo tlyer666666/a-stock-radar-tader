@@ -143,3 +143,53 @@ test('M2: IPv6 global-unicast allowlist blocks NAT64/SIIT/Teredo/documentation/6
     { code: 'PUBLIC_IP_REQUIRED' }
   );
 });
+
+test('L2: streaming closeTransport waits for streams that are already destroyed but not yet closed', async t => {
+  const { Transform } = require('node:stream');
+  const descriptor = Object.getOwnPropertyDescriptor(zlib, 'createGunzip');
+  const filename = require.resolve('./native-http.cjs');
+  let activeDecoder = null;
+  let physicallyClosed = false;
+  Object.defineProperty(zlib, 'createGunzip', {
+    configurable: true,
+    value: () => {
+      activeDecoder = new Transform({
+        transform(chunk, _enc, cb) {
+          cb(null, chunk);
+        },
+        destroy(error, callback) {
+          setTimeout(() => {
+            physicallyClosed = true;
+            callback(error);
+          }, 35);
+        }
+      });
+      return activeDecoder;
+    }
+  });
+  delete require.cache[filename];
+  const { fetchNative } = require(filename);
+  t.after(() => {
+    Object.defineProperty(zlib, 'createGunzip', descriptor);
+    delete require.cache[filename];
+  });
+
+  const url = await server(t, (_req, res) => {
+    res.writeHead(200, { 'content-encoding': 'gzip', 'content-type': 'text/event-stream' });
+    res.write('data: hello\n\n');
+  });
+
+  const response = await fetchNative(url, { streamResponse: true }, 4096);
+  const reader = response.body.getReader();
+  const first = await reader.read();
+  assert.equal(first.done, false);
+  assert.ok(activeDecoder);
+  // Put decoder into destroyed && !closed state before reader.cancel() invokes closeTransport().
+  activeDecoder.destroy();
+  assert.equal(activeDecoder.destroyed, true);
+  assert.equal(activeDecoder.closed, false);
+  assert.equal(physicallyClosed, false);
+
+  await reader.cancel();
+  assert.equal(physicallyClosed, true, 'closeTransport must wait for destroyed-but-unclosed streams to emit close');
+});

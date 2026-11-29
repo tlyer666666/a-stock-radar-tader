@@ -22,6 +22,7 @@ import {
 export type StockMonitorAlert = { id: string; code: string; name: string; triggeredAt: string; detail: string };
 type MonitorStorage = { configs: Record<string, StockMonitorConfig>; alerts: StockMonitorAlert[] };
 export const STOCK_MONITOR_STORAGE_KEY = "a-stock-radar:stock-monitors:v1";
+export const STOCK_MONITORS_UPDATED_EVENT = "a-stock-radar:stock-monitors-updated";
 
 type PollingOptions = {
   getSnapshot: (item: Security) => Promise<StockMonitorSnapshot>;
@@ -315,20 +316,27 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
 
   useEffect(() => () => { pollerRef.current?.stop(); }, []);
 
-  // 跨窗口同步：复盘窗口（同源 file://）编辑的盯盘规则经 storage 事件进入；
+  // 跨窗口/同窗口同步：复盘窗口（同源 file://）或复盘页 fallback 写入的盯盘规则经 storage / 自定义事件进入；
   // 不监听的话，本窗口拿着启动时的旧快照做整文档读-改-写，会把那边保存的规则静默覆盖掉。
   useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== STOCK_MONITOR_STORAGE_KEY) return;
+    const syncFromDisk = () => {
       const fresh = loadMonitors();
       // 合并而不是整取：本窗口在事件到达前刚写入的内容（同一 tick 里 storage 事件先于写后读）可能被对面旧值覆盖，
       // 以「磁盘值」为准即可——两窗口都是写完立刻落盘，磁盘整表就是最新事实。
       savedRef.current = fresh;
       setSaved(fresh);
     };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== STOCK_MONITOR_STORAGE_KEY) return;
+      syncFromDisk();
+    };
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener(STOCK_MONITORS_UPDATED_EVENT, syncFromDisk);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(STOCK_MONITORS_UPDATED_EVENT, syncFromDisk);
+    };
   }, []);
 
   // 写入前重读磁盘：另一个窗口（复盘页）可能刚改过规则——用旧快照整表写回会覆盖掉对方的修改。

@@ -300,3 +300,41 @@ test("M5: aborting Caller A on a shared alert-rules run leaves Caller B completi
   await assert.rejects(r2, /c2 abort/);
   assert.equal(producerSignal2.aborted, true, "producer aborts once all subscribers abort");
 });
+
+test("H4: when Caller 1 aborts a slow-settling alert-rules upstream and Caller 2 arrives before Caller 1 settles, Caller 2 starts a fresh flight and succeeds", async () => {
+  let state = { version: 1, rules: [rule("ma_cross", { direction: "above", window: 5 })], history: [], cooldowns: {}, lastRunAt: "" };
+  let loadCalls = 0;
+  let settleSlow = null;
+  const api = createAlertRules({
+    store: { read: () => structuredClone(state), write: value => { state = structuredClone(value); } },
+    loadBars: async (_target, { signal } = {}) => {
+      loadCalls += 1;
+      if (loadCalls === 1) {
+        return new Promise((_resolve, reject) => {
+          settleSlow = () => reject(signal?.reason || Object.assign(new Error("slow abort"), { name: "AbortError" }));
+        });
+      }
+      assert.equal(signal?.aborted, false, "Caller 2's fresh flight must have a non-aborted signal");
+      return series([...Array(25).fill(10), 9.8, 10.6]);
+    },
+    loadTargets: async () => ({ watchlist: [], holdings: [] }),
+    loadBoard: async () => null,
+    now: () => cn("2026-11-26T15:30:00")
+  });
+
+  const ac1 = new AbortController();
+  const p1 = api.run({ signal: ac1.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(loadCalls, 1);
+  ac1.abort(Object.assign(new Error("caller 1 aborted"), { name: "AbortError" }));
+  await assert.rejects(p1, /caller 1 aborted/);
+
+  // Caller 2 arrives BEFORE Caller 1's slow-settling loadBars settles
+  const res2 = await api.run();
+  assert.equal(loadCalls, 2, "Caller 2 must start a fresh flight instead of attaching to aborted flight");
+  assert.equal(res2.results.length, 1);
+  assert.equal(res2.results[0].status, "triggered");
+
+  settleSlow?.();
+  await new Promise(resolve => setImmediate(resolve));
+});

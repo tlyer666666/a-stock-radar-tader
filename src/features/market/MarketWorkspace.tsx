@@ -443,7 +443,7 @@ export function Dashboard({
     90
   );
   const minProjectedNetEdge = clampNumber(executionPolicy.minProjectedNetEdgePercent ?? settings.minProjectedNetEdgePercent, -2, 10, 0.2);
-  const minExpectancy = clampNumber(executionPolicy.minExpectancyPoints ?? settings.minExpectancyPoints, -2, 5, 0.2);
+  const minExpectancy = clampNumber(executionPolicy.minExpectancyPoints ?? settings.minExpectancyPoints, -2, 8, 0.2);
   const minPaperWinRatePercent = clampNumber(settings.minPaperWinRatePercent ?? 52, 40, 90, 52);
   const minPaperRiskRewardRatio = clampNumber(settings.minPaperRiskRewardRatio ?? 1.15, 1, 3, 1.15);
   const executionRiskProfile = normalizeRiskProfile(executionPolicy.riskProfile);

@@ -231,13 +231,46 @@ export function useWorkspaceCollections({
   }, [showToast]);
 
   const addFavoriteSecurity = useCallback(async (security: Security) => {
-    if (!security?.code) return;
-    if (favoriteCodes.has(security.code)) {
-      showToast(`${security.name} ${security.code} 已在自选股中`);
-      return;
+    const code = String(security?.code || "").trim();
+    if (!code) return;
+    if (!watchlistLoaded.current) { showToast("自选列表尚未加载，请稍后重试"); return; }
+    let alreadyFavorite = false;
+    try {
+      await mutateWatchlist(current => {
+        const existing = current.find(item => item.code === code);
+        const currentlyFavorite = Boolean(existing && (existing.favorite || !existing.autoAdded));
+        if (currentlyFavorite) {
+          alreadyFavorite = true;
+          return current;
+        }
+        const nowIso = new Date().toISOString();
+        if (existing) {
+          return current.map(item =>
+            item.code === code
+              ? { ...item, favorite: true, favoriteAddedAt: nowIso }
+              : item
+          );
+        }
+        return [
+          ...current,
+          {
+            ...security,
+            code,
+            name: String(security.name || code),
+            secid: String(security.secid || ""),
+            createdAt: nowIso,
+            favoriteAddedAt: nowIso,
+            favorite: true,
+            autoAdded: false,
+            note: ""
+          }
+        ];
+      }, { accept: saved => { watchlistRef.current = saved; setWatchlist(saved); } });
+      showToast(alreadyFavorite ? `${security.name || code} ${code} 已在自选股中` : "已加入自选监控");
+    } catch {
+      showToast("自选保存失败，已保留原有列表");
     }
-    await toggleFavorite(security);
-  }, [favoriteCodes, showToast, toggleFavorite]);
+  }, [showToast]);
 
   const addFavoriteSecurities = useCallback(async (securities: Security[]) => {
     if (!securities.length) return;

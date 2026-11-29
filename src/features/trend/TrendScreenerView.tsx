@@ -414,7 +414,7 @@ export default function TrendScreenerView({ onOpen, embedded = false, focusStrat
                 item.id === other.id &&
                 item.archivedAt === other.archivedAt &&
                 item.savedAt === other.savedAt &&
-                item.reviewDraft === other.reviewDraft
+                JSON.stringify(item.reviewDraft ?? null) === JSON.stringify(other.reviewDraft ?? null)
               );
             })
           ) {

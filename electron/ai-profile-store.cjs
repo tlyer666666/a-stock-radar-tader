@@ -84,6 +84,9 @@ function createAiProfileStore({ read, write, encrypt, decrypt, legacy = () => nu
     if (!existing && store.profiles.length >= MAX_PROFILES) throw profileError(`最多保存 ${MAX_PROFILES} 套模型配置`);
     if (store.profiles.some(item => item.name === name && item.id !== existing?.id)) throw profileError("已有同名配置", "name");
     const rawKey = typeof input.apiKey === "string" ? input.apiKey.trim() : undefined;
+    if (typeof rawKey === "string" && ((rawKey.includes("•") && !MASK.test(rawKey)) || (!existing && MASK.test(rawKey)))) {
+      throw profileError("请清空掩码后完整输入新 API Key", "apiKey");
+    }
     // 未修改（掩码或未传）保留原 Key；空字符串表示清除。
     const keepSavedKey = rawKey === undefined || MASK.test(rawKey);
     if (existing?.apiKey && rawKey === "" && locked()) {

@@ -5,7 +5,7 @@ function deferred(){let resolve;const promise=new Promise(r=>resolve=r);return{p
 function reviewFixture(emotion){
  const filename=path.join(__dirname,'review-service.cjs'),realRequire=createRequire(filename),module={exports:{}};
  const services={getReviewIndexChart:async()=>({rows:[]}),marketEmotionSnapshot:emotion,wholeMarketSnapshot:async()=>({}),currentLadderPools:async()=>({}),getLimitUpSectorBoard:async()=>[],discoverLimitUps:async()=>({rows:[]})};
- vm.runInNewContext(fs.readFileSync(filename,'utf8'),{module,exports:module.exports,require:id=>id==='./services.cjs'?services:realRequire(id),Date,console},{filename});
+ vm.runInNewContext(fs.readFileSync(filename,'utf8'),{module,exports:module.exports,require:id=>id==='./services.cjs'?services:realRequire(id),Date,console,AbortController,AbortSignal},{filename});
  return module.exports;
 }
 
