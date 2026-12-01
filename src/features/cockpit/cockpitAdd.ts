@@ -1,5 +1,5 @@
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
-import { saveQuickObservationPlan } from "../../trendWorkspace";
+import { readTrendPlans, saveQuickObservationPlan, writeTrendPlans } from "../../trendWorkspace";
 
 type PlanStorage = Pick<Storage, "getItem" | "setItem">;
 
@@ -9,8 +9,14 @@ export type CockpitAddTarget = {
   secid?: string | undefined;
   assetType?: Security["assetType"] | undefined;
   referencePrice?: number | null | undefined;
+  atr?: number | null | undefined;
   asOf?: string | undefined;
   defaultNote?: string | undefined;
+  initialBuyLow?: number | null | undefined;
+  initialBuyHigh?: number | null | undefined;
+  initialStopPrice?: number | null | undefined;
+  initialTargetPrice?: number | null | undefined;
+  planSourceLabel?: string | undefined;
 };
 
 export type CockpitAddResult = { ok: boolean; created: boolean; message: string };
@@ -30,7 +36,8 @@ export function emitAppToast(text: string, action?: AppToastAction): boolean {
 
 export const COCKPIT_TOAST_ACTION: AppToastAction = { label: "去驾驶舱", view: "cockpit" };
 
-const validPrice = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0;
+const validPrice = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
+const round2 = (value: number): number => Math.round(value * 100) / 100;
 
 export async function fetchLatestPrice(target: CockpitAddTarget): Promise<number | null> {
   if (typeof window === "undefined" || typeof window.stockApi?.getQuoteSnapshot !== "function") return null;
@@ -48,6 +55,43 @@ export async function fetchLatestPrice(target: CockpitAddTarget): Promise<number
   }
 }
 
+function resolvePrefilledLevels(target: CockpitAddTarget, price: number) {
+  const rawLow = validPrice(target.initialBuyLow) ? round2(target.initialBuyLow) : null;
+  const rawHigh = validPrice(target.initialBuyHigh) ? round2(target.initialBuyHigh) : null;
+  const rawStop = validPrice(target.initialStopPrice) ? round2(target.initialStopPrice) : null;
+  const rawTarget = validPrice(target.initialTargetPrice) ? round2(target.initialTargetPrice) : null;
+  const hasAtr = validPrice(target.atr) && target.atr < price * 0.4;
+  const hasAnyOverride = rawLow !== null || rawHigh !== null || rawStop !== null || rawTarget !== null || hasAtr;
+  if (!hasAnyOverride) return null;
+
+  let low = rawLow !== null && rawHigh !== null ? Math.min(rawLow, rawHigh) : (rawLow ?? rawHigh);
+  let high = rawLow !== null && rawHigh !== null ? Math.max(rawLow, rawHigh) : (rawHigh ?? rawLow);
+  const hasExplicitEntry = low !== null && high !== null;
+  if (!hasExplicitEntry) {
+    low = round2(Math.max(0.01, price * 0.99));
+    high = round2(Math.max(low, price * 1.02));
+  }
+
+  let stop = rawStop;
+  if (stop !== null && stop >= low!) {
+    if (!hasExplicitEntry && price > stop) {
+      low = round2(Math.max(stop + 0.01, price * 0.99));
+      high = round2(Math.max(low, price * 1.02));
+    } else {
+      stop = null;
+    }
+  }
+  if (stop === null) {
+    stop = hasAtr
+      ? round2(Math.max(0.01, price - target.atr! * 1.5))
+      : round2(Math.max(0.01, low! * 0.94));
+    if (stop >= low!) stop = round2(Math.max(0.01, low! * 0.94));
+  }
+
+  const take = rawTarget !== null && rawTarget > high! ? rawTarget : null;
+  return { low: low!, high: high!, stop, take };
+}
+
 export async function addToCockpit(
   storage: PlanStorage,
   target: CockpitAddTarget,
@@ -55,7 +99,14 @@ export async function addToCockpit(
   fetchPrice: (target: CockpitAddTarget) => Promise<number | null> = fetchLatestPrice
 ): Promise<CockpitAddResult> {
   const label = `${target.name}（${target.code}）`;
-  const price = validPrice(target.referencePrice) ? Number(target.referencePrice) : await fetchPrice(target);
+  const entryFallback = validPrice(target.initialBuyLow) && validPrice(target.initialBuyHigh)
+    ? round2((target.initialBuyLow + target.initialBuyHigh) / 2)
+    : validPrice(target.initialBuyLow)
+      ? target.initialBuyLow
+      : validPrice(target.initialBuyHigh)
+        ? target.initialBuyHigh
+        : null;
+  const price = validPrice(target.referencePrice) ? Number(target.referencePrice) : (await fetchPrice(target) ?? entryFallback);
   if (!validPrice(price)) return { ok: false, created: false, message: `${label} 暂时取不到现价，未能加入驾驶舱，请稍后再试` };
   const result = saveQuickObservationPlan(storage, {
     code: target.code,
@@ -67,9 +118,55 @@ export async function addToCockpit(
     source
   });
   if (!result.ok) return { ok: false, created: false, message: `加入驾驶舱失败：${result.error}` };
-  return result.created
-    ? { ok: true, created: true, message: `${label} 已加入今日驾驶舱 · 止损 ${result.plan.candidate.plan?.stop.toFixed(2)}` }
-    : { ok: true, created: false, message: `${label} 已在今日驾驶舱` };
+  if (!result.created) {
+    return { ok: true, created: false, message: `${label} 已在今日驾驶舱` };
+  }
+
+  let effectiveStop = result.plan.candidate.plan?.stop ?? null;
+  let effectiveTarget: number | null = null;
+  const prefill = resolvePrefilledLevels(target, price);
+  if (prefill) {
+    const read = readTrendPlans(storage);
+    if (!read.error && read.plans.length > 0) {
+      const riskPct = Math.max(0.5, round2(((prefill.high - prefill.stop) / prefill.high) * 100));
+      const trimmedNote = String(target.defaultNote || "").trim().slice(0, 120);
+      const updated = read.plans.map(plan => {
+        if (plan.id !== result.plan.id) return plan;
+        const fields: Record<string, string> = { ...(plan.reviewDraft?.fields || {}) };
+        if (prefill.take !== null) fields.targetPrice = prefill.take.toFixed(2);
+        if (trimmedNote) fields.note = trimmedNote;
+        return {
+          ...plan,
+          candidate: {
+            ...plan.candidate,
+            plan: {
+              entryType: plan.candidate.plan?.entryType || "close-confirmation",
+              stop: prefill.stop,
+              minEntry: prefill.low,
+              maxEntry: prefill.high,
+              maxRiskPercent: riskPct,
+              holdingDays: plan.candidate.plan?.holdingDays || "3~10 个交易日"
+            }
+          },
+          reviewDraft: {
+            fields,
+            checks: plan.reviewDraft?.checks || {}
+          }
+        };
+      });
+      if (writeTrendPlans(storage, updated)) {
+        effectiveStop = prefill.stop;
+        effectiveTarget = prefill.take;
+      }
+    }
+  }
+
+  const parts = [
+    `${label} 已加入今日驾驶舱`,
+    effectiveStop !== null ? `止损 ${effectiveStop.toFixed(2)}` : "",
+    effectiveTarget !== null ? `目标 ${effectiveTarget.toFixed(2)}` : ""
+  ].filter(Boolean);
+  return { ok: true, created: true, message: parts.join(" · ") };
 }
 
 export function cockpitBatchMessage(result: { created: string[]; existing: string[]; missingPrice: string[]; invalid?: string[] }): string {

@@ -134,3 +134,42 @@ test("CSV export leaves quick-add placeholder averages blank instead of repeatin
   const row = csv.split(/\r?\n/)[1];
   assert.match(row, /"10","","","","",""/);
 });
+
+test("one-click addToCockpit persists explicit AI/ATR entry zone, stop loss and target price immediately on first add", async () => {
+  const store = storage();
+  const res = await cockpitAdd.addToCockpit(store, {
+    code: "600519",
+    name: "贵州茅台",
+    referencePrice: 1465,
+    initialBuyLow: 1450,
+    initialBuyHigh: 1470,
+    initialStopPrice: 1400,
+    initialTargetPrice: 1580,
+    defaultNote: "证伪：跌破1400"
+  }, "AI 打分");
+  assert.equal(res.ok, true);
+  assert.equal(res.created, true);
+  assert.match(res.message, /止损 1400\.00/);
+  assert.match(res.message, /目标 1580\.00/);
+  const saved = workspace.readTrendPlans(store).plans[0];
+  assert.equal(saved.candidate.plan.minEntry, 1450);
+  assert.equal(saved.candidate.plan.maxEntry, 1470);
+  assert.equal(saved.candidate.plan.stop, 1400);
+  assert.equal(saved.reviewDraft.fields.targetPrice, "1580.00");
+  assert.equal(saved.reviewDraft.fields.note, "证伪：跌破1400");
+
+  // Offline fallback: when quote fetch returns null, uses entry zone midpoint so AI plan still saves
+  const offline = await cockpitAdd.addToCockpit(store, {
+    code: "300750",
+    name: "宁德时代",
+    initialBuyLow: 200,
+    initialBuyHigh: 210,
+    initialStopPrice: 190,
+    initialTargetPrice: 240
+  }, "AI 问股", async () => null);
+  assert.equal(offline.ok, true);
+  assert.equal(offline.created, true);
+  const offlinePlan = workspace.readTrendPlans(store).plans.find(p => p.candidate.security.code === "300750");
+  assert.equal(offlinePlan.candidate.plan.stop, 190);
+  assert.equal(offlinePlan.reviewDraft.fields.targetPrice, "240.00");
+});

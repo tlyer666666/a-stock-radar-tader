@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, CircleAlert, ExternalLink, FileText, Filter, Gauge, Newspaper, Pin, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Wifi, Zap } from "lucide-react";
+import { Activity, CircleAlert, ExternalLink, FileText, Filter, Gauge, MessagesSquare, Newspaper, Pin, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Wifi, Zap } from "lucide-react";
 import { PageHeading, PanelTitle, LoadingState } from "../../components/terminal/TerminalPrimitives";
 import { whenVisible } from "../../visiblePolling";
 import { formatShanghaiTime, formatShanghaiDateTime, newsTimeText } from "../../dateUtils";
@@ -7,6 +7,7 @@ import { readTrendPlans } from "../../trendWorkspace";
 import { informationTabs, type InformationTab } from "./informationModel";
 import type { AnalysisPayload } from "../market/analysisTypes";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
+import { canOpenAgent, openAgentFor, openAgentForMarket, openAgentForSector } from "../ai-agent/agentModel";
 import { userErrorText } from "../../userErrorText";
 
 const EMPTY_FAVORITES: Array<string | { code?: string; name?: string; industry?: string }> = [];
@@ -163,7 +164,7 @@ export function NewsView({
       if (mountedRef.current) {
         setImpactById(prev => ({
           ...prev,
-          [id]: { error: reason instanceof Error ? reason.message : String(reason || "AI 影响拆解失败") }
+          [id]: { error: userErrorText(reason, "AI 影响拆解失败") }
         }));
       }
     } finally {
@@ -603,6 +604,35 @@ export function NewsView({
                       <Sparkles size={13} />
                       {impactById[item.id]?.loading ? "拆解中…" : impactById[item.id]?.data ? "收起拆解" : "AI 拆解供应链与持仓"}
                     </button>
+                    {canOpenAgent() && (
+                      <button
+                        type="button"
+                        className="news-ai-btn"
+                        title="带此条快讯/公告上下文进入 AI 问股深入追问"
+                        onClick={() => {
+                          const firstStock = item.relatedStocks?.[0];
+                          const firstSector = item.relatedSectors?.[0];
+                          if (firstStock && /^\d{6}$/.test(String(firstStock.code || ""))) {
+                            openAgentFor(
+                              { code: firstStock.code, name: firstStock.name || firstStock.code, assetType: firstStock.assetType },
+                              "news",
+                              {
+                                origin: "news",
+                                newsTitle: String(item.title || "").slice(0, 80),
+                                ...(item.summary ? { newsSummary: String(item.summary).slice(0, 120) } : {}),
+                                ...(item.direction ? { newsDirection: item.direction } : {})
+                              }
+                            );
+                          } else if (firstSector) {
+                            openAgentForSector(firstSector, "sector_view");
+                          } else {
+                            openAgentForMarket("market");
+                          }
+                        }}
+                      >
+                        <MessagesSquare size={13} />问AI
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={!item.sourceUrl?.trim()}

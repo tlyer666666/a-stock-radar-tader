@@ -490,4 +490,24 @@ test("cockpitModel detects target-hit from saved targetPrice and formats post-cl
   const note = model.buildReconciliationNoteText(rows[0], "2026-12-01");
   assert.match(note, /\[盘后对账 2026-12-01\] 贵州茅台\(600519\) 达成目标位/);
   assert.match(note, /目标 1560\.00/);
+
+  // Plan -> live monitor config preserves existing custom conditions while syncing plan stop & target
+  const existingMonitor = {
+    enabled: false,
+    mode: "all",
+    cooldownMinutes: 15,
+    conditions: [{ id: "custom-turnover", field: "turnover", operator: "gte", value: 8 }]
+  };
+  const armed = model.buildPlanMonitorConfig(plan, existingMonitor);
+  assert.equal(armed.enabled, true);
+  assert.equal(armed.mode, "any");
+  assert.equal(armed.cooldownMinutes, 15);
+  assert.deepEqual(armed.conditions.map(c => c.id), ["plan-stop", "plan-target", "custom-turnover"]);
+  assert.equal(armed.conditions[0].value, 1400);
+  assert.equal(armed.conditions[1].value, 1560);
+
+  // Daily reconciliation summary combines all priced rows cleanly
+  const summary = model.buildDailyReconciliationSummaryNote(rows, "2026-12-01");
+  assert.match(summary, /\[盘后汇总 2026-12-01\] 驾驶舱对账 1 只（达目标 1）/);
+  assert.match(summary, /贵州茅台\(600519\) 达成目标位/);
 });

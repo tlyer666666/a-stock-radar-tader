@@ -10,6 +10,7 @@ import {
   Crosshair,
   Gauge,
   Layers3,
+  MessagesSquare,
   Newspaper,
   NotebookPen,
   Radar,
@@ -35,8 +36,10 @@ import type { StockMonitorConfig, StockMonitorEvaluation } from "../../stockMoni
 import { settleTrades } from "../t-assistant/tEngine";
 import { buildStopLossMonitorConfig, maskSensitiveText } from "../collections/holdingsLedger";
 import {
+  buildDailyReconciliationSummaryNote,
   buildMarketPulse,
   buildMorningPriorities,
+  buildPlanMonitorConfig,
   buildPreopenAuctionRows,
   buildReconciliationNoteText,
   buildUnifiedSentinels,
@@ -51,7 +54,7 @@ import {
 import MarketPulseCard from "./MarketPulseCard";
 import IndexBoard from "./IndexBoard";
 import { applyIndexTick, inMarketStreamWindow, mergeIndexSnapshot, type IndexBoardSnapshot } from "./indexBoardModel";
-import { canOpenAgent, openAgentForMarket } from "../ai-agent/agentModel";
+import { canOpenAgent, openAgentFor, openAgentForMarket } from "../ai-agent/agentModel";
 
 const MODE_META: Record<CockpitSessionMode, { label: string; badge: string; focus: string }> = {
   preopen: {
@@ -248,11 +251,66 @@ export default function TodayCockpitView({
     if (ok) setPlans(readTrendPlans(window.localStorage).plans);
     onShowToast?.(ok ? `${plan.candidate.security.name} 已移出今日驾驶舱，需要时在原页面再点「+驾驶舱」即可加回` : `${plan.candidate.security.name} 移出失败：本地存储不可写`);
   };
+  const armPlanMonitor = useCallback((plan: SavedTrendPlan) => {
+    const sec = plan.candidate.security;
+    if (!stockMonitors.save) {
+      onNavigate("favorites");
+      return;
+    }
+    const cfg = buildPlanMonitorConfig(plan, stockMonitors.configs[sec.code]);
+    if (!cfg) {
+      onShowToast?.(`${sec.name} 暂未设置有效止损或目标价`);
+      return;
+    }
+    if (stockMonitors.save(sec.code, cfg)) {
+      const stopCond = cfg.conditions.find(c => c.id === "plan-stop");
+      const targetCond = cfg.conditions.find(c => c.id === "plan-target");
+      const parts = [
+        stopCond ? `止损 ≤ ${stopCond.value.toFixed(2)}` : "",
+        targetCond ? `目标 ≥ ${targetCond.value.toFixed(2)}` : ""
+      ].filter(Boolean);
+      onShowToast?.(`${sec.name} 已挂实时盯盘（${parts.join(" / ")}）`);
+    }
+  }, [stockMonitors, onNavigate, onShowToast]);
+  const askAiForPlan = useCallback((plan: SavedTrendPlan) => {
+    const sec = plan.candidate.security;
+    const p = plan.candidate.plan;
+    const holding = holdings.find(h => h.code === sec.code);
+    const targetPrice = plan.reviewDraft?.fields?.targetPrice;
+    openAgentFor(
+      { code: sec.code, name: sec.name, assetType: sec.assetType || inferAssetType(sec.code) },
+      "plan",
+      {
+        origin: "cockpit",
+        ...(p ? { planStop: p.stop, planEntry: p.minEntry ? `${p.minEntry.toFixed(2)}~${p.maxEntry.toFixed(2)}` : p.maxEntry.toFixed(2) } : {}),
+        ...(targetPrice ? { planTarget: Number(targetPrice) } : {}),
+        ...(holding ? { isHolding: true, ...(holding.costPrice > 0 ? { costPrice: holding.costPrice } : {}) } : {})
+      }
+    );
+  }, [holdings]);
   const planActions = (code: string) => {
     const plan = planByCode.get(code);
     if (!plan) return null;
     const sec = plan.candidate.security;
+    const existingCfg = stockMonitors.configs[code];
+    const hasArmedPlanMonitor = Boolean(existingCfg?.enabled && existingCfg.conditions.some(c => c.id === "plan-stop"));
     return <span className="cockpit-plan-actions">
+      {stockMonitors.save && plan.candidate.plan?.stop ? (
+        <button
+          type="button"
+          className={`table-action${hasArmedPlanMonitor ? " active" : ""}`}
+          onClick={() => armPlanMonitor(plan)}
+          title={hasArmedPlanMonitor ? "已按计划价位开启实时盯盘，点击可同步最新止损/目标位" : "一键按计划止损/目标价开启盘中弹窗提醒"}
+          aria-label={`为 ${sec.name} 按计划挂实时盯盘`}
+        >
+          <BellRing size={11} />{hasArmedPlanMonitor ? "已盯盘" : "挂盯盘"}
+        </button>
+      ) : null}
+      {canOpenAgent() && (
+        <button type="button" className="table-action" onClick={() => askAiForPlan(plan)} aria-label={`带计划问 AI 分析 ${sec.name}`} title="带此股计划买点、止损与目标位问 AI">
+          <MessagesSquare size={11} />问AI
+        </button>
+      )}
       <button type="button" className="table-action" onClick={() => adjustPlan(plan)} aria-label={`调整 ${sec.name} 的买点与止损`}>调整</button>
       <button type="button" className="table-action" onClick={() => removePlan(plan)} aria-label={`把 ${sec.name} 移出今日驾驶舱`}><X size={11} />移出</button>
     </span>;
@@ -719,6 +777,22 @@ export default function TodayCockpitView({
     ].filter(Boolean);
     if (parts.length) onShowToast?.(parts.join("，"));
   }, [notesApi, todayDate, onShowToast]);
+
+  const saveDailyReconciliationSummary = useCallback(() => {
+    const text = buildDailyReconciliationSummaryNote(planReconciliation, todayDate);
+    if (!text) {
+      onShowToast?.("暂无已刷新收盘价的观察股可汇总");
+      return;
+    }
+    const dedupeTag = `[盘后汇总 ${todayDate}]`;
+    if ((notesApi.store?.notes || []).some(note => note.text.includes(dedupeTag))) {
+      onShowToast?.(`今日（${todayDate}）盘后汇总复盘已写入随心记`);
+      return;
+    }
+    if (typeof notesApi.add !== "function") return;
+    const err = notesApi.add({ text, remindAt: null, repeat: "none", stock: null, sessionOnly: false });
+    onShowToast?.(err ? `写入汇总复盘失败：${err}` : `已将今日 ${planReconciliation.filter(r => r.latestPrice !== null).length} 只观察股盘后汇总写入随心记`);
+  }, [planReconciliation, todayDate, notesApi, onShowToast]);
 
   const handlePriorityAction = (item: MorningPriorityItem) => {
     if (item.actionKind === "enable-batch-stop") {
@@ -1276,7 +1350,14 @@ export default function TodayCockpitView({
           <section className="panel cockpit-card cockpit-card-wide">
             <header className="cockpit-card-head">
               <div><Target size={16} /><h3>观察股收盘后对账</h3></div>
-              <button type="button" className="link-btn" onClick={() => onNavigate("ai-picks")}>去 AI 选股挑股 <ArrowUpRight size={13} /></button>
+              <div className="cockpit-plan-actions">
+                {planReconciliation.some(r => r.latestPrice !== null) && typeof notesApi.add === "function" && (
+                  <button type="button" className="table-action" onClick={saveDailyReconciliationSummary} title="把今天全部已对账观察股一键汇总成一条复盘笔记写入随心记">
+                    <NotebookPen size={12} />汇总写复盘
+                  </button>
+                )}
+                <button type="button" className="link-btn" onClick={() => onNavigate("ai-picks")}>去 AI 选股挑股 <ArrowUpRight size={13} /></button>
+              </div>
             </header>
             {planReconciliation.length === 0 ? (
               <div className="cockpit-empty">
