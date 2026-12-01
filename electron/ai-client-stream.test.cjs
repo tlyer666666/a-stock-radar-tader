@@ -91,3 +91,33 @@ test("L-9: SSE streaming accumulates delta.reasoning alongside delta.reasoning_c
     /思考过程超出输出上限/
   );
 });
+
+test("aborting a stalled SSE stream cancels the reader immediately instead of waiting for idle timeout", async () => {
+  let readerCancelled = false;
+  const stalledStream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(Buffer.from(`data: ${JSON.stringify({ choices: [{ delta: { content: "部分" } }] })}\n\n`, "utf8"));
+    },
+    cancel() {
+      readerCancelled = true;
+    }
+  });
+  const client = createAiClient({
+    getConfig: () => ({ baseUrl: "https://example.com/v1", model: "test-model", apiKey: "sk-test" }),
+    fetchImpl: async () => new Response(stalledStream, { status: 200, headers: { "content-type": "text/event-stream" } })
+  });
+  const ac = new AbortController();
+  const startedAt = Date.now();
+  const timer = setTimeout(() => ac.abort(Object.assign(new Error("用户手动停止"), { name: "AbortError" })), 30);
+  try {
+    await assert.rejects(
+      client.chat({ system: "s", user: "u", json: false, signal: ac.signal, onToken: () => {} }),
+      err => err && err.name === "AbortError"
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+  const elapsed = Date.now() - startedAt;
+  assert.equal(readerCancelled, true, "SSE reader should be cancelled immediately on abort");
+  assert.ok(elapsed < 500, `expected prompt abort (<500ms), got ${elapsed}ms`);
+});

@@ -13,7 +13,7 @@ const nameOf = (focus: AgentFocus | null) => focus ? focus.name || focus.code : 
 
 /** 快捷问题：需要先选股票的在没选时不能点；「持仓诊断」只填进输入框，让用户补上成本价再发。 */
 export const QUICK_TASKS: QuickTask[] = [
-  { id: "full", label: "机构级深度研报", hint: "六维评分卡、周/日多周期、筹码套牢、同业对比、基本面排雷、多空对抗与精确R:R推演", needsStock: true, send: true,
+  { id: "full", label: "全面分析（深度研报）", hint: "六维评分卡、周/日多周期、筹码套牢、同业对比、基本面排雷、多空对抗与精确R:R推演", needsStock: true, send: true,
     prompt: focus => `请用买方研究员标准全面分析一下${nameOf(focus)}：给出生态位定性、六维量化评分表、周线与日线多周期共振、筹码峰与套牢盘厚度、同行业核心标的横向对标、基本面业绩/现金流与公告排雷、多空对抗（Bull vs Bear）及证伪条件、精确盈亏比 R:R 测算与情景推演。` },
   { id: "peer_compare", label: "同业横向对标", hint: "对比同板块龙头/中军，辨别真核心还是跟风", needsStock: true, send: true,
     prompt: focus => `请调用 peer_compare 和 sector 把${nameOf(focus)}放到所属行业里做横向对标：它在行业里排第几、相对板块和沪深300的超额收益(RS)如何、和行业龙头/高成交中军相比有什么优势与短板？如果看好这个方向，为什么选它而不是同行？` },

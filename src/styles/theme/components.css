@@ -7202,6 +7202,12 @@ html .terminal-shell .member-row.no-funds {
 .agent-signals-stats strong { display: block; font-size: 20px; line-height: 1.2; color: var(--ink-1); font-variant-numeric: tabular-nums; }
 .agent-signals-stats .thin strong { color: var(--ink-3); }
 .agent-signals-stats small { display: block; font-size: var(--fs-2xs); color: var(--ink-3); line-height: 1.4; }
+.agent-signals-attribution { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 7px 10px; margin-bottom: var(--space-sm); border: 1px solid var(--line-1); border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--fs-2xs); color: var(--ink-2); }
+.agent-signals-attr-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.agent-signals-attr-label { color: var(--ink-3); font-weight: 600; }
+.agent-signals-attr-chip { padding: 1px 7px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--surface-1); font-variant-numeric: tabular-nums; }
+.agent-signals-attr-chip b { font-weight: 600; color: var(--ink-1); }
+.agent-signal-meta { color: var(--accent); font-variant-numeric: tabular-nums; }
 .agent-signals-filter { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--space-sm); }
 .agent-signals-filter button { padding: 3px 10px; border: 1px solid var(--line-2); border-radius: 999px; background: transparent; color: var(--ink-2); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
 .agent-signals-filter button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--ink-1); }

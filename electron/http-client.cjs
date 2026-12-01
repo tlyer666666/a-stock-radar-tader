@@ -30,15 +30,18 @@ function sleep(ms, signal) {
  * 报错正文只是辅助信息，不能拖住请求：对端发完响应头就卡住时最多等 waitMs，
  * 读到多少算多少，任何读取错误都只是少拿一点正文，不改变原本的 HTTP 错误。
  */
-async function readErrorBodyText(response, limit, waitMs = 2_000) {
-  if (!response?.body || typeof response.body.getReader !== "function") return "";
+async function readErrorBodyText(response, limit, waitMs = 2_000, signal = null) {
+  if (signal?.aborted || !response?.body || typeof response.body.getReader !== "function") return "";
   let reader;
   try { reader = response.body.getReader(); } catch { return ""; }
   const chunks = [];
   let total = 0;
-  const timer = setTimeout(() => { Promise.resolve().then(() => reader.cancel()).catch(() => {}); }, waitMs);
+  const cancelReader = () => { Promise.resolve().then(() => reader.cancel()).catch(() => {}); };
+  const timer = setTimeout(cancelReader, waitMs);
+  timer.unref?.();
+  if (signal) signal.addEventListener("abort", cancelReader, { once: true });
   try {
-    while (total < limit) {
+    while (total < limit && !signal?.aborted) {
       const item = await reader.read();
       if (item.done) break;
       const bytes = item.value instanceof Uint8Array ? item.value : Buffer.from(item.value ?? []);
@@ -48,6 +51,7 @@ async function readErrorBodyText(response, limit, waitMs = 2_000) {
     }
   } catch { /* 读到多少算多少 */ } finally {
     clearTimeout(timer);
+    if (signal) { try { signal.removeEventListener("abort", cancelReader); } catch { /* ignore */ } }
     try { await reader.cancel(); } catch { /* 已结束 */ }
     try { reader.releaseLock(); } catch { /* 已释放 */ }
   }
@@ -307,7 +311,7 @@ async function runWithPolicy(url, options = {}, policy = {}, consume = null) {
         // 只读前 16KB、最多等 2 秒（errorBodyWaitMs 可调），读不到不影响状态码。
         error.retryAfterMs = retryAfterMilliseconds(response, 120_000);
         const waitMs = Math.max(50, Math.min(10_000, Number(policy.errorBodyWaitMs) || 2_000));
-        error.bodyText = await readErrorBodyText(response, 16 * 1024, waitMs).catch(() => "");
+        error.bodyText = await readErrorBodyText(response, 16 * 1024, waitMs, signal).catch(() => "");
       }
       throw error;
     } catch (error) {

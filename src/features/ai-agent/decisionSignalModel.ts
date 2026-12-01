@@ -7,6 +7,14 @@ export type SignalOutcome =
   | { status: "done"; verdict: "hit" | "miss" | "neutral"; returnPct: number | null; maxAdversePct: number | null; stopHit: boolean; targetHit: boolean; endDate: string; endClose: number | null; startPrice: number }
   | { status: "unable"; reason: string };
 
+export type SignalMeta = {
+  analysisMode?: "deep" | "quick" | undefined;
+  rrRatio?: number | null | undefined;
+  regime?: string | undefined;
+};
+
+export type SignalAttributionBucket = { count: number; d5: SignalSummary };
+
 export type DecisionSignal = {
   id: string; code: string; name: string; assetType: "stock" | "etf"; status: SignalStatus;
   createdAt: string; updatedAt: string; expiresAt: string;
@@ -15,6 +23,7 @@ export type DecisionSignal = {
   invalidation: string; watch: string[]; reason: string; guardrail: string; rawAction?: SignalAction;
   stance: string; confidence: string; referencePrice: number | null;
   source: { conversationId: string; messageId: string; model: string; skills: string[] };
+  meta?: SignalMeta | undefined;
   outcomes: Partial<Record<"1" | "3" | "5" | "10", SignalOutcome>>;
   feedback: "useful" | "not_useful" | null;
   endedReason?: string;
@@ -27,7 +36,9 @@ export type SignalSummary = {
 export type SignalStats = {
   total: number; active: number;
   byDays: Record<"1" | "3" | "5" | "10", SignalSummary>;
-  byAction: Partial<Record<SignalAction, { count: number; d5: SignalSummary }>>;
+  byAction: Partial<Record<SignalAction, SignalAttributionBucket>>;
+  byRegime?: Record<string, SignalAttributionBucket> | undefined;
+  byRrTier?: Record<string, SignalAttributionBucket> | undefined;
   feedback: { useful: number; notUseful: number };
   minSample: number; hitPct: number;
 };
@@ -92,4 +103,25 @@ export function shortDate(iso: string): string {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return "";
   return new Date(ms + 8 * 3600_000).toISOString().slice(5, 16).replace("T", " ");
+}
+
+/** 建议附带的赔率/大盘周期/模式标签文本；无数据时返回空字符串。 */
+export function signalMetaText(meta: SignalMeta | undefined): string {
+  if (!meta) return "";
+  const parts: string[] = [];
+  if (finite(meta.rrRatio) && meta.rrRatio > 0) parts.push(`R:R ${meta.rrRatio.toFixed(1)}:1`);
+  if (meta.regime) parts.push(`大盘${meta.regime}`);
+  if (meta.analysisMode === "deep") parts.push("深度");
+  return parts.join(" · ");
+}
+
+/** 归因分组单条摘要：样本充足时显示 5 日命中率与均涨跌，样本不足时老实报进度。 */
+export function attributionBucketText(bucket: SignalAttributionBucket): string {
+  const d5 = bucket.d5;
+  if (d5?.enough && d5.hit + d5.miss > 0 && finite(d5.hitRatePct)) {
+    const avg = finite(d5.avgReturnPct) ? ` / ${d5.avgReturnPct > 0 ? "+" : ""}${d5.avgReturnPct}%` : "";
+    return `${bucket.count}条 · 5日命中 ${d5.hitRatePct}%${avg}`;
+  }
+  const completed = finite(d5?.completed) ? d5.completed : 0;
+  return `${bucket.count}条${completed > 0 ? ` · 已评${completed}` : ""}`;
 }
