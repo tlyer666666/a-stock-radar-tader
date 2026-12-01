@@ -3,6 +3,7 @@ import { AiInterpretPanel } from "../ai-review/AiInterpretPanel";
 import { Activity, ArrowDown, ArrowUp, CircleAlert, LoaderCircle, RefreshCw, Search } from "lucide-react";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
 import StockRowActions from "../../components/StockRowActions";
+import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
 import { whenVisible } from "../../visiblePolling";
 import { fmtMoney, fmtPercent } from "../../domain/formatters";
 import { formatShanghaiDate, formatShanghaiDateTime, formatShanghaiTime, shanghaiDateTag } from "../../dateUtils";
@@ -301,12 +302,13 @@ export default function PreviousLimitUpFailedBoards({
         ...target,
         message: refreshResultMessage(result, target, previous.lastGoodSnapshot, previous.lastGoodDailyDays)
       });
+      const rawSourceError = result.errors.todayFailed || result.errors.previousLimitUp;
       updateCache({
         latestResponse: result,
         lastGoodDailyDays: mergeGoodFailedBoardDays(previous.lastGoodDailyDays, result.failedBoardDays || []),
         lastGoodSnapshot: result.status === "ready" ? result : previous.lastGoodSnapshot,
         failureMessage: result.status === "ready" ? "" :
-          result.errors.todayFailed || result.errors.previousLimitUp ||
+          rawSourceError ? userErrorText(rawSourceError, "来源暂不可用") :
           (result.status === "awaiting-confirmation" ? "交易日期或来源快照尚未确认" : "来源暂不可用"),
         lastAttemptAt: new Date().toISOString()
       });
@@ -503,6 +505,12 @@ export default function PreviousLimitUpFailedBoards({
                         source: "炸板观察",
                         defaultNote: `昨日涨停今日炸板${row.industry ? ` · ${row.industry}` : ""}`
                       })}
+                      onAskAi={canOpenAgent() ? () => openAgentWithPrompt(
+                        security,
+                        `${row.name}（${row.code}）前一日${row.previous.consecutiveBoards ? `${row.previous.consecutiveBoards}连板` : ""}涨停，今日封板未遂炸板（开板 ${row.today.openBoardCount ?? "--"} 次，涨跌幅 ${fmtPercent(row.today.changePct)}，换手率 ${row.today.turnover === null ? "--" : `${formatNumber(row.today.turnover)}%`}）。请结合分时承接、量价结构与板块地位，判断属于良性分歧换手还是高位出货兑现，以及次日反包或风控条件。`,
+                        { title: `炸板诊断 · ${row.name}` }
+                      ) : undefined}
+                      askAiTitle="用 AI 诊断昨日涨停今日炸板的分歧性质与反包条件"
                       compact
                     />
                   </div>
@@ -575,6 +583,12 @@ export default function PreviousLimitUpFailedBoards({
                         source: "炸板观察",
                         defaultNote: `炸板观察${row.industry ? ` · ${row.industry}` : ""}`
                       })}
+                      onAskAi={canOpenAgent() ? () => openAgentWithPrompt(
+                        security,
+                        `${row.name}（${row.code}）在 ${activeDate !== "--" ? activeDate : "最近交易日"} 涨停后炸板（开板 ${row.openBoardCount ?? "--"} 次，涨跌幅 ${fmtPercent(row.changePct)}，换手率 ${row.turnover === null ? "--" : `${formatNumber(row.turnover)}%`}）。请分析炸板原因、资金承接强弱及后续低吸/反包或回避条件。`,
+                        { title: `炸板诊断 · ${row.name}` }
+                      ) : undefined}
+                      askAiTitle="用 AI 分析炸板原因、承接强弱与次日应对"
                       compact
                     />
                   </div>

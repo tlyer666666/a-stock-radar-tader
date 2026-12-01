@@ -3,6 +3,7 @@ import {
   ChevronRight,
   CircleAlert,
   LoaderCircle,
+  MessagesSquare,
   Plus,
   RefreshCw,
   Search,
@@ -19,7 +20,8 @@ import { createNumberFormatters, fmtMoney } from "../../domain/formatters";
 import { formatShanghaiTime } from "../../dateUtils";
 
 import type { AnalysisPayload } from "./analysisTypes";
-import CockpitAddButton from "../../components/CockpitAddButton";
+import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
+import { canOpenAgent, openAgentFor, openAgentWithPrompt } from "../ai-agent/agentModel";
 import { userErrorText } from "../../userErrorText";
 
 type CompareRecord = Record<string, unknown>;
@@ -75,6 +77,29 @@ const providerLabel = (value: unknown) => {
   if (provider.includes("preview")) return "预览";
   return String(value || "行情源待确认");
 };
+
+export function buildMultiStockComparePrompt(
+  selected: readonly Security[],
+  results: Readonly<Record<string, { payload?: ComparePayload | null | undefined } | undefined>>
+): string {
+  const lines = selected.map((security, index) => {
+    const payload = results[security.code]?.payload;
+    if (!payload) return `${index + 1}. ${security.name}（${security.code}）`;
+    const latest = nullableNumber(payload.quote?.latest);
+    const changePct = nullableNumber(payload.quote?.changePct);
+    const mrs = nullableNumber(payload.analysis?.mrs);
+    const grade = String(payload.analysis?.grade || "--");
+    const trend = String(payload.analysis?.trendLabel || "--");
+    const volRatio = nullableNumber(payload.analysis?.volumeRatio);
+    const sectorName = String(payload.quote?.industry || payload.sector?.name || "--");
+    const rsSector = nullableNumber(payload.analysis?.rsSector);
+    const risks = Array.isArray(payload.analysis?.risks) && payload.analysis.risks.length
+      ? payload.analysis.risks.slice(0, 2).join("；")
+      : "无硬否决";
+    return `${index + 1}. ${security.name}（${security.code}）：现价 ${latest && latest > 0 ? fmt(latest) : "--"}（${latest && latest > 0 ? pct(changePct) : "--"}），MRS ${fmt(mrs, 0)}/${grade}，趋势「${trend}」，量比 ${unit(volRatio, 2, "x")}，板块「${sectorName}」（相对板块 ${pct(rsSector, 1)}），风险「${risks}」`;
+  });
+  return `我正在「多股同列」横向对比以下 ${selected.length} 只候选标的：\n${lines.join("\n")}\n请按买方投研标准做横向PK：对比趋势结构、板块领涨地位、量价筹码赔率（R:R）与硬伤风险，给出明确的优劣排序、首选标的（或不值得出手的理由）以及首选股的买点区间与止损纪律。`;
+}
 
 const periodReturn = (history: Array<CompareRecord>, days: number) => {
   const rows = Array.isArray(history)
@@ -272,9 +297,7 @@ export default function MultiStockCompareView({
           analysis: {
             trendLabel: "深度策略暂不可用",
             risks: [
-              analysisError instanceof Error
-                ? analysisError.message
-                : "该股票当前仅返回行情与日线数据"
+              userErrorText(analysisError, "该股票当前仅返回行情与日线数据")
             ]
           },
           sector: null,
@@ -411,6 +434,7 @@ export default function MultiStockCompareView({
     setSelected((current) => current.filter((item) => item.code !== code));
   };
 
+  const cockpit = useCockpitAdd();
   const resultFor = (security: Security) => results[security.code];
   const columnsStyle = {
     "--compare-columns": Math.max(1, selected.length)
@@ -419,7 +443,7 @@ export default function MultiStockCompareView({
   const rows: Array<{
     label: string;
     render: (payload: ComparePayload, security: Security) => React.ReactNode;
-  }> = [
+  }> = useMemo(() => [
     {
       label: "最新行情",
       render: (payload) => {
@@ -546,7 +570,7 @@ export default function MultiStockCompareView({
         );
       }
     }
-  ];
+  ], []);
 
   return (
     <div className="multi-compare-view">
@@ -566,6 +590,24 @@ export default function MultiStockCompareView({
           {searchState === "pending" && <LoaderCircle className="spin" size={14} aria-hidden="true" />}
         </label>
         <div className="heading-actions">
+          {selected.length >= 2 && canOpenAgent() && (
+            <button
+              type="button"
+              className="secondary-btn"
+              title="将当前同列标的及核心指标一键送入 AI 问股横向PK排序"
+              onClick={() => {
+                const anchor = selected[0]!;
+                openAgentWithPrompt(
+                  { code: anchor.code, name: anchor.name, assetType: anchor.assetType },
+                  buildMultiStockComparePrompt(selected, results),
+                  { title: `多股对比 · ${selected.slice(0, 3).map(item => item.name).join("/")}` }
+                );
+              }}
+            >
+              <MessagesSquare size={16} />
+              AI 横向对比
+            </button>
+          )}
           <button
             className="primary-btn"
             onClick={() => setReloadToken((value) => value + 1)}
@@ -651,7 +693,36 @@ export default function MultiStockCompareView({
                     )}
                     <ChevronRight size={15} />
                   </button>
-                  <CockpitAddButton security={security} source="多股对比" referencePrice={latest} className="table-action compare-cockpit-add" />
+                  <div className="ai-picks-quick-actions">
+                    <CockpitAddTrigger
+                      security={security}
+                      source="多股对比"
+                      referencePrice={latest}
+                      stopPrice={nullableNumber(result?.payload?.analysis?.tradePlan?.stopLossPrice ?? result?.payload?.analysis?.invalidationPrice)}
+                      targetPrice={nullableNumber(result?.payload?.analysis?.tradePlan?.takeProfitPrice)}
+                      defaultNote={result?.payload?.analysis
+                        ? [
+                            result.payload.analysis.grade ? `等级 ${result.payload.analysis.grade}` : "",
+                            result.payload.analysis.trendLabel ? String(result.payload.analysis.trendLabel) : ""
+                          ].filter(Boolean).join(" · ") || undefined
+                        : undefined}
+                      className="table-action compare-cockpit-add"
+                      planned={cockpit.plannedCodes.has(security.code)}
+                      onOpen={cockpit.open}
+                    />
+                    {canOpenAgent() && (
+                      <button
+                        type="button"
+                        className="table-action"
+                        aria-label={`向 AI 询问 ${security.name} ${security.code}`}
+                        title={`打开 AI 问股深度分析 ${security.name}`}
+                        onClick={() => openAgentFor({ code: security.code, name: security.name, assetType: security.assetType }, "full")}
+                      >
+                        <MessagesSquare size={12} />
+                        问AI
+                      </button>
+                    )}
+                  </div>
                   <small>
                     {providerLabel(result?.payload?.actualProvider)} ·{" "}
                     {/* B-04：行情时间始终按北京时间显示（跨时区机器不再跟随系统时区）。 */}
@@ -691,7 +762,7 @@ export default function MultiStockCompareView({
         </section>
         </div>
       )}
-
+      {cockpit.modal}
     </div>
   );
 }

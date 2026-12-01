@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react';
-import { Activity, Bookmark, BookmarkCheck, Search, Sparkles } from 'lucide-react';
+import { Activity, Bookmark, BookmarkCheck, MessagesSquare, Search, Sparkles } from 'lucide-react';
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from '../../components/QuickPlanModal';
 import StockRowActions from '../../components/StockRowActions';
+import { canOpenAgent, openAgentWithPrompt } from '../ai-agent/agentModel';
 import { PanelTitle } from '../../components/terminal/TerminalPrimitives';
 import { fmt, fmtMoney, nullableNumber } from '../../domain/formatters';
 import { inferSecid } from '../../domain/securityIdentifiers';
@@ -20,6 +21,18 @@ function loadColumnPreferences() {
   const legacy = loadSafeLocalJson<{ visible?: unknown; widths?: unknown } | null>(LEGACY_STORAGE_KEY, null, isColumnPrefsRecord);
   if (legacy && Array.isArray(legacy.visible)) return normalizeColumnPreferences({ ...legacy, visible: [...legacy.visible, 'sealedAmount', 'status'] });
   return normalizeColumnPreferences(null);
+}
+
+function buildLimitUpAiPrompt(item: LimitUpStock, dataDate?: string): string {
+  const boards = nullableNumber(item.consecutiveBoards);
+  const openBoards = nullableNumber(item.openBoardCount);
+  const boardText = boards !== null && boards > 1 ? `${boards}连板涨停` : '首板涨停';
+  const sealDetail = [
+    item.firstSealTime ? `首封 ${item.firstSealTime}` : '',
+    openBoards !== null ? `开板 ${openBoards} 次` : '',
+    item.liveSealLabel ? `实时状态 ${item.liveSealLabel}` : ''
+  ].filter(Boolean).join('，');
+  return `${item.name}（${item.code}）${dataDate ? `在 ${dataDate} ` : ''}${boardText}${sealDetail ? `（${sealDetail}）` : ''}${item.limitReason ? `，涨停原因：${item.limitReason}` : ''}。请结合封单强度、换手率、板块梯队地位与上方筹码结构，评估封板成色、次日溢价预期及分歧接力/止盈纪律。`;
 }
 
 /** 把实时封单合并进涨停池行：封单额、封单/流通、现价、涨幅用实时值；炸板时封单额为空（不是 0）。 */
@@ -190,7 +203,17 @@ export default memo(function LimitUpPool({
     <PanelTitle title="涨停池" subtitle={`${meta?.dataDate ? `完整涨停名单 · 数据日 ${meta.dataDate}` : '最近交易日完整涨停名单'}${sealTickAt ? ' · 封单：同花顺涨停池实时' : ''}`} icon={Sparkles} badge={`${items.length} 只${brokenCount > 0 ? ` · 炸板 ${brokenCount}` : ''}`} />
     <div className="limit-pool-tools">
       <label className="limit-pool-search"><Search size={14} /><input aria-label="筛选涨停池" value={query} onChange={event => {setQuery(event.target.value); if (scroll.current) scroll.current.scrollTop = 0;}} placeholder="筛选股票、代码、板块或原因" />{query && <button aria-label="清除涨停池筛选" onClick={() => { setQuery(''); if (scroll.current) { scroll.current.scrollTop = 0; measureViewport(); } }}>×</button>}</label>
-      <span className="limit-keyboard-hint">↑↓ / Home / End 选择 · 回车打开 · {query.trim() ? `匹配 ${filtered.length}` : `显示 ${visible.length} / ${items.length}`} 只</span>
+      <span className="limit-keyboard-hint">↑↓ / Home / End 选择 · 回车打开{canOpenAgent() ? ' · Shift+回车问AI' : ''} · {query.trim() ? `匹配 ${filtered.length}` : `显示 ${visible.length} / ${items.length}`} 只</span>
+      {selected && canOpenAgent() && (
+        <button
+          type="button"
+          className="secondary-btn"
+          title={`让 AI 评估 ${selected.name}（${selected.code}）的封板成色与次日溢价`}
+          onClick={() => openAgentWithPrompt({ code: selected.code, name: selected.name }, buildLimitUpAiPrompt(selected, meta?.dataDate), { title: `涨停诊断 · ${selected.name}` })}
+        >
+          <MessagesSquare size={13} />问 AI · {selected.name}
+        </button>
+      )}
       <details className="limit-columns-settings" onKeyDown={event => {
         if (event.key !== 'Escape' || !event.currentTarget.open) return;
         event.preventDefault(); event.currentTarget.open = false;
@@ -207,7 +230,15 @@ export default memo(function LimitUpPool({
         const index = mountedSelection ? selectedIndex : Math.min(visible.length - 1, Math.floor(viewport.top / viewport.rowHeight));
         const next = event.key === 'ArrowDown' ? Math.min(index + 1, visible.length - 1) : event.key === 'ArrowUp' ? Math.max(index - 1, 0) : event.key === 'Home' ? 0 : event.key === 'End' ? visible.length - 1 : null;
         if (next !== null) { event.preventDefault(); selectIndex(next); }
-        else if (event.key === 'Enter' && visible[index]) { event.preventDefault(); onOpen(visible[index]!); }
+        else if (event.key === 'Enter' && visible[index]) {
+          event.preventDefault();
+          const target = visible[index]!;
+          if (event.shiftKey && canOpenAgent()) {
+            openAgentWithPrompt({ code: target.code, name: target.name }, buildLimitUpAiPrompt(target, meta?.dataDate), { title: `涨停诊断 · ${target.name}` });
+          } else {
+            onOpen(target);
+          }
+        }
       }}>
         <div className="limit-analysis-row limit-analysis-head" ref={head} role="row" style={{ gridTemplateColumns: template }}>
           {columns.map(column => <div role="columnheader" className={'numeric' in column ? 'num' : ''} key={column.key} aria-sort={sort.key === column.key ? sort.direction === 'asc' ? 'ascending' : 'descending' : 'none'}>
@@ -231,8 +262,8 @@ export default memo(function LimitUpPool({
             {columns.map(column => <div role="gridcell" key={column.key} className={('numeric' in column) ? 'num' : undefined} title={TITLE_LIMIT_COLUMNS.has(column.key) ? cellTitle(item, column.key) : undefined}>{cell(item, column.key)}</div>)}
             <div role="gridcell" className="limit-row-actions">
               <button className="table-action" aria-label={`分析${item.name}`} onClick={() => onOpen(item)}><Activity size={12} />分析</button>
-              {fav ? <button className="table-action" disabled aria-label={`${item.name}已在自选`} title="已在自选监控"><BookmarkCheck size={12} />已自选</button>
-                : <button className="table-action" aria-label={`加入自选 ${item.name}`} title="加入自选监控" onClick={() => onAdd(item)}><Bookmark size={12} />+自选</button>}
+              {!handleFav && (fav ? <button className="table-action" disabled aria-label={`${item.name}已在自选`} title="已在自选监控"><BookmarkCheck size={12} />已自选</button>
+                : <button className="table-action" aria-label={`加入自选 ${item.name}`} title="加入自选监控" onClick={() => onAdd(item)}><Bookmark size={12} />+自选</button>)}
               <StockRowActions
                 security={sec}
                 isFavorite={fav}

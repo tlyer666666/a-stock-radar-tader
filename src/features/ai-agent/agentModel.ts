@@ -117,7 +117,13 @@ export function questionBefore(messages: AgentMessage[], answerId: string): Agen
 }
 
 // 从个股页「AI 问股深入分析」带股票过来：App 注册打开方法，个股页只在有打开方法时显示按钮。
-type Handoff = { focus: AgentFocus; task: string; userContext?: Record<string, unknown> | undefined };
+type Handoff = {
+  focus: AgentFocus;
+  task: string;
+  prompt?: string | undefined;
+  title?: string | undefined;
+  userContext?: Record<string, unknown> | undefined;
+};
 let pending: Handoff | null = null;
 let opener: (() => void) | null = null;
 export function registerAgentOpener(open: (() => void) | null) { opener = open; }
@@ -129,6 +135,26 @@ export function openAgentFor(security: { code: string; name: string; assetType?:
   const focus = focusFromSecurity({ code: security.code, name: security.name, assetType: security.assetType === "etf" ? "etf" : "stock" });
   if (!focus || !opener) return false;
   pending = { focus, task, ...(userContext && Object.keys(userContext).length ? { userContext } : {}) };
+  opener();
+  return true;
+}
+/** 带着具体场景定制问题跳转到 AI 问股（如多股同列横向对比、炸板分歧诊断、多因子选股复核）。 */
+export function openAgentWithPrompt(
+  security: { code: string; name: string; assetType?: string | undefined },
+  prompt: string,
+  options?: { title?: string | undefined; userContext?: Record<string, unknown> | undefined }
+) {
+  const focus = focusFromSecurity({ code: security.code, name: security.name, assetType: security.assetType === "etf" ? "etf" : "stock" });
+  const cleanPrompt = String(prompt || "").trim().slice(0, 2000);
+  const cleanTitle = String(options?.title || "").trim().slice(0, 32);
+  if (!focus || !cleanPrompt || !opener) return false;
+  pending = {
+    focus,
+    task: "custom",
+    prompt: cleanPrompt,
+    ...(cleanTitle ? { title: cleanTitle } : {}),
+    ...(options?.userContext && Object.keys(options.userContext).length ? { userContext: options.userContext } : {})
+  };
   opener();
   return true;
 }

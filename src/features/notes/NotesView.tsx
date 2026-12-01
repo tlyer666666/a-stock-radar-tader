@@ -7,8 +7,11 @@ import {
 import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
 import type { NotesApi } from "./useNotes";
 import { AiButton, AiResult, NoteReminderStack, securityOf } from "./NoteReminderStack";
+import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
+import type { QuickPlanTarget } from "../../components/QuickPlanModal";
 import { inferSecid } from "../../domain/securityIdentifiers";
 import { ConfirmDialog, type ConfirmDialogRequest } from "../../components/terminal/ConfirmDialog";
+import { userErrorText } from "../../userErrorText";
 import { startVisibleInterval } from "../../visiblePolling";
 
 export { NoteReminderStack };
@@ -51,6 +54,7 @@ export default function NotesView({
   favoriteCodes?: ReadonlySet<string> | undefined;
 }) {
   const { store } = api;
+  const cockpit = useCockpitAdd();
   const [filter, setFilter] = useState<Filter>("active");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
@@ -110,9 +114,11 @@ export default function NotesView({
           ? <li key={note.id}><NoteEditor note={note} now={tick} knownStocks={[...holdings, ...watchlist]} onCancel={() => setEditing(null)} onSave={patch => { api.update(note.id, patch); setEditing(null); }} /></li>
           : <li key={note.id}><NoteCard note={note} now={tick} api={api} knownStocks={[...holdings, ...watchlist]} onEdit={() => setEditing(note.id)} onOpenStock={onOpenStock}
             onAddMonitor={onAddMonitor} onAddToT={onAddToT} onAddFavorite={onAddFavorite} favoriteCodes={favoriteCodes}
+            plannedCodes={cockpit.plannedCodes} onOpenPlan={cockpit.open}
             onDelete={() => ask({ title: "删除这条记录？", message: note.text.slice(0, 80), confirmLabel: "删除", tone: "danger" }, () => api.remove(note.id))} /></li>)}
       </ul>}
     </section>
+    {cockpit.modal}
     <ConfirmDialog request={confirm?.request || null} onResolve={confirmed => { const run = confirm?.run; setConfirm(null); if (confirmed) run?.(); }} />
   </div>;
 }
@@ -360,7 +366,7 @@ function WatchStatus({ api }: { api: NotesApi }) {
   if (!count) return null;
   return <p className="notes-watch-status" role="status"><Crosshair size={13} />
     {api.watch.session ? `盘中盯着 ${count} 个价格条件，每 15 秒看一次报价` : `${count} 个价格条件：现在不是交易时段，开盘后（9:30–11:30、13:00–15:00）自动盯`}
-    {api.watch.error && <span className="notes-warn">报价暂时取不到：{api.watch.error}</span>}</p>;
+    {api.watch.error && <span className="notes-warn">报价暂时取不到：{userErrorText(api.watch.error, "行情连接异常")}</span>}</p>;
 }
 
 function NoteCard({
@@ -374,7 +380,9 @@ function NoteCard({
   onAddMonitor,
   onAddToT,
   onAddFavorite,
-  favoriteCodes
+  favoriteCodes,
+  plannedCodes,
+  onOpenPlan
 }: {
   note: Note;
   now: number;
@@ -387,6 +395,8 @@ function NoteCard({
   onAddToT?: ((stock: Security) => void) | undefined;
   onAddFavorite?: ((stock: Security) => void) | undefined;
   favoriteCodes?: ReadonlySet<string> | undefined;
+  plannedCodes?: ReadonlySet<string> | undefined;
+  onOpenPlan?: ((target: QuickPlanTarget) => void) | undefined;
 }) {
   const state = stateOf(note);
   const [later, setLater] = useState(false);
@@ -429,6 +439,16 @@ function NoteCard({
               <button type="button" className="link-btn" title="一键加入自选监控" onClick={() => onAddFavorite(actionStock)}>
                 <Star size={13} />加自选
               </button>
+            )}
+            {onOpenPlan && (
+              <CockpitAddTrigger
+                security={{ code: actionStock.code, name: actionStock.name, secid: actionStock.secid }}
+                source="随心记"
+                defaultNote={note.text.slice(0, 120)}
+                className="link-btn"
+                planned={Boolean(plannedCodes?.has(actionStock.code))}
+                onOpen={onOpenPlan}
+              />
             )}
             {!note.stock && (
               <button type="button" className="link-btn" onClick={() => onOpenStock(actionStock)}>看 {actionStock.name}</button>

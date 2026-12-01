@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Repeat, RefreshCw } from "lucide-react";
+import { MessagesSquare, Repeat, RefreshCw } from "lucide-react";
+import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
+import type { QuickPlanTarget } from "../../components/QuickPlanModal";
+import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
+import { inferSecid } from "../../domain/securityIdentifiers";
 import { userErrorText } from "../../userErrorText";
 import { curvePaths, drawdownPct, plainPct, signedPct, sweepVerdict, valueTone, type EtfRotationConfig, type EtfRotationReport } from "./etfRotationModel";
 
@@ -17,9 +21,24 @@ const formatTargetHeadline = (signal: NonNullable<EtfRotationReport["signal"]>) 
   return "全部空仓";
 };
 
+type RotationRankItem = NonNullable<EtfRotationReport["signal"]>["ranking"][number];
+
 /** 展示用（纯渲染，便于测试）。 */
-export function EtfRotationView({ report }: { report: EtfRotationReport }) {
+export function EtfRotationView({
+  report,
+  onOpen,
+  plannedCodes,
+  onOpenPlan,
+  onAskAi
+}: {
+  report: EtfRotationReport;
+  onOpen?: ((security: Security) => void) | undefined;
+  plannedCodes?: ReadonlySet<string> | undefined;
+  onOpenPlan?: ((target: QuickPlanTarget) => void) | undefined;
+  onAskAi?: ((item: RotationRankItem) => void) | undefined;
+}) {
   const signal = report.signal;
+  const showActions = Boolean(onOpenPlan || onAskAi);
   const paths = useMemo(() => (report.curve ? curvePaths(report.curve) : null), [report.curve]);
   const verdict = useMemo(() => sweepVerdict(report.sweep), [report.sweep]);
   return <div className="etf-rotation-body">
@@ -36,11 +55,45 @@ export function EtfRotationView({ report }: { report: EtfRotationReport }) {
       </div>
       <div className="bond-table-wrap">
         <table className="bond-table etf-rot-table etf-rotation-rank" aria-label="动量排名">
-          <thead><tr><th scope="col">#</th><th scope="col">ETF</th><th scope="col">{report.config.lookback} 日涨幅</th><th scope="col">状态</th></tr></thead>
-          <tbody>{signal.ranking.map((item, index) => <tr key={item.code} className={item.selected ? "selected" : ""}>
-            <td>{index + 1}</td><td><b>{item.name}</b> <code>{item.code}</code></td>
-            <td className={valueTone(item.momentumPct)}>{signedPct(item.momentumPct)}</td>
-            <td>{item.selected ? "入选" : item.positive ? "动量为正，排名不够" : "动量为负，不持有"}</td></tr>)}</tbody>
+          <thead><tr><th scope="col">#</th><th scope="col">ETF</th><th scope="col">{report.config.lookback} 日涨幅</th><th scope="col">状态</th>{showActions && <th scope="col">操作</th>}</tr></thead>
+          <tbody>{signal.ranking.map((item, index) => {
+            const secid = inferSecid(item.code);
+            return <tr key={item.code} className={item.selected ? "selected" : ""}>
+              <td>{index + 1}</td>
+              <td>{onOpen
+                ? <button type="button" className="bond-identity" onClick={() => onOpen({ code: item.code, name: item.name, secid, assetType: "etf" })}><b>{item.name}</b> <code>{item.code}</code></button>
+                : <><b>{item.name}</b> <code>{item.code}</code></>}</td>
+              <td className={valueTone(item.momentumPct)}>{signedPct(item.momentumPct)}</td>
+              <td>{item.selected ? "入选" : item.positive ? "动量为正，排名不够" : "动量为负，不持有"}</td>
+              {showActions && (
+                <td>
+                  <div className="ai-picks-quick-actions">
+                    {onOpenPlan && (
+                      <CockpitAddTrigger
+                        security={{ code: item.code, name: item.name, secid }}
+                        source="ETF轮动"
+                        defaultNote={`双动量轮动 #${index + 1} · ${report.config.lookback}日涨幅 ${signedPct(item.momentumPct)}${item.selected ? "（当前入选）" : ""}`}
+                        planned={Boolean(plannedCodes?.has(item.code))}
+                        onOpen={onOpenPlan}
+                      />
+                    )}
+                    {onAskAi && (
+                      <button
+                        type="button"
+                        className="table-action"
+                        aria-label={`向 AI 询问 ${item.name} ${item.code}`}
+                        title={`让 AI 结合溢价率与趋势位置分析 ${item.name}`}
+                        onClick={() => onAskAi(item)}
+                      >
+                        <MessagesSquare size={12} />
+                        问AI
+                      </button>
+                    )}
+                  </div>
+                </td>
+              )}
+            </tr>;
+          })}</tbody>
         </table>
       </div>
     </div>}
@@ -99,8 +152,9 @@ export function resetEtfRotationCache() {
   rotationCache.report = null;
 }
 
-export default function EtfRotationPanel() {
+export default function EtfRotationPanel({ onOpen }: { onOpen?: ((security: Security) => void) | undefined } = {}) {
   const api = typeof window === "undefined" ? undefined : window.stockApi?.getEtfRotation;
+  const cockpit = useCockpitAdd();
   const [report, setReportState] = useState<EtfRotationReport | null>(() => rotationCache.report);
   const setReport = (value: EtfRotationReport | null) => { rotationCache.report = value; setReportState(value); };
   const [busy, setBusy] = useState(false);
@@ -151,6 +205,21 @@ export default function EtfRotationPanel() {
       {paramHint && <small className="alert-rules-error" role="alert">{paramHint}</small>}
     </header>
     {error && <div className="test-result fail" role="alert"><span />{error}</div>}
-    {report && <EtfRotationView report={report} />}
+    {report && (
+      <EtfRotationView
+        report={report}
+        onOpen={onOpen}
+        plannedCodes={cockpit.plannedCodes}
+        onOpenPlan={cockpit.open}
+        onAskAi={canOpenAgent() ? (item) => {
+          openAgentWithPrompt(
+            { code: item.code, name: item.name, assetType: "etf" },
+            `${item.name}（${item.code}）在双动量 ETF 轮动（${report.config.lookback} 日窗口）中涨幅为 ${signedPct(item.momentumPct)}，当前状态：${item.selected ? "入选目标持仓" : item.positive ? "动量为正但排名未进前 " + report.config.topN : "动量为负防守回避"}。请结合当前场内溢价率、成交流动性与跟踪指数所处位置，分析现在适合按轮动信号配置、等待回踩还是规避。`,
+            { title: `轮动诊断 · ${item.name}` }
+          );
+        } : undefined}
+      />
+    )}
+    {cockpit.modal}
   </section>;
 }

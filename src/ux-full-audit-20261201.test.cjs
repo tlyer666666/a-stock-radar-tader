@@ -1,0 +1,297 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { after, before, test } = require("node:test");
+const React = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+const { registerTypeScript } = require("../qa/register-typescript.cjs");
+const { createHookHarness, walk } = require("../qa/research-hook-harness.cjs");
+
+let restoreTypeScript;
+let agentModel;
+let useAgentConversation;
+let visualPreferences;
+let CockpitAddTrigger;
+let StockRowActions;
+let LimitUpPool;
+let buildMultiStockComparePrompt;
+let FactorScreenView;
+let EtfRotationView;
+let FavoritesView;
+
+before(() => {
+  restoreTypeScript = registerTypeScript();
+  agentModel = require("./features/ai-agent/agentModel.ts");
+  ({ useAgentConversation } = require("./features/ai-agent/useAgentConversation.ts"));
+  visualPreferences = require("./domain/visualPreferences.ts");
+  ({ CockpitAddTrigger } = require("./components/CockpitAddButton.tsx"));
+  StockRowActions = require("./components/StockRowActions.tsx").default;
+  LimitUpPool = require("./features/dashboard/LimitUpPool.tsx").default;
+  ({ buildMultiStockComparePrompt } = require("./features/market/MultiStockCompareView.tsx"));
+  ({ FactorScreenView } = require("./features/strategy-selection/FactorScreenPanel.tsx"));
+  ({ EtfRotationView } = require("./features/etf/EtfRotationPanel.tsx"));
+  ({ FavoritesView } = require("./features/collections/CollectionViews.tsx"));
+});
+
+after(() => restoreTypeScript?.());
+
+test("openAgentWithPrompt & useAgentConversation interpolate holding costPrice and preserve custom prompt drafts", async () => {
+  const prevWindow = global.window;
+  global.window = { setInterval: () => 1, clearInterval() {} };
+  assert.equal(agentModel.openAgentWithPrompt({ code: "600519", name: "贵州茅台" }, "测试问题"), false);
+  let openedCount = 0;
+  agentModel.registerAgentOpener(() => { openedCount += 1; });
+  try {
+    assert.equal(agentModel.openAgentWithPrompt({ code: "600519", name: "贵州茅台" }, "   "), false);
+    assert.equal(
+      agentModel.openAgentWithPrompt(
+        { code: "510300", name: "沪深300ETF", assetType: "etf" },
+        "  请分析沪深300ETF轮动买点  ",
+        { title: "轮动诊断 · 沪深300ETF", userContext: { source: "rotation" } }
+      ),
+      true
+    );
+    assert.equal(openedCount, 1);
+    const customHandoff = agentModel.takeAgentHandoff();
+    assert.deepEqual(customHandoff, {
+      focus: { kind: "etf", code: "510300", name: "沪深300ETF" },
+      task: "custom",
+      prompt: "请分析沪深300ETF轮动买点",
+      title: "轮动诊断 · 沪深300ETF",
+      userContext: { source: "rotation" }
+    });
+
+    // 1. Holding handoff WITH costPrice auto-sends interpolated prompt instead of blank "成本价 元"
+    const startedPayloads = [];
+    const configuredApi = {
+      async state() {
+        return { configured: true, conversations: [], skillIds: [], memory: "" };
+      },
+      async start(payload) {
+        startedPayloads.push(payload);
+        return { conversationId: "conv-1", runId: "run-1" };
+      },
+      async conversation(id) {
+        return { id, title: "持仓诊断", focus: { code: "600519", name: "贵州茅台" }, createdAt: "", updatedAt: "", messages: [] };
+      },
+      async poll() {
+        return { runId: "run-1", conversationId: "conv-1", status: "done", steps: [], startedAt: "", elapsedMs: 10, model: "test" };
+      }
+    };
+    agentModel.openAgentFor({ code: "600519", name: "贵州茅台" }, "holding", { costPrice: 1480.5 });
+    const harness = createHookHarness(() => useAgentConversation(configuredApi));
+    try {
+      harness.render();
+      await harness.flush();
+      await harness.flush();
+      assert.equal(startedPayloads.length, 1);
+      assert.match(startedPayloads[0].message, /成本价 1480\.5 元/);
+      assert.doesNotMatch(startedPayloads[0].message, /成本价 元/);
+    } finally {
+      harness.dispose();
+    }
+
+    // 2. Custom prompt handoff when AI is unconfigured preserves prompt into draft instead of dropping it
+    const unconfiguredApi = {
+      ...configuredApi,
+      async state() {
+        return { configured: false, conversations: [], skillIds: [], memory: "" };
+      }
+    };
+    agentModel.openAgentWithPrompt({ code: "000001", name: "平安银行" }, "请对比平安银行与招商银行", { title: "多股对比" });
+    const draftHarness = createHookHarness(() => useAgentConversation(unconfiguredApi));
+    try {
+      draftHarness.render();
+      await draftHarness.flush();
+      await draftHarness.flush();
+      assert.equal(draftHarness.tree.draft, "请对比平安银行与招商银行");
+      assert.deepEqual(draftHarness.tree.focus, { code: "000001", name: "平安银行" });
+    } finally {
+      draftHarness.dispose();
+    }
+  } finally {
+    agentModel.registerAgentOpener(null);
+    global.window = prevWindow;
+  }
+});
+
+test("applyUiScale dispatches same-window UI_SCALE_CHANGED_EVENT", () => {
+  const prevWindow = global.window;
+  const prevDocument = global.document;
+  const prevCustomEvent = global.CustomEvent;
+  const received = [];
+  global.CustomEvent = class MockCustomEvent {
+    constructor(type, init) {
+      this.type = type;
+      this.detail = init?.detail;
+    }
+  };
+  global.document = { documentElement: { style: {}, dataset: {} } };
+  global.window = {
+    dispatchEvent(evt) {
+      received.push(evt);
+      return true;
+    }
+  };
+  try {
+    const applied = visualPreferences.applyUiScale(120);
+    assert.equal(applied, 120);
+    assert.equal(global.document.documentElement.style.zoom, "120%");
+    assert.equal(received.length, 1);
+    assert.equal(received[0].type, visualPreferences.UI_SCALE_CHANGED_EVENT);
+    assert.equal(received[0].detail, 120);
+  } finally {
+    global.window = prevWindow;
+    global.document = prevDocument;
+    global.CustomEvent = prevCustomEvent;
+  }
+});
+
+test("CockpitAddTrigger forwards strategy stop/target levels and LimitUpPool never renders duplicate +自选 buttons", () => {
+  let openedTarget = null;
+  const triggerTree = CockpitAddTrigger({
+    security: { code: "300750", name: "宁德时代", secid: "0.300750" },
+    source: "多股对比",
+    referencePrice: 210.5,
+    stopPrice: 198,
+    targetPrice: 236,
+    defaultNote: "等级 A · 主升趋势",
+    planned: false,
+    onOpen: (target) => { openedTarget = target; }
+  });
+  assert.match(triggerTree.props.title, /自动带入当前策略止损\/目标位/);
+  triggerTree.props.onClick({ stopPropagation() {} });
+  assert.deepEqual(openedTarget, {
+    code: "300750",
+    name: "宁德时代",
+    secid: "0.300750",
+    referencePrice: 210.5,
+    stopPrice: 198,
+    targetPrice: 236,
+    defaultNote: "等级 A · 主升趋势",
+    source: "多股对比"
+  });
+
+  // StockRowActions renders 问AI button when onAskAi is supplied
+  const actionsHtml = renderToStaticMarkup(React.createElement(StockRowActions, {
+    security: { code: "600519", name: "贵州茅台", secid: "1.600519", assetType: "stock" },
+    onAskAi() {},
+    compact: true
+  }));
+  assert.match(actionsHtml, /向 AI 询问 贵州茅台 600519/);
+  assert.match(actionsHtml, /问AI/);
+
+  // LimitUpPool with onToggleFavorite renders exactly ONE +自选 button per row (no duplicate standalone button)
+  const poolHtml = renderToStaticMarkup(React.createElement(LimitUpPool, {
+    items: [{ code: "600519", name: "贵州茅台", secid: "1.600519", latest: 1500, changePct: 10 }],
+    onOpen() {},
+    onAdd() {},
+    onToggleFavorite() {},
+    isFavorite: () => false
+  }));
+  assert.equal((poolHtml.match(/\+自选/g) || []).length, 1);
+});
+
+test("buildMultiStockComparePrompt, FactorScreenView, EtfRotationView, and FavoritesView expose complete closed-loop actions", () => {
+  const prompt = buildMultiStockComparePrompt(
+    [
+      { code: "600519", name: "贵州茅台", secid: "1.600519", assetType: "stock" },
+      { code: "000858", name: "五粮液", secid: "0.000858", assetType: "stock" }
+    ],
+    {
+      "600519": {
+        payload: {
+          security: { code: "600519", name: "贵州茅台", secid: "1.600519" },
+          quote: { latest: 1520, changePct: 2.35, industry: "白酒" },
+          history: [],
+          analysis: { mrs: 82, grade: "A", trendLabel: "多头主升", volumeRatio: 1.45, rsSector: 3.2, risks: [] }
+        }
+      }
+    }
+  );
+  assert.match(prompt, /贵州茅台（600519）：现价 1520\.00（\+2\.35%），MRS 82\/A/);
+  assert.match(prompt, /2\. 五粮液（000858）/);
+  assert.match(prompt, /横向PK/);
+
+  const factorHtml = renderToStaticMarkup(React.createElement(FactorScreenView, {
+    result: {
+      strategy: { id: "quality_value", name: "质量价值", summary: "高ROE低估值", weights: [] },
+      strategies: [],
+      reportPeriod: "2026-09-30",
+      generatedAt: "",
+      warnings: [],
+      note: "测试",
+      funnel: { universe: 100, tradable: 80, passedFilters: 20, scored: 20, candidates: 10, barsFailed: 0, qualified: 1 },
+      picks: [{
+        rank: 1,
+        code: "600519",
+        name: "贵州茅台",
+        industry: "白酒",
+        score: 91.2,
+        coveragePct: 100,
+        latest: 1520,
+        changePct: 1.5,
+        marketCapYi: 19000,
+        factors: {},
+        whySelected: [{ code: "roe", text: "ROE 前 5%", quality: "observed", source: "财报" }],
+        whyNow: [],
+        explanationQuality: { whySelected: "ok", whyNow: "ok" },
+        reportLabel: "2026Q3",
+        reportPeriod: "2026-09-30"
+      }]
+    },
+    plannedCodes: new Set(),
+    onOpenPlan() {},
+    onAskAi() {}
+  }));
+  assert.match(factorHtml, /\+驾驶舱/);
+  assert.match(factorHtml, /问AI/);
+
+  const rotationHtml = renderToStaticMarkup(React.createElement(EtfRotationView, {
+    report: {
+      config: { pool: ["513100"], safeAsset: "511880", lookback: 60, rebalance: "weekly", topN: 1, bufferPct: 2, costBps: 10, years: 5 },
+      warnings: [],
+      asOf: "2026-11-28",
+      signal: {
+        asOf: "2026-11-28",
+        holdings: [],
+        targets: [{ code: "513100", name: "纳指ETF", weightPct: 100 }],
+        idleWeightPct: 0,
+        idleTo: "银华日利",
+        needRebalance: true,
+        isRebalanceDay: true,
+        ranking: [{ code: "513100", name: "纳指ETF", momentumPct: 7.5, selected: true, positive: true }]
+      },
+      performance: null,
+      yearly: [],
+      sweep: [],
+      rebalances: []
+    },
+    onOpen() {},
+    plannedCodes: new Set(["513100"]),
+    onOpenPlan() {},
+    onAskAi() {}
+  }));
+  assert.match(rotationHtml, /已在驾驶舱/);
+  assert.match(rotationHtml, /问AI/);
+
+  const navigated = [];
+  const favHarness = createHookHarness(() => FavoritesView({
+    items: [],
+    monitors: { configs: {}, runtimes: {}, latestQuotes: {}, alerts: [], refreshing: false, storageError: "", save: () => true },
+    live: true,
+    onOpen() {},
+    onRemove() {},
+    onNavigate: (view) => navigated.push(view)
+  }), { runEffects: false });
+  try {
+    favHarness.render();
+    const emptyButtons = walk(favHarness.tree).filter(n => n.type === "button" && /去涨停池挑股|去策略选股/.test(String(n.props?.children || "")));
+    assert.equal(emptyButtons.length, 2);
+    emptyButtons[0].props.onClick();
+    emptyButtons[1].props.onClick();
+    assert.deepEqual(navigated, ["dashboard", "signals"]);
+  } finally {
+    favHarness.dispose();
+  }
+});

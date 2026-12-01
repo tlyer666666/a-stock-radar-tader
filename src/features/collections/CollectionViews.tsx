@@ -27,9 +27,10 @@ import { PageHeading, PanelTitle, Fact } from "../../components/terminal/Termina
 import { ConfirmDialog, type ConfirmDialogRequest } from "../../components/terminal/ConfirmDialog";
 import StockMonitorEditor from "../../components/StockMonitorEditor";
 import { emitAppToast } from "../cockpit/cockpitAdd";
+import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
 import StockRowActions from "../../components/StockRowActions";
-import { canOpenAgent, openAgentFor } from "../ai-agent/agentModel";
+import { canOpenAgent, openAgentFor, openAgentWithPrompt } from "../ai-agent/agentModel";
 import { useVirtualWindow } from "../../components/useVirtualWindow";
 import useStockMonitors from "../../useStockMonitors";
 import { startVisibleInterval } from "../../visiblePolling";
@@ -99,6 +100,7 @@ export function FavoritesView({
   onNavigate?: ((view: WorkspaceView) => void) | undefined;
 }) {
   const [editingCode, setEditingCode] = useState<string | null>(null);
+  const cockpit = useCockpitAdd();
   const listScrollRef = useRef<HTMLDivElement>(null);
   const virtual = useVirtualWindow({
     itemCount: items.length,
@@ -152,14 +154,57 @@ export function FavoritesView({
                 <div className="monitor-card-quote"><strong>{typeof latest === "number" && Number.isFinite(latest) && latest > 0 ? fmt(latest) : "—"}</strong>{!missingFields.includes("changePct") && typeof change === "number" && Number.isFinite(change) && <span className={change >= 0 ? "up" : "down"}>{change >= 0 ? "+" : ""}{fmt(change)}%</span>}<span className={`monitor-status ${config?.enabled && live ? "is-on" : ""}`}>{status}</span></div>
                 <p className="monitor-rule-summary">{config ? summarizeStockMonitor(config) : "尚未设置监控条件"}</p>
                 <div className="monitor-card-detail"><span>{statusDetail}</span>{lastSampleAt != null && lastSampleAt !== "" && <time>最近获取 {formatShanghaiTime(lastSampleAt)}</time>}</div>
-                <footer><button className="monitor-configure" onClick={() => setEditingCode(editingCode === item.code ? null : item.code)}><SlidersHorizontal size={14} />{config ? "编辑条件" : "设置条件"}</button>{config && <button onClick={() => { if (monitors.save(item.code, { ...config, enabled: !config.enabled })) setEditingCode(null); }}>{config.enabled ? "暂停监控" : "启用监控"}</button>}<button onClick={() => onOpen(item)}>个股分析<ChevronRight size={14} /></button></footer>
+                <footer>
+                  <button className="monitor-configure" onClick={() => setEditingCode(editingCode === item.code ? null : item.code)}><SlidersHorizontal size={14} />{config ? "编辑条件" : "设置条件"}</button>
+                  {config && <button onClick={() => { if (monitors.save(item.code, { ...config, enabled: !config.enabled })) setEditingCode(null); }}>{config.enabled ? "暂停监控" : "启用监控"}</button>}
+                  <CockpitAddTrigger
+                    security={{ code: item.code, name: item.name, secid: item.secid || inferSecid(item.code) }}
+                    source="自选监控"
+                    referencePrice={typeof latest === "number" && Number.isFinite(latest) && latest > 0 ? latest : null}
+                    defaultNote={config ? summarizeStockMonitor(config) : undefined}
+                    planned={cockpit.plannedCodes.has(item.code)}
+                    onOpen={cockpit.open}
+                  />
+                  {canOpenAgent() && /^\d{6}$/.test(item.code) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (config) {
+                          openAgentWithPrompt(
+                            { code: item.code, name: item.name, assetType: item.assetType },
+                            `我正在自选监控 ${item.name}（${item.code}），设置的盯盘条件是「${summarizeStockMonitor(config)}」${evaluation?.detail ? `，当前状态：${evaluation.detail}` : ""}。请结合多周期趋势、筹码成本与风险收益比，评估该盯盘条件是否合理，以及触发后该如何操作。`,
+                            { title: `盯盘复核 · ${item.name}` }
+                          );
+                        } else {
+                          openAgentFor({ code: item.code, name: item.name, assetType: item.assetType }, "full");
+                        }
+                      }}
+                    >
+                      <MessagesSquare size={13} />问AI
+                    </button>
+                  )}
+                  <button onClick={() => onOpen(item)}>个股分析<ChevronRight size={14} /></button>
+                </footer>
                 {editingCode === item.code && <StockMonitorEditor stock={item} config={config} onCancel={() => setEditingCode(null)} onSave={next => { const ok = monitors.save(item.code, next); if (ok) setEditingCode(null); return ok; }} />}
               </article>;
             })}</div>
             {virtual.enabled && virtual.bottomSpacerHeight > 0 && <div aria-hidden="true" style={{ height: virtual.bottomSpacerHeight }} />}
           </div>
-        ) : <div className="favorites-empty"><Star size={32} /><b>自选监控还是空的</b><span>到涨停池点击“监控”，或在个股分析中点击“加入自选”。</span></div>}
+        ) : (
+          <div className="favorites-empty">
+            <Star size={32} />
+            <b>自选监控还是空的</b>
+            <span>在涨停池、策略选股点击“+自选”，或在个股分析顶栏点击“加入自选”，即可持续盯盘提醒。</span>
+            {onNavigate && (
+              <div className="ai-picks-quick-actions" style={{ marginTop: 8 }}>
+                <button type="button" className="secondary-btn" onClick={() => onNavigate("dashboard")}>去涨停池挑股</button>
+                <button type="button" className="secondary-btn" onClick={() => onNavigate("signals")}>去策略选股</button>
+              </div>
+            )}
+          </div>
+        )}
       </section>
+      {cockpit.modal}
       {monitors.alerts.length > 0 && (
         <section className="panel monitor-alert-panel">
           <header>
@@ -303,94 +348,97 @@ export function HoldingsView({
     }
     quoteRefreshPending.current = requestId;
     setRefreshing(true);
-    const results: Array<readonly [string, { quote: Record<string, unknown>; updatedAt: string } | null]> = [];
-    const api = window.stockApi as unknown as OptionalQuoteApi;
-    let missingItems: HoldingItem[] = [...items];
-    if (typeof api?.getBatchQuotes === "function") {
-      // 批量优先：一次调用最多 200 只，失败或缺失的股票落到逐只兜底（停牌、北交所边缘代码）。
-      try {
-        const securities = items.map(item => ({ code: item.code, secid: item.secid || inferSecid(item.code), assetType: item.assetType || "stock" }));
-        const batch = await api.getBatchQuotes(securities);
-        const rows = batch?.quotes as unknown;
-        const byCode = new Map<string, Record<string, unknown>>();
-        if (Array.isArray(rows)) {
-          for (const row of rows) {
-            if (row && typeof row === "object") {
-              const rec = row as Record<string, unknown>;
-              const rowCode = String(rec.code || "");
-              if (rowCode) byCode.set(rowCode, rec);
+    try {
+      const results: Array<readonly [string, { quote: Record<string, unknown>; updatedAt: string } | null]> = [];
+      const api = window.stockApi as unknown as OptionalQuoteApi;
+      let missingItems: HoldingItem[] = [...items];
+      if (typeof api?.getBatchQuotes === "function") {
+        // 批量优先：一次调用最多 200 只，失败或缺失的股票落到逐只兜底（停牌、北交所边缘代码）。
+        try {
+          const securities = items.map(item => ({ code: item.code, secid: item.secid || inferSecid(item.code), assetType: item.assetType || "stock" }));
+          const batch = await api.getBatchQuotes(securities);
+          const rows = batch?.quotes as unknown;
+          const byCode = new Map<string, Record<string, unknown>>();
+          if (Array.isArray(rows)) {
+            for (const row of rows) {
+              if (row && typeof row === "object") {
+                const rec = row as Record<string, unknown>;
+                const rowCode = String(rec.code || "");
+                if (rowCode) byCode.set(rowCode, rec);
+              }
+            }
+          } else if (rows && typeof rows === "object") {
+            for (const [key, row] of Object.entries(rows as Record<string, unknown>)) {
+              if (row && typeof row === "object") {
+                const rec = row as Record<string, unknown>;
+                const rowCode = String(rec.code || key || "");
+                if (rowCode) byCode.set(rowCode, rec);
+              }
             }
           }
-        } else if (rows && typeof rows === "object") {
-          for (const [key, row] of Object.entries(rows as Record<string, unknown>)) {
-            if (row && typeof row === "object") {
-              const rec = row as Record<string, unknown>;
-              const rowCode = String(rec.code || key || "");
-              if (rowCode) byCode.set(rowCode, rec);
+          const stillMissing: HoldingItem[] = [];
+          for (const item of items) {
+            const row = byCode.get(item.code);
+            const latest = Number(row?.latest ?? row?.price);
+            if (row && Number.isFinite(latest) && latest > 0) {
+              const normalizedQuote = row.latest === latest ? row : { ...row, latest };
+              results.push([item.code, {
+                quote: normalizedQuote,
+                updatedAt: String(row.quoteAt || row.updatedAt || batch?.fetchedAt || new Date().toISOString())
+              }] as const);
+            } else {
+              stillMissing.push(item);
             }
           }
+          missingItems = stillMissing;
+        } catch {
+          // 批量整体失败：落到逐只兜底
         }
-        const stillMissing: HoldingItem[] = [];
-        for (const item of items) {
-          const row = byCode.get(item.code);
-          const latest = Number(row?.latest ?? row?.price);
-          if (row && Number.isFinite(latest) && latest > 0) {
-            const normalizedQuote = row.latest === latest ? row : { ...row, latest };
-            results.push([item.code, {
-              quote: normalizedQuote,
-              updatedAt: String(row.quoteAt || row.updatedAt || batch?.fetchedAt || new Date().toISOString())
-            }] as const);
-          } else {
-            stillMissing.push(item);
-          }
-        }
-        missingItems = stillMissing;
-      } catch {
-        // 批量整体失败：落到逐只兜底
       }
+      // 批量缺失/无效、返回空集或整体失败时，对缺失标的执行 4 并发逐只兜底。
+      if (missingItems.length > 0 && requestId === quoteRefreshRequestId.current) {
+        if (typeof window.stockApi?.getQuoteSnapshot === "function") {
+          const pending = [...missingItems];
+          const workerCount = Math.min(4, pending.length);
+          await Promise.all(Array.from({ length: workerCount }, async () => {
+            while (pending.length && requestId === quoteRefreshRequestId.current) {
+              const item = pending.shift();
+              if (!item) return;
+              try {
+                const snapshot = await window.stockApi.getQuoteSnapshot(item);
+                const rawQuote = snapshot?.quote as Record<string, unknown> | undefined;
+                const latest = Number(rawQuote?.latest ?? rawQuote?.price);
+                results.push([item.code, rawQuote && Number.isFinite(latest) && latest > 0
+                  ? {
+                      quote: rawQuote.latest === latest ? rawQuote : { ...rawQuote, latest },
+                      updatedAt: snapshot.updatedAt || new Date().toISOString()
+                    }
+                  : null] as const);
+              } catch {
+                results.push([item.code, null] as const);
+              }
+            }
+          }));
+        } else {
+          for (const item of missingItems) {
+            results.push([item.code, null] as const);
+          }
+        }
+      }
+      if (requestId !== quoteRefreshRequestId.current) return;
+      setQuotes((current) => {
+        const next: typeof current = {};
+        for (const [itemCode, snapshot] of results) {
+          next[itemCode] = snapshot
+            ? { ...snapshot, failed: false }
+            : { quote: current[itemCode]?.quote || null, updatedAt: current[itemCode]?.updatedAt || "", failed: true };
+        }
+        return next;
+      });
+    } finally {
+      if (quoteRefreshPending.current === requestId) quoteRefreshPending.current = null;
+      if (requestId === quoteRefreshRequestId.current) setRefreshing(false);
     }
-    // 批量缺失/无效、返回空集或整体失败时，对缺失标的执行 4 并发逐只兜底。
-    if (missingItems.length > 0 && requestId === quoteRefreshRequestId.current) {
-      if (typeof window.stockApi?.getQuoteSnapshot === "function") {
-        const pending = [...missingItems];
-        const workerCount = Math.min(4, pending.length);
-        await Promise.all(Array.from({ length: workerCount }, async () => {
-          while (pending.length && requestId === quoteRefreshRequestId.current) {
-            const item = pending.shift();
-            if (!item) return;
-            try {
-              const snapshot = await window.stockApi.getQuoteSnapshot(item);
-              const rawQuote = snapshot?.quote as Record<string, unknown> | undefined;
-              const latest = Number(rawQuote?.latest ?? rawQuote?.price);
-              results.push([item.code, rawQuote && Number.isFinite(latest) && latest > 0
-                ? {
-                    quote: rawQuote.latest === latest ? rawQuote : { ...rawQuote, latest },
-                    updatedAt: snapshot.updatedAt || new Date().toISOString()
-                  }
-                : null] as const);
-            } catch {
-              results.push([item.code, null] as const);
-            }
-          }
-        }));
-      } else {
-        for (const item of missingItems) {
-          results.push([item.code, null] as const);
-        }
-      }
-    }
-    if (quoteRefreshPending.current === requestId) quoteRefreshPending.current = null;
-    if (requestId !== quoteRefreshRequestId.current) return;
-    setQuotes((current) => {
-      const next: typeof current = {};
-      for (const [itemCode, snapshot] of results) {
-        next[itemCode] = snapshot
-          ? { ...snapshot, failed: false }
-          : { quote: current[itemCode]?.quote || null, updatedAt: current[itemCode]?.updatedAt || "", failed: true };
-      }
-      return next;
-    });
-    if (requestId === quoteRefreshRequestId.current) setRefreshing(false);
   }, [items]);
 
   useEffect(() => {
