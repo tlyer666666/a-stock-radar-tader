@@ -1,5 +1,5 @@
 import type { SavedTrendPlan } from "../../trendWorkspace";
-import type { StockMonitorConfig, StockMonitorEvaluation } from "../../stockMonitorRules";
+import { MAX_MONITOR_CONDITIONS, type StockMonitorConfig, type StockMonitorEvaluation } from "../../stockMonitorRules";
 import type { TItem } from "../t-assistant/tStore";
 import type { TRuntime } from "../t-assistant/useTAssistant";
 import type { MarketSessionPhase } from "../../copilotBriefing";
@@ -356,6 +356,50 @@ export function buildReconciliationNoteText(row: PlanReconciliationRow, dateTag:
     row.detail
   ].filter(Boolean);
   return parts.join(" · ");
+}
+
+/** 把计划的止损价与预期目标价同步成实时条件盯盘配置（保留其他已有自定义条件）。 */
+export function buildPlanMonitorConfig(
+  plan: SavedTrendPlan,
+  existing?: StockMonitorConfig | null
+): StockMonitorConfig | null {
+  const stop = toNum(plan.candidate?.plan?.stop);
+  const target = toNum(plan.reviewDraft?.fields?.targetPrice);
+  if (!stop && !target) return null;
+  const nextPlanConditions: StockMonitorConfig["conditions"] = [];
+  if (stop) nextPlanConditions.push({ id: "plan-stop", field: "latest", operator: "lte", value: stop });
+  if (target && (!stop || target > stop)) nextPlanConditions.push({ id: "plan-target", field: "latest", operator: "gte", value: target });
+  if (!nextPlanConditions.length) return null;
+  const preserved = (existing?.conditions || [])
+    .filter(cond => cond.id !== "plan-stop" && cond.id !== "plan-target")
+    .slice(0, Math.max(0, MAX_MONITOR_CONDITIONS - nextPlanConditions.length));
+  return {
+    enabled: true,
+    mode: "any",
+    cooldownMinutes: existing?.cooldownMinutes && existing.cooldownMinutes >= 1 ? existing.cooldownMinutes : 10,
+    conditions: [...nextPlanConditions, ...preserved]
+  };
+}
+
+/** 生成当日全部已对账观察股的一页汇总复盘笔记正文。 */
+export function buildDailyReconciliationSummaryNote(rows: PlanReconciliationRow[], dateTag: string): string {
+  const priced = rows.filter(row => row.latestPrice !== null);
+  if (!priced.length) return "";
+  const countOf = (status: PlanReconciliationRow["status"]) => priced.filter(row => row.status === status).length;
+  const summaryParts = [
+    countOf("stop-hit") ? `破止损 ${countOf("stop-hit")}` : "",
+    countOf("target-hit") ? `达目标 ${countOf("target-hit")}` : "",
+    countOf("in-band") ? `买点区 ${countOf("in-band")}` : "",
+    countOf("above-band") ? `高于上限 ${countOf("above-band")}` : "",
+    countOf("below-band") ? `接近防守 ${countOf("below-band")}` : ""
+  ].filter(Boolean);
+  const header = `[盘后汇总 ${dateTag}] 驾驶舱对账 ${priced.length} 只${summaryParts.length ? `（${summaryParts.join(" · ")}）` : ""}`;
+  const lines = priced.slice(0, 12).map(row => {
+    const sec = row.plan.candidate.security;
+    const chg = row.changePct !== null ? `${row.changePct >= 0 ? "+" : ""}${row.changePct.toFixed(1)}%` : "";
+    return `- ${sec.name}(${sec.code}) ${row.statusLabel}：收 ${row.latestPrice!.toFixed(2)}${chg ? `(${chg})` : ""} · ${row.detail}`;
+  });
+  return [header, ...lines].join("\n");
 }
 
 export type PreopenAuctionRow = {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Command, Compass, Search, TrendingUp, X, Zap } from "lucide-react";
 import { buildPaletteEntries, type PaletteActionItem, type PaletteEntry } from "./quickPaletteModel";
 import { inferSecid } from "../../domain/securityIdentifiers";
+import { canOpenAgent, openAgentFor } from "../../features/ai-agent/agentModel";
 
 type QuickPaletteProps = {
   open: boolean;
@@ -170,6 +171,20 @@ export default function QuickPaletteModal({
                 setActiveIndex(i => (entries.length ? (i - 1 + entries.length) % entries.length : 0));
               } else if (event.key === "Enter") {
                 event.preventDefault();
+                if (event.shiftKey && canOpenAgent()) {
+                  const chosen = entries[activeIndex];
+                  if (chosen?.kind === "stock") {
+                    onClose();
+                    openAgentFor({ code: chosen.security.code, name: chosen.security.name, assetType: chosen.security.assetType }, "full");
+                    return;
+                  }
+                  if (/^\d{6}$/.test(query.trim())) {
+                    const code = query.trim();
+                    onClose();
+                    openAgentFor({ code, name: code }, "full");
+                    return;
+                  }
+                }
                 if (entries[activeIndex]) executeEntry(entries[activeIndex]);
                 else if (/^\d{6}$/.test(query.trim())) {
                   const code = query.trim();
@@ -220,7 +235,7 @@ export default function QuickPaletteModal({
 
         <footer className="quick-palette-foot">
           <span><Command size={12} />K / Ctrl+K 打开</span>
-          <span>↑↓ 选择 · Enter 打开 · Esc 关闭</span>
+          <span>↑↓ 选择 · Enter 打开{canOpenAgent() ? " · Shift+Enter 问AI" : ""} · Esc 关闭</span>
         </footer>
       </section>
     </dialog>
