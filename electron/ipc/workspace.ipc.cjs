@@ -338,6 +338,8 @@ function registerWorkspaceIpc({
       throw Object.assign(new Error("恢复准备已失效，请重新选择备份"), { code: "BACKUP_EXPIRED" });
     }
     if (restorePreparing || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
+    // 调用方必须是受信主窗口：校验放在丢弃暂存快照和任何副作用之前，失败时暂存的恢复仍可重试。
+    if (trustedMainWebContents() !== event.sender) throw Object.assign(new Error("只有主窗口可以执行恢复"), { code: "BACKUP_UNTRUSTED" });
     const { snapshot } = stagedRestore;
     clearStagedRestore();
     restoreCommitting = true;

@@ -10,6 +10,18 @@ function busyError(message = '计算任务繁忙，请等待当前任务结束�
 
 // A slot belongs to the physical worker until exit/termination has completed,
 // even when its caller has already been rejected by cancellation or timeout.
+// worker 里抛出的错误只能以纯数据跨线程：重建时带回 name/code（白名单字符），
+// 否则 TypeError 这类内部 bug 会被当成用户级错误原样展示，按类型分支的逻辑也全部失效。
+function workerFailure(message) {
+  const error = new Error(String(message?.error || '工作线程计算失败'));
+  if (typeof message?.name === 'string' && /^[A-Za-z]{1,40}$/.test(message.name)) error.name = message.name;
+  if (typeof message?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(message.code)) error.code = message.code;
+  return error;
+}
+// runner 自己的超时和 job 层超时是同一件事：统一成 JOB_TIMEOUT，界面才会给出「可重试」。
+function timeoutFailure(message) {
+  return Object.assign(new Error(message), { name: 'TimeoutError', code: 'JOB_TIMEOUT' });
+}
 function createWorkerRunner({ WorkerClass = Worker, maxConcurrent = 2, maxQueued = 4, timeoutMs = 120000, now = () => performance.now() } = {}) {
   const active = new Set();
   const queue = [];
@@ -66,11 +78,11 @@ function createWorkerRunner({ WorkerClass = Worker, maxConcurrent = 2, maxQueued
     try {
       // Expiry can precede its timer callback; remove expired inputs even when
       // all physical workers are still occupied. finish() must not recurse.
-      for (const job of [...queue]) if (now() >= job.deadlineAt) finish(job, { error: new Error(job.timeoutMessage) });
+      for (const job of [...queue]) if (now() >= job.deadlineAt) finish(job, { error: timeoutFailure(job.timeoutMessage) });
       while (active.size < maxConcurrent && queue.length) {
         const job = queue.shift();
         if (job.settled) continue;
-        if (now() >= job.deadlineAt) { finish(job, { error: new Error(job.timeoutMessage) }); continue; }
+        if (now() >= job.deadlineAt) { finish(job, { error: timeoutFailure(job.timeoutMessage) }); continue; }
         active.add(job);
         try {
           job.worker = new WorkerClass(job.filename, { workerData: job.data });
@@ -80,9 +92,9 @@ function createWorkerRunner({ WorkerClass = Worker, maxConcurrent = 2, maxQueued
           continue;
         }
         job.worker.once('message', message => {
-          if (now() >= job.deadlineAt) finish(job, { error: new Error(job.timeoutMessage) });
+          if (now() >= job.deadlineAt) finish(job, { error: timeoutFailure(job.timeoutMessage) });
           else if (message?.ok) finish(job, { value: message.value });
-          else finish(job, { error: new Error(String(message?.error || '工作线程计算失败')) });
+          else finish(job, { error: workerFailure(message) });
         });
         job.worker.on('error', error => finish(job, { error }));
         job.worker.once('exit', code => finish(job, {
@@ -115,7 +127,7 @@ function createWorkerRunner({ WorkerClass = Worker, maxConcurrent = 2, maxQueued
           : timeoutMs;
         job.deadlineAt = now() + effectiveTimeoutMs;
         job.timeoutMessage = timeoutMessage;
-        job.timer = setTimeout(() => finish(job, { error: new Error(timeoutMessage) }), effectiveTimeoutMs);
+        job.timer = setTimeout(() => finish(job, { error: timeoutFailure(timeoutMessage) }), effectiveTimeoutMs);
         signal?.addEventListener('abort', job.abort, { once: true });
         queue.push(job);
         pump();

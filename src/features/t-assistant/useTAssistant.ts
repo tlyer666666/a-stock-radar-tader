@@ -77,6 +77,7 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
   const [volatilities, setVolatilities] = useState<Record<string, number | null>>({});
   const volatilitiesRef = useRef(volatilities);
   volatilitiesRef.current = volatilities;
+  const volatilityRetryRef = useRef<Record<string, number>>({});
   const [saveError, setSaveError] = useState(false);
   const [clockTick, setClockTick] = useState(Date.now);
   const storeRef = useRef(store);
@@ -154,7 +155,10 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
       if (mountedRef.current && hasItem()) {
         patchShare(item.code, { share, loading: false, error: "", updatedAt: Date.now(), source: String(response?.source || "") });
       }
-      if (hasItem() && volatilitiesRef.current[item.code] === undefined && window.stockApi?.getChart) {
+      const volatilityRetryAt = volatilityRetryRef.current[item.code] || 0;
+      if (hasItem() && volatilitiesRef.current[item.code] === undefined && Date.now() >= volatilityRetryAt && window.stockApi?.getChart) {
+        // 先占位 5 分钟：请求在途或失败期间不重复发；成功后由 volatilities 的值接管。
+        volatilityRetryRef.current[item.code] = Date.now() + 5 * 60_000;
         void window.stockApi.getChart(security, "101", { limit: 15 }).then((dailyRes) => {
           const bars = Array.isArray(dailyRes) ? dailyRes : dailyRes?.rows || [];
           const amplitudes: number[] = [];

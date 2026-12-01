@@ -177,7 +177,7 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
     const framework = snapFramework(snap);
     return async market => {
       const recentLessons = (kind === "rank" || kind === "custom")
-        ? await recentMissLessons(String(input?.asOfDate || ""), 4)
+        ? await recentMissLessons(String(input?.asOfDate || ""), 6)
         : [];
       // 策略候选也带了日线体检数据时（桌面版），同样按框架打分；没有体检数据时退回按规则指标打分。
       if (kind === "custom" || (kind === "rank" && Array.isArray(input?.profiles) && input.profiles.length)) {
@@ -434,6 +434,31 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
     const byModel = bucketMap();
     const byFramework = bucketMap();
     const byCycle = bucketMap();
+    const byDimensionMap = new Map();
+    const seenDimSample = new Set();
+    const recordDimension = (asOfDate, code, dim, sample, isHighRated, miss) => {
+      const id = String(dim?.id || "").trim();
+      const label = String(dim?.label || id).trim();
+      const dimScore = Number(dim?.score);
+      if (!id || !Number.isFinite(dimScore)) return;
+      const dedupeKey = `${asOfDate}:${code}:${id}`;
+      if (seenDimSample.has(dedupeKey)) return;
+      seenDimSample.add(dedupeKey);
+      let entry = byDimensionMap.get(id);
+      if (!entry) {
+        entry = { id, label, highSamples: [], lowSamples: [], midSamples: [], highRatedLowDimTotal: 0, highRatedLowDimMisses: 0 };
+        byDimensionMap.set(id, entry);
+      }
+      if (sample) {
+        if (dimScore >= 70) entry.highSamples.push(sample);
+        else if (dimScore < 50) entry.lowSamples.push(sample);
+        else entry.midSamples.push(sample);
+      }
+      if (isHighRated && dimScore < 50 && sample) {
+        entry.highRatedLowDimTotal += 1;
+        if (miss) entry.highRatedLowDimMisses += 1;
+      }
+    };
     const recordBucket = (map, key, label, sublabel, sample, miss, highScoreEvaluatedInc, totalInc) => {
       let bucket = map.get(key);
       if (!bucket) {
@@ -483,6 +508,10 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
         recordBucket(byModel, modelLabel, modelLabel, modelSub, sample, miss, highScoreEvaluatedInc, 1);
         recordBucket(byFramework, `${frameworkId}:${frameworkLabel}`, frameworkLabel, "", sample, miss, highScoreEvaluatedInc, 1);
         recordBucket(byCycle, cycleLabel, cycleLabel, "", sample, miss, highScoreEvaluatedInc, 1);
+        if (hasOutcome && Array.isArray(item.dims) && item.dims.length) {
+          const outcomeSample = { code, outcome };
+          for (const dim of item.dims) recordDimension(asOfDate, code, dim, outcomeSample, score >= 75, miss);
+        }
 
         if (miss) {
           const dedupeKey = `${asOfDate}:${code}`;
@@ -540,10 +569,54 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
       })
       .sort((a, b) => (b.t3?.winRatePct ?? b.t1?.winRatePct ?? -1) - (a.t3?.winRatePct ?? a.t1?.winRatePct ?? -1) || b.sampleCount - a.sampleCount);
 
+    const byDimension = [...byDimensionMap.values()]
+      .map(entry => {
+        const highStats = summarizeOutcomes(entry.highSamples);
+        const lowStats = summarizeOutcomes(entry.lowSamples);
+        const highAvg = highStats?.t3?.avgPct ?? highStats?.t1?.avgPct ?? null;
+        const lowAvg = lowStats?.t3?.avgPct ?? lowStats?.t1?.avgPct ?? null;
+        const effectiveSpreadPct = highAvg !== null && lowAvg !== null ? Math.round((highAvg - lowAvg) * 100) / 100 : null;
+        const trapMissRatePct = entry.highRatedLowDimTotal >= 2
+          ? Math.round((entry.highRatedLowDimMisses / entry.highRatedLowDimTotal) * 100)
+          : null;
+        return {
+          id: entry.id,
+          label: entry.label,
+          highCount: entry.highSamples.length,
+          lowCount: entry.lowSamples.length,
+          highT3WinRatePct: highStats?.t3?.winRatePct ?? highStats?.t1?.winRatePct ?? null,
+          highAvgPct: highAvg,
+          lowT3WinRatePct: lowStats?.t3?.winRatePct ?? lowStats?.t1?.winRatePct ?? null,
+          lowAvgPct: lowAvg,
+          lowStopHitRatePct: lowStats?.stopHitRatePct ?? null,
+          effectiveSpreadPct,
+          trapMissRatePct
+        };
+      })
+      .filter(row => row.highCount + row.lowCount > 0)
+      .sort((a, b) => (b.effectiveSpreadPct ?? -999) - (a.effectiveSpreadPct ?? -999) || (b.highCount + b.lowCount) - (a.highCount + a.lowCount));
+
+    const cycleBuckets = finalizeBuckets(byCycle);
+    const regimeInsights = [];
+    for (const dim of byDimension) {
+      if (dim.trapMissRatePct !== null && dim.trapMissRatePct >= 50) {
+        regimeInsights.push(`[维度归因] 高分股若「${dim.label}」低于50分，近${dates.length}日失手率达 ${dim.trapMissRatePct}%${dim.lowStopHitRatePct !== null ? `（触止损率 ${dim.lowStopHitRatePct}%）` : ""}，严禁忽视该维度短板`);
+      } else if (dim.effectiveSpreadPct !== null && dim.effectiveSpreadPct >= 2 && dim.highCount >= 2 && dim.lowCount >= 2) {
+        regimeInsights.push(`[维度归因] 「${dim.label}」高分组相对低分组超额 +${dim.effectiveSpreadPct}%，当前市场对该维度区分度高`);
+      }
+      if (regimeInsights.length >= 2) break;
+    }
+    for (const cyc of cycleBuckets) {
+      if (cyc.label !== "未市场复盘" && cyc.sampleCount >= 3 && cyc.missRatePct !== null && cyc.missRatePct >= 50) {
+        regimeInsights.push(`[周期归因] 「${cyc.label}」阶段高分股失手率达 ${cyc.missRatePct}%，该周期须收紧追高并抬高赔率门槛`);
+        break;
+      }
+    }
+
     const recentMisses = [...missByKey.values()]
       .sort((a, b) => b.asOfDate.localeCompare(a.asOfDate) || b.score - a.score)
       .slice(0, 6);
-    const recentLessons = recentMisses.slice(0, 4).map(item => item.lesson);
+    const recentLessons = [...regimeInsights.slice(0, 2), ...recentMisses.slice(0, 4).map(item => item.lesson)].slice(0, 6);
 
     const lookbacks = entries.filter(entry => entry.kind === "lookback" && entry.value);
     const hitRates = lookbacks.map(entry => Number(entry.value.hitRatePct)).filter(Number.isFinite);
@@ -554,7 +627,9 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
       evaluatedSamples,
       byModel: finalizeBuckets(byModel),
       byFramework: finalizeBuckets(byFramework),
-      byCycle: finalizeBuckets(byCycle),
+      byCycle: cycleBuckets,
+      byDimension,
+      regimeInsights,
       recentMisses,
       recentLessons,
       lookbackStats: {
@@ -774,7 +849,8 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
     async test(config) {
       const probe = clientFor(config);
       const started = now();
-      const result = await probe.chat({ system: "只输出 JSON。", user: "返回 {\"ok\":true}", json: true, maxTokens: 20 });
+      // 「测试连接」一定真的发一次请求：不受失败冷却影响（用户多半刚充了值或换了令牌）；通过后冷却随之解除。
+      const result = await probe.chat({ system: "只输出 JSON。", user: "返回 {\"ok\":true}", json: true, maxTokens: 20, bypassCooldown: true });
       return { ok: result?.ok === true || Boolean(result), latency: Math.max(0, now() - started), model: probe.model() };
     }
   };
@@ -933,8 +1009,9 @@ function combineRankings(results, input) {
     if (caps.length) score = Math.min(score, CAP_SCORE);
     const spread = scores.length > 1 ? Math.max(...values) - Math.min(...values) : 0;
     const disagreementDetail = buildDisagreementDetail(answered, spread);
-    const extras = Object.fromEntries(["trend", "volume", "keyLevels", "reason", "framework", "orchestration"]
+    const extras = Object.fromEntries(["trend", "volume", "keyLevels", "reason", "framework", "orchestration", "role", "bullCase", "bearCase", "falsification"]
       .filter(key => typeof primary[key] === "string").map(key => [key, primary[key]]));
+    if (primary.tradePlan && typeof primary.tradePlan === "object") extras.tradePlan = primary.tradePlan;
     for (const key of ["plays", "situation"]) if (Array.isArray(primary[key])) extras[key] = primary[key];
     if (bases.length) Object.assign(extras, { base: Math.round(bases.reduce((sum, value) => sum + value, 0) / bases.length), dims: primary.dims || [] });
     return { code: primary.code, name: primary.name, score, rating: ratingFor(score),
@@ -967,7 +1044,13 @@ function compactProfiles(profiles) {
     ...(item.announcementsAvailable === false ? { announcementsAvailable: false } : {}),
     noticeCount: Array.isArray(item.announcements) && item.announcementsAvailable !== false ? item.announcements.length : null,
     noticeNegative: Array.isArray(item.announcements) ? item.announcements.filter(row => row?.direction === "利空" || row?.direction === "多空交织").length : null,
-    noticeRisk: Array.isArray(item.announcements) && item.announcements.some(row => (row?.risk ?? 0) >= 3)
+    noticeRisk: Array.isArray(item.announcements) && item.announcements.some(row => (row?.risk ?? 0) >= 3),
+    ...(item.weekly ? { weekly: { alignment: item.weekly.alignment, resonance: item.weekly.resonance, pos120Pct: item.weekly.pos120Pct ?? null } } : {}),
+    ...(item.chip ? { chip: { avwap20: item.chip.avwap20 ?? null, vsAvwap20Pct: item.chip.vsAvwap20Pct ?? null, profitRatioPct: item.chip.profitRatioPct ?? null, overheadPressurePct: item.chip.overheadPressurePct ?? null, pressureLevel: item.chip.pressureLevel || "" } } : {}),
+    ...(item.riskReward ? { riskReward: { atrPct: item.riskReward.atrPct ?? null, stopPrice: item.riskReward.stopPrice ?? null, target1Price: item.riskReward.target1Price ?? null, rrRatio: item.riskReward.rrRatio ?? null, rrGrade: item.riskReward.rrGrade || "" } } : {}),
+    ...(item.relativeStrength ? { relativeStrength: { benchName: item.relativeStrength.benchName || "沪深300", rs5: item.relativeStrength.rs5 ?? null, rs20: item.relativeStrength.rs20 ?? null, rsTrend: item.relativeStrength.rsTrend || "" } } : {}),
+    ...(item.fundamentals ? { fundamentals: { label: item.fundamentals.label || "", peTtm: item.fundamentals.peTtm ?? null, pb: item.fundamentals.pb ?? null, roePct: item.fundamentals.roePct ?? null, netProfitYoyPct: item.fundamentals.netProfitYoyPct ?? null, profitAccel: item.fundamentals.profitAccel || "", cashflowQuality: item.fundamentals.cashflowQuality || "", qualityGrade: item.fundamentals.qualityGrade || "", redFlags: Array.isArray(item.fundamentals.redFlags) ? item.fundamentals.redFlags.slice(0, 3) : [] } } : {}),
+    ...(item.ecologicalRole ? { ecologicalRole: String(item.ecologicalRole).slice(0, 12) } : {})
   }));
 }
 
@@ -977,19 +1060,49 @@ function withLimitReasons(picks, market) {
   return (Array.isArray(picks) ? picks : []).map(item => byCode[item?.code]?.reason ? { ...item, limitReason: byCode[item.code].reason } : item);
 }
 
-/** 把涨停生态（扶摇）整理成 AI 需要的市场背景。 */
-function marketFromEcology(data) {
-  if (!data?.available) return null;
-  const limitUp = data.limitUp || {};
+/** 把涨停生态（扶摇）与可选指数趋势整理成 AI 需要的市场背景（含大盘周期与风格偏向）。 */
+function marketFromEcology(data, indices = null) {
+  const hasEcology = Boolean(data?.available);
+  const cleanIndices = Array.isArray(indices) ? indices.filter(item => item && item.name) : [];
+  if (!hasEcology && !cleanIndices.length) return null;
+  const limitUp = data?.limitUp || {};
+  const limitUpCount = Number.isInteger(limitUp.count) ? limitUp.count : null;
+  const limitDownCount = Number.isInteger(data?.limitDown?.count) ? data.limitDown.count : null;
+  const sealRatePct = Number.isFinite(data?.sealRate) ? data.sealRate * 100 : null;
+  const above60 = cleanIndices.filter(item => item.aboveMa60 === true).length;
+  const below60 = cleanIndices.filter(item => item.aboveMa60 === false).length;
+  let regime = "震荡均衡";
+  if ((above60 >= 3 && (limitUpCount === null || limitUpCount >= 55) && (limitUpCount === null || limitDownCount === null || limitUpCount > limitDownCount * 2))
+    || (limitUpCount !== null && limitUpCount >= 80 && (sealRatePct === null || sealRatePct >= 68))) {
+    regime = "进攻";
+  } else if ((below60 >= 3 && (limitDownCount === null || limitDownCount >= 15))
+    || (limitUpCount !== null && limitUpCount < 35)
+    || (sealRatePct !== null && sealRatePct < 55)) {
+    regime = "防守";
+  }
+  const hs300 = cleanIndices.find(item => item.name === "沪深300");
+  const cyb = cleanIndices.find(item => item.name === "创业板指");
+  const allA = cleanIndices.find(item => item.name === "中证全指");
+  let styleBias = "";
+  if (Number.isFinite(cyb?.return20) && Number.isFinite(hs300?.return20)) {
+    const diff = cyb.return20 - hs300.return20;
+    styleBias = diff >= 3 ? "成长小盘占优" : diff <= -3 ? "大盘权重占优" : "大小盘均衡";
+  } else if (Number.isFinite(allA?.return20) && Number.isFinite(hs300?.return20)) {
+    const diff = allA.return20 - hs300.return20;
+    styleBias = diff >= 2.5 ? "中小盘活跃" : diff <= -2.5 ? "大盘抱团" : "风格均衡";
+  }
   return {
-    limitUpCount: Number.isInteger(limitUp.count) ? limitUp.count : null,
+    limitUpCount,
     maxBoards: Number.isInteger(limitUp.maxBoards) ? limitUp.maxBoards : null,
-    sealRatePct: Number.isFinite(data.sealRate) ? data.sealRate * 100 : null,
-    limitBreakCount: Number.isInteger(data.limitBreak?.count) ? data.limitBreak.count : null,
-    limitDownCount: Number.isInteger(data.limitDown?.count) ? data.limitDown.count : null,
+    sealRatePct,
+    limitBreakCount: Number.isInteger(data?.limitBreak?.count) ? data.limitBreak.count : null,
+    limitDownCount,
     topReasons: (Array.isArray(limitUp.reasons) ? limitUp.reasons : []).slice(0, 8).map(item => `${item.reason}(${item.count})`),
-    hotStocks: (data.hotLists?.day?.hot || data.hot || []).slice(0, 10).map(item => item.name),
-    byCode: limitUp.byCode && typeof limitUp.byCode === "object" ? limitUp.byCode : {}
+    hotStocks: (data?.hotLists?.day?.hot || data?.hot || []).slice(0, 10).map(item => item.name),
+    byCode: limitUp.byCode && typeof limitUp.byCode === "object" ? limitUp.byCode : {},
+    regime,
+    ...(styleBias ? { styleBias } : {}),
+    ...(cleanIndices.length ? { indices: cleanIndices.slice(0, 5) } : {})
   };
 }
 

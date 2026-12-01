@@ -25,6 +25,34 @@ function sleep(ms, signal) {
   });
 }
 
+/**
+ * 读取出错响应正文的前 limit 字节（文本），然后放弃剩余部分。
+ * 报错正文只是辅助信息，不能拖住请求：对端发完响应头就卡住时最多等 waitMs，
+ * 读到多少算多少，任何读取错误都只是少拿一点正文，不改变原本的 HTTP 错误。
+ */
+async function readErrorBodyText(response, limit, waitMs = 2_000) {
+  if (!response?.body || typeof response.body.getReader !== "function") return "";
+  let reader;
+  try { reader = response.body.getReader(); } catch { return ""; }
+  const chunks = [];
+  let total = 0;
+  const timer = setTimeout(() => { Promise.resolve().then(() => reader.cancel()).catch(() => {}); }, waitMs);
+  try {
+    while (total < limit) {
+      const item = await reader.read();
+      if (item.done) break;
+      const bytes = item.value instanceof Uint8Array ? item.value : Buffer.from(item.value ?? []);
+      const chunk = bytes.byteLength > limit - total ? bytes.subarray(0, limit - total) : bytes;
+      chunks.push(chunk);
+      total += chunk.byteLength;
+    }
+  } catch { /* 读到多少算多少 */ } finally {
+    clearTimeout(timer);
+    try { await reader.cancel(); } catch { /* 已结束 */ }
+    try { reader.releaseLock(); } catch { /* 已释放 */ }
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
 
 function retryAfterMilliseconds(response, maximumMs = 30_000) {
   const value = response?.headers?.get?.("retry-after");
@@ -274,6 +302,13 @@ async function runWithPolicy(url, options = {}, policy = {}, consume = null) {
       }
       const error = new Error(`HTTP ${response.status}`);
       error.status = response.status;
+      if (policy.captureErrorBody === true) {
+        // 调用方要按报错正文区分原因（AI 接口的 400 可能是参数不支持，也可能是额度、内容审核）：
+        // 只读前 16KB、最多等 2 秒（errorBodyWaitMs 可调），读不到不影响状态码。
+        error.retryAfterMs = retryAfterMilliseconds(response, 120_000);
+        const waitMs = Math.max(50, Math.min(10_000, Number(policy.errorBodyWaitMs) || 2_000));
+        error.bodyText = await readErrorBodyText(response, 16 * 1024, waitMs).catch(() => "");
+      }
       throw error;
     } catch (error) {
       // Failed and cancelled attempts have no body owner. Wait for cleanup

@@ -97,11 +97,33 @@ export function AiStockReviewPanel({ security, context, agentContext }: {
       <div className="ai-stock-review-score">
         <span className={`ai-score-badge large ${item.fallback ? "" : ratingTone(item.rating)}`}>{item.score}</span>
         <b>{item.fallback ? "仅基础分 · AI 待补" : item.rating}</b>
+        {item.role && <span className="ai-role-tag">{item.role}</span>}
+        {item.tradePlan?.rrText && <span className="ai-rr-tag">赔率 {item.tradePlan.rrText}</span>}
         {multi && <span className="ai-model-scores">{(item.scores || []).map(score => <span key={score.id} className={ratingTone(score.rating)}>{score.name} <b>{score.score}</b></span>)}</span>}
         {item.disagreement && <em className="ai-disagreement" title={`各模型分差 ${item.spread} 分`}>模型分歧</em>}
         <small>{stamp(review)}</small>
       </div>
       <AiDimBreakdown item={item} />
+      {(item.bullCase || item.bearCase || item.falsification) && (
+        <div className="ai-debate-panel standalone" role="region" aria-label="多空对抗与证伪">
+          <div className="ai-debate-head">多空对抗与逻辑证伪</div>
+          <div className="ai-debate-sides">
+            {item.bullCase && <div className="ai-debate-side bull"><b>看多逻辑（Bull Case）</b><span>{item.bullCase}</span></div>}
+            {item.bearCase && <div className="ai-debate-side bear"><b>反方质疑（Bear Case）</b><span>{item.bearCase}</span></div>}
+          </div>
+          {item.falsification && <div className="ai-debate-trigger">证伪条件：{item.falsification}</div>}
+          {item.tradePlan && (item.tradePlan.entryZone || (typeof item.tradePlan.stopPrice === "number" && Number.isFinite(item.tradePlan.stopPrice)) || (typeof item.tradePlan.targetPrice === "number" && Number.isFinite(item.tradePlan.targetPrice))) && (
+            <div className="ai-debate-trigger">
+              交易计划：{[
+                item.tradePlan.entryZone ? `关注 ${item.tradePlan.entryZone}` : "",
+                typeof item.tradePlan.stopPrice === "number" && Number.isFinite(item.tradePlan.stopPrice) ? `止损 ${item.tradePlan.stopPrice.toFixed(2)}` : "",
+                typeof item.tradePlan.targetPrice === "number" && Number.isFinite(item.tradePlan.targetPrice) ? `目标 ${item.tradePlan.targetPrice.toFixed(2)}` : "",
+                item.tradePlan.rrText ? `赔率 ${item.tradePlan.rrText}` : ""
+              ].filter(Boolean).join(" · ")}
+            </div>
+          )}
+        </div>
+      )}
       {item.disagreement && item.disagreementDetail && (
         <div className="ai-debate-panel standalone" role="region" aria-label={`多空分歧辩论（差${item.disagreementDetail.spread}分）`}>
           <div className="ai-debate-head">多空辩论（模型分差 {item.disagreementDetail.spread} 分）</div>

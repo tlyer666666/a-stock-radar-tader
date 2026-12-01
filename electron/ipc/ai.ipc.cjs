@@ -273,6 +273,7 @@ function registerAiIpc({
       conversationId: typeof payload.conversationId === "string" ? payload.conversationId.slice(0, 80) : "",
       ...(Object.hasOwn(payload, "focus") ? { focus: payload.focus && typeof payload.focus === "object" ? { code: String(payload.focus.code || ""), name: String(payload.focus.name || ""), ...(["etf", "sector", "market"].includes(payload.focus.kind) ? { kind: payload.focus.kind } : {}) } : null } : {}),
       ...(Array.isArray(payload.skillIds) ? { skillIds: payload.skillIds.slice(0, 6).map(item => String(item).slice(0, 40)) } : {}),
+      ...(payload.analysisMode === "deep" || payload.analysisMode === "quick" ? { analysisMode: payload.analysisMode } : {}),
       ...(payload.userContext && typeof payload.userContext === "object" && !Array.isArray(payload.userContext) ? { userContext: payload.userContext } : {}),
       allowPersonalContext: payload.allowPersonalContext !== false
     });
@@ -285,7 +286,8 @@ function registerAiIpc({
     return stockAgent().settings({
       ...(typeof payload.memory === "string" ? { memory: payload.memory } : {}),
       ...(typeof payload.profileId === "string" ? { profileId: payload.profileId.slice(0, 80) } : {}),
-      ...(Array.isArray(payload.skillIds) ? { skillIds: payload.skillIds.slice(0, 6).map(item => String(item).slice(0, 40)) } : {})
+      ...(Array.isArray(payload.skillIds) ? { skillIds: payload.skillIds.slice(0, 6).map(item => String(item).slice(0, 40)) } : {}),
+      ...(payload.analysisMode === "deep" || payload.analysisMode === "quick" ? { analysisMode: payload.analysisMode } : {})
     });
   });
   handleTrustedIpc("agent:skill-save", (_, input) => {

@@ -13,10 +13,16 @@ const nameOf = (focus: AgentFocus | null) => focus ? focus.name || focus.code : 
 
 /** 快捷问题：需要先选股票的在没选时不能点；「持仓诊断」只填进输入框，让用户补上成本价再发。 */
 export const QUICK_TASKS: QuickTask[] = [
-  { id: "full", label: "全面分析", hint: "走势、量能、消息、板块、关键价位和操作思路", needsStock: true, send: true,
-    prompt: focus => `全面分析一下${nameOf(focus)}：走势与技术面、量能与短线情绪、消息与公告、板块与市场，给出关键价位和操作思路。` },
-  { id: "plan", label: "明天怎么做", hint: "分已持有、未持有给出触发价位", needsStock: true, send: true,
-    prompt: focus => `${nameOf(focus)}下一个交易日应该怎么操作？分已持有和未持有两种情况，写清楚触发条件和对应价位。` },
+  { id: "full", label: "机构级深度研报", hint: "六维评分卡、周/日多周期、筹码套牢、同业对比、基本面排雷、多空对抗与精确R:R推演", needsStock: true, send: true,
+    prompt: focus => `请用买方研究员标准全面分析一下${nameOf(focus)}：给出生态位定性、六维量化评分表、周线与日线多周期共振、筹码峰与套牢盘厚度、同行业核心标的横向对标、基本面业绩/现金流与公告排雷、多空对抗（Bull vs Bear）及证伪条件、精确盈亏比 R:R 测算与情景推演。` },
+  { id: "peer_compare", label: "同业横向对标", hint: "对比同板块龙头/中军，辨别真核心还是跟风", needsStock: true, send: true,
+    prompt: focus => `请调用 peer_compare 和 sector 把${nameOf(focus)}放到所属行业里做横向对标：它在行业里排第几、相对板块和沪深300的超额收益(RS)如何、和行业龙头/高成交中军相比有什么优势与短板？如果看好这个方向，为什么选它而不是同行？` },
+  { id: "chip_rr", label: "筹码与赔率测算", hint: "AVWAP成本、套牢盘厚度、ATR止损与精确R:R", needsStock: true, send: true,
+    prompt: focus => `请调用 chip_and_rr 和 multi_timeframe 分析${nameOf(focus)}的周/日多周期共振、20/60日AVWAP成本、主筹码峰与上方套牢盘厚度，并用具体价位算出精确的止损位、目标位与盈亏比 R:R，判断当前出手的赔率值不值得做。` },
+  { id: "fundamental_audit", label: "基本面排雷与估值", hint: "业绩拐点、ROE、现金流含金量、PE/PEG与公告排雷", needsStock: true, send: true,
+    prompt: focus => `请调用 fundamental_audit 和 announcements 对${nameOf(focus)}做深度财务排雷与估值体检：最近几期营收与净利润同比是加速还是放缓、ROE与毛利率趋势如何、经营现金流能否覆盖盈利、当前 PE(TTM)/PB/PEG 贵不贵、近期有没有财务或公告硬伤？` },
+  { id: "plan", label: "明天怎么做", hint: "分已持有、未持有给出触发价位与盈亏比", needsStock: true, send: true,
+    prompt: focus => `${nameOf(focus)}下一个交易日应该怎么操作？结合多周期结构、上方套牢盘与精确盈亏比 R:R，分已持有和未持有两种情况，写清楚强势突破、回踩承接、破位失效三种情景的触发条件与对应价位。` },
   { id: "technical", label: "技术面", hint: "均线、MACD、RSI、K线形态、支撑压力", needsStock: true, send: true,
     prompt: focus => `看看${nameOf(focus)}的技术面：均线排列、MACD、RSI、量能和最近的K线形态，支撑位和压力位在哪？` },
   { id: "emotion", label: "短线地位", hint: "涨停、龙虎榜、热榜、异动", needsStock: true, send: true,
@@ -53,7 +59,7 @@ export const QUICK_TASKS: QuickTask[] = [
     prompt: focus => `和${nameOf(focus)}跟踪同一方向的 ETF 有哪些？比较规模、成交额和溢价率，哪只更合适？` }
 ];
 
-const STOCK_ONLY = new Set(["full", "plan", "emotion", "news", "sector", "signals", "holding", "intraday"]);
+const STOCK_ONLY = new Set(["full", "peer_compare", "chip_rr", "fundamental_audit", "plan", "emotion", "news", "sector", "signals", "holding", "intraday"]);
 
 /** 按分析对象挑快捷问题：个股、ETF、板块、大盘或还没选。 */
 export function tasksFor(focus: AgentFocus | null): QuickTask[] {

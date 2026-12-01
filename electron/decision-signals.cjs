@@ -200,17 +200,23 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
    * 记一条建议。同一只股票当天同动作同周期的重复建议只刷新不新增；方向相反的新建议会让旧的仍生效建议失效。
    * @returns {{ signal: object, created: boolean } | null}
    */
-  function record({ code, name, assetType = "stock", plan, guardrail = "", rawAction = "", stance = "", confidence = "", referencePrice = null, source = {} } = {}) {
+  function record({ code, name, assetType = "stock", plan, guardrail = "", rawAction = "", stance = "", confidence = "", referencePrice = null, meta = null, source = {} } = {}) {
     if (!/^\d{6}$/.test(String(code || "")) || !plan || !ACTIONS.includes(plan.action)) return null;
     const state = read();
     expireStale(state);
     const at = now();
     const iso = new Date(at).toISOString();
     const today = cnDate(at);
+    const cleanMeta = meta && typeof meta === "object" && !Array.isArray(meta) ? {
+      ...(meta.analysisMode === "deep" || meta.analysisMode === "quick" ? { analysisMode: meta.analysisMode } : {}),
+      ...(finite(meta.rrRatio) !== null && finite(meta.rrRatio) > 0 ? { rrRatio: round2(finite(meta.rrRatio)) } : {}),
+      ...(meta.regime ? { regime: clip(meta.regime, 12) } : {})
+    } : null;
     const fields = {
       action: plan.action, horizon: plan.horizon, entryLow: plan.entryLow, entryHigh: plan.entryHigh, stopLoss: plan.stopLoss, targetPrice: plan.targetPrice,
       invalidation: plan.invalidation, watch: plan.watch, reason: plan.reason, guardrail: clip(guardrail, 80), ...(rawAction ? { rawAction } : {}),
       stance: clip(stance, 6), confidence: clip(confidence, 4), referencePrice: price(referencePrice),
+      ...(cleanMeta && Object.keys(cleanMeta).length ? { meta: cleanMeta } : {}),
       source: { conversationId: clip(source.conversationId, 80), messageId: clip(source.messageId, 80), model: clip(source.model, 40), skills: (Array.isArray(source.skills) ? source.skills : []).map(item => clip(item, 12)).slice(0, 3) }
     };
     const same = state.signals.find(item => item.code === code && item.status === "active" && item.action === plan.action && item.horizon === plan.horizon && cnDate(Date.parse(item.createdAt)) === today);
@@ -394,7 +400,7 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
     return (Array.isArray(rows) ? rows : []).filter(row => { const date = String(row?.date || "").slice(0, 10); return date < today || (date === today && closed); });
   }
 
-  /** 整体表现：按评估天数、按动作分组。 */
+  /** 整体表现：按评估天数、按动作、按市场周期与赔率档位分组归因。 */
   function stats() {
     const signals = read().signals;
     const byDays = {};
@@ -404,8 +410,29 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
       const group = signals.filter(item => item.action === action);
       if (group.length) byAction[action] = { count: group.length, d5: summarize(group.map(item => item.outcomes?.[5]).filter(Boolean)) };
     }
+    const byRegime = {};
+    for (const signal of signals) {
+      const regime = String(signal.meta?.regime || "").trim();
+      if (!regime) continue;
+      if (!byRegime[regime]) byRegime[regime] = [];
+      byRegime[regime].push(signal);
+    }
+    const regimeSummary = Object.fromEntries(Object.entries(byRegime).map(([k, group]) => [k, { count: group.length, d5: summarize(group.map(item => item.outcomes?.[5]).filter(Boolean)) }]));
+    const rrTierOf = item => {
+      const ratio = finite(item.meta?.rrRatio);
+      if (ratio === null) return "";
+      return ratio >= 2 ? "高赔率(≥2)" : ratio >= 1.5 ? "合格(1.5-2)" : "低赔率(<1.5)";
+    };
+    const byRrTier = {};
+    for (const signal of signals) {
+      const tier = rrTierOf(signal);
+      if (!tier) continue;
+      if (!byRrTier[tier]) byRrTier[tier] = [];
+      byRrTier[tier].push(signal);
+    }
+    const rrSummary = Object.fromEntries(Object.entries(byRrTier).map(([k, group]) => [k, { count: group.length, d5: summarize(group.map(item => item.outcomes?.[5]).filter(Boolean)) }]));
     const feedback = { useful: signals.filter(item => item.feedback === "useful").length, notUseful: signals.filter(item => item.feedback === "not_useful").length };
-    return { total: signals.length, active: signals.filter(item => item.status === "active").length, byDays, byAction, feedback, minSample: MIN_SAMPLE, hitPct: HIT_PCT };
+    return { total: signals.length, active: signals.filter(item => item.status === "active").length, byDays, byAction, byRegime: regimeSummary, byRrTier: rrSummary, feedback, minSample: MIN_SAMPLE, hitPct: HIT_PCT };
   }
 
   /** 单只股票的历史建议复盘（喂给 AI 参考）：样本少或命中率居中时只观察，不给加减信心的方向。 */

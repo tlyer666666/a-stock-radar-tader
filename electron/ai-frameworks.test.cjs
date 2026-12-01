@@ -45,8 +45,8 @@ test("custom frameworks are validated and change the cache signature", () => {
   assert.notEqual(fw.frameworkSignature(resolved), fw.frameworkSignature(fw.resolveFramework({ active: "technical" })));
   assert.equal(fw.normalizeFrameworkState({ active: "nope" }).active, "auto", "unknown choices fall back to AI orchestration");
   const catalog = fw.frameworkCatalog(state);
-  assert.equal(catalog.frameworks.length, 16, "AI 编排 + 14 套策略 + 自定义");
-  assert.equal(catalog.dimensions.length, 15);
+  assert.equal(catalog.frameworks.length, 19, "AI 编排 + 17 套策略 + 自定义");
+  assert.equal(catalog.dimensions.length, 20);
   assert.match(fw.frameworkPrompt(resolved), /上下 15 分以内/);
 });
 

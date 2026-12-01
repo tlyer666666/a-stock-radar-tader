@@ -62,6 +62,7 @@ export function useAgentConversation(
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [skillIds, setSkillIds] = useState<string[] | null>(null);
+  const [analysisMode, setAnalysisMode] = useState<"deep" | "quick">("deep");
   const generation = useRef(0);
   const transcriptRevision = useRef(0);
   const mounted = useRef(true);
@@ -108,7 +109,9 @@ export function useAgentConversation(
     try {
       const value = await api.state();
       if (!mounted.current || request !== stateRequest.current) return null;
-      setStateValue(value); setSkillIds(current => current ?? value.skillIds ?? []); setLoadError("");
+      setStateValue(value); setSkillIds(current => current ?? value.skillIds ?? []);
+      if (value.analysisMode === "deep" || value.analysisMode === "quick") setAnalysisMode(value.analysisMode);
+      setLoadError("");
       return value;
     } catch (reason) { if (mounted.current && request === stateRequest.current) setLoadError(errorText(reason)); return null; }
   }, [api]);
@@ -186,6 +189,7 @@ export function useAgentConversation(
         focus: stock,
         ...(options.title ? { title: options.title } : {}),
         ...(skillIds ? { skillIds } : {}),
+        analysisMode,
         ...(activeContext ? { userContext: activeContext } : {}),
         allowPersonalContext: usePersonal
       });
@@ -216,7 +220,7 @@ export function useAgentConversation(
       if (ownsSend() && value?.id === started.conversationId) setThread(value);
     } catch (reason) { if (ownsSend()) setError(errorText(reason)); }
     finally { if (ownsSend()) { sendOwner.current = null; setSending(false); } }
-  }, [api, embeddedCode, isCurrent, refreshState, setRun, skillIds]);
+  }, [api, analysisMode, embeddedCode, isCurrent, refreshState, setRun, skillIds]);
 
   useEffect(() => {
     if (!api) return;
@@ -366,6 +370,23 @@ export function useAgentConversation(
 
   const hasDraft = (id: string) => Boolean(drafts.get(draftKey(id))?.text.trim());
 
+  const chooseAnalysisMode = useCallback(async (mode: "deep" | "quick") => {
+    const previous = analysisMode;
+    const request = ++stateRequest.current;
+    setAnalysisMode(mode);
+    if (!api) return;
+    try {
+      const value = await api.settings({ analysisMode: mode });
+      if (!mounted.current || request !== stateRequest.current) return;
+      setStateValue(value);
+      if (value.analysisMode === "deep" || value.analysisMode === "quick") setAnalysisMode(value.analysisMode);
+    } catch (reason) {
+      if (!mounted.current || request !== stateRequest.current) return;
+      setAnalysisMode(previous);
+      setError(errorText(reason));
+    }
+  }, [analysisMode, api]);
+
   return { state, setState, loadError, refreshState, activeId, thread, focus, setFocus, draft, setDraft, hasDraft, run, error, setError, sending, saving, persistenceError, retryPersistence,
-    confirmDelete, skillIds, setSkillIds, openConversation, send, stop, remove, running: run?.status === "running" };
+    confirmDelete, skillIds, setSkillIds, analysisMode, setAnalysisMode, chooseAnalysisMode, openConversation, send, stop, remove, running: run?.status === "running" };
 }

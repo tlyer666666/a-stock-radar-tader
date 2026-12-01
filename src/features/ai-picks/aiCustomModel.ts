@@ -1,14 +1,48 @@
 /** 「我的股票」AI 打分：清单整理和体检数据的文字展示。 */
 export const AI_CUSTOM_MAX = 40;
 
-const signed = (value: number | null | undefined, suffix = "%") =>
-  value === null || value === undefined || !Number.isFinite(value) ? "--" : `${value > 0 ? "+" : ""}${value.toFixed(2)}${suffix}`;
+const fmtNum = (value: unknown, digits = 2): string | null =>
+  typeof value === "number" && Number.isFinite(value) ? value.toFixed(digits) : null;
 
-/** 体检数据的几条要点：近 5/20 日涨幅、量比、均线位置、涨停记录。 */
+const signed = (value: number | null | undefined, suffix = "%") =>
+  typeof value !== "number" || !Number.isFinite(value) ? "--" : `${value > 0 ? "+" : ""}${value.toFixed(2)}${suffix}`;
+
+/** 体检数据的几条要点：近 5/20 日涨幅、量比、多周期、筹码套牢、赔率 R:R、相对强弱 RS、基本面与公告。 */
 export function profileFacts(profile: Partial<AiStockProfile> | undefined): string[] {
   if (!profile) return [];
   const facts = [`近5日 ${signed(profile.return5)}`, `近20日 ${signed(profile.return20)}`];
-  if (profile.volumeRatio !== null && profile.volumeRatio !== undefined) facts.push(`量比 ${profile.volumeRatio.toFixed(2)}`);
+  const volText = fmtNum(profile.volumeRatio, 2);
+  if (volText !== null) facts.push(`量比 ${volText}`);
+  if (profile.ecologicalRole) facts.push(`角色：${profile.ecologicalRole}`);
+  if (profile.weekly?.resonance) {
+    const posText = fmtNum(profile.weekly.pos120Pct, 0);
+    facts.push(`${profile.weekly.resonance}${posText !== null ? `(120日分位${posText}%)` : ""}`);
+  }
+  const rrText = fmtNum(profile.riskReward?.rrRatio, 2);
+  if (rrText !== null) {
+    facts.push(`赔率 R:R ${rrText}:1${profile.riskReward?.rrGrade ? `(${profile.riskReward.rrGrade})` : ""}`);
+  }
+  if (profile.chip?.pressureLevel) {
+    const ovText = fmtNum(profile.chip.overheadPressurePct, 0);
+    const av20Text = fmtNum(profile.chip.avwap20, 2);
+    facts.push(`上方套牢${profile.chip.pressureLevel}${ovText !== null ? `(${ovText}%)` : ""}${av20Text !== null ? ` · 20日成本 ${av20Text}` : ""}`);
+  }
+  if (typeof profile.relativeStrength?.rs20 === "number" && Number.isFinite(profile.relativeStrength.rs20)) {
+    facts.push(`20日相对${profile.relativeStrength.benchName || "沪深300"} ${signed(profile.relativeStrength.rs20)}`);
+  }
+  if (profile.fundamentals) {
+    const f = profile.fundamentals;
+    const peText = fmtNum(f.peTtm, 1);
+    const roeText = fmtNum(f.roePct, 1);
+    const fParts = [
+      f.qualityGrade ? `基本面${f.qualityGrade}` : "",
+      peText !== null ? `PE ${peText}` : "",
+      typeof f.netProfitYoyPct === "number" && Number.isFinite(f.netProfitYoyPct) ? `净利${signed(f.netProfitYoyPct)}` : "",
+      roeText !== null ? `ROE ${roeText}%` : "",
+      f.redFlags?.length ? `预警:${f.redFlags[0]}` : ""
+    ].filter(Boolean);
+    if (fParts.length) facts.push(fParts.join(" "));
+  }
   if (profile.trend) facts.push(profile.trend);
   if (profile.consecutiveBoards && profile.consecutiveBoards > 0) facts.push(`${profile.consecutiveBoards}连板`);
   else if (profile.daysSinceLimit !== null && profile.daysSinceLimit !== undefined) facts.push(`距最近涨停 ${profile.daysSinceLimit} 天`);

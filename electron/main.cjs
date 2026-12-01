@@ -796,6 +796,7 @@ function scheduleRendererRecovery(reason, targetWindow = mainWindow) {
 }
 
 const MAX_ACTIVE_NOTIFICATIONS = 32;
+let pendingNotificationClick = null;
 const activeNotifications = new Set();
 
 function showSystemNotification(input) {
@@ -836,9 +837,16 @@ function showSystemNotification(input) {
       const contents = targetWindow.webContents;
       if (!contents || contents.isDestroyed()) return;
       if (contents.isLoadingMainFrame?.() || contents.isLoading?.()) {
-        contents.once("did-finish-load", () => {
-          if (!contents.isDestroyed()) contents.send("app:notification-clicked", payload);
-        });
+        // 加载期间点多条通知只投递最后一条、只挂一个监听（否则监听器累积，加载完成后连发多次导航）。
+        const alreadyWaiting = pendingNotificationClick !== null;
+        pendingNotificationClick = payload;
+        if (!alreadyWaiting) {
+          contents.once("did-finish-load", () => {
+            const latest = pendingNotificationClick;
+            pendingNotificationClick = null;
+            if (latest && !contents.isDestroyed()) contents.send("app:notification-clicked", latest);
+          });
+        }
       } else {
         contents.send("app:notification-clicked", payload);
       }
@@ -1592,7 +1600,23 @@ function aiService() {
     getInstructions: () => { const settings = settingsForService(); return { rank: settings.aiRankInstructions, summary: settings.aiSummaryInstructions }; },
     getFramework: () => readAiFramework(),
     store: { read: () => readJsonHot("ai-selection", null, isAiStore), write: value => writeJsonHot("ai-selection", value, isAiStore) },
-    loadMarket: async () => marketFromEcology(await getFuyaoReviewData()),
+    loadMarket: async ({ signal } = {}) => {
+      const [ecology, idxCharts] = await Promise.all([
+        getFuyaoReviewData({ signal }).catch(() => null),
+        Promise.all([["1.000001", "上证指数"], ["0.399006", "创业板指"], ["1.000300", "沪深300"], ["1.000985", "中证全指"]]
+          .map(([secid, name]) => getReviewIndexChart(secid, { range: "3m", limit: 70 }, { signal })
+            .then(chart => {
+              const rows = (Array.isArray(chart?.rows) ? chart.rows : []).filter(r => Number(r?.close) > 0);
+              if (rows.length < 2) return null;
+              const last = Number(rows.at(-1).close), prev = Number(rows.at(-2).close);
+              const avg = n => rows.length >= n ? rows.slice(-n).reduce((s, r) => s + Number(r.close), 0) / n : null;
+              const ma20 = avg(20), ma60 = avg(60);
+              const ret20 = rows.length > 20 ? Number((((last / Number(rows.at(-21).close)) - 1) * 100).toFixed(2)) : null;
+              return { name, changePct: Number((((last / prev) - 1) * 100).toFixed(2)), aboveMa20: ma20 !== null ? last >= ma20 : null, aboveMa60: ma60 !== null ? last >= ma60 : null, return20: ret20 };
+            }, () => null))).catch(() => [])
+      ]);
+      return marketFromEcology(ecology, (idxCharts || []).filter(Boolean));
+    },
     resolveStock: query => searchSecurities(query),
     evaluateOutcomes: async (asOfDate, codes) => {
       const date = String(asOfDate || "");
@@ -1638,12 +1662,55 @@ async function loadAiStockProfiles(securities, { signal, track = factory => fact
   signal?.throwIfAborted();
   const list = normalizeAiCustomItems(securities);
   const industries = await track(() => resolveStockIndustries(list.map(item => item.code), { signal })).catch(() => { signal?.throwIfAborted(); return new Map(); });
-  // 公告（消息面）每次最多同时取 4 只，失败不影响打分，只标记“公告未取到”。
+  // 并行拉取公共基准（沪深300用于相对强弱RS）、行业强度榜（板块排名）和扶摇生态（龙虎榜），单批只查一次且有超时/取消兜底。
+  const quickCap = (fn, ms) => new Promise(resolve => {
+    if (signal?.aborted) { resolve(null); return; }
+    let settled = false;
+    let t;
+    const done = value => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(t);
+      if (signal && onAbort) { try { signal.removeEventListener("abort", onAbort); } catch { /* ignore */ } }
+      resolve(value);
+    };
+    const onAbort = () => done(null);
+    t = setTimeout(() => done(null), ms);
+    t.unref?.();
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    let promise;
+    try { promise = fn(); } catch { done(null); return; }
+    Promise.resolve(promise).then(done, () => done(null));
+  });
+  const sharedMetaPromise = Promise.all([
+    typeof getReviewIndexChart === "function" ? quickCap(() => track(() => getReviewIndexChart("1.000300", { range: "6m", limit: 120 }, { signal })).then(c => c?.rows || null), 5000) : Promise.resolve(null),
+    typeof getSectorStrengthBoard === "function" && typeof settingsForService === "function" ? quickCap(() => track(() => getSectorStrengthBoard(settingsForService())), 5000) : Promise.resolve(null),
+    typeof getFuyaoReviewData === "function" ? quickCap(() => track(() => getFuyaoReviewData({ signal })), 4000) : Promise.resolve(null)
+  ]).then(([benchmarkRows, sectorBoard, fuyaoData]) => {
+    const rankedIndustries = (Array.isArray(sectorBoard?.industries) ? sectorBoard.industries : [])
+      .filter(row => row && Number.isFinite(Number(row?.returns?.r1 ?? row?.memberAverageReturn)))
+      .sort((a, b) => Number(b.returns?.r1 ?? b.memberAverageReturn) - Number(a.returns?.r1 ?? a.memberAverageReturn));
+    const industryByName = new Map(rankedIndustries.map((row, idx) => [row.name, {
+      industryRank: `${idx + 1}/${rankedIndustries.length}`,
+      industryRankIndex: idx + 1,
+      changePct: Number.isFinite(Number(row.returns?.r1 ?? row.memberAverageReturn)) ? Number(Number(row.returns?.r1 ?? row.memberAverageReturn).toFixed(2)) : null,
+      limitUps: Number.isInteger(row.poolLimitUps ?? row.limitUps) ? (row.poolLimitUps ?? row.limitUps) : null,
+      netInflowYi: Number.isFinite(Number(row.netInflow)) ? Number((Number(row.netInflow) / 1e8).toFixed(2)) : null
+    }]));
+    const dragonByCode = fuyaoData?.available && fuyaoData?.dragonTiger?.byCode ? fuyaoData.dragonTiger.byCode : {};
+    return { benchmarkRows, industryByName, dragonByCode };
+  });
+  // 公告（消息面）与基本面（财报排雷）各最多 4 路并发，有截止时间，取不到绝不阻塞打分。
   const notices = new Map();
+  const fundamentalsMap = new Map();
   let cursor = 0;
+  let fundCursor = 0;
   let noticesStopped = false;
+  let fundStopped = false;
   let deadlineTimer;
+  let fundDeadlineTimer;
   let onNoticeAbort;
+  let onFundAbort;
   const noticeDeadline = new Promise(resolve => {
     deadlineTimer = setTimeout(() => {
       noticesStopped = true;
@@ -1653,10 +1720,26 @@ async function loadAiStockProfiles(securities, { signal, track = factory => fact
     if (signal) {
       onNoticeAbort = () => {
         noticesStopped = true;
+        fundStopped = true;
         resolve();
       };
       if (signal.aborted) onNoticeAbort();
       else signal.addEventListener("abort", onNoticeAbort, { once: true });
+    }
+  });
+  const fundDeadline = new Promise(resolve => {
+    fundDeadlineTimer = setTimeout(() => {
+      fundStopped = true;
+      resolve();
+    }, 8000);
+    fundDeadlineTimer.unref?.();
+    if (signal) {
+      onFundAbort = () => {
+        fundStopped = true;
+        resolve();
+      };
+      if (signal.aborted) onFundAbort();
+      else signal.addEventListener("abort", onFundAbort, { once: true });
     }
   });
   const noticesDone = track(() => Promise.all(Array.from({ length: Math.min(4, list.length) }, async () => {
@@ -1673,23 +1756,73 @@ async function loadAiStockProfiles(securities, { signal, track = factory => fact
     }
   })));
   noticesDone.catch(() => {});
+  const fundamentalsDone = typeof getFundamentals === "function"
+    ? track(() => Promise.all(Array.from({ length: Math.min(4, list.length) }, async () => {
+        while (!fundStopped && fundCursor < list.length && !signal?.aborted) {
+          const item = list[fundCursor++];
+          try {
+            signal?.throwIfAborted();
+            const raw = await track(() => getFundamentals(item.code, { signal }));
+            if (!fundStopped && raw?.reports?.length) fundamentalsMap.set(item.code, raw);
+          } catch {
+            if (signal?.aborted) break;
+          }
+        }
+      })))
+    : Promise.resolve();
+  fundamentalsDone.catch(() => {});
   let settled;
   try {
     settled = await Promise.allSettled(list.map(async item => {
       signal?.throwIfAborted();
       const chart = await track(() => getChart({ code: item.code, name: item.name, assetType: "stock" }, "101", { limit: 120 }, { signal }));
-      const profile = buildStockProfile({ code: item.code, name: item.name, industry: industries.get(item.code) || "", rows: chart?.rows });
+      const [meta] = await Promise.all([
+        sharedMetaPromise,
+        Promise.race([noticesDone, noticeDeadline]),
+        Promise.race([fundamentalsDone, fundDeadline])
+      ]);
+      const { benchmarkRows, industryByName, dragonByCode } = meta || { benchmarkRows: null, industryByName: new Map(), dragonByCode: {} };
+      const indName = industries.get(item.code) || "";
+      const secInfo = indName && industryByName.has(indName) ? industryByName.get(indName) : null;
+      const rawDragon = dragonByCode[item.code];
+      const dragonTiger = rawDragon ? {
+        netYi: Number.isFinite(Number(rawDragon.net)) ? Number((Number(rawDragon.net) / 1e8).toFixed(2)) : null,
+        orgNetYi: Number.isFinite(Number(rawDragon.orgNet)) ? Number((Number(rawDragon.orgNet) / 1e8).toFixed(2)) : null,
+        hotMoneyNetYi: Number.isFinite(Number(rawDragon.hotMoneyNet)) ? Number((Number(rawDragon.hotMoneyNet) / 1e8).toFixed(2)) : null,
+        reason: String(rawDragon.reason || "").slice(0, 24)
+      } : null;
+      const profile = buildStockProfile({
+        code: item.code,
+        name: item.name,
+        industry: indName,
+        rows: chart?.rows,
+        benchmarkRows: Array.isArray(benchmarkRows) ? benchmarkRows : null,
+        benchName: "沪深300",
+        fundamentals: fundamentalsMap.get(item.code) || null,
+        sectorInfo: secInfo,
+        dragonTiger
+      });
       if (!profile) throw new Error("日线数据不足");
-      // 公告最多等 15 秒：来源慢或不可用时不拖住打分，没取到的按「公告未取到」处理。
-      await Promise.race([noticesDone, noticeDeadline]);
       const raw = notices.get(item.code);
-      return { ...profile, trend: trendText(profile), announcements: summarizeAnnouncements(raw || [], profile.asOfDate), announcementsAvailable: Array.isArray(raw) };
+      const summarizedNotices = summarizeAnnouncements(raw || [], profile.asOfDate);
+      // 若有重大风险公告且基本面已生成，把公告红牌也同步进基本面 redFlags
+      if (profile.fundamentals && summarizedNotices.some(n => (n.risk ?? 0) >= 3)) {
+        const riskCount = summarizedNotices.filter(n => (n.risk ?? 0) >= 3).length;
+        const flag = `近期重大风险公告(${riskCount}条)`;
+        if (!profile.fundamentals.redFlags.includes(flag)) profile.fundamentals.redFlags.push(flag);
+      }
+      return { ...profile, trend: trendText(profile), announcements: summarizedNotices, announcementsAvailable: Array.isArray(raw) };
     }));
   } finally {
     noticesStopped = true;
+    fundStopped = true;
     clearTimeout(deadlineTimer);
+    clearTimeout(fundDeadlineTimer);
     if (signal && onNoticeAbort) {
       try { signal.removeEventListener("abort", onNoticeAbort); } catch { /* ignore */ }
+    }
+    if (signal && onFundAbort) {
+      try { signal.removeEventListener("abort", onFundAbort); } catch { /* ignore */ }
     }
   }
   signal?.throwIfAborted();

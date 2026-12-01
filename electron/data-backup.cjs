@@ -302,7 +302,11 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
   };
   const config = () => {
     const value = readConfig();
-    return { folder: "", auto: true, keep: DEFAULT_KEEP, lastBackupAt: "", lastError: "", password: "", ...(isRecord(value) ? value : {}) };
+    const merged = { folder: "", auto: true, keep: DEFAULT_KEEP, lastBackupAt: "", lastError: "", password: "", ...(isRecord(value) ? value : {}) };
+    // 读路径也钳制：配置文件被手改或损坏成 keep:0 / 负数时，清理逻辑会把备份（含刚写的那份）全部删掉。
+    const keep = Math.floor(Number(merged.keep));
+    merged.keep = Number.isFinite(keep) ? Math.max(3, Math.min(365, keep)) : DEFAULT_KEEP;
+    return merged;
   };
   const listFiles = folder => {
     if (!folder) return [];

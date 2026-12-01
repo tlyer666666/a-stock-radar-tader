@@ -1,14 +1,18 @@
 "use strict";
 
 /**
- * AI 助手：兼容 OpenAI Chat Completions 接口的大模型客户端（DeepSeek、通义千问、Kimi、智谱、
- * OpenAI、本机 Ollama 等）。接口地址、模型名、API Key 都在设置页填写；Key 只加密保存在本机。
+ * AI 助手：兼容 OpenAI Chat Completions 接口的大模型客户端（直连的模型服务，或 one-api / new-api 这类中转站）。
+ * 接口地址、模型名、API Key 都在设置页填写；Key 只加密保存在本机。
  *
  * - 只走 https（本机 localhost / 127.0.0.1 允许 http，方便接本地模型）。
  * - 复用 http-client 的超时、并发和响应体字节上限。
  * - 要求模型输出 JSON；先带 response_format，接口不支持（HTTP 400）时去掉再试一次。
+ * - 报错按原因分流（ai-provider-errors.cjs）：额度、令牌、模型、内容审核这些换写法也没用的不再重试；
+ *   额度/令牌/模型这类「短时间内必然再失败」的，同一配置 60 秒内不再发请求（失败冷却）。
  */
-const { fetchWithPolicy, fetchJsonWithPolicy } = require("./http-client.cjs");
+const { createHash } = require("node:crypto");
+const { fetchWithPolicy, fetchJsonWithPolicy, retryAfterMilliseconds } = require("./http-client.cjs");
+const { providerFailure, providerDetail } = require("./ai-provider-errors.cjs");
 
 const AI_TIMEOUT_MS = 120_000;
 // 流式请求的墙钟兜底放宽到 20 分钟：真正的截停靠 consumeSseResponse 的 90 秒停滞看门狗。
@@ -16,9 +20,48 @@ const STREAM_WALL_CLOCK_MS = 20 * 60_000;
 const AI_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const AI_STREAM_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const AI_MAX_ACCUMULATED_CHARS = 512 * 1024;
+// 没有可识别的报错正文、只有状态码时，这几个状态码同样说明「换个时间再发也一样」：密钥、欠费、地址或模型名。
+const PERMANENT_STATUS = new Set([401, 402, 403, 404]);
+const PERMANENT_STATUS_COOLDOWN_MS = 60_000;
 
 function aiError(message, code) {
   return Object.assign(new Error(message), { code });
+}
+
+/**
+ * 失败冷却表：确认某个配置（接口地址 + 模型 + Key）眼下必然失败后，短时间内不再向它发请求。
+ * - 只记「换个时间再发也一样失败」的原因；限流、超时、5xx、内容审核、上下文超长都不进来。
+ * - 键是配置的 SHA-256 指纹：改了地址、模型或 Key 就是另一个键，立刻放行；表里不存 Key 本身。
+ * - 记下的是报错的文字快照（不留 Error 对象），冷却期内原样再报一次并注明还剩几秒。
+ */
+function createFailureCooldown({ now = () => Date.now(), maxEntries = 32 } = {}) {
+  const entries = new Map();
+  return {
+    /** @returns {{ remainingMs: number, failure: { message: string, code: string, status?: number, aiFailureKind?: string } } | null} */
+    check(key) {
+      const entry = entries.get(key);
+      if (!entry) return null;
+      const remainingMs = entry.until - now();
+      // 系统时间被往回拨时剩余时间会超过原定时长：按已过期处理，不能让冷却变成长期封锁。
+      if (!(remainingMs > 0) || remainingMs > entry.durationMs) { entries.delete(key); return null; }
+      return { remainingMs, failure: entry.failure };
+    },
+    note(key, failure, durationMs) {
+      if (!key || !(durationMs > 0)) return;
+      entries.delete(key);
+      entries.set(key, { until: now() + durationMs, durationMs, failure });
+      while (entries.size > maxEntries) entries.delete(entries.keys().next().value);
+    },
+    clear(key) { entries.delete(key); },
+    reset() { entries.clear(); },
+    size: () => entries.size
+  };
+}
+// 进程内共用一张表：打分、复盘、问股各自建客户端，但对同一个配置的失败结论应该互通。
+const sharedFailureCooldown = createFailureCooldown();
+
+function configFingerprint(url, model, apiKey) {
+  return createHash("sha256").update(JSON.stringify([url, model, apiKey])).digest("hex");
 }
 
 /** 设置里填的接口地址 → chat/completions 完整地址；不合法返回 null。 */
@@ -99,9 +142,29 @@ function statusMessage(status) {
   return `AI 接口返回错误（HTTP ${status}）`;
 }
 
-/** @param {{ getConfig?: Function, fetchImpl?: Function, getSignal?: Function, track?: Function, timeoutMs?: number }} [options] timeoutMs：单次请求超时（默认 120 秒；AI 问股给推理模型放宽）。 */
-function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, track = factory => factory(), timeoutMs = AI_TIMEOUT_MS } = {}) {
+/** HTTP 200 但正文是报错（流里的 error 事件、非流式的 {"error":…}）：能认出原因就带分类，认不出也把原文报出来。 */
+function bodyFailure(body) {
+  return providerFailure({ body })
+    || aiError(`AI 接口返回错误：${providerDetail({ body }) || "未知错误"}`, "AI_PROVIDER_ERROR");
+}
+
+/** 非流式响应是不是「200 + 报错正文」：没有可用的 choices，且带 error 字段或 success:false + message。 */
+function isErrorPayload(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  if (Array.isArray(payload.choices) && payload.choices.length) return false;
+  const error = payload.error;
+  if (error && (typeof error === "object" || (typeof error === "string" && error.trim()))) return true;
+  return payload.success === false && typeof payload.message === "string" && Boolean(payload.message.trim());
+}
+
+/**
+ * @param {{ getConfig?: Function, fetchImpl?: Function, getSignal?: Function, track?: Function, timeoutMs?: number, cooldown?: ReturnType<typeof createFailureCooldown> | null }} [options]
+ * timeoutMs：单次请求超时（默认 120 秒；AI 问股给推理模型放宽）。
+ * cooldown：失败冷却表。不传时真实联网的客户端用进程共用的那张；注入了 fetchImpl 的（测试）默认不启用，传 null 也是不启用。
+ */
+function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, track = factory => factory(), timeoutMs = AI_TIMEOUT_MS, cooldown } = {}) {
   const requestTimeoutMs = Math.max(10_000, Math.min(600_000, Number(timeoutMs) || AI_TIMEOUT_MS));
+  const failureCooldown = cooldown === undefined ? (fetchImpl ? null : sharedFailureCooldown) : (cooldown || null);
   function config() {
     const raw = typeof getConfig === "function" ? getConfig() || {} : {};
     return { baseUrl: String(raw.baseUrl || "").trim(), model: String(raw.model || "").trim(), apiKey: String(raw.apiKey || "").trim() };
@@ -145,6 +208,11 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
     if (response && response.ok === false) {
       const error = new Error(`HTTP ${response.status}`);
       error.status = response.status;
+      // 只有注入的传输会走到这里（默认传输在 http-client 里就按状态码抛出，并已带上 bodyText）：
+      // 同样把报错正文和 Retry-After 带上，两条路径的报错识别保持一致。
+      error.retryAfterMs = retryAfterMilliseconds(response, 120_000);
+      try { if (typeof response.text === "function") error.bodyText = String(await response.text()).slice(0, 16 * 1024); }
+      catch { /* 正文读不到不影响状态码 */ }
       throw error;
     }
     const contentType = String(response?.headers?.get?.("content-type") || "").toLowerCase();
@@ -165,8 +233,9 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
       try { parsed = JSON.parse(data); } catch { return; }
       // one-api/new-api 类网关在 200 状态的流里推 {"error":{"message":…}}（欠费/限流）：
       // 必须抛出原文，不能静默吞掉后报「AI 没有返回内容，请重试」让用户对着欠费故障反复付费。
-      if (parsed?.error && typeof parsed.error === "object") {
-        throw aiError(`AI 接口返回错误：${String(parsed.error.message || parsed.error.type || "未知错误").slice(0, 200)}`, "AI_PROVIDER_ERROR");
+      // 能认出原因的（额度、令牌、模型、审核、超长、限流）带上分类，和 HTTP 报错走同一套处理。
+      if (parsed?.error && (typeof parsed.error === "object" || (typeof parsed.error === "string" && parsed.error.trim()))) {
+        throw bodyFailure(parsed);
       }
       const delta = parsed?.choices?.[0]?.delta;
       if (!delta || typeof delta !== "object") return;
@@ -238,7 +307,7 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
         redirect: "error",
         streamResponse: true,
         signal
-      }, { timeoutMs: STREAM_WALL_CLOCK_MS, retries: 0, maxResponseBytes: AI_STREAM_MAX_RESPONSE_BYTES }));
+      }, { timeoutMs: STREAM_WALL_CLOCK_MS, retries: 0, maxResponseBytes: AI_STREAM_MAX_RESPONSE_BYTES, captureErrorBody: true }));
       signal?.throwIfAborted();
       return track(() => consumeSseResponse(response, signal, onToken));
     }
@@ -249,19 +318,30 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
       // 不跟随重定向：带着 API Key 的请求不能被转到别的地址。
       redirect: "error",
       signal
-    }, { timeoutMs: requestTimeoutMs, retries: 0, maxResponseBytes: AI_MAX_RESPONSE_BYTES, headers: { Accept: "application/json" } }));
+    }, { timeoutMs: requestTimeoutMs, retries: 0, maxResponseBytes: AI_MAX_RESPONSE_BYTES, headers: { Accept: "application/json" }, captureErrorBody: true }));
     signal?.throwIfAborted();
     // The default JSON transport owns the source body through cancellation.
     // An injected transport retains the Response contract used by callers.
     return fetchImpl ? track(() => response.json()) : response;
   }
 
+  /** 冷却期内的再次请求：原样报出上次确认的原因，注明还要等多久、怎样可以马上重试。不发任何请求。 */
+  function cooldownRejection(hit) {
+    const seconds = Math.max(1, Math.ceil(hit.remainingMs / 1000));
+    const { message, code, status, aiFailureKind } = hit.failure;
+    return Object.assign(
+      aiError(`${String(message).replace(/[。.\s]+$/, "")}。${seconds} 秒内不再重复请求；修改接口地址、模型名或 Key，或在设置里点「测试连接」可以立即重试`, code),
+      { cooldown: true, ...(status ? { status } : {}), ...(aiFailureKind ? { aiFailureKind } : {}) }
+    );
+  }
+
   /**
    * 发一轮对话，返回模型文本（json=true 时返回解析后的对象）。
    * 多轮对话时传 messages（[{ role: "user" | "assistant", content }]），代替 user。
-   * @param {{ system: string, user?: string, messages?: Array<{role: string, content: string}>, json?: boolean, temperature?: number, maxTokens?: number, signal?: AbortSignal, onToken?: Function }} options
+   * bypassCooldown：不看失败冷却、一定真的发一次请求（设置页「测试连接」用）；结果仍会更新冷却表。
+   * @param {{ system: string, user?: string, messages?: Array<{role: string, content: string}>, json?: boolean, temperature?: number, maxTokens?: number, signal?: AbortSignal, onToken?: Function, bypassCooldown?: boolean }} options
    */
-  async function chat({ system, user, messages, json = true, temperature = 0.3, maxTokens = 3000, signal, onToken } = {}) {
+  async function chat({ system, user, messages, json = true, temperature = 0.3, maxTokens = 3000, signal, onToken, bypassCooldown = false } = {}) {
     const signals = [...new Set([getSignal(), signal].filter(Boolean))];
     signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
     signal?.throwIfAborted();
@@ -270,6 +350,26 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
     if (!url) throw aiError("请先在「设置 → AI 助手」填写 https 开头的接口地址", "AI_NOT_CONFIGURED");
     if (!model) throw aiError("请先在「设置 → AI 助手」填写模型名称", "AI_NOT_CONFIGURED");
     if (!apiKey) throw aiError("请先在「设置 → AI 助手」填写 API Key", "AI_NOT_CONFIGURED");
+    const cooldownKey = failureCooldown ? configFingerprint(url, model, apiKey) : "";
+    if (failureCooldown && bypassCooldown !== true) {
+      const hit = failureCooldown.check(cooldownKey);
+      if (hit) throw cooldownRejection(hit);
+    }
+    // 报出去之前的统一收口：报错文字里万一原样带着这次用的 Key（个别接口会回显）先抹掉；
+    // cooldownMs > 0 的记进冷却表。
+    const fail = (error, cooldownMs = 0) => {
+      try {
+        if (apiKey.length >= 8 && typeof error?.message === "string" && error.message.includes(apiKey)) error.message = error.message.split(apiKey).join("***");
+      } catch { /* message 只读（DOMException）时保持原样 */ }
+      if (failureCooldown && cooldownMs > 0) {
+        failureCooldown.note(cooldownKey, {
+          message: String(error?.message || ""), code: String(error?.code || "AI_HTTP"),
+          ...(Number(error?.status) > 0 ? { status: Number(error.status) } : {}),
+          ...(error?.aiFailureKind ? { aiFailureKind: error.aiFailureKind } : {})
+        }, cooldownMs);
+      }
+      return error;
+    };
     const turns = Array.isArray(messages) && messages.length
       ? messages.filter(item => item && (item.role === "user" || item.role === "assistant")).map(item => ({ role: item.role, content: String(item.content || "") }))
       : [{ role: "user", content: String(user || "") }];
@@ -277,7 +377,7 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
     const base = { model, temperature, max_tokens: maxTokens, stream: useStream,
       messages: [{ role: "system", content: String(system || "") }, ...turns] };
     // 依次尝试：带 JSON 输出格式 → 去掉输出格式 → 降级非流式最小请求（部分模型拒绝 stream / temperature / response_format）。
-    // 只有 HTTP 400（参数不被接受）才换下一种写法，其他错误直接报出。
+    // 只有「参数不被接受」的 HTTP 400 才换下一种写法；报错正文认得出原因的按原因处理（见下），其他错误直接报出。
     const attempts = [
       ...(json ? [{ ...base, response_format: { type: "json_object" } }] : []),
       base,
@@ -286,19 +386,46 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
     let payload;
     for (let index = 0; index < attempts.length; index += 1) {
       signal?.throwIfAborted();
-      try { payload = await post(url, apiKey, attempts[index], signal, attempts[index].stream ? onToken : undefined); break; }
-      catch (error) {
+      try {
+        payload = await post(url, apiKey, attempts[index], signal, attempts[index].stream ? onToken : undefined);
+        // 个别中转站对非流式请求也用「HTTP 200 + {"error":…}」报错：和流里的 error 事件一样处理，
+        // 不能落到后面变成「AI 没有返回内容，请重试」。
+        if (isErrorPayload(payload)) throw bodyFailure(payload);
+        break;
+      } catch (error) {
         signal?.throwIfAborted();
-        const status = Number(error?.status);
+        const status = Number(error?.status) || 0;
+        // 流里的 error 事件在抛出时已经分好类；HTTP 报错在这里按状态码 + 报错正文识别。
+        const failure = error?.aiFailureKind
+          ? error
+          : providerFailure({ status, bodyText: error?.bodyText, retryAfterMs: error?.retryAfterMs });
+        if (failure) {
+          // 上下文超长：中间那次（只是去掉输出格式）必然同样失败，直接跳到最后的最精简请求——
+          // 它不带 max_tokens，「正文 + 预留输出」超限的情况能成功；连它也超长才报出来。
+          if (failure.aiFailureKind === "context" && index < attempts.length - 1) { index = attempts.length - 2; continue; }
+          // 额度、令牌、模型、内容审核、限流：换请求写法结果一样，不再重试；前三种进冷却。
+          throw fail(failure, failure.cooldownMs);
+        }
         if (status === 400 && index < attempts.length - 1) continue;
         // 已带明确错误码/类型的（超时停滞、响应过大、内容非法）原样上抛，
         // 只有真正的传输故障才包装成连接失败——否则按 code 分支的逻辑永远不会触发。
-        if (typeof error?.code === "string" && /^[A-Z][A-Z0-9_]{1,63}$/.test(error.code)) throw error;
+        if (typeof error?.code === "string" && /^[A-Z][A-Z0-9_]{1,63}$/.test(error.code)) throw fail(error);
         if (error?.name === "TimeoutError" || error?.code === "ETIMEDOUT") throw error;
-        throw aiError(status ? statusMessage(status) : `AI 接口连接失败：${error?.message || error}`, "AI_HTTP");
+        // 连上了但回来的不是 JSON（常见于地址填成了中转站的网页地址）：这不是「连接失败」。
+        if (error?.name === "SyntaxError") {
+          throw aiError("AI 接口返回的内容不是 JSON；如果一直这样，请检查 AI 配置里的接口地址（中转站的地址一般以 /v1 结尾）", "AI_BAD_RESPONSE");
+        }
+        const detail = status ? providerDetail({ bodyText: error?.bodyText }) : "";
+        const summary = status ? statusMessage(status) : `AI 接口连接失败：${error?.message || error}`;
+        throw fail(
+          Object.assign(aiError(detail ? `${summary}。接口返回：${detail}` : summary, "AI_HTTP"), status ? { status } : {}),
+          PERMANENT_STATUS.has(status) ? PERMANENT_STATUS_COOLDOWN_MS : 0
+        );
       }
     }
     signal?.throwIfAborted();
+    // 请求成功说明这个配置是通的：清掉之前的失败结论（「测试连接」通过，或并发的另一个请求成功）。
+    failureCooldown?.clear(cooldownKey);
     const message = payload?.choices?.[0]?.message;
     const content = message?.content;
     const reasoning = typeof message?.reasoning_content === "string" ? message.reasoning_content.trim()
@@ -313,4 +440,4 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
   return { configured, chat, model: () => config().model };
 }
 
-module.exports = { createAiClient, chatCompletionsUrl, parseModelJson, AI_TIMEOUT_MS };
+module.exports = { createAiClient, chatCompletionsUrl, parseModelJson, AI_TIMEOUT_MS, createFailureCooldown, sharedFailureCooldown };

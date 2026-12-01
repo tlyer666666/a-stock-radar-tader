@@ -956,7 +956,8 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
           currentPool: [],
           previousPool: [],
           failedPool: null,
-          failedPoolAvailable: false
+          failedPoolAvailable: false,
+      unavailable: true
         }))
       : Promise.resolve({ currentPool: [], previousPool: [], failedPool: null, failedPoolAvailable: false }),
     isStockAsset
