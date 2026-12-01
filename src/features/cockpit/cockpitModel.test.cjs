@@ -464,3 +464,30 @@ test("M7: TodayCockpitView tracks cachedMarketReview and outcomesLeaderboard tim
     if (prevDocument === undefined) delete global.document; else global.document = prevDocument;
   }
 });
+
+test("cockpitModel detects target-hit from saved targetPrice and formats post-close reconciliation note", () => {
+  const plan = {
+    id: "p-target",
+    savedAt: "2026-12-01",
+    isPreview: false,
+    coverageComplete: true,
+    marketGate: "open",
+    candidate: {
+      security: { code: "600519", name: "贵州茅台", secid: "1.600519" },
+      metrics: { close: 1460 },
+      plan: { stop: 1400, minEntry: 1450, maxEntry: 1470, maxRiskPercent: 4.8, holdingDays: "5日" }
+    },
+    reviewDraft: { fields: { targetPrice: "1560.00" }, checks: {} }
+  };
+  const rows = model.reconcilePlansAfterClose([plan], {
+    "600519": { code: "600519", latest: 1568, changePct: 4.2 }
+  });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "target-hit");
+  assert.equal(rows[0].statusLabel, "达成目标位");
+  assert.equal(rows[0].targetPrice, 1560);
+  assert.match(rows[0].detail, /1560\.00/);
+  const note = model.buildReconciliationNoteText(rows[0], "2026-12-01");
+  assert.match(note, /\[盘后对账 2026-12-01\] 贵州茅台\(600519\) 达成目标位/);
+  assert.match(note, /目标 1560\.00/);
+});

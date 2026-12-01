@@ -60,6 +60,10 @@ test("page helpers: quick tasks, stance colors, step summaries and the stock-pag
   assert.equal(opened, 1);
   assert.deepEqual(model.takeAgentHandoff(), { focus, task: "full" });
   assert.equal(model.takeAgentHandoff(), null, "the hand-off is used once");
+  assert.equal(model.openAgentForSector(" 半导体 "), true);
+  assert.equal(opened, 2);
+  assert.deepEqual(model.takeAgentHandoff(), { focus: { kind: "sector", code: "", name: "半导体" }, task: "sector_view" });
+  assert.equal(model.openAgentForSector("   "), false);
   model.registerAgentOpener(null);
 });
 

@@ -138,6 +138,13 @@ export function openAgentForMarket(task = "market_regime") {
   opener();
   return true;
 }
+export function openAgentForSector(name: string, task = "sector_view") {
+  const clean = String(name || "").replace(/\s+/g, "").slice(0, 12);
+  if (!clean || !opener) return false;
+  pending = { focus: { kind: "sector", code: "", name: clean }, task };
+  opener();
+  return true;
+}
 export function takeAgentHandoff(): Handoff | null {
   const value = pending;
   pending = null;

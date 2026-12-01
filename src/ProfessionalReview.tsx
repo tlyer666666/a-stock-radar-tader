@@ -1323,11 +1323,20 @@ export default function ProfessionalReview({
       notify("当前环境不支持保存本地计划");
       return;
     }
+    const refPrice = typeof latestPrice === "number" && Number.isFinite(latestPrice) && latestPrice > 0 ? latestPrice : null;
+    const planStop = stock?.security?.code === sec.code && typeof stock?.plan?.stop === "number" && Number.isFinite(stock.plan.stop) && stock.plan.stop > 0
+      ? stock.plan.stop
+      : null;
+    const derivedStopPct = refPrice !== null && planStop !== null && refPrice > planStop
+      ? Math.round(((refPrice - planStop) / refPrice) * 10000) / 100
+      : null;
+    const stopPercent = derivedStopPct !== null && derivedStopPct >= 1 && derivedStopPct <= 20 ? derivedStopPct : undefined;
     const res = saveQuickObservationPlan(window.localStorage, {
       code: sec.code,
       name: sec.name,
       secid: sec.secid,
-      referencePrice: latestPrice ?? null,
+      referencePrice: refPrice,
+      ...(stopPercent !== undefined ? { stopPercent } : {}),
       asOf: stock?.updatedAt?.slice(0, 10),
       reason: stock?.decision?.headline || stock?.verdict || "专业复盘转入次日观察",
       source: "专业复盘"

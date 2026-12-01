@@ -611,6 +611,13 @@ function StockAdder({ onAdd }: { onAdd: (security: Security) => void }) {
   const queryRef = useRef(query);
   queryRef.current = query;
   const composingRef = useRef(false);
+  const blurTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (blurTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
+  }, []);
   const search = typeof window === "undefined" ? undefined : window.stockApi?.search;
   useEffect(() => {
     const text = query.trim();
@@ -655,7 +662,20 @@ function StockAdder({ onAdd }: { onAdd: (security: Security) => void }) {
       onChange={event => { searchSeq.current += 1; setQuery(event.target.value); setOptions([]); setSuggestionQuery(""); setOpen(true); }}
       onCompositionStart={() => { composingRef.current = true; }}
       onCompositionEnd={() => { composingRef.current = false; }}
-      onFocus={() => setOpen(true)} onBlur={() => window.setTimeout(() => setOpen(false), 150)} onKeyDown={onKeyDown} />
+      onFocus={() => {
+        if (blurTimerRef.current !== null && typeof window !== "undefined") {
+          window.clearTimeout(blurTimerRef.current);
+          blurTimerRef.current = null;
+        }
+        setOpen(true);
+      }}
+      onBlur={() => {
+        if (blurTimerRef.current !== null && typeof window !== "undefined") window.clearTimeout(blurTimerRef.current);
+        if (typeof window !== "undefined") {
+          blurTimerRef.current = window.setTimeout(() => { blurTimerRef.current = null; setOpen(false); }, 150);
+        }
+      }}
+      onKeyDown={onKeyDown} />
     {open && visibleOptions.length > 0 && <ul role="listbox" className="t-assistant-options">{visibleOptions.map((option, index) => <li key={option.code} role="option" aria-selected={index === active}>
       <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => choose(option)}><b>{option.name}</b><small>{option.code}{option.marketName ? ` · ${option.marketName}` : ""}</small></button>
     </li>)}</ul>}

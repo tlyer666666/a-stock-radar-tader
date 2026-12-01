@@ -103,13 +103,17 @@ function PlanCalculator({ candidate, marketGate, draft, onDraftChange, synthetic
   useEffect(() => {
     if (!executionCheck) return;
     const refreshClock = () => setClockRevision(current => current + 1);
-    const deadline = Math.min(Date.parse(executionCheck.checkedAt) + TREND_EXECUTION_TTL_MS,
+    const candidates = [
+      Date.parse(executionCheck.checkedAt) + TREND_EXECUTION_TTL_MS,
       executionCheck.quoteAt ? Date.parse(executionCheck.quoteAt) + TREND_EXECUTION_TTL_MS : Infinity,
       Date.parse(`${executionCheck.executionDate}T09:35:00+08:00`),
-      executionCheck.validUntil ? Date.parse(executionCheck.validUntil) : Infinity);
-    const timer = window.setTimeout(refreshClock, Math.max(0, deadline - Date.now()) + 1);
+      executionCheck.validUntil ? Date.parse(executionCheck.validUntil) : Infinity
+    ].filter(Number.isFinite);
+    const deadline = candidates.length ? Math.min(...candidates) : Infinity;
+    const delayMs = Number.isFinite(deadline) ? Math.min(2_147_000_000, Math.max(0, deadline - Date.now()) + 1) : null;
+    const timer = delayMs !== null ? window.setTimeout(refreshClock, delayMs) : null;
     document.addEventListener("visibilitychange", refreshClock);
-    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", refreshClock); };
+    return () => { if (timer !== null) window.clearTimeout(timer); document.removeEventListener("visibilitychange", refreshClock); };
   }, [executionCheck]);
   const refreshExecution = async () => {
     if (synthetic || executionPending.current) return;
