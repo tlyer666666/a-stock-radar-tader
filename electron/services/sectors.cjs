@@ -1215,7 +1215,8 @@ function buildSectorStrengthFromData({ sector, members = [], history = [], bench
     sampleSize: constituents.length,
     declaredMemberCount
   } : null;
-  const ladder = context.ladderPools
+  // 梯队取数失败（unavailable）不等于「今天零涨停」：按未知处理，涨停数退回成分股快照自带的标记。
+  const ladder = context.ladderPools && context.ladderPools.unavailable !== true
     ? {
         ...buildSectorLadder({
           ...context.ladderPools,
@@ -1654,6 +1655,7 @@ async function sectorStrength(industryOrSector, context = {}) {
     currentHash: poolFingerprint(context.ladderPools.currentPool, true),
     previousDate: context.ladderPools.previousDate || "",
     previousSize: Array.isArray(context.ladderPools.previousPool) ? context.ladderPools.previousPool.length : 0,
+    unavailable: context.ladderPools.unavailable === true,
     previousHash: poolFingerprint(context.ladderPools.previousPool, false),
     failedPoolAvailable,
     failedSize: failedPoolAvailable ? context.ladderPools.failedPool.length : 0,
@@ -1752,7 +1754,8 @@ async function analyzeSector(input, options = {}) {
       currentPool: [],
       previousPool: [],
       failedPool: null,
-      failedPoolAvailable: false
+      failedPoolAvailable: false,
+      unavailable: true
     }))
   ]);
   const allMarketReturns = {
@@ -1977,7 +1980,8 @@ async function getLimitUpSectorBoardUncached(options = {}) {
       currentPool: [],
       previousPool: [],
       failedPool: null,
-      failedPoolAvailable: false
+      failedPoolAvailable: false,
+      unavailable: true
     }))
   ]);
   const limitUps = limitUpSnapshot.rows;

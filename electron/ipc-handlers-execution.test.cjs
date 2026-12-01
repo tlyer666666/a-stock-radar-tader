@@ -430,5 +430,5 @@ test("H12: portfolio-backtest-worker.cjs executes single-stock replay, portfolio
       }
     }
   );
-  assert.deepEqual(errorMsgs, [{ ok: false, error: "worker boom" }]);
+  assert.deepEqual(errorMsgs, [{ ok: false, error: "worker boom", name: "Error", code: "" }]);
 });

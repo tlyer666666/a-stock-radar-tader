@@ -255,6 +255,147 @@ const DIMENSIONS = {
       const note = [minus.length ? `扣：${top(minus, plus.length ? 2 : 3)}` : "", plus.length ? `加：${top(plus, minus.length ? 1 : 3)}` : ""].filter(Boolean).join("；") || "各项中性";
       return { score: clamp(score), note };
     }
+  },
+  multiframe: {
+    label: "多周期共振", detail: "周线与日线是否同向共振、周MACD动能与近120日位置分位",
+    score: p => {
+      const w = p.weekly;
+      if (!w) return { score: 52, note: "日线不足，按中性" };
+      let score = 52;
+      const notes = [];
+      if (w.resonance === "周日多头共振") { score += 24; notes.push("周日多头共振"); }
+      else if (w.resonance === "周多日调(回踩)") { score += 14; notes.push("周多日调回踩"); }
+      else if (w.resonance === "周空日强(反弹)") { score -= 12; notes.push("周空日强谨防反弹压制"); }
+      else if (w.resonance === "周日空头共振") { score -= 24; notes.push("周日空头共振"); }
+      else notes.push(w.alignment || "周线震荡");
+      if (w.macdDir === "多头放大") { score += 10; notes.push("周MACD放大"); }
+      else if (w.macdDir === "空头收敛") { score += 5; notes.push("周MACD收敛"); }
+      else if (w.macdDir === "多头走弱") { score -= 5; }
+      else if (w.macdDir === "空头放大") { score -= 12; notes.push("周MACD走弱"); }
+      const pos = num(w.pos120Pct);
+      if (pos !== null) {
+        if (pos >= 25 && pos <= 72) score += 6;
+        else if (pos > 88) { score -= 10; notes.push(`120日高位(${fmt(pos, 0)}%)`); }
+        else if (pos < 18) { score += 4; notes.push(`120日低位(${fmt(pos, 0)}%)`); }
+      }
+      return { score: clamp(score), note: notes.slice(0, 2).join("，") || "周线中性" };
+    }
+  },
+  chip: {
+    label: "筹码与套牢", detail: "20/60日成交量加权成本(AVWAP)、获利盘比例与上方套牢盘厚度",
+    score: p => {
+      const c = p.chip;
+      if (!c) return { score: 52, note: "筹码数据不足，按中性" };
+      let score = 55;
+      const notes = [];
+      const overhead = num(c.overheadPressurePct);
+      const profit = num(c.profitRatioPct);
+      const vs20 = num(c.vsAvwap20Pct);
+      if (overhead !== null) {
+        if (overhead < 15) { score += 18; notes.push(`上方套牢轻(${fmt(overhead, 0)}%)`); }
+        else if (overhead < 28) { score += 6; notes.push(`套牢中等(${fmt(overhead, 0)}%)`); }
+        else if (overhead >= 42) { score -= 22; notes.push(`上方套牢重(${fmt(overhead, 0)}%)`); }
+        else { score -= 10; notes.push(`套牢偏重(${fmt(overhead, 0)}%)`); }
+      }
+      if (vs20 !== null) {
+        if (vs20 >= -2 && vs20 <= 6) { score += 12; notes.push(`贴近20日成本(${vs20 >= 0 ? "+" : ""}${fmt(vs20, 1)}%)`); }
+        else if (vs20 > 12) { score -= 14; notes.push(`偏离成本过大(+${fmt(vs20, 0)}%)`); }
+        else if (vs20 < -8) { score -= 8; notes.push(`低于20日成本${fmt(vs20, 0)}%`); }
+      }
+      if (profit !== null && profit >= 65 && profit <= 92) score += 8;
+      else if (profit !== null && profit < 25) score -= 6;
+      return { score: clamp(score), note: notes.slice(0, 2).join("，") || "筹码分布中性" };
+    }
+  },
+  rs: {
+    label: "相对强弱与身位", detail: "相对大盘超额收益(RS)、行业排名及个股生态位(龙头/中军/跟风)",
+    score: p => {
+      const rs = p.relativeStrength;
+      const sec = p.sectorInfo;
+      if (!rs && !sec && !p.ecologicalRole) return { score: 52, note: "相对强弱与板块数据不足" };
+      let score = 52;
+      const notes = [];
+      const rs20 = num(rs?.rs20);
+      const rs5 = num(rs?.rs5);
+      if (rs20 !== null) {
+        if (rs20 >= 12) { score += 18; notes.push(`20日跑赢大盘+${fmt(rs20, 1)}%`); }
+        else if (rs20 >= 4) { score += 10; notes.push(`20日跑赢+${fmt(rs20, 1)}%`); }
+        else if (rs20 <= -10) { score -= 16; notes.push(`20日跑输${fmt(rs20, 1)}%`); }
+        else if (rs20 <= -4) { score -= 8; notes.push(`弱于大盘${fmt(rs20, 1)}%`); }
+      } else if (rs5 !== null) {
+        score += rs5 >= 5 ? 10 : rs5 <= -5 ? -10 : 0;
+        notes.push(`5日超额${rs5 >= 0 ? "+" : ""}${fmt(rs5, 1)}%`);
+      }
+      if (["空间龙头", "主线领涨", "趋势中军", "机构趋势"].includes(p.ecologicalRole)) {
+        score += 12;
+        notes.push(p.ecologicalRole);
+      } else if (p.ecologicalRole === "板块前排") {
+        score += 7;
+        notes.push("板块前排");
+      } else if (p.ecologicalRole === "跟风后排" || p.ecologicalRole === "弱势阴跌") {
+        score -= 12;
+        notes.push(p.ecologicalRole);
+      }
+      if (sec?.industryRankIndex !== null && sec?.industryRankIndex !== undefined) {
+        if (sec.industryRankIndex <= 10) score += 8;
+        else if (sec.industryRankIndex >= 40) score -= 6;
+      }
+      return { score: clamp(score), note: notes.slice(0, 2).join("，") || "相对强度中性" };
+    }
+  },
+  rr: {
+    label: "赔率与风控", detail: "基于支撑/压力与ATR测算的盈亏比(R:R)、止损距离与上影抛压",
+    score: p => {
+      const r = p.riskReward;
+      const ratio = num(r?.rrRatio);
+      if (!r || ratio === null) return { score: 52, note: "赔率测算不足，按中性" };
+      let score = 50;
+      const notes = [];
+      if (ratio >= 3.0) { score += 32; notes.push(`高赔率 R:R=${fmt(ratio, 2)}`); }
+      else if (ratio >= 2.2) { score += 22; notes.push(`赔率良好 R:R=${fmt(ratio, 2)}`); }
+      else if (ratio >= 1.5) { score += 8; notes.push(`赔率合格 R:R=${fmt(ratio, 2)}`); }
+      else if (ratio >= 1.1) { score -= 12; notes.push(`赔率偏低 R:R=${fmt(ratio, 2)}`); }
+      else { score -= 28; notes.push(`赔率极差 R:R=${fmt(ratio, 2)}`); }
+      const stopDist = num(r.stopDistancePct);
+      if (stopDist !== null) {
+        if (stopDist <= 5) score += 8;
+        else if (stopDist > 9) { score -= 12; notes.push(`止损偏宽(${fmt(stopDist, 1)}%)`); }
+      }
+      if ((num(r.upperShadowDays20) || 0) >= 4) { score -= 10; notes.push(`上影抛压多(${r.upperShadowDays20}次)`); }
+      return { score: clamp(score), note: notes.slice(0, 2).join("，") };
+    }
+  },
+  fundamental: {
+    label: "基本面与估值", detail: "业绩增速与拐点、ROE/毛利率、现金流含金量、PE/PB/PEG与财务排雷",
+    score: p => {
+      const f = p.fundamentals;
+      if (!f) return { score: 52, note: "财报未接入或暂缺，按中性" };
+      let score = 54;
+      const notes = [];
+      const profYoy = num(f.netProfitYoyPct);
+      const revYoy = num(f.revenueYoyPct);
+      const roe = num(f.roePct);
+      const pe = num(f.peTtm);
+      const peg = num(f.peg);
+      if (profYoy !== null) {
+        if (profYoy >= 30) { score += 16; notes.push(`净利+${fmt(profYoy, 0)}%`); }
+        else if (profYoy >= 10) { score += 9; notes.push(`净利+${fmt(profYoy, 0)}%`); }
+        else if (profYoy <= -30) { score -= 22; notes.push(`净利大降${fmt(profYoy, 0)}%`); }
+        else if (profYoy < 0) { score -= 10; notes.push(`净利${fmt(profYoy, 0)}%`); }
+      }
+      if (f.profitAccel === "加速") { score += 8; notes.push("业绩加速"); }
+      else if (f.profitAccel === "放缓") score -= 6;
+      else if (f.profitAccel === "亏损") { score -= 18; notes.push("滚动亏损"); }
+      if (revYoy !== null && revYoy >= 15) score += 5;
+      if (roe !== null) score += roe >= 15 ? 10 : roe >= 8 ? 5 : roe < 2 ? -8 : 0;
+      if (f.cashflowQuality === "优质") score += 7;
+      else if (f.cashflowQuality === "背离") { score -= 14; notes.push("现金流背离"); }
+      if (peg !== null && peg <= 1.2) { score += 8; notes.push(`PEG ${fmt(peg, 2)}`); }
+      else if (pe !== null && pe > 0 && pe <= 25) score += 6;
+      else if (pe !== null && pe > 80) { score -= 12; notes.push(`PE偏高(${fmt(pe, 0)})`); }
+      if (Array.isArray(f.redFlags) && f.redFlags.length >= 2) score -= 12;
+      return { score: clamp(score), note: notes.slice(0, 2).join("，") || `${f.label || "财报"}质量${f.qualityGrade || "中性"}` };
+    }
   }
 };
 
@@ -266,12 +407,15 @@ const CAPS = {
   broken: { label: "近 20 日炸板 2 次以上且未连板不给关注", test: p => (num(p.broken20) ?? 0) >= 2 && !(num(p.consecutiveBoards) > 0) },
   riskNotice: { label: "近 30 天有重大风险公告不给关注", test: p => (Array.isArray(p.announcements) ? p.announcements : []).some(item => (num(item?.risk) ?? 0) >= 3) },
   illiquid: { label: "近 20 日日均成交额不足 5000 万不给关注", test: p => (num(p.avgAmount20Yi) ?? 99) < 0.5 },
-  extended: { label: "近 20 日涨幅超过 50% 不给关注", test: p => (num(p.return20) ?? 0) > 50 }
+  extended: { label: "近 20 日涨幅超过 50% 不给关注", test: p => (num(p.return20) ?? 0) > 50 },
+  badRR: { label: "盈亏比不足 1.2:1 性价比偏低不给关注", test: p => { const r = num(p.riskReward?.rrRatio); return r !== null && r < 1.2; } },
+  fundamentalRedFlag: { label: "财务/估值硬伤(暴雷亏损或现金流严重背离)不给关注", test: p => p.fundamentals?.qualityGrade === "风险" || (Array.isArray(p.fundamentals?.redFlags) && p.fundamentals.redFlags.length >= 2) },
+  weeklyBear: { label: "周线空头压制且跌破20周线不给关注", test: p => p.weekly?.alignment === "周线空头" && p.weekly?.aboveMa20 === false }
 };
 
 /**
  * 情境识别：软件按体检数据给股票打情境标签（AI 编排策略时参考）。
- * 只用日线算出的客观数据。
+ * 覆盖日线技术、多周期周线、筹码套牢、赔率、相对强弱、基本面与市场周期。
  */
 function situationOf(p = {}, market = null) {
   const tags = [];
@@ -286,6 +430,17 @@ function situationOf(p = {}, market = null) {
   else if ((num(p.return60) ?? 0) <= -25) tags.push("深跌底部");
   if (p.alignment === "多头排列") tags.push("多头趋势"); else if (p.alignment === "短期多头排列") tags.push("短期多头");
   if (p.alignment === "空头排列" || p.alignment === "短期空头排列") tags.push("空头趋势");
+  if (p.weekly?.resonance === "周日多头共振") tags.push("周日多头共振");
+  else if (p.weekly?.alignment === "周线空头") tags.push("周线空头压制");
+  if (p.chip?.pressureLevel === "轻") tags.push("筹码轻套牢");
+  else if (p.chip?.pressureLevel === "重") tags.push("上方套牢盘重");
+  const rrRatio = num(p.riskReward?.rrRatio);
+  if (rrRatio !== null && rrRatio >= 2.2) tags.push("高赔率");
+  else if (rrRatio !== null && rrRatio < 1.3) tags.push("赔率不足");
+  if ((num(p.relativeStrength?.rs20) ?? 0) >= 6) tags.push("跑赢大盘");
+  if (p.ecologicalRole && ["空间龙头", "主线领涨", "趋势中军", "机构趋势"].includes(p.ecologicalRole)) tags.push(p.ecologicalRole);
+  if (p.fundamentals?.profitAccel === "加速" || (p.fundamentals?.qualityGrade === "优" && (num(p.fundamentals?.netProfitYoyPct) ?? 0) >= 15)) tags.push("业绩高景气");
+  if (p.fundamentals?.qualityGrade === "风险" || (Array.isArray(p.fundamentals?.redFlags) && p.fundamentals.redFlags.length >= 2)) tags.push("财务预警");
   const high20 = num(p.high20), high60 = num(p.high60), low20 = num(p.low20);
   if (latest !== null && high60 !== null && latest >= high60 * 0.99) tags.push("逼近60日新高");
   else if (latest !== null && high20 !== null && latest >= high20 * 0.99) tags.push("逼近20日新高");
@@ -300,8 +455,8 @@ function situationOf(p = {}, market = null) {
   else if (notices.some(item => item?.direction === "利好")) tags.push("近期利好公告");
   if ((num(p.avgAmount20Yi) ?? 99) < 0.5) tags.push("流动性差");
   const limitUps = num(market?.limitUpCount), seal = num(market?.sealRatePct);
-  if ((limitUps !== null && limitUps < 30) || (seal !== null && seal < 55)) tags.push("弱市");
-  else if (limitUps !== null && limitUps >= 80) tags.push("强市");
+  if (market?.regime === "防守" || (limitUps !== null && limitUps < 30) || (seal !== null && seal < 55)) tags.push("弱市");
+  else if (market?.regime === "进攻" || (limitUps !== null && limitUps >= 80)) tags.push("强市");
   return tags;
 }
 
@@ -417,11 +572,52 @@ const PLAYBOOKS = {
   },
   defensive: {
     id: "defensive", name: "弱市防守",
-    description: "市场情绪差（涨停少、封板率低）时，优先看风险、位置和支撑，宁缺毋滥。",
-    weights: { risk: 30, levels: 20, position: 20, news: 15, trend: 15 , edge: 25 },
-    caps: ["riskNotice", "illiquid"],
-    guidance: "弱市里不追高、不接力：贴近支撑、位置不高、无利空的才给关注；其余倾向观望。",
-    fit: tags => has(tags, "弱市") ? 70 : 15
+    description: "市场情绪差（涨停少、封板率低或大盘防守期）时，优先看赔率、筹码支撑、基本面排雷与位置，宁缺毋滥。",
+    weights: { risk: 25, rr: 20, levels: 15, fundamental: 15, position: 15, news: 10, edge: 25 },
+    caps: ["riskNotice", "illiquid", "badRR"],
+    guidance: "弱市里不追高、不接力：贴近支撑、盈亏比 ≥ 1.5、无财务和公告硬伤才给关注；其余倾向观望。",
+    fit: tags => has(tags, "弱市") ? 82 : 15
+  },
+  institutional_core: {
+    id: "institutional_core", name: "机构趋势中军",
+    description: "面向容量大、机构主导的趋势核心股：看周/日多周期共振、相对大盘超额收益(RS)、筹码轻套牢、基本面质地与赔率。",
+    weights: { multiframe: 20, rs: 20, chip: 15, fundamental: 15, rr: 15, trend: 15, edge: 25 },
+    caps: ["weeklyBear", "riskNotice", "badRR", "chase"],
+    guidance: "机构中军重顺势与质地：周线与日线多头共振、20日显著跑赢大盘、上方套牢盘轻、无业绩与现金流硬伤；乖离过大或盈亏比不足时等回踩不追高。",
+    fit: (tags, p) => {
+      if (has(tags, "趋势中军", "机构趋势")) return has(tags, "周日多头共振") ? 92 : 84;
+      if (has(tags, "周日多头共振") && has(tags, "跑赢大盘") && (num(p?.avgAmount20Yi) ?? 0) >= 5) return 80;
+      if (has(tags, "多头趋势") && (num(p?.avgAmount20Yi) ?? 0) >= 8) return 68;
+      return 12;
+    }
+  },
+  garp_growth: {
+    id: "garp_growth", name: "景气成长(GARP)",
+    description: "基本面驱动型选股：看业绩增速与加速拐点、ROE/现金流质量、估值合理度(PE/PEG)，叠加多周期趋势与赔率择时。",
+    weights: { fundamental: 30, multiframe: 20, rs: 15, rr: 15, chip: 10, news: 10, edge: 25 },
+    caps: ["fundamentalRedFlag", "riskNotice", "chase"],
+    guidance: "以景气与安全边际为锚：营收和净利润双增长或加速拐点、ROE与经营现金流匹配、PEG不过度透支，同时配合周日多头或回踩买点，拒绝纯概念透支和业绩雷。",
+    fit: (tags, p) => {
+      if (has(tags, "财务预警")) return 5;
+      if (has(tags, "业绩高景气") && has(tags, "周日多头共振", "多头趋势", "回踩均线")) return 88;
+      if (has(tags, "业绩高景气")) return 76;
+      if (p?.fundamentals?.qualityGrade === "优" || p?.fundamentals?.qualityGrade === "良") return 58;
+      return 10;
+    }
+  },
+  high_rr_ambush: {
+    id: "high_rr_ambush", name: "高赔率筹码潜伏",
+    description: "风控与赔率优先：专挑盈亏比(R:R)高、贴近AVWAP或主筹码支撑、上方套牢盘轻且无财务硬伤的低风险潜伏机会。",
+    weights: { rr: 30, chip: 20, multiframe: 15, levels: 15, fundamental: 10, news: 10, edge: 25 },
+    caps: ["badRR", "riskNotice", "illiquid", "fundamentalRedFlag"],
+    guidance: "赔率优先于胜率：要求明确且紧凑的止损位、上方空间至少 2 倍于止损距离(R:R ≥ 2)、筹码支撑扎实、避免高位追涨和财务地雷。",
+    fit: tags => {
+      if (has(tags, "赔率不足", "高位过热")) return 8;
+      if (has(tags, "高赔率") && has(tags, "筹码轻套牢", "回踩均线", "缩量整理")) return 86;
+      if (has(tags, "高赔率") && has(tags, "弱市")) return 82;
+      if (has(tags, "高赔率")) return 66;
+      return 12;
+    }
   }
 };
 const PLAYBOOK_IDS = Object.keys(PLAYBOOKS);
@@ -430,7 +626,7 @@ const BUILTIN = { shortline: PLAYBOOKS.shortline, technical: PLAYBOOKS.technical
 
 const AUTO = {
   id: "auto", name: "AI 自动编排",
-  description: "软件先识别每只股票的情境、给 14 套策略算适配度和基础分，AI 按情境自主挑 1–3 套策略组合使用；基础分再叠加按全A实测得出的「实测胜率」（追涨停、乖离大、短期涨幅大扣分，深跌离 60 日线远加分）。",
+  description: "软件先识别每只股票的多周期、筹码、赔率(R:R)、相对强弱、基本面与市场周期情境，给 17 套策略算适配度和基础分，AI 按情境自主挑 1–3 套策略组合使用；基础分再叠加按全A实测得出的「实测胜率」。",
   guidance: "", weights: {}, caps: ["riskNotice"]
 };
 
@@ -508,10 +704,16 @@ function evaluateFramework(framework, profile, market = null) {
  */
 function evaluateAuto(profile, market = null) {
   const tags = situationOf(profile || {}, market);
+  const weakMarket = tags.includes("弱市") || market?.regime === "防守";
   const plays = PLAYBOOK_IDS.map(id => {
     const playbook = PLAYBOOKS[id];
     const evaluation = evaluateFramework(playbook, profile, market);
-    return { id, name: playbook.name, fit: Math.round(clamp(playbook.fit(tags, profile || {}, market))), base: evaluation.base, caps: evaluation.caps, dims: evaluation.dims };
+    let fit = playbook.fit(tags, profile || {}, market);
+    if (weakMarket) {
+      if (id === "defensive" || id === "high_rr_ambush" || id === "risk_check") fit += 10;
+      else if (id === "relay" || id === "shortline" || id === "theme_momentum") fit -= 12;
+    }
+    return { id, name: playbook.name, fit: Math.round(clamp(fit)), base: evaluation.base, caps: evaluation.caps, dims: evaluation.dims };
   }).sort((a, b) => b.fit - a.fit || b.base - a.base);
   const [first, second] = plays;
   const chosen = second && second.fit >= first.fit * 0.7 ? [first, second] : [first];
@@ -612,7 +814,7 @@ function frameworkPrompt(framework) {
 }
 
 /** 缓存键里的框架签名：换框架、改了自定义权重或策略库更新时重新生成。 */
-const LIBRARY_VERSION = "2026-11-05";
+const LIBRARY_VERSION = "2026-12-01";
 function frameworkSignature(framework) {
   if (framework?.id === "auto") return JSON.stringify(["auto", LIBRARY_VERSION]);
   return JSON.stringify([framework.id, framework.weights, [...framework.caps].sort(), framework.guidance || ""]);

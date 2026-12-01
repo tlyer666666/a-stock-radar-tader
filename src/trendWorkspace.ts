@@ -268,7 +268,8 @@ export type TrendScanJournalEntry = TrendScanJournalInput & { parameterHash: str
 export function readTrendScanJournal(storage: PlanStorage): TrendScanJournalEntry[] {
   const raw = storage.getItem(TREND_SCAN_JOURNAL_KEY);
   if (raw === null) return [];
-  const data: unknown = JSON.parse(raw);
+  let data: unknown;
+  try { data = JSON.parse(raw); } catch { throw new Error("本地扫描日志格式错误，原始记录保留"); }
   if (!record(data) || data.version !== 1 || !Array.isArray(data.entries) || !data.entries.every(entry =>
     record(entry) && typeof entry.reason === "string" && typeof entry.requestedAt === "string" &&
     typeof entry.parameterHash === "string" && /^[a-f0-9]{64}$/.test(entry.parameterHash) && record(entry.request) && record(entry.range) &&
@@ -281,7 +282,14 @@ export async function appendTrendScanJournal(storage: PlanStorage, input: TrendS
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(canonical({ request: input.request, strategies: input.strategies || [] }))));
   const parameterHash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
   const entry: TrendScanJournalEntry = { ...JSON.parse(JSON.stringify(input)), reason: input.reason.slice(0, 1000), parameterHash };
-  storage.setItem(TREND_SCAN_JOURNAL_KEY, JSON.stringify({ version: 1, entries: [entry, ...readTrendScanJournal(storage)].slice(0, 200) }));
+  // 旧日志损坏时不能让之后的每次扫描都写失败：把损坏的原文另存到 :corrupt 键留档，从空日志重新开始记。
+  let previous: TrendScanJournalEntry[] = [];
+  try { previous = readTrendScanJournal(storage); }
+  catch {
+    const raw = storage.getItem(TREND_SCAN_JOURNAL_KEY);
+    if (raw !== null) { try { storage.setItem(`${TREND_SCAN_JOURNAL_KEY}:corrupt`, raw.slice(0, 2_000_000)); } catch { /* 留档失败不阻止新日志 */ } }
+  }
+  storage.setItem(TREND_SCAN_JOURNAL_KEY, JSON.stringify({ version: 1, entries: [entry, ...previous].slice(0, 200) }));
   return entry;
 }
 export function trendScanJournalCsv(entries: TrendScanJournalEntry[]): string {

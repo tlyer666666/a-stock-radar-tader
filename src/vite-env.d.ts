@@ -318,17 +318,34 @@ type AiMissLesson = {
   stopHit?: boolean | undefined;
   lesson: string;
 };
+type AiDimensionAttribution = {
+  id: string;
+  label: string;
+  highCount: number;
+  lowCount: number;
+  highT3WinRatePct: number | null;
+  highAvgPct: number | null;
+  lowT3WinRatePct: number | null;
+  lowAvgPct: number | null;
+  lowStopHitRatePct: number | null;
+  effectiveSpreadPct: number | null;
+  trapMissRatePct: number | null;
+};
 type AiOutcomesLeaderboard = {
   daysCovered: number;
   evaluatedSamples: number;
   byModel: AiLeaderboardRow[];
   byFramework: AiLeaderboardRow[];
   byCycle: AiLeaderboardRow[];
+  byDimension?: AiDimensionAttribution[] | undefined;
+  regimeInsights?: string[] | undefined;
   recentMisses: AiMissLesson[];
   recentLessons: string[];
   lookbackStats: { count: number; avgHitRatePct: number | null; recentLessons: string[] };
 };
+type AiTradePlan = { entryZone?: string | undefined; stopPrice?: number | null | undefined; targetPrice?: number | null | undefined; rrText?: string | undefined };
 type AiRankItem = { fallback?: boolean | undefined; code: string; name: string; score: number; rating: "重点关注" | "关注" | "观望" | "回避"; highlights: string; risks: string; nextDay: string;
+  role?: string | undefined; bullCase?: string | undefined; bearCase?: string | undefined; falsification?: string | undefined; tradePlan?: AiTradePlan | undefined;
   trend?: string | undefined; volume?: string | undefined; keyLevels?: string | undefined;
   base?: number | undefined; adjust?: number | undefined; reason?: string | undefined; framework?: string | undefined; dims?: AiDimScore[] | undefined; caps?: string[] | undefined;
   plays?: AiPlayPick[] | undefined; situation?: string[] | undefined; orchestration?: string | undefined;
@@ -353,6 +370,12 @@ type AiStockProfile = { code: string; name: string; industry?: string; asOfDate:
   broken20?: number | null; lastLimitDate?: string; fromHigh20Pct?: number | null; fromLow20Pct?: number | null;
   ma?: Record<"ma5" | "ma10" | "ma20" | "ma60", number | null>; support?: AiPriceLevel[]; resistance?: AiPriceLevel[];
   rsi14?: number | null; bias5?: number | null; alignment?: string; macdCross?: string;
+  weekly?: { alignment?: string; resonance?: string; pos120Pct?: number | null; macdDir?: string } | undefined;
+  chip?: { avwap20?: number | null; avwap60?: number | null; vsAvwap20Pct?: number | null; peakPrice?: number | null; profitRatioPct?: number | null; overheadPressurePct?: number | null; pressureLevel?: string } | undefined;
+  riskReward?: { atrPct?: number | null; stopPrice?: number | null; stopLabel?: string; target1Price?: number | null; target1Label?: string; rrRatio?: number | null; rrGrade?: string } | undefined;
+  relativeStrength?: { benchName?: string; rs5?: number | null; rs20?: number | null; rs60?: number | null; rsTrend?: string } | undefined;
+  fundamentals?: { label?: string; peTtm?: number | null; pb?: number | null; peg?: number | null; roePct?: number | null; netProfitYoyPct?: number | null; profitAccel?: string; cashflowQuality?: string; qualityGrade?: string; redFlags?: string[] } | undefined;
+  ecologicalRole?: string | undefined;
   announcements?: AiNotice[]; announcementsAvailable?: boolean; noticeCount?: number | null; noticeNegative?: number | null; noticeRisk?: boolean };
 type AiStamp = { asOfDate: string; model: string; generatedAt: string; cached?: boolean };
 type AiMarketReview = AiStamp & { headline: string; market: string; cycle: { phase: string; reason: string }; mainlines: { name: string; comment: string }[];
@@ -378,13 +401,13 @@ type AgentMessage = {
   memoryCandidates?: string[] | undefined;
   decision?: import("./features/ai-agent/decisionSignalModel").MessageDecision | undefined;
   riskReview?: { verdict: "pass" | "downgrade" | "veto"; reasons: string[]; independent?: boolean } | undefined;
-  skills?: AgentSkillTag[] | undefined; skillVerdicts?: AgentSkillVerdict[] | undefined; persistenceError?: string | undefined;
+  skills?: AgentSkillTag[] | undefined; skillVerdicts?: AgentSkillVerdict[] | undefined; analysisMode?: "deep" | "quick" | undefined; persistenceError?: string | undefined;
 };
 type AgentConversationSummary = { id: string; title: string; focus: AgentFocus | null; createdAt: string; updatedAt: string; turns: number; stance?: AgentStance | undefined; preview?: string | undefined; running?: boolean | undefined };
 type AgentConversation = { id: string; title: string; focus: AgentFocus | null; createdAt: string; updatedAt: string; messages: AgentMessage[]; runningRunId?: string | undefined; persistenceError?: string | undefined };
 type AgentState = {
   configured: boolean; model: string; profileName: string; profileId: string; activeProfileId: string;
-  profiles: { id: string; name: string; model: string }[]; memory: string; conversations: AgentConversationSummary[]; tools: { id: string; name: string }[];
+  profiles: { id: string; name: string; model: string }[]; memory: string; analysisMode?: "deep" | "quick" | undefined; conversations: AgentConversationSummary[]; tools: { id: string; name: string }[];
   skills?: AgentSkillCatalog | undefined; skillIds?: string[] | undefined; savedSkillId?: string | undefined; persistenceError?: string | undefined;
 };
 type AgentRun = { runId: string; conversationId: string; status: "running" | "done" | "error" | "cancelled"; steps: AgentStep[]; startedAt: string; elapsedMs: number; model: string;

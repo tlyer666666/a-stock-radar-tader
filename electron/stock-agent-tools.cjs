@@ -10,6 +10,7 @@
 const { createServiceRuntime } = require("./service-runtime.cjs");
 const { BoundedCache } = require("./bounded-cache.cjs");
 const { isBseAshareCode } = require("./price-limit-rules.cjs");
+const { buildWeeklyStructure, buildChipProfile, buildRiskReward, buildRelativeStrength, summarizeFundamentals, summarizeAnnouncements, cleanRows, buildStockProfile } = require("./stock-profile.cjs");
 
 const clip = (value, max) => {
   const text = String(value ?? "").replace(/\s+/g, " ").trim();
@@ -107,6 +108,10 @@ const TOOLS = [
   { id: "etf_rank", name: "ETF 排行", description: "按类别（宽基/行业主题/跨境/商品/债券/货币，或 T+0 = 可当日回转的跨境/商品/债券/货币 ETF）把 ETF 按涨幅、成交额、溢价率、换手、规模或振幅排序", args: '{"category":"行业主题|T+0","sortBy":"change|amount|premium|turnover|scale|amplitude","top":10}' },
   { id: "sector_rank", name: "板块排行", description: "行业或概念板块按涨幅、涨停家数或主力净流入排行", args: '{"kind":"industry|concept","sortBy":"change|limitUps|netInflow","top":10}' },
   { id: "fundamentals", name: "基本面", description: "最近 8 期业绩报表（累计值）：营收、归母净利润及同比增速、每股收益、ROE、毛利率、每股净资产、每股经营现金流，以及按现价算的滚动市盈率 PE(TTM) 和市净率 PB；只有个股有，ETF 没有", args: '{"code":"600519"}' },
+  { id: "multi_timeframe", name: "多周期共振", description: "周线+日线多周期结构：周MA5/10/20、周MACD方向、周日多空共振判定、近120日价格位置分位，避免日线金叉买在周线压制位", args: '{"code":"600519"}' },
+  { id: "chip_and_rr", name: "筹码与盈亏比", description: "筹码分布与精确赔率测算：20/60日成交量加权成本(AVWAP)、主筹码峰、获利盘比例、上方套牢盘厚度与压力带、ATR(14)止损、第一/二目标位及精确盈亏比 R:R", args: '{"code":"600519"}' },
+  { id: "peer_compare", name: "同业横向对标", description: "把目标股与所属行业核心标的（领涨/龙头/高成交中军）横向对比涨跌幅、成交额、涨停与行业排位，并算相对板块和沪深300超额收益，辨别真龙头/中军还是跟风杂毛", args: '{"code":"600519"}' },
+  { id: "fundamental_audit", name: "财报排雷与估值", description: "机构级基本面体检与排雷：连续财报增速拐点(加速/放缓/亏损)、毛利率趋势、ROE、经营现金流/盈利含金量、PE(TTM)/PB/PEG 估值匹配度与财务/公告硬伤红牌清单", args: '{"code":"600519"}' },
   { id: "global_markets", name: "全球市场", description: "隔夜美股（道指/标普/纳指/中概 KWEB）、美股期货、日经225、韩国KOSPI、恒生/恒生科技、台股、欧洲三大指数、富时A50期指、离岸人民币、美元指数、美债10年收益率、黄金白银原油；每条带最近成交时间（北京时间），分清隔夜收盘还是今天盘中", args: "{}" },
   { id: "global_news", name: "外围与外媒研判", description: "最近 N 小时（默认 18，覆盖隔夜到早盘）快讯里的外围市场、海外央行与宏观、外媒与国际投行观点（彭博/路透/高盛/大摩等）、机构对 A 股的研判和大宗商品消息；外媒原文多付费，只能拿到国内快讯的转述", args: '{"hours":18,"category":"可选 aShareView|foreignView|overseasMarket|macroPolicy|commodity"}' },
   { id: "rss_news", name: "自订资讯源", description: "用户自己添加的 RSS / Atom 资讯源里的最新文章（标题、摘要、时间、来源），可按关键词筛选；用户没添加资讯源时不可用", args: '{"query":"可选关键词，空格分隔","hours":72}' },
@@ -212,6 +217,12 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
         high20: p.high20, low20: p.low20, high60: p.high60, low60: p.low60, fromHigh20Pct: p.fromHigh20Pct ?? null, fromLow20Pct: p.fromLow20Pct ?? null,
         macd: p.macd, rsi6: p.rsi6, rsi14: p.rsi14, bias5: p.bias5, gaps: take(p.gaps, 3),
         support: take(p.support, 3), resistance: take(p.resistance, 3), situation,
+        ...(p.weekly ? { weekly: p.weekly } : {}),
+        ...(p.chip ? { chip: p.chip } : {}),
+        ...(p.riskReward ? { riskReward: p.riskReward } : {}),
+        ...(p.relativeStrength ? { relativeStrength: p.relativeStrength } : {}),
+        ...(p.fundamentals ? { fundamentals: p.fundamentals } : {}),
+        ...(p.ecologicalRole ? { ecologicalRole: p.ecologicalRole } : {}),
         announcements: p.announcementsAvailable === false ? "公告未取到" : take(p.announcements, 5).map(item => ({ date: item.date, title: clip(item.title, 40), direction: item.direction, risk: item.risk }))
       };
       const levels = [data.support?.[0] ? `支撑 ${data.support[0].price}(${data.support[0].label})` : "", data.resistance?.[0] ? `压力 ${data.resistance[0].price}(${data.resistance[0].label})` : ""].filter(Boolean).join("，");
@@ -522,6 +533,161 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
         summary: `${latest.label}：营收 ${latest.revenueYi ?? "--"} 亿（同比 ${latest.revenueYoyPct ?? "--"}%），净利润 ${latest.netProfitYi ?? "--"} 亿（同比 ${latest.netProfitYoyPct ?? "--"}%），ROE ${latest.roePct ?? "--"}%`,
         data: { code: security.code, name: clip(value?.name, 12), latestPrice, peTtm, pb, ttmEps: ttm, peNote: ttm !== null && ttm <= 0 ? "滚动每股收益为负，市盈率没有意义" : ttm === null ? "报表期数不够，算不出滚动市盈率" : "",
           reports: reports.map(item => ({ ...item, label: clip(item.label, 12) })), note: "报表是累计值：一季报 1–3 月，半年报 1–6 月，三季报 1–9 月，年报全年；同比是和上年同期比", source: clip(value?.source, 12) }
+      };
+    },
+
+    async multi_timeframe(args) {
+      const security = securityArg(args);
+      const rows = await cached(`daily:${security.code}`, () => source("dailyRows", security, 120));
+      const bars = cleanRows(rows);
+      if (bars.length < 15) throw toolError("日线不足 15 根，暂时无法合成周线多周期结构");
+      const p = buildStockProfile({ code: security.code, name: nameOf(security.code) || security.name, rows: bars });
+      const weekly = p?.weekly || buildWeeklyStructure(bars, p?.alignment || "");
+      if (!weekly) throw toolError("周线样本不足，暂时无法判断多周期共振");
+      const data = {
+        code: security.code,
+        name: clip(p?.name || nameOf(security.code) || security.code, 12),
+        asOfDate: p?.asOfDate || bars.at(-1).date,
+        latest: p?.latest ?? round(bars.at(-1).close),
+        dailyAlignment: p?.alignment || "",
+        dailyTrend: p?.ma ? { ma5: p.ma.ma5, ma10: p.ma.ma10, ma20: p.ma.ma20, ma60: p.ma.ma60, bias5: p.bias5, macdCross: p.macd?.cross || "", rsi14: p.rsi14 } : null,
+        weekly,
+        support: take(p?.support, 3),
+        resistance: take(p?.resistance, 3)
+      };
+      return {
+        summary: `${data.name} ${weekly.resonance}（${weekly.alignment}，周MACD ${weekly.macdDir || "--"}，120日分位 ${weekly.pos120Pct ?? "--"}%）`,
+        data
+      };
+    },
+
+    async chip_and_rr(args) {
+      const security = securityArg(args);
+      const rows = await cached(`daily:${security.code}`, () => source("dailyRows", security, 120));
+      const bars = cleanRows(rows);
+      if (bars.length < 10) throw toolError("日线不足 10 根，无法测算筹码与盈亏比");
+      const p = buildStockProfile({ code: security.code, name: nameOf(security.code) || security.name, rows: bars });
+      const chip = p?.chip || buildChipProfile(bars);
+      const riskReward = p?.riskReward || buildRiskReward(bars, p?.support || [], p?.resistance || []);
+      const data = {
+        code: security.code,
+        name: clip(p?.name || nameOf(security.code) || security.code, 12),
+        asOfDate: p?.asOfDate || bars.at(-1).date,
+        latest: p?.latest ?? round(bars.at(-1).close),
+        chip,
+        riskReward,
+        support: take(p?.support, 3),
+        resistance: take(p?.resistance, 3)
+      };
+      const rrText = riskReward?.rrRatio !== null && riskReward?.rrRatio !== undefined ? `R:R=${riskReward.rrRatio}:1(${riskReward.rrGrade})` : "R:R待确认";
+      const chipText = chip ? `套牢盘${chip.pressureLevel}(${chip.overheadPressurePct}%)，获利盘${chip.profitRatioPct}%，20日成本${chip.avwap20 ?? "--"}` : "筹码样本不足";
+      return {
+        summary: `${data.name} ${rrText}（止损 ${riskReward?.stopPrice ?? "--"} / 目标 ${riskReward?.target1Price ?? "--"}）；${chipText}`,
+        data
+      };
+    },
+
+    async peer_compare(args) {
+      const security = securityArg(args);
+      if (security.assetType === "etf") throw toolError("ETF 没有所属个股行业成分，请用 etf_rank 做同类 ETF 横向比较");
+      const industry = await cached(`industry:${security.code}`, async () => {
+        const value = await source("industry", security.code).catch(() => "");
+        return value || quoteOf(security).then(item => String(item.quote.industry || "")).catch(() => "");
+      });
+      if (!industry) throw toolError("没查到所属行业，暂时无法做同业对标");
+      const [detail, board, stockRows, indexCharts] = await Promise.all([
+        cached(`sector:${industry}`, () => source("sectorDetail", industry)).catch(() => null),
+        within(cached("sector-board", () => source("sectorBoard")), 12_000),
+        cached(`daily:${security.code}`, () => source("dailyRows", security, 120)).catch(() => []),
+        typeof sources.indexCharts === "function" ? within(cached("index-overview", () => source("indexCharts")), 10_000) : Promise.resolve(null)
+      ]);
+      const members = take(detail?.constituents, 600).filter(item => /^\d{6}$/.test(String(item?.code || "")) && finite(item.changePct) !== null);
+      if (!members.length) throw toolError(`行业「${industry}」成分股行情暂不可用`);
+      const byChange = [...members].sort((a, b) => (b.changePct ?? -99) - (a.changePct ?? -99));
+      const byAmount = [...members].filter(item => finite(item.amount) > 0).sort((a, b) => (b.amount ?? 0) - (a.amount ?? 0));
+      const selfIdx = byChange.findIndex(item => item.code === security.code);
+      const selfRow = selfIdx >= 0 ? byChange[selfIdx] : null;
+      const picked = [];
+      const seen = new Set();
+      const addPeer = (row, tag) => {
+        if (!row || seen.has(row.code)) return;
+        seen.add(row.code);
+        picked.push({
+          code: row.code,
+          name: clip(row.name, 10),
+          tag,
+          latest: round(finite(row.latest)),
+          changePct: round(finite(row.changePct)),
+          amountYi: yi(finite(row.amount)),
+          turnoverPct: round(finite(row.turnover)),
+          limitUp: row.isLimitUp === true,
+          ...(finite(row.pe) !== null ? { pe: round(row.pe, 1) } : {}),
+          ...(finite(row.totalMarketCap) > 0 ? { marketCapYi: yi(row.totalMarketCap) } : {})
+        });
+      };
+      if (selfRow) addPeer(selfRow, "目标股");
+      for (const row of byChange.slice(0, 4)) addPeer(row, row.isLimitUp ? "板块涨停领涨" : "板块涨幅前排");
+      for (const row of byAmount.slice(0, 4)) addPeer(row, "板块成交中军");
+      const memberAvg = round(members.reduce((s, item) => s + item.changePct, 0) / members.length);
+      const excessVsSectorToday = selfRow && memberAvg !== null ? round(selfRow.changePct - memberAvg) : null;
+      const hs300Chart = Array.isArray(indexCharts) ? indexCharts.find(item => item?.name === "沪深300") : null;
+      const rsVsHs300 = stockRows?.length && hs300Chart?.rows?.length ? buildRelativeStrength(cleanRows(stockRows), hs300Chart.rows, "沪深300") : null;
+      const industries = take(board?.industries, 400).filter(row => row && finite(row?.returns?.r1 ?? row?.memberAverageReturn) !== null)
+        .sort((a, b) => (finite(b.returns?.r1 ?? b.memberAverageReturn) ?? -99) - (finite(a.returns?.r1 ?? a.memberAverageReturn) ?? -99));
+      const indIdx = industries.findIndex(row => row.name === industry);
+      const positionTier = selfIdx < 0 ? "未知" : selfIdx < Math.max(3, Math.ceil(members.length * 0.1)) ? "板块前10%(核心前排)" : selfIdx < Math.ceil(members.length * 0.35) ? "板块中前排" : selfIdx < Math.ceil(members.length * 0.7) ? "板块中后排" : "板块后排落后";
+      const data = {
+        code: security.code,
+        name: clip(selfRow?.name || nameOf(security.code) || security.code, 12),
+        industry: clip(industry, 12),
+        industryRank: indIdx >= 0 ? `${indIdx + 1}/${industries.length}` : null,
+        sectorAvgChangePct: memberAvg,
+        sectorLimitUps: members.filter(item => item.isLimitUp === true).length,
+        selfRankInSector: selfIdx >= 0 ? `${selfIdx + 1}/${members.length}` : null,
+        positionTier,
+        excessVsSectorToday,
+        ...(rsVsHs300 ? { rsVsHs300 } : {}),
+        peers: picked.slice(0, 8)
+      };
+      return {
+        summary: `${data.name} 在「${data.industry}」排第 ${data.selfRankInSector || "--"}（${positionTier}），相对板块均值 ${excessVsSectorToday !== null ? `${excessVsSectorToday >= 0 ? "+" : ""}${excessVsSectorToday}%` : "--"}${rsVsHs300?.rs20 !== null && rsVsHs300?.rs20 !== undefined ? `，20日相对沪深300 ${rsVsHs300.rs20 >= 0 ? "+" : ""}${rsVsHs300.rs20}%` : ""}`,
+        data
+      };
+    },
+
+    async fundamental_audit(args) {
+      if (typeof sources.fundamentals !== "function") throw toolError("基本面数据暂不可用");
+      const security = securityArg(args);
+      if (security.assetType === "etf") throw toolError("ETF 没有业绩报表，请用 etf_quote 看规模和溢价");
+      const [rawFund, quoteVal, rawAnn] = await Promise.all([
+        cached(`fundamentals:${security.code}`, () => source("fundamentals", security.code)),
+        quoteOf(security).catch(() => null),
+        typeof sources.announcements === "function" ? cached(`ann:${security.code}`, () => source("announcements", security.code)).catch(() => []) : Promise.resolve([])
+      ]);
+      const reports = take(rawFund?.reports, 8);
+      if (!reports.length) throw toolError("没有取到这只股票的业绩报表");
+      const latestPrice = finite(quoteVal?.quote?.latest);
+      const summarizedAnn = summarizeAnnouncements(rawAnn || [], "");
+      const audit = summarizeFundamentals(rawFund, latestPrice, summarizedAnn);
+      const trendSeries = reports.slice(0, 6).map(item => ({
+        period: item.period, label: clip(item.label, 12),
+        revenueYi: item.revenueYi, revenueYoyPct: item.revenueYoyPct,
+        netProfitYi: item.netProfitYi, netProfitYoyPct: item.netProfitYoyPct,
+        roePct: item.roePct, grossMarginPct: item.grossMarginPct,
+        eps: item.eps, opCashPerShare: item.opCashPerShare
+      }));
+      remember(security.code, rawFund?.name);
+      const data = {
+        code: security.code,
+        name: clip(rawFund?.name || nameOf(security.code) || security.code, 12),
+        latestPrice,
+        audit,
+        recentReports: trendSeries,
+        riskAnnouncements: summarizedAnn.filter(item => item.risk >= 2 || item.direction === "利空").slice(0, 4)
+      };
+      return {
+        summary: `${data.name} 基本面评级「${audit.qualityGrade}」（${audit.label} 净利同比 ${audit.netProfitYoyPct ?? "--"}%/${audit.profitAccel}，PE ${audit.peTtm ?? "--"}，现金流${audit.cashflowQuality || "--"}）${audit.redFlags.length ? `；预警：${audit.redFlags.slice(0, 2).join("、")}` : "；未见明显财务硬伤"}`,
+        data
       };
     },
 

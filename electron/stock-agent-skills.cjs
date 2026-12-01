@@ -10,9 +10,9 @@ const MAX_SELECTED = 3;
 const MAX_CUSTOM = 20;
 const MAX_CUSTOM_TOOLS = 6;
 const MAX_METHOD = 600;
-const MAX_PREFETCH = 12;
+const MAX_PREFETCH = 15;
 
-const SKILL_GROUPS = ["短线情绪", "波段趋势", "量价技术", "消息资金", "持仓风控", "大盘与ETF"];
+const SKILL_GROUPS = ["短线情绪", "波段趋势", "量价技术", "消息资金", "基本面与估值", "持仓风控", "大盘与ETF"];
 
 /** tools：这个打法必须看的数据（工具 id，`kline:30` 表示看 30 根日K）。 */
 const BUILTIN_SKILLS = [
@@ -326,7 +326,49 @@ const BUILTIN_SKILLS = [
       "结合异动原因和热股榜，判断是题材接力还是一日游",
       "软件拿不到逐笔资金，不编造“主力意图”，只说榜单上能看到的"
     ],
-    focus: "列出资金集中买入的方向与代表股，判断是接力还是兑现，以及跟随的风险" }
+    focus: "列出资金集中买入的方向与代表股，判断是接力还是兑现，以及跟随的风险" },
+  { id: "multi_timeframe_resonance", group: "量价技术", name: "多周期共振", summary: "周线、日线与分时三周期是否同向",
+    tools: ["multi_timeframe", "kline:30", "intraday"],
+    method: [
+      "先定周线大方向：周MA5/10/20排列、是否站稳20周线、周MACD柱方向；周线空头压制下的日线金叉多为反弹而非主升",
+      "再看日线结构与近120日价格分位：周多+日多为顺势共振，周多+日缩量回踩为高性价比买点，高位(>85%分位)不追涨",
+      "最后看当日分时承接与均价线关系，确认短期节奏"
+    ],
+    focus: "给出周/日/分时三周期共振结论表，明确是主升顺势、周多日调买点还是周空反弹陷阱" },
+  { id: "chip_pressure", group: "量价技术", name: "筹码与套牢盘", summary: "AVWAP成本、主筹码峰与上方抛压测算",
+    tools: ["chip_and_rr", "kline:30"],
+    method: [
+      "看20日与60日成交量加权成本(AVWAP)：现价略高于AVWAP20(0%~+6%)为良性多头成本区，偏离超过+12%存在获利回吐压力",
+      "看主筹码峰与获利盘比例：获利盘65%~92%且上方套牢盘<18%阻力轻；上方套牢盘>38%且紧贴套牢带时极易冲高回落",
+      "结合ATR止损和精确盈亏比(R:R)：R:R 不足 1.5 时说明上方空间已被套牢区锁死，不值得出手"
+    ],
+    focus: "给出筹码结构定性、精确套牢带区间、下方成本支撑与 R:R 赔率评估" },
+  { id: "peer_benchmark", group: "波段趋势", name: "同业横向对标", summary: "和同行业龙头、中军横向对比强弱与身位",
+    tools: ["peer_compare", "sector", "fundamental_audit"],
+    method: [
+      "把目标股放到所属行业里排座次：涨幅排名、成交额规模(是否容量中军)、是否涨停领涨",
+      "计算超额收益：当日相对板块均值的超额、20日相对沪深300的RS超额收益",
+      "回答核心问题：如果看好这个行业，为什么买这只而不买板块里的龙头或成交中军？"
+    ],
+    focus: "输出同业横向对标表，明确目标股属于真龙头 / 趋势中军 / 补涨 / 弱势跟风" },
+  { id: "financial_redflag", group: "基本面与估值", name: "财报排雷与估值", summary: "业绩拐点、现金流含金量与估值安全边际",
+    tools: ["fundamental_audit", "announcements", "quote"],
+    method: [
+      "增长趋势：连续4–6期营收与归母净利润同比是加速、平稳还是拐头下滑，严防单季偶发增长",
+      "盈利质量：ROE水平、毛利率是否改善、每股经营现金流/EPS比值（长期<0.4或为负要警惕纸面富贵）",
+      "估值匹配：PE(TTM)、PB与PEG，高估值(>80倍)无高增速支撑属透支",
+      "排雷审查：滚动亏损、业绩大幅预降、减持/立案/问询函等公告硬伤直接红牌警示"
+    ],
+    focus: "给出基本面评级、财务与公告排雷清单、估值高低结论以及下一财报窗口的核心验证点" },
+  { id: "institutional_trend", group: "基本面与估值", name: "机构趋势中军", summary: "多周期+RS超额+业绩质地+筹码稳健综合研判",
+    tools: ["multi_timeframe", "chip_and_rr", "peer_compare", "fundamental_audit", "index_overview"],
+    method: [
+      "先定大盘风格：看沪深300/创业板指趋势，确认是否处于机构趋势友好环境",
+      "中军画像：成交额充裕、周日多头共振、20日相对沪深300显著跑赢(RS>0)、上方套牢盘轻",
+      "基本面底牌：业绩稳健或加速、ROE与现金流无硬伤，能承接机构资金持续配置",
+      "交易纪律：不追高乖离，只在回踩均线/AVWAP20且 R:R ≥ 2 时择机介入"
+    ],
+    focus: "判断该股是否具备机构趋势中军质地，给出六维评分、核心多空分歧与回踩/突破应对预案" }
 ];
 
 const BUILTIN_BY_ID = new Map(BUILTIN_SKILLS.map(skill => [skill.id, skill]));

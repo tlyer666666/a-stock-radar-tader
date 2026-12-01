@@ -206,3 +206,27 @@ test('every worker dispatch point allows at least its job operation budget', asy
   assert.ok(DEFAULT_OPERATION_TIMEOUTS.scan > 120000,
     'scan 预算必须大于 runner 的 120s 默认值，否则长扫描仍会被误杀');
 });
+
+test('worker failures keep their error name and code across the thread boundary, and runner timeouts are retryable JOB_TIMEOUT', async () => {
+  const { EventEmitter } = require('node:events');
+  class FailingWorker extends EventEmitter {
+    constructor() { super(); setImmediate(() => { this.emit('message', { ok: false, error: 'bad input', name: 'TypeError', code: 'INVALID_INPUT' }); this.emit('exit', 0); }); }
+    terminate() { return Promise.resolve(0); }
+  }
+  const failing = createWorkerRunner({ WorkerClass: FailingWorker });
+  const failure = await failing.run('x.cjs', {}).then(() => null, error => error);
+  assert.equal(failure.message, 'bad input');
+  assert.equal(failure.name, 'TypeError', 'internal bug types survive so the IPC layer can hide them');
+  assert.equal(failure.code, 'INVALID_INPUT');
+  class HostileWorker extends EventEmitter {
+    constructor() { super(); setImmediate(() => { this.emit('message', { ok: false, error: 'x', name: '<script>', code: 'lower case' }); this.emit('exit', 0); }); }
+    terminate() { return Promise.resolve(0); }
+  }
+  const hostile = await createWorkerRunner({ WorkerClass: HostileWorker }).run('x.cjs', {}).then(() => null, error => error);
+  assert.equal(hostile.name, 'Error', 'only whitelisted names are restored');
+  assert.equal(hostile.code, undefined);
+  class SilentWorker extends EventEmitter { terminate() { setImmediate(() => this.emit('exit', 1)); return Promise.resolve(1); } }
+  const slow = await createWorkerRunner({ WorkerClass: SilentWorker }).run('x.cjs', {}, { timeoutMs: 20 }).then(() => null, error => error);
+  assert.equal(slow.code, 'JOB_TIMEOUT');
+  assert.equal(slow.name, 'TimeoutError');
+});

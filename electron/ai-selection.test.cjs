@@ -297,7 +297,7 @@ test('rankings keep only input codes, clamp scores, derive missing ratings and s
   } };
   const result = await createAiSelection({ ai }).rankPicks({ picks: [pick('600001', '甲'), pick('600002', '乙')], asOfDate: '2026-11-02' });
   assert.deepEqual(result.items.map(item => [item.code, item.score, item.rating]), [['600002', 100, '重点关注'], ['600001', 55, '观望']]);
-  assert.ok([...result.items[0].highlights].length <= 60);
+  assert.ok([...result.items[0].highlights].length <= 120);
   await assert.rejects(createAiSelection({ ai: { model: () => 'm', chat: async () => ({ items: [] }) } }).rankPicks({ picks: [pick('600001', '甲')] }), { code: 'AI_BAD_OUTPUT' });
   await assert.rejects(createAiSelection({ ai }).rankPicks({ picks: [] }), { code: 'AI_NO_INPUT' });
 });
@@ -1404,4 +1404,58 @@ test('H2: cancelling Subscriber 1 on a shared keyedReview flight (marketReview/l
   const inResult = await in2;
   assert.equal(inResult.headline, '生态健康');
   assert.equal(fetchCalls.interpret, 1);
+});
+
+test('a permanent AI failure (bad key / no credit) stops the remaining batches instead of paying for each one', async () => {
+  const picks = Array.from({ length: 40 }, (_, index) => pick(String(600000 + index), `样本${index}`));
+  let calls = 0;
+  const selection = createAiSelection({ ai: { model: () => 'm', chat: async () => { calls += 1; throw Object.assign(new Error('AI 接口拒绝访问'), { code: 'AI_HTTP', status: 401 }); } } });
+  await assert.rejects(selection.rankPicks({ asOfDate: '2026-11-27', picks }), /拒绝访问/);
+  // 首轮并发发出的批次收不回来（并发上限 3），但之后不再调度：40 只按每批 10 只共 4 批，不熔断会 4 批全发。
+  assert.ok(calls <= 3, `fatal errors short-circuit scheduling (calls=${calls})`);
+  let transient = 0;
+  const flaky = createAiSelection({ ai: { model: () => 'm', chat: async () => { transient += 1; throw Object.assign(new Error('限流'), { code: 'AI_HTTP', status: 429 }); } } });
+  await assert.rejects(flaky.rankPicks({ asOfDate: '2026-11-27', picks }));
+  assert.ok(transient > 3, `rate limits still let the other batches try (calls=${transient})`);
+});
+
+test('classified failures: quota, token, model and an active cooldown stop the remaining batches; unknown provider errors, rate limits and content-specific failures do not', async () => {
+  const picks = Array.from({ length: 40 }, (_, index) => pick(String(600000 + index), `样本${index}`));
+  const callsUntilRejected = async error => {
+    let calls = 0;
+    const selection = createAiSelection({ ai: { model: () => 'm', chat: async () => { calls += 1; throw error; } } });
+    await assert.rejects(selection.rankPicks({ asOfDate: '2026-11-27', picks }), reason => reason === error);
+    return calls;
+  };
+  for (const fatal of [
+    Object.assign(new Error('AI 账户额度不足'), { code: 'AI_QUOTA_EXHAUSTED', status: 429 }),
+    Object.assign(new Error('令牌无效'), { code: 'AI_AUTH_FAILED' }),
+    Object.assign(new Error('模型不可用'), { code: 'AI_MODEL_UNAVAILABLE', status: 503 }),
+    Object.assign(new Error('60 秒内不再重复请求'), { code: 'AI_HTTP', cooldown: true })
+  ]) assert.ok(await callsUntilRejected(fatal) <= 3, `${fatal.code}${fatal.cooldown ? ' (cooldown)' : ''} short-circuits the fourth batch`);
+  // 中转站的上游偶发故障（认不出原因的 AI_PROVIDER_ERROR）、限流、只和这一批内容有关的审核/超长：
+  // 不能为它们中止整轮——其他批次可能成功，中止会把已经付费拿到的结果一起丢掉。
+  for (const local of [
+    Object.assign(new Error('AI 接口返回错误：upstream error'), { code: 'AI_PROVIDER_ERROR' }),
+    Object.assign(new Error('限流'), { code: 'AI_RATE_LIMITED', status: 429 }),
+    Object.assign(new Error('内容被审核拦截'), { code: 'AI_CONTENT_FILTERED', status: 400 }),
+    Object.assign(new Error('上下文超长'), { code: 'AI_CONTEXT_TOO_LONG', status: 400 })
+  ]) assert.equal(await callsUntilRejected(local), 4, `${local.code} only costs its own batch`);
+});
+
+test('one batch hitting an unknown provider error keeps the scores the other batches already paid for', async () => {
+  const picks = Array.from({ length: 40 }, (_, index) => pick(String(600000 + index), `样本${index}`));
+  let calls = 0;
+  const selection = createAiSelection({ ai: { model: () => 'm', chat: async ({ user }) => {
+    calls += 1;
+    const codes = [...String(user).matchAll(/"code":"(\d{6})"/g)].map(match => match[1]);
+    if (codes.includes('600010')) throw Object.assign(new Error('AI 接口返回错误：upstream stream closed'), { code: 'AI_PROVIDER_ERROR' });
+    return { items: codes.map(code => ({ code, score: 66, rating: '关注', reason: '量价配合' })) };
+  } } });
+  const ranked = await selection.rankPicks({ asOfDate: '2026-11-27', picks });
+  assert.equal(calls, 4);
+  assert.equal(ranked.items.length, 30, 'the three healthy batches keep their AI scores');
+  assert.equal(ranked.evaluated, 30);
+  assert.equal(ranked.missed, 10, 'only the failed batch is reported as missing');
+  assert.equal(ranked.items.some(item => item.code === '600010'), false);
 });

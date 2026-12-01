@@ -182,7 +182,13 @@ function createThsWebViewManager({
         loadedPage = "";
       }
     });
-    contents.on("did-finish-load", () => { if (view === createdView) lastError = ""; });
+    contents.on("did-finish-load", () => {
+      if (view !== createdView) return;
+      lastError = "";
+      // 加载成功并稳定运行 60 秒后清零崩溃计数：计数只该拦「连续崩溃」，不该把隔了几天的偶发崩溃累加到锁死。
+      const stableTimer = setTimeout(() => { if (view === createdView && !contents.isDestroyed()) crashCount = 0; }, 60_000);
+      if (typeof stableTimer.unref === "function") stableTimer.unref();
+    });
     contents.on("render-process-gone", (_, details) => {
       if (view !== createdView) return;
       if (details?.reason === "clean-exit") {

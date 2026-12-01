@@ -400,13 +400,14 @@ export type StockApi = SectorExplorerApi & {
         focus?: AgentFocus | null | undefined;
         title?: string | undefined;
         skillIds?: string[] | undefined;
+        analysisMode?: "deep" | "quick" | undefined;
         userContext?: Record<string, unknown> | undefined;
         allowPersonalContext?: boolean | undefined;
       }): Promise<{ runId: string; conversationId: string }>;
       poll(runId: string): Promise<AgentRun>;
       cancel(runId: string): Promise<AgentRun | null>;
       remove(id: string): Promise<AgentState>;
-      settings(input: { memory?: string; profileId?: string; skillIds?: string[] }): Promise<AgentState>;
+      settings(input: { memory?: string; profileId?: string; skillIds?: string[]; analysisMode?: "deep" | "quick" }): Promise<AgentState>;
       saveSkill?(input: { id?: string | undefined; name: string; method: string; tools: string[] }): Promise<AgentState>;
       removeSkill?(id: string): Promise<AgentState>;
       syncWorkspace?(input: { tItems?: unknown[]; plans?: unknown[]; paperPositions?: unknown[]; notes?: unknown[] }): Promise<{ ok: boolean; updatedAt: string }>;

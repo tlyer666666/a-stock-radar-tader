@@ -3,15 +3,14 @@ import { Bot, Check, LoaderCircle, Pencil, Plus, Scale, ShieldCheck, Trash2, Wif
 import { PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import { userErrorText } from "../../userErrorText";
 
-/** 常用 AI 服务：只填地址和示例模型名，Key 需在对应平台申请。模型名可随意改成平台支持的任何模型。 */
-export const AI_PRESETS = [
-  { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-  { label: "通义千问", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
-  { label: "Kimi", baseUrl: "https://api.moonshot.cn/v1", model: "moonshot-v1-32k" },
-  { label: "智谱 GLM", baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
-  { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-  { label: "本机 Ollama", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:14b" }
-] as const;
+type AiPreset = { label: string; baseUrl: string; model: string };
+/**
+ * 一键填入的预设（只填接口地址和模型名，Key 自己填）。
+ * 原来的 DeepSeek / 通义千问 / Kimi / 智谱 / OpenAI / Ollama 六项已撤掉：实际只用 Devin 这一个中转接口。
+ * Devin 的地址和模型名要以中转站给的为准，不能凭空写：拿到后在这里加一行
+ * { label: "Devin", baseUrl: "https://…/v1", model: "…" } 即可。数组为空时整行按钮不显示，手动填写不受影响。
+ */
+export const AI_PRESETS: readonly AiPreset[] = [];
 
 export const AI_INSTRUCTION_EXAMPLES = {
   rank: "例如：更看重龙头地位和题材持续性；4 连板以上一律给“观望”；成交额不足 2 亿的减 10 分；看点里写清楚属于哪个题材。",
@@ -93,7 +92,7 @@ export function AiSettingsCard({ hidden, draft, setDraft, onSave, saving, saveEr
 
     <section className="ai-settings-section" aria-label="模型配置">
       <h3>模型配置</h3>
-      <p className="source-health-note">支持所有兼容 OpenAI 接口格式的大模型。接口地址和模型名都可以自己填，用平台支持的任何模型都行（例如 deepseek-reasoner、qwen-max、gpt-4o），也可以填中转地址或本机 Ollama。Key 只加密保存在本机。</p>
+      <p className="source-health-note">填兼容 OpenAI 接口格式的接口即可（中转站或直连都行）。接口地址、模型名和 Key 以接口提供方给你的为准；Key 只加密保存在本机。</p>
       <ul className="ai-profile-list">{(list?.profiles || []).map(profile => {
         const active = list?.activeId === profile.id;
         return <li key={profile.id} className={active ? "active" : ""}>
@@ -110,14 +109,14 @@ export function AiSettingsCard({ hidden, draft, setDraft, onSave, saving, saveEr
       {!editing && <button type="button" className="secondary-btn" onClick={() => startEdit()} disabled={busy || (list ? list.profiles.length >= list.max : false)}><Plus size={15} />新增模型配置</button>}
 
       {editing && <div className="ai-profile-editor" aria-label={editing.id ? "编辑模型配置" : "新增模型配置"}>
-        <div className="ai-provider-presets" role="group" aria-label="常用 AI 服务（一键填入，可再修改）">
+        {AI_PRESETS.length > 0 && <div className="ai-provider-presets" role="group" aria-label="一键填入接口地址和模型名（可再修改）">
           {AI_PRESETS.map(preset => <button key={preset.label} type="button" className="secondary-btn" onClick={() => setEditing({ ...editing, baseUrl: preset.baseUrl, model: preset.model, name: editing.name && !AI_PRESETS.some(item => item.label === editing.name) && editing.name !== "默认" && !/^配置 \d+$/.test(editing.name) ? editing.name : preset.label })}>{preset.label}</button>)}
-        </div>
-        <label className="field"><span>配置名称</span><input value={editing.name} maxLength={20} onChange={e => setEditing({ ...editing, name: e.target.value })} placeholder="例如：DeepSeek 便宜快" /></label>
-        <label className="field"><span>接口地址</span><input value={editing.baseUrl} onChange={e => setEditing({ ...editing, baseUrl: e.target.value })} placeholder="https://api.deepseek.com/v1" autoComplete="off" spellCheck={false} />
+        </div>}
+        <label className="field"><span>配置名称</span><input value={editing.name} maxLength={20} onChange={e => setEditing({ ...editing, name: e.target.value })} placeholder="例如：Devin" /></label>
+        <label className="field"><span>接口地址</span><input value={editing.baseUrl} onChange={e => setEditing({ ...editing, baseUrl: e.target.value })} placeholder="https://中转站域名/v1" autoComplete="off" spellCheck={false} />
           <small>填到 /v1 之类的版本路径即可，软件会自动补 /chat/completions；只接受 https（本机 localhost 可用 http）。</small></label>
-        <label className="field"><span>模型名称</span><input value={editing.model} onChange={e => setEditing({ ...editing, model: e.target.value })} placeholder="deepseek-chat" autoComplete="off" spellCheck={false} />
-          <small>任意填写平台支持的模型名，以平台文档为准。</small></label>
+        <label className="field"><span>模型名称</span><input value={editing.model} onChange={e => setEditing({ ...editing, model: e.target.value })} placeholder="照中转站模型列表里的名称填" autoComplete="off" spellCheck={false} />
+          <small>和接口提供方模型列表里的名称完全一致（大小写、连字符都算）。</small></label>
         <label className="field"><span>API Key</span><input type="password" value={editing.apiKey} onChange={e => setEditing({ ...editing, apiKey: e.target.value })} onFocus={e => { if (/^•+$/.test(editing.apiKey)) e.currentTarget.select(); }} placeholder="sk-…" autoComplete="off" />
           <small>{editing.hasKey ? "已保存 Key；不改就保持原样，清空后保存则删除 Key。" : "只加密保存在本机。"}发给 AI 的只有股票代码、名称、行业和规则指标，不含持仓、自选或账号信息。</small></label>
         <div className="settings-actions">

@@ -123,7 +123,7 @@ export default function AiPicksView({
   const [page, setPage] = useState(1);
   const [history, setHistory] = useState<HistoryDay[]>([]);
   const [leaderboard, setLeaderboard] = useState<AiOutcomesLeaderboard | null>(null);
-  const [leaderTab, setLeaderTab] = useState<"model" | "framework" | "cycle" | "misses">("model");
+  const [leaderTab, setLeaderTab] = useState<"model" | "framework" | "cycle" | "dimension" | "misses">("model");
   const [viewing, setViewing] = useState<Viewing>({ kind: "current" });
   const [historyDay, setHistoryDay] = useState<{ asOfDate: string; rank: AiRanking | null; custom?: AiRanking | null | undefined; summary: AiSummary | null } | null>(null);
   const [tab, setTab] = useState<Tab>(rememberedTab);
@@ -445,9 +445,48 @@ export default function AiPicksView({
             <button type="button" role="tab" aria-selected={leaderTab === "model"} className={leaderTab === "model" ? "active" : ""} onClick={() => setLeaderTab("model")}>按模型 ({leaderboard.byModel.length})</button>
             <button type="button" role="tab" aria-selected={leaderTab === "framework"} className={leaderTab === "framework" ? "active" : ""} onClick={() => setLeaderTab("framework")}>按战法框架 ({leaderboard.byFramework.length})</button>
             <button type="button" role="tab" aria-selected={leaderTab === "cycle"} className={leaderTab === "cycle" ? "active" : ""} onClick={() => setLeaderTab("cycle")}>按情绪周期 ({leaderboard.byCycle.length})</button>
+            <button type="button" role="tab" aria-selected={leaderTab === "dimension"} className={leaderTab === "dimension" ? "active" : ""} onClick={() => setLeaderTab("dimension")}>按专业维度归因 ({leaderboard.byDimension?.length || 0})</button>
             <button type="button" role="tab" aria-selected={leaderTab === "misses"} className={leaderTab === "misses" ? "active" : ""} onClick={() => setLeaderTab("misses")}>高分错题教训 ({leaderboard.recentMisses.length})</button>
           </div>
-          {leaderTab !== "misses" ? (
+          {leaderTab === "dimension" ? (
+            <div className="ai-leaderboard-table-wrap">
+              {leaderboard.regimeInsights && leaderboard.regimeInsights.length > 0 && (
+                <ul className="ai-regime-insights">
+                  {leaderboard.regimeInsights.map((insight, idx) => <li key={idx}>{insight}</li>)}
+                </ul>
+              )}
+              {!leaderboard.byDimension?.length ? (
+                <p className="ai-leaderboard-muted">暂无足够的维度分项后验样本，累计多日打分后会自动归因各专业角度的有效性。</p>
+              ) : (
+                <table className="ai-leaderboard-table">
+                  <thead>
+                    <tr>
+                      <th>专业维度</th>
+                      <th>高分组(&ge;70) 样本/胜率/均益</th>
+                      <th>低分组(&lt;50) 样本/胜率/均益</th>
+                      <th>高低组收益差</th>
+                      <th>低分组触止损率</th>
+                      <th>高分股短板失手率</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {leaderboard.byDimension.map(dim => (
+                      <tr key={dim.id}>
+                        <td><b>{dim.label}</b></td>
+                        <td>{dim.highCount ? `${dim.highCount}次 · ${dim.highT3WinRatePct ?? "--"}% / ${dim.highAvgPct !== null ? `${dim.highAvgPct > 0 ? "+" : ""}${dim.highAvgPct}%` : "--"}` : "—"}</td>
+                        <td>{dim.lowCount ? `${dim.lowCount}次 · ${dim.lowT3WinRatePct ?? "--"}% / ${dim.lowAvgPct !== null ? `${dim.lowAvgPct > 0 ? "+" : ""}${dim.lowAvgPct}%` : "--"}` : "—"}</td>
+                        <td className={dim.effectiveSpreadPct !== null ? (dim.effectiveSpreadPct > 0 ? "tone-up" : dim.effectiveSpreadPct < 0 ? "tone-down" : "") : ""}>
+                          {dim.effectiveSpreadPct !== null ? `${dim.effectiveSpreadPct > 0 ? "+" : ""}${dim.effectiveSpreadPct}%` : "—"}
+                        </td>
+                        <td>{dim.lowStopHitRatePct !== null ? `${dim.lowStopHitRatePct}%` : "—"}</td>
+                        <td>{dim.trapMissRatePct !== null ? `${dim.trapMissRatePct}%` : "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          ) : leaderTab !== "misses" ? (
             <div className="ai-leaderboard-table-wrap">
               <table className="ai-leaderboard-table">
                 <thead>

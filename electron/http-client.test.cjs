@@ -301,3 +301,86 @@ test("M1: WHATWG/undici TypeError('fetch failed', { cause }) retries on network 
   );
   assert.equal(badUrlCalls, 1);
 });
+
+test("captureErrorBody attaches a bounded slice of the error body and the Retry-After delay; without it the body is not read", async (t) => {
+  const { fetchJsonWithPolicy } = require("./http-client.cjs");
+  const originalFetch = global.fetch;
+  t.after(() => { global.fetch = originalFetch; });
+  const body = JSON.stringify({ error: { message: "用户额度不足", type: "one_api_error", code: "insufficient_user_quota" } });
+
+  global.fetch = async () => new Response(body, { status: 403, headers: { "retry-after": "7" } });
+  const captured = await fetchJsonWithPolicy("https://error-body.test/v1/chat/completions", {}, { retries: 0, captureErrorBody: true }).catch(error => error);
+  assert.equal(captured.message, "HTTP 403");
+  assert.equal(captured.status, 403);
+  assert.equal(captured.bodyText, body);
+  assert.equal(captured.retryAfterMs, 7000);
+
+  // 没开的调用方（行情等）行为不变：不读正文，也不多出字段。
+  const plain = await fetchJsonWithPolicy("https://error-body.test/v1/other", {}, { retries: 0 }).catch(error => error);
+  assert.equal(plain.status, 403);
+  assert.equal("bodyText" in plain, false);
+  assert.equal("retryAfterMs" in plain, false);
+
+  // 超大的报错页只取前 16KB；流式（原始响应）路径同样带上正文。
+  global.fetch = async () => new Response("x".repeat(64 * 1024), { status: 502 });
+  const large = await fetchWithPolicy("https://error-body.test/large", { streamResponse: true }, { retries: 0, captureErrorBody: true }).catch(error => error);
+  assert.equal(large.status, 502);
+  assert.equal(large.bodyText.length, 16 * 1024);
+
+  // 没有正文、正文读取对象不规范：只是拿不到正文，状态码照常。
+  global.fetch = async () => new Response(null, { status: 401 });
+  const empty = await fetchWithPolicy("https://error-body.test/empty", {}, { retries: 0, captureErrorBody: true }).catch(error => error);
+  assert.equal(empty.status, 401);
+  assert.equal(empty.bodyText, "");
+  global.fetch = async () => ({ ok: false, status: 500, headers: { get: () => null }, body: { cancel: async () => {} } });
+  const odd = await fetchWithPolicy("https://error-body.test/odd", {}, { retries: 0, captureErrorBody: true }).catch(error => error);
+  assert.equal(odd.status, 500);
+  assert.equal(odd.bodyText, "");
+});
+
+test("a stalled error body cannot hold the request: capture gives up after errorBodyWaitMs and keeps what arrived", async (t) => {
+  let streamClosed = false;
+  const server = http.createServer((_request, response) => {
+    response.writeHead(503, { "Content-Type": "application/json" });
+    response.write("{\"error\":{\"message\":\"upstream is");
+    // 之后既不继续写也不结束：模拟发完响应头就卡死的网关。
+    response.on("close", () => { streamClosed = true; });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  const started = Date.now();
+  const error = await fetchWithPolicy(`http://127.0.0.1:${server.address().port}/stalled`, { streamResponse: true },
+    { retries: 0, timeoutMs: 20 * 60_000, captureErrorBody: true, errorBodyWaitMs: 150 }).catch(reason => reason);
+  const elapsed = Date.now() - started;
+  assert.equal(error.status, 503);
+  assert.equal(error.bodyText, "{\"error\":{\"message\":\"upstream is");
+  assert.ok(elapsed < 3000, `the 20-minute request timer must not be what ends the read (took ${elapsed} ms)`);
+  const deadline = Date.now() + 500;
+  while (!streamClosed && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(streamClosed, true, "the abandoned error response releases its connection");
+});
+
+test("cancelling while the error body is being read surfaces the cancellation, not the HTTP error", async (t) => {
+  const server = http.createServer((_request, response) => {
+    response.writeHead(500, { "Content-Type": "text/plain" });
+    response.write("partial");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  const controller = new AbortController();
+  const reason = new DOMException("user cancelled", "AbortError");
+  setTimeout(() => controller.abort(reason), 80);
+  const started = Date.now();
+  await assert.rejects(
+    fetchWithPolicy(`http://127.0.0.1:${server.address().port}/cancel`, { signal: controller.signal, streamResponse: true },
+      { retries: 0, timeoutMs: 60_000, captureErrorBody: true, errorBodyWaitMs: 5000 }),
+    error => error === reason
+  );
+  assert.ok(Date.now() - started < 3000);
+});

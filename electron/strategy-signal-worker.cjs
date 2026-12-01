@@ -19,6 +19,8 @@ try {
 } catch (error) {
   parentPort.postMessage({
     ok: false,
-    error: error instanceof Error ? error.message : String(error)
+    error: error instanceof Error ? error.message : String(error),
+    name: error instanceof Error ? String(error.name || "Error") : "Error",
+    code: typeof error?.code === "string" ? error.code : ""
   });
 }
