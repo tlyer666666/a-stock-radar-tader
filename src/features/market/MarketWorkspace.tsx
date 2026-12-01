@@ -834,26 +834,28 @@ export function Dashboard({
                     自定义盯盘
                   </button>
                 )}
-                {!assetLabel && /^\d{6}$/.test(activeCode) && (
+                {/^\d{6}$/.test(activeCode) && (
                   <button
                     type="button"
                     className="secondary-btn mw-action-btn"
                     onClick={() => {
                       const refPrice = hasLivePrice ? liveLatestNum : nullableNumber(quote.preClose);
-                      const derivedAtr = typeof tradePlan.stopLossPrice === "number" && refPrice !== null && refPrice > tradePlan.stopLossPrice
-                        ? (refPrice - tradePlan.stopLossPrice) / 1.5
-                        : null;
+                      const initialStopPrice = !assetLabel ? nullableNumber(tradePlan.stopLossPrice) : null;
+                      const initialTargetPrice = !assetLabel ? nullableNumber(tradePlan.takeProfitPrice) : null;
                       setQuickPlanTarget({
                         code: activeCode,
                         name: activeName,
                         secid: security.secid,
+                        assetType: security.assetType,
                         referencePrice: refPrice,
-                        atr: derivedAtr,
-                        source: "个股详情",
-                        defaultNote: "个股详情加入驾驶舱"
+                        initialStopPrice,
+                        initialTargetPrice,
+                        planSourceLabel: initialStopPrice || initialTargetPrice ? "个股研判计划" : undefined,
+                        source: assetLabel ? `${assetLabel}详情` : "个股详情",
+                        defaultNote: assetLabel ? `${assetLabel}详情加入驾驶舱` : (tradePlan.signal ? `研判信号 ${tradeSignalLabel(tradePlan.signal)}` : "个股详情加入驾驶舱")
                       });
                     }}
-                    title={plannedCodes.has(activeCode) ? "已在今日驾驶舱，点击可调整买点与止损" : "一键加入今日驾驶舱（按现价设买入区 -1%~+2%、止损 -6%，保留 5 个交易日）"}
+                    title={plannedCodes.has(activeCode) ? "已在今日驾驶舱，点击可调整买点与止损" : (tradePlan.stopLossPrice ? "按个股研判止损与目标价预填加入今日驾驶舱" : "一键加入今日驾驶舱（按现价设买入区 -1%~+2%、止损 -6%，保留 5 个交易日）")}
                   >
                     <ClipboardPlus size={14} />
                     {plannedCodes.has(activeCode) ? "已在驾驶舱" : "+驾驶舱"}

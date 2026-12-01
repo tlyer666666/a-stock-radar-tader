@@ -38,13 +38,15 @@ import {
   buildMarketPulse,
   buildMorningPriorities,
   buildPreopenAuctionRows,
+  buildReconciliationNoteText,
   buildUnifiedSentinels,
   reconcilePlansAfterClose,
   resolveDefaultCockpitMode,
   type CockpitQuote,
   type CockpitSessionMode,
   type MarketPulse,
-  type MorningPriorityItem
+  type MorningPriorityItem,
+  type PlanReconciliationRow
 } from "./cockpitModel";
 import MarketPulseCard from "./MarketPulseCard";
 import IndexBoard from "./IndexBoard";
@@ -232,9 +234,13 @@ export default function TodayCockpitView({
   const activePlans = useMemo(() => plans.filter(item => !item.archivedAt), [plans]);
   const planByCode = useMemo(() => new Map(activePlans.map(plan => [plan.candidate.security.code, plan])), [activePlans]);
   const [adjustTarget, setAdjustTarget] = useState<QuickPlanTarget | null>(null);
+  const [reconcileSyncingCode, setReconcileSyncingCode] = useState<string>("");
+  const mergedQuotesRef = useRef<Record<string, CockpitQuote>>({});
   const adjustPlan = (plan: SavedTrendPlan) => {
     const sec = plan.candidate.security;
-    setAdjustTarget({ code: sec.code, name: sec.name, secid: sec.secid, referencePrice: plan.candidate.metrics.close });
+    const liveQ = mergedQuotesRef.current[sec.code];
+    const refPrice = liveQ?.latest ?? liveQ?.price ?? plan.candidate.metrics.close;
+    setAdjustTarget({ code: sec.code, name: sec.name, secid: sec.secid, assetType: sec.assetType || inferAssetType(sec.code), referencePrice: refPrice });
   };
   const removePlan = (plan: SavedTrendPlan) => {
     if (typeof window === "undefined" || !window.localStorage) return;
@@ -251,12 +257,12 @@ export default function TodayCockpitView({
       <button type="button" className="table-action" onClick={() => removePlan(plan)} aria-label={`把 ${sec.name} 移出今日驾驶舱`}><X size={11} />移出</button>
     </span>;
   };
-  /** 盘中哨兵表里给观察计划补一个当前状态标签：破止损、在买点区、已高于买点。 */
+  /** 盘中哨兵表里给观察计划补一个当前状态标签：破止损、达目标、在买点区、已高于买点。 */
   const planStatusChip = (code: string) => {
     const row = planStatusByCode.get(code);
     if (!row || row.status === "pending" || row.status === "below-band") return null;
-    const tone = row.status === "stop-hit" ? "danger" : row.status === "in-band" ? "good" : "muted";
-    const label = row.status === "stop-hit" ? "已破止损" : row.status === "in-band" ? "在买点区" : "高于买点";
+    const tone = row.status === "stop-hit" ? "danger" : row.status === "target-hit" || row.status === "in-band" ? "good" : "muted";
+    const label = row.status === "stop-hit" ? "已破止损" : row.status === "target-hit" ? "达目标位" : row.status === "in-band" ? "在买点区" : "高于买点";
     return <span className={`cockpit-chip ${tone}`} title={row.detail}>{label}</span>;
   };
   const planChip = (code: string) => {
@@ -562,6 +568,7 @@ export default function TodayCockpitView({
     }
     return merged;
   }, [liveQuotes, stockMonitors.latestQuotes]);
+  mergedQuotesRef.current = mergedQuotes;
 
   const sentinels = useMemo(
     () =>
@@ -665,6 +672,53 @@ export default function TodayCockpitView({
     }
     onShowToast?.(count > 0 ? `已为 ${count} 只未设预警持仓开启 -5% 止损盯盘` : "所有持仓均已启用盯盘");
   }, [stockMonitors, holdings, mergedQuotes, onNavigate, onShowToast]);
+
+  const recordReconciliationReview = useCallback(async (row: PlanReconciliationRow) => {
+    const sec = row.plan.candidate.security;
+    const noteText = buildReconciliationNoteText(row, todayDate);
+    const dedupeTag = `[盘后对账 ${todayDate}] ${sec.name}(${sec.code})`;
+    const alreadyLogged = (notesApi.store?.notes || []).some(note => note.text.includes(dedupeTag));
+    let noteSaved = false;
+    if (!alreadyLogged && typeof notesApi.add === "function") {
+      const err = notesApi.add({
+        text: noteText,
+        remindAt: null,
+        repeat: "none",
+        stock: { code: sec.code, name: sec.name, secid: sec.secid || inferSecid(sec.code) },
+        sessionOnly: false
+      });
+      if (err) {
+        onShowToast?.(`记入随心记失败：${err}`);
+        return;
+      }
+      noteSaved = true;
+    }
+
+    // 若计划已触发止损或达成目标，顺手把「AI 建议池」里同只股票生效中的建议同步标为失效/关闭，形成复盘闭环。
+    let syncedSignals = 0;
+    const agentApi = typeof window !== "undefined" ? window.stockApi?.ai?.agent : undefined;
+    if ((row.status === "stop-hit" || row.status === "target-hit") && typeof agentApi?.signals === "function" && typeof agentApi?.updateSignal === "function") {
+      setReconcileSyncingCode(sec.code);
+      try {
+        const res = await agentApi.signals({ evaluate: false, status: "active", code: sec.code });
+        const nextStatus = row.status === "stop-hit" ? "invalidated" : "closed";
+        for (const sig of (res?.signals || []).filter(item => item.status === "active" && item.code === sec.code)) {
+          await agentApi.updateSignal({ id: sig.id, status: nextStatus });
+          syncedSignals += 1;
+        }
+      } catch {
+        // AI 建议池不可用不影响本地复盘笔记保存
+      } finally {
+        setReconcileSyncingCode(current => (current === sec.code ? "" : current));
+      }
+    }
+
+    const parts = [
+      noteSaved ? `已将 ${sec.name} 盘后对账写入随心记` : alreadyLogged ? `${sec.name} 今日对账已在随心记中` : "",
+      syncedSignals > 0 ? `并同步${row.status === "stop-hit" ? "失效" : "关闭"} ${syncedSignals} 条 AI 建议` : ""
+    ].filter(Boolean);
+    if (parts.length) onShowToast?.(parts.join("，"));
+  }, [notesApi, todayDate, onShowToast]);
 
   const handlePriorityAction = (item: MorningPriorityItem) => {
     if (item.actionKind === "enable-batch-stop") {
@@ -789,9 +843,11 @@ export default function TodayCockpitView({
             <small>
               {planReconciliation.filter(r => r.status === "stop-hit").length > 0
                 ? `${planReconciliation.filter(r => r.status === "stop-hit").length} 只触发止损`
-                : planReconciliation.filter(r => r.status === "in-band").length > 0
-                  ? `${planReconciliation.filter(r => r.status === "in-band").length} 只处于买点区`
-                  : `${PLAN_COCKPIT_TRADING_DAYS} 个交易日后自动移出`}
+                : planReconciliation.filter(r => r.status === "target-hit").length > 0
+                  ? `${planReconciliation.filter(r => r.status === "target-hit").length} 只达成目标位`
+                  : planReconciliation.filter(r => r.status === "in-band").length > 0
+                    ? `${planReconciliation.filter(r => r.status === "in-band").length} 只处于买点区`
+                    : `${PLAN_COCKPIT_TRADING_DAYS} 个交易日后自动移出`}
             </small>
           </div>
           <div className="cockpit-kpi">
@@ -1254,19 +1310,35 @@ export default function TodayCockpitView({
                               <b>{sec.name}</b> <small>{sec.code}</small>
                             </button>
                           </td>
-                          <td>{p ? `${p.minEntry ? `${p.minEntry.toFixed(2)}~` : ""}${p.maxEntry.toFixed(2)} / 损 ${p.stop.toFixed(2)}` : "--"}</td>
+                          <td>{p ? `${p.minEntry ? `${p.minEntry.toFixed(2)}~` : ""}${p.maxEntry.toFixed(2)} / 损 ${p.stop.toFixed(2)}${item.targetPrice ? ` / 目标 ${item.targetPrice.toFixed(2)}` : ""}` : "--"}</td>
                           <td className={item.changePct === null ? "" : item.changePct >= 0 ? "tone-up" : "tone-down"}>
                             {item.latestPrice !== null ? item.latestPrice.toFixed(2) : "--"}{" "}
                             <small>{item.changePct !== null ? `${item.changePct >= 0 ? "+" : ""}${item.changePct.toFixed(2)}%` : ""}</small>
                           </td>
                           <td>{item.diffFromEntryPct !== null ? `${item.diffFromEntryPct >= 0 ? "+" : ""}${item.diffFromEntryPct.toFixed(1)}%` : "--"}</td>
                           <td>
-                            <span className={`cockpit-chip ${item.status === "stop-hit" ? "danger" : item.status === "in-band" || item.status === "above-band" ? "good" : "muted"}`}>
+                            <span className={`cockpit-chip ${item.status === "stop-hit" ? "danger" : item.status === "target-hit" || item.status === "in-band" || item.status === "above-band" ? "good" : "muted"}`}>
                               {item.statusLabel}
                             </span>{" "}
                             <small className="cockpit-muted">{item.detail}</small>
                           </td>
-                          <td>{planActions(sec.code)}</td>
+                          <td>
+                            <span className="cockpit-plan-actions">
+                              {item.latestPrice !== null && (
+                                <button
+                                  type="button"
+                                  className="table-action"
+                                  disabled={reconcileSyncingCode === sec.code}
+                                  title={item.status === "stop-hit" || item.status === "target-hit" ? "写入随心记复盘，并同步更新该股在 AI 建议池的生效状态" : "把今日对账结论写入随心记复盘"}
+                                  onClick={() => void recordReconciliationReview(item)}
+                                >
+                                  <NotebookPen size={11} />
+                                  {reconcileSyncingCode === sec.code ? "同步中" : "记复盘"}
+                                </button>
+                              )}
+                              {planActions(sec.code)}
+                            </span>
+                          </td>
                         </tr>
                       );
                     })}

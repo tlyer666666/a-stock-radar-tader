@@ -4,7 +4,7 @@ import { SelectionKline } from "./SelectionKline";
 import { Activity, Bot, Check, ChevronRight, CircleAlert, Clock3, Copy, Database, Layers, LoaderCircle, Pencil, Plus, RefreshCw, Target, Trash2 } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog, type ConfirmDialogRequest } from "../../components/terminal/ConfirmDialog";
-import QuickPlanModal, { type QuickPlanTarget } from "../../components/QuickPlanModal";
+import QuickPlanModal, { parseEntryZone, type QuickPlanTarget } from "../../components/QuickPlanModal";
 import { cockpitBatchMessage, emitAppToast, COCKPIT_TOAST_ACTION } from "../cockpit/cockpitAdd";
 import StockRowActions from "../../components/StockRowActions";
 import { CustomStrategyEditor } from "./CustomStrategyEditor";
@@ -706,16 +706,32 @@ export default function StrategySignalsView({
       onAddQuickPlan(sec, refPrice ?? null);
       return;
     }
+    const aiItem = aiRanking?.items?.find(item => item.code === stock.code);
+    const parsedEntry = parseEntryZone(aiItem?.tradePlan?.entryZone);
+    const aiStop = typeof aiItem?.tradePlan?.stopPrice === "number" && Number.isFinite(aiItem.tradePlan.stopPrice) && aiItem.tradePlan.stopPrice > 0
+      ? aiItem.tradePlan.stopPrice
+      : null;
+    const stratStop = typeof stock.invalidationPrice === "number" && Number.isFinite(stock.invalidationPrice) && stock.invalidationPrice > 0
+      ? stock.invalidationPrice
+      : null;
+    const aiTarget = typeof aiItem?.tradePlan?.targetPrice === "number" && Number.isFinite(aiItem.tradePlan.targetPrice) && aiItem.tradePlan.targetPrice > 0
+      ? aiItem.tradePlan.targetPrice
+      : null;
     setPlanTarget({
       code: stock.code,
       name: stock.name,
       secid: sec.secid,
       referencePrice: refPrice ?? null,
+      initialBuyLow: parsedEntry.low,
+      initialBuyHigh: parsedEntry.high,
+      initialStopPrice: aiStop ?? stratStop,
+      initialTargetPrice: aiTarget,
+      planSourceLabel: aiStop || aiTarget || parsedEntry.low ? "AI 交易计划" : stratStop ? "策略失效位" : undefined,
       asOf: report?.asOfDate || stock.signalDate,
       source: "策略选股",
-      defaultNote: stock.reasons?.[0] || "策略选股观察计划"
+      defaultNote: [stock.invalidationPrice ? `失效位 ${stock.invalidationPrice.toFixed(2)}` : "", stock.reasons?.[0] || ""].filter(Boolean).join(" · ") || "策略选股观察计划"
     });
-  }, [onAddQuickPlan, report?.asOfDate]);
+  }, [onAddQuickPlan, report?.asOfDate, aiRanking]);
   const toggleSelectCode = useCallback((code: string) => {
     setSelectedCodes(prev => {
       const next = new Set(prev);

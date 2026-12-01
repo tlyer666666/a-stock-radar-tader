@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, ChevronRight, CircleAlert, Layers, RefreshCw, Search, X } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, CircleAlert, Layers, MessagesSquare, RefreshCw, Search, X } from "lucide-react";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
 import StockRowActions from "../../components/StockRowActions";
+import { canOpenAgent, openAgentFor, openAgentForMarket } from "../ai-agent/agentModel";
 import { useVirtualWindow } from "../../components/useVirtualWindow";
 import { PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import { createRefreshGate } from "../../refreshGate";
@@ -64,8 +65,12 @@ function EtfTable({ items, sort, onSort, resetKey, threshold, onOpen, favoriteCo
             <td className={warning ? "etf-premium-alert" : ""} title={warning || (item.iopv === null ? "没有实时净值估算，无法计算溢价" : `实时净值估算 ${item.iopv.toFixed(4)}`)}>
               {warning && <CircleAlert size={12} />}{signed(item.premiumPct)}
             </td>
-            <td><StockRowActions security={security} isFavorite={Boolean(favoriteCodes?.has(item.code))} isPlanned={plannedCodes.has(item.code)}
-              onToggleFavorite={onToggleFavorite} onOpenMonitor={onOpenMonitor} onAddPlan={() => onAddPlan(item)} compact /></td>
+            <td><div className="ai-picks-quick-actions"><StockRowActions security={security} isFavorite={Boolean(favoriteCodes?.has(item.code))} isPlanned={plannedCodes.has(item.code)}
+              onToggleFavorite={onToggleFavorite} onOpenMonitor={onOpenMonitor} onAddPlan={() => onAddPlan(item)} compact />{canOpenAgent() && (
+                <button type="button" className="table-action" title={`问 AI 分析 ${item.name} 的溢价率、流动性与买卖时机`} onClick={() => openAgentFor({ code: item.code, name: item.name, assetType: "etf" }, "etf_buy")}>
+                  <MessagesSquare size={12} />问AI
+                </button>
+              )}</div></td>
           </tr>;
         })}
         {virtual.enabled && virtual.bottomSpacerHeight > 0 && <tr aria-hidden="true"><td colSpan={11} style={{ height: virtual.bottomSpacerHeight, padding: 0, border: 0 }} /></tr>}
@@ -146,6 +151,7 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
       description="全市场场内 ETF：按宽基、行业主题、跨境、商品、债券、货币分类，并单独列出可当日回转的 T+0 板块。溢价率按“现价 ÷ 实时净值估算 − 1”计算，溢价越高，买入后溢价回落的风险越大。"
       actions={<>
         {notice && <small className="fy-refresh-notice" role="status">{notice}</small>}
+        {canOpenAgent() && <button type="button" className="secondary-btn" onClick={() => { void openAgentForMarket("etf_pick"); }}><MessagesSquare size={15} />AI 挑 ETF</button>}
         <button className="primary-btn" onClick={refreshNow} disabled={manual}><RefreshCw size={17} className={loading ? "spin" : ""} />{manual ? "刷新中" : "刷新 ETF 行情"}</button>
       </>} />
     {error && <div className="test-result fail" role="alert"><span />{error}</div>}
@@ -191,7 +197,7 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
       </div>
       {rows.length ? <EtfTable items={rows.slice(0, limit)} sort={sort} onSort={column => { setSort(current => toggleEtfSort(current, column)); setLimit(PAGE); }} resetKey={`${query}|${category}|${sort.column}:${sort.direction}`} threshold={threshold}
         onOpen={onOpenSecurity} favoriteCodes={favoriteCodes} plannedCodes={plannedCodes} onToggleFavorite={onToggleFavorite} onOpenMonitor={onOpenMonitor}
-        onAddPlan={item => setPlanTarget({ code: item.code, name: item.name, secid: item.secid, referencePrice: item.latest, source: "ETF", defaultNote: `${item.category} ETF` })} />
+        onAddPlan={item => setPlanTarget({ code: item.code, name: item.name, secid: item.secid, assetType: "etf", referencePrice: item.latest, source: "ETF", defaultNote: `${item.category} ETF` })} />
         : <div className="bond-empty" role={snapshot ? undefined : "status"}>{snapshot ? "没有符合条件的 ETF。" : "正在读取全市场 ETF 行情…"}</div>}
       {rows.length > limit && <button type="button" className="secondary-btn bond-more" onClick={() => setLimit(value => value + PAGE)}>再显示 {Math.min(PAGE, rows.length - limit)} 只（共 {rows.length} 只）</button>}
     </section>

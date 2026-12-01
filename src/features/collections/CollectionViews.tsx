@@ -11,6 +11,7 @@ import {
   History,
   LineChart,
   LoaderCircle,
+  MessagesSquare,
   PlusCircle,
   RefreshCw,
   Search,
@@ -28,6 +29,7 @@ import StockMonitorEditor from "../../components/StockMonitorEditor";
 import { emitAppToast } from "../cockpit/cockpitAdd";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
 import StockRowActions from "../../components/StockRowActions";
+import { canOpenAgent, openAgentFor } from "../ai-agent/agentModel";
 import { useVirtualWindow } from "../../components/useVirtualWindow";
 import useStockMonitors from "../../useStockMonitors";
 import { startVisibleInterval } from "../../visiblePolling";
@@ -1102,6 +1104,25 @@ export function HoldingsView({
                 <span role="cell" className={row.quoteAvailable && Number.isFinite(row.profit) ? (row.profit >= 0 ? "holding-pnl up" : "holding-pnl down") : ""}>{row.quoteAvailable ? <><b>{maskSensitiveText(signedMoney(row.profit), privacyMask)}</b><small>{signedPercent(row.profitPercent)}{row.quoteFailed ? " · 参考盈亏" : ""}</small></> : "--"}</span>
                 <span role="cell" className="holdings-row-actions">
                   <button className="table-action" onClick={() => onOpen(row.item)}>分析</button>
+                  {canOpenAgent() && (
+                    <button
+                      type="button"
+                      className="table-action"
+                      title="带入持仓成本价与备注，让 AI 诊断去留与风控位"
+                      onClick={() => openAgentFor(
+                        { code: row.item.code, name: row.item.name, assetType: row.item.assetType },
+                        "holding",
+                        {
+                          origin: "holdings",
+                          isHolding: true,
+                          ...(row.item.costPrice > 0 ? { costPrice: row.item.costPrice } : {}),
+                          ...(row.item.note ? { holdingNote: row.item.note } : {})
+                        }
+                      )}
+                    >
+                      <MessagesSquare size={12} />AI 诊断
+                    </button>
+                  )}
                   <button className="table-action" onClick={() => { setEntryMode("single"); editHolding(row.item); }}>编辑</button>
                   {monitors && <button className="table-action" onClick={() => setEditingMonitorCode(editingMonitorCode === row.item.code ? null : row.item.code)}>{monitors.configs[row.item.code]?.enabled ? "盯盘中" : "盯盘"}</button>}
                   <button className="table-action danger" disabled={Boolean(removingCode) || restoring} onClick={() => void removeHolding(row.item)}>{removingCode === row.item.code ? "正在移除" : "移除"}</button>

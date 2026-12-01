@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Activity, CircleAlert, Database, Flame, Layers3, LayoutDashboard, LoaderCircle, Radar, RefreshCw, Search, Target } from "lucide-react";
+import { Activity, CircleAlert, Database, Flame, Layers3, LayoutDashboard, LoaderCircle, MessagesSquare, Radar, RefreshCw, Search, Target } from "lucide-react";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
+import { canOpenAgent, openAgentForSector } from "../ai-agent/agentModel";
 import StockRowActions from "../../components/StockRowActions";
 import { useVirtualWindow } from "../../components/useVirtualWindow";
 import { EmptyInline, Metric, PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";
@@ -1113,6 +1114,11 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
                     { id: "down", label: "下跌" }
                   ].map((item) => <button key={item.id} disabled={item.id === "limitUp" && !memberLimitStatusKnown} aria-pressed={memberFilter === item.id} className={memberFilter === item.id ? "active" : ""} onClick={() => setMemberFilter(item.id)}>{item.label}</button>)}
                   <button type="button" onClick={() => reloadSelectedSector(true)}>刷新个股数据</button>
+                  {!dedicatedSector && canOpenAgent() && sector.name && (
+                    <button type="button" onClick={() => openAgentForSector(sector.name)} title={`用 AI 深度分析「${sector.name}」板块强弱、龙头与主线地位`}>
+                      <MessagesSquare size={13} />问 AI 板块
+                    </button>
+                  )}
                 </div>
                 <label><Search size={15} /><input value={memberQuery} onChange={(event) => setMemberQuery(event.target.value)} aria-label="筛选当前板块个股" placeholder="筛选股票名称或代码" /></label>
               </div>

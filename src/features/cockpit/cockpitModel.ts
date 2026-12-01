@@ -46,8 +46,9 @@ export type PlanReconciliationRow = {
   latestPrice: number | null;
   changePct: number | null;
   planBaseline: number | null;
+  targetPrice: number | null;
   diffFromEntryPct: number | null;
-  status: "stop-hit" | "above-band" | "in-band" | "below-band" | "pending";
+  status: "stop-hit" | "target-hit" | "above-band" | "in-band" | "below-band" | "pending";
   statusLabel: string;
   detail: string;
 };
@@ -243,6 +244,7 @@ export function reconcilePlansAfterClose(
       const minE = toNum(p?.minEntry) ?? toNum(p?.maxEntry);
       const maxE = toNum(p?.maxEntry) ?? minE;
       const stop = toNum(p?.stop);
+      const targetPrice = toNum(plan.reviewDraft?.fields?.targetPrice);
       const trigger = toNum(plan.candidate.setup?.triggerPrice);
       const planBaseline = maxE || trigger || toNum(plan.candidate.metrics?.close);
 
@@ -252,6 +254,7 @@ export function reconcilePlansAfterClose(
           latestPrice: null,
           changePct,
           planBaseline,
+          targetPrice,
           diffFromEntryPct: null,
           status: "pending",
           statusLabel: "待刷新收盘价",
@@ -269,10 +272,24 @@ export function reconcilePlansAfterClose(
           latestPrice,
           changePct,
           planBaseline,
+          targetPrice,
           diffFromEntryPct,
           status: "stop-hit",
           statusLabel: "触发止损位",
           detail: `现价 ${latestPrice.toFixed(2)} 已跌破预设止损 ${stop.toFixed(2)}，应核对失效纪律`
+        };
+      }
+      if (targetPrice && latestPrice >= targetPrice) {
+        return {
+          plan,
+          latestPrice,
+          changePct,
+          planBaseline,
+          targetPrice,
+          diffFromEntryPct,
+          status: "target-hit",
+          statusLabel: "达成目标位",
+          detail: `现价 ${latestPrice.toFixed(2)} 已触及目标价 ${targetPrice.toFixed(2)}${diffFromEntryPct !== null ? `（较基准 ${diffFromEntryPct >= 0 ? "+" : ""}${diffFromEntryPct.toFixed(1)}%）` : ""}，可核对分批兑现`
         };
       }
       if (minE && maxE && latestPrice >= minE && latestPrice <= maxE) {
@@ -281,6 +298,7 @@ export function reconcilePlansAfterClose(
           latestPrice,
           changePct,
           planBaseline,
+          targetPrice,
           diffFromEntryPct,
           status: "in-band",
           statusLabel: "处于买点区间",
@@ -293,6 +311,7 @@ export function reconcilePlansAfterClose(
           latestPrice,
           changePct,
           planBaseline,
+          targetPrice,
           diffFromEntryPct,
           status: "above-band",
           statusLabel: "高于上限/已启动",
@@ -305,6 +324,7 @@ export function reconcilePlansAfterClose(
           latestPrice,
           changePct,
           planBaseline,
+          targetPrice,
           diffFromEntryPct,
           status: "below-band",
           statusLabel: "回落接近防守",
@@ -316,12 +336,26 @@ export function reconcilePlansAfterClose(
         latestPrice,
         changePct,
         planBaseline,
+        targetPrice,
         diffFromEntryPct,
         status: "pending",
         statusLabel: "已跟踪",
         detail: `现价 ${latestPrice.toFixed(2)}`
       };
     });
+}
+
+/** 生成驾驶舱盘后对账复盘笔记正文，便于一键沉淀至随心记。 */
+export function buildReconciliationNoteText(row: PlanReconciliationRow, dateTag: string): string {
+  const sec = row.plan.candidate.security;
+  const p = row.plan.candidate.plan;
+  const parts = [
+    `[盘后对账 ${dateTag}] ${sec.name}(${sec.code}) ${row.statusLabel}`,
+    row.latestPrice !== null ? `收盘 ${row.latestPrice.toFixed(2)}${row.changePct !== null ? ` (${row.changePct >= 0 ? "+" : ""}${row.changePct.toFixed(2)}%)` : ""}` : "",
+    p ? `计划 ${p.minEntry ? `${p.minEntry.toFixed(2)}~` : ""}${p.maxEntry.toFixed(2)} / 止损 ${p.stop.toFixed(2)}${row.targetPrice ? ` / 目标 ${row.targetPrice.toFixed(2)}` : ""}` : "",
+    row.detail
+  ].filter(Boolean);
+  return parts.join(" · ");
 }
 
 export type PreopenAuctionRow = {
