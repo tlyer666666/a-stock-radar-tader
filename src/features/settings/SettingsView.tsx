@@ -17,6 +17,7 @@ import {
   normalizeUiScale,
   type SettingsCategoryId,
   type UiScale,
+  UI_SCALE_CHANGED_EVENT,
   UI_SCALE_PRESETS,
   UI_SCALE_STORAGE_KEY
 } from "../../domain/visualPreferences";
@@ -97,8 +98,16 @@ export function SettingsView({
         setUiScale(normalizeUiScale(event.newValue));
       }
     };
+    const onScaleChanged = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      setUiScale(normalizeUiScale(detail ?? window.localStorage?.getItem(UI_SCALE_STORAGE_KEY)));
+    };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener(UI_SCALE_CHANGED_EVENT, onScaleChanged);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(UI_SCALE_CHANGED_EVENT, onScaleChanged);
+    };
   }, []);
   const [colorVision, setColorVision] = useState<"standard" | "cvd">(() => {
     try {

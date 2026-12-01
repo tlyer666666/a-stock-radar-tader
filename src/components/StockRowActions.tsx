@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { Bell, Bookmark, BookmarkCheck, ClipboardPlus } from "lucide-react";
+import { Bell, Bookmark, BookmarkCheck, ClipboardPlus, MessagesSquare } from "lucide-react";
 
 export type StockRowActionsProps = {
   security: Security;
@@ -8,6 +8,8 @@ export type StockRowActionsProps = {
   onToggleFavorite?: ((security: Security) => void) | undefined;
   onOpenMonitor?: ((security: Security) => void) | undefined;
   onAddPlan?: ((security: Security) => void) | undefined;
+  onAskAi?: ((security: Security) => void) | undefined;
+  askAiTitle?: string | undefined;
   compact?: boolean | undefined;
   className?: string | undefined;
 };
@@ -19,10 +21,12 @@ export default function StockRowActions({
   onToggleFavorite,
   onOpenMonitor,
   onAddPlan,
+  onAskAi,
+  askAiTitle,
   compact = false,
   className
 }: StockRowActionsProps) {
-  if (!onToggleFavorite && !onOpenMonitor && !onAddPlan) return null;
+  if (!onToggleFavorite && !onOpenMonitor && !onAddPlan && !onAskAi) return null;
 
   const stop = (event: MouseEvent<HTMLElement>) => {
     event.stopPropagation();
@@ -79,6 +83,21 @@ export default function StockRowActions({
         >
           <ClipboardPlus size={iconSize} />
           {isPlanned ? "已在驾驶舱" : "+驾驶舱"}
+        </button>
+      )}
+      {onAskAi && (
+        <button
+          type="button"
+          className="table-action"
+          aria-label={`向 AI 询问 ${security.name} ${security.code}`}
+          title={askAiTitle || `带着当前上下文用 AI 分析 ${security.name}`}
+          onClick={event => {
+            event.stopPropagation();
+            onAskAi(security);
+          }}
+        >
+          <MessagesSquare size={iconSize} />
+          问AI
         </button>
       )}
     </div>

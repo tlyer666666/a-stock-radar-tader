@@ -1,4 +1,5 @@
 export const UI_SCALE_STORAGE_KEY = "a-stock-radar:ui-scale:v1";
+export const UI_SCALE_CHANGED_EVENT = "a-stock-radar:ui-scale-changed";
 export const COLOR_VISION_STORAGE_KEY = "a-stock-radar:color-vision:v1";
 export const DISPLAY_DENSITY_STORAGE_KEY = "astock:display-density:v1";
 
@@ -62,6 +63,13 @@ export function applyUiScale(scale: number): UiScale {
     document.documentElement.style.zoom = "";
   } else {
     document.documentElement.style.zoom = normalized === 100 ? "" : `${normalized}%`;
+  }
+  try {
+    if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent<UiScale>(UI_SCALE_CHANGED_EVENT, { detail: normalized }));
+    }
+  } catch {
+    // ignore synthetic event errors in headless test environments
   }
   return normalized;
 }

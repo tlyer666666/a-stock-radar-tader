@@ -38,7 +38,7 @@ export default function DecisionCenterView({ onOpenStock }: { onOpenStock?: ((se
       case "signals": return <DecisionSignalsPanel onOpenStock={onOpenStock} />;
       case "alerts": return <AlertRulesPanel active={tab === "alerts"} />;
       case "factors": return <FactorScreenPanel onOpen={onOpenStock} />;
-      case "rotation": return <EtfRotationPanel />;
+      case "rotation": return <EtfRotationPanel onOpen={onOpenStock} />;
       case "feeds": return <FeedsPanel />;
     }
   };

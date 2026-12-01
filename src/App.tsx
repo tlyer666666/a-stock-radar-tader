@@ -1106,7 +1106,7 @@ function App() {
         <div
           className="toast-stack"
           onMouseEnter={() => {
-            toastHoverAtRef.current = Date.now();
+            if (toastHoverAtRef.current === null) toastHoverAtRef.current = Date.now();
             toastTimersRef.current.forEach(t => window.clearTimeout(t));
             toastTimersRef.current.clear();
           }}
@@ -1117,7 +1117,7 @@ function App() {
             setToasts(current =>
               current.map(item => ({
                 ...item,
-                expiresAt: now + Math.max(900, pausedAt !== null ? item.expiresAt - pausedAt : 1200)
+                expiresAt: now + Math.max(900, pausedAt !== null ? Math.min(item.durationMs, item.expiresAt - pausedAt) : 1200)
               }))
             );
           }}

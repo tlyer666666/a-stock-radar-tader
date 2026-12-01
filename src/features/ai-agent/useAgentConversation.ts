@@ -251,8 +251,20 @@ export function useAgentConversation(
         handoffContextRef.current = handoff.userContext;
         applyFocus(handoff.focus);
         const task = QUICK_TASKS.find(item => item.id === handoff.task) || QUICK_TASKS[0]!;
-        if (value?.configured) void send(task.prompt(handoff.focus), { focus: handoff.focus, conversationId: null, title: task.label, ...(handoff.userContext ? { userContext: handoff.userContext } : {}) });
-        else void openConversation(null);
+        const costPrice = typeof handoff.userContext?.costPrice === "number" && handoff.userContext.costPrice > 0
+          ? handoff.userContext.costPrice
+          : null;
+        const customPrompt = typeof handoff.prompt === "string" ? handoff.prompt.trim() : "";
+        const promptText = customPrompt || task.prompt(handoff.focus, { costPrice });
+        const titleText = handoff.title || (customPrompt ? customPrompt.slice(0, 18) : task.label);
+        const shouldAutoSend = Boolean(customPrompt || task.send || costPrice !== null);
+        if (value?.configured && shouldAutoSend) {
+          void send(promptText, { focus: handoff.focus, conversationId: null, title: titleText, ...(handoff.userContext ? { userContext: handoff.userContext } : {}) });
+        } else {
+          await openConversation(null);
+          setFocus(handoff.focus);
+          if (customPrompt || !task.send) setDraft(promptText);
+        }
       } else if (rememberedConversation && value?.conversations.some(item => item.id === rememberedConversation)) void openConversation(rememberedConversation);
     })();
     return () => { cancelled = true; };
