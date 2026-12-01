@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Award, Bookmark, BookmarkCheck, Bot, ChevronRight, CircleAlert, History, ListChecks, LoaderCircle, MessagesSquare, RefreshCw, Settings, Sparkles, Target, Wand2 } from "lucide-react";
 import { AiCustomBoard } from "./AiCustomBoard";
+import { profileFacts } from "./aiCustomModel";
 import { PageHeading } from "../../components/terminal/TerminalPrimitives";
 import { AiDimChips, AiFrameworkPicker, AiScoreCell, useAiFrameworks } from "./AiFrameworkParts";
 import { AiScoringCoverage, AiSelectAllHeader, AiSelectCell, AiSelectionBar, scoreAction, scoringCoverage, useRowSelection } from "./AiRowSelection";
@@ -304,6 +305,7 @@ export default function AiPicksView({
   const custom = tab === "custom";
   const shownRanking = isHistory ? historyDay?.rank || null : ranking;
   const shownSummary = isHistory ? historyDay?.summary || null : summary;
+  const profileByCode = useMemo(() => new Map((shownRanking?.profiles || []).map(item => [item.code, item])), [shownRanking?.profiles]);
   const boardRows = useMemo(() => buildAiBoardRows(isHistory ? [] : candidates, shownRanking, filter, !isHistory), [isHistory, candidates, shownRanking, filter]);
   const totalPages = Math.max(1, Math.ceil(boardRows.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -590,7 +592,9 @@ export default function AiPicksView({
               defaultNote: row.ai?.highlights || (row.ai ? `AI评分 ${row.ai.score} (${row.ai.rating})` : "AI 候选关注"),
               source: "AI 打分"
             });
-            return <Fragment key={row.code}><tr className={`${onOpen ? "clickable" : ""}${selection.selected.has(row.code) ? " selected" : ""}${row.ai ? " has-comment" : ""}`} onClick={() => open({ code: row.code, name: row.name, secid: row.source?.secid })}>
+            const profile = profileByCode.get(row.code);
+            const facts = profile ? profileFacts(profile).join(" · ") : "";
+            return <Fragment key={row.code}><tr className={`${onOpen ? "clickable" : ""}${selection.selected.has(row.code) ? " selected" : ""}${row.ai || facts ? " has-comment" : ""}`} onClick={() => open({ code: row.code, name: row.name, secid: row.source?.secid })}>
             {selectable && <AiSelectCell selection={selection} code={row.code} name={row.name} removeLabel="从候选移除" removeDisabled={Boolean(busy)} onRemove={() => { if (!busy) updateExcluded([...excluded, row.code]); }} />}
             <td>{row.ai ? <AiScoreCell item={row.ai} expectedModels={isHistory ? (shownRanking?.models?.length || 1) : expectedModels} /> : <small>未打分</small>}</td>
             {multi && <td className="ai-model-scores">{(row.ai?.scores || []).map(score => <span key={score.id} className={ratingTone(score.rating)}>{score.name} <b>{score.score}</b></span>)}
@@ -638,7 +642,7 @@ export default function AiPicksView({
               </div>
             </td>
           </tr>
-          <AiCommentRow ai={row.ai} colSpan={(selectable ? 1 : 0) + (multi ? 1 : 0) + (isHistory ? 0 : 1) + (hasDims ? 1 : 0) + 4} selected={selection.selected.has(row.code)}
+          <AiCommentRow ai={row.ai} colSpan={(selectable ? 1 : 0) + (multi ? 1 : 0) + (isHistory ? 0 : 1) + (hasDims ? 1 : 0) + 4} extra={facts ? { label: "六维体检", text: facts } : undefined} selected={selection.selected.has(row.code)}
             onOpen={onOpen ? () => open({ code: row.code, name: row.name, secid: row.source?.secid }) : undefined} /></Fragment>;
           })}</tbody></table>
         {!pageRows.length && <p className="ai-selection-note">{shownRanking && filter !== "全部" ? `没有评级为「${filter}」的股票。` : isHistory ? "这一天没有保存打分结果。" : removedCount ? "候选股都已移除，点上方「恢复」放回来。" : dataState.state === "unavailable" ? "候选数据暂不可用，可刷新候选重试。" : "本轮没有选出股票，暂无可供 AI 评估的内容。"}</p>}

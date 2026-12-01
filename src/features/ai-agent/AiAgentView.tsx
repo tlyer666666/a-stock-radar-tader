@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import {
   Bot, Check, ChevronDown, CircleAlert, CircleStop, Copy, ExternalLink, LoaderCircle, MessagesSquare, PenLine, Plus, RotateCcw, Search, SendHorizontal, Settings, Trash2, Wrench, X
 } from "lucide-react";
@@ -295,7 +295,7 @@ function Welcome({ focus, tools, disabled, onTask, skills }: { focus: AgentFocus
   </div>;
 }
 
-function StepList({ steps, live }: { steps: AgentStep[]; live: boolean }) {
+const StepList = memo(function StepList({ steps, live }: { steps: AgentStep[]; live: boolean }) {
   return <ol className="ai-agent-steps">{steps.map((step, index) => <li key={index}>
     {step.thought && <p className="ai-agent-thought">{step.kind === "prefetch" ? "软件先读：" : step.kind === "answer" ? "结论：" : step.kind === "risk" ? "" : "思路："}{step.thought}</p>}
     {step.calls.length > 0 && <ul>{step.calls.map((call, row) => <li key={row} className={`ai-agent-call ${call.status}`}>
@@ -303,7 +303,7 @@ function StepList({ steps, live }: { steps: AgentStep[]; live: boolean }) {
       <b>{call.name || call.tool}</b>{call.args && <code>{call.args}</code>}{call.summary && <span>{call.summary}</span>}
     </li>)}</ul>}
   </li>)}</ol>;
-}
+});
 
 function RunCard({ run, onStop }: { run: AgentRun; onStop: () => void }) {
   const calls = run.steps.flatMap(step => step.calls);

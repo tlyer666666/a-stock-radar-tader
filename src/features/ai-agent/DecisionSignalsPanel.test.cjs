@@ -163,3 +163,27 @@ test("DecisionSignalsPanel prevents slow load from overwriting newer mutation an
     global.window = prevWindow;
   }
 });
+
+test("renders signal meta (R:R, regime, deep mode) and byRrTier / byRegime attribution honestly", () => {
+  assert.equal(model.signalMetaText({ rrRatio: 2.35, regime: "进攻", analysisMode: "deep" }), "R:R 2.4:1 · 大盘进攻 · 深度");
+  assert.equal(model.signalMetaText({ rrRatio: Number.NaN, regime: "", analysisMode: "quick" }), "");
+  assert.equal(model.attributionBucketText({ count: 14, d5: summary({ completed: 12, enough: true, hit: 8, miss: 4, hitRatePct: 67, avgReturnPct: 2.4 }) }), "14条 · 5日命中 67% / +2.4%");
+  assert.equal(model.attributionBucketText({ count: 3, d5: summary({ completed: 2, enough: false }) }), "3条 · 已评2");
+
+  const data = {
+    signals: [signal({ meta: { rrRatio: 2.2, regime: "进攻", analysisMode: "deep" } })],
+    stats: {
+      total: 12, active: 2,
+      byDays: { 1: summary(), 3: summary(), 5: summary(), 10: summary() },
+      byAction: {},
+      byRrTier: { "高赔率(≥2)": { count: 12, d5: summary({ completed: 10, enough: true, hit: 7, miss: 3, hitRatePct: 70, avgReturnPct: 1.9 }) } },
+      byRegime: { "进攻": { count: 5, d5: summary({ completed: 3, enough: false }) } },
+      feedback: { useful: 1, notUseful: 0 }, minSample: 10, hitPct: 1
+    },
+    evaluation: null
+  };
+  const html = renderToStaticMarkup(React.createElement(panel.DecisionSignalsTable, { data, busy: false, filter: "", onFilter() {}, onRefresh() {}, onUpdate() {} }));
+  for (const text of ["赔率归因", "高赔率(≥2)", "5日命中 70% / +1.9%", "周期归因", "进攻", "5条 · 已评3", "R:R 2.2:1 · 大盘进攻 · 深度"]) {
+    assert.ok(html.includes(text), `missing expected text: ${text}`);
+  }
+});

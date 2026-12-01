@@ -3,7 +3,7 @@ import { RefreshCw, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
 import { inferSecid } from "../../domain/securityIdentifiers";
 import { userErrorText } from "../../userErrorText";
 import {
-  ACTION_LABEL, HORIZON_LABEL, STATUS_LABEL, actionTone, outcomeText, planText, shortDate, summaryText,
+  ACTION_LABEL, HORIZON_LABEL, STATUS_LABEL, actionTone, attributionBucketText, outcomeText, planText, shortDate, signalMetaText, summaryText,
   type DecisionSignal, type DecisionSignalList, type MessageDecision, type SignalStatus
 } from "./decisionSignalModel";
 
@@ -39,6 +39,8 @@ export function DecisionSignalsTable({ data, busy, filter, onFilter, onRefresh, 
   const stats = data.stats;
   const totalCount = stats?.total ?? data.signals.length;
   const listCapped = Boolean(stats && stats.total > data.signals.length);
+  const regimeEntries = Object.entries(stats?.byRegime || {});
+  const rrTierEntries = Object.entries(stats?.byRrTier || {});
   const activeTabId = `agent-signals-tab-${filter || "all"}`;
   return <section className="panel agent-signals" aria-label="AI 建议">
     <header className="agent-signals-head">
@@ -60,6 +62,16 @@ export function DecisionSignalsTable({ data, busy, filter, onFilter, onRefresh, 
           <small>{summaryText(summary)}</small>
         </div>;
       })}
+    </div>}
+    {(regimeEntries.length > 0 || rrTierEntries.length > 0) && <div className="agent-signals-attribution" aria-label="按市场周期与赔率档位归因">
+      {rrTierEntries.length > 0 && <div className="agent-signals-attr-group">
+        <span className="agent-signals-attr-label">赔率归因</span>
+        {rrTierEntries.map(([tier, bucket]) => <span key={tier} className="agent-signals-attr-chip"><b>{tier}</b> {attributionBucketText(bucket)}</span>)}
+      </div>}
+      {regimeEntries.length > 0 && <div className="agent-signals-attr-group">
+        <span className="agent-signals-attr-label">周期归因</span>
+        {regimeEntries.map(([regime, bucket]) => <span key={regime} className="agent-signals-attr-chip"><b>{regime}</b> {attributionBucketText(bucket)}</span>)}
+      </div>}
     </div>}
     {data.evaluation && data.evaluation.failed < 0 && <p className="warning-banner" role="alert">事后验证未能完成，请稍后重试。</p>}
     {data.evaluation && data.evaluation.failed > 0 && <p className="ai-agent-muted" role="status">有 {data.evaluation.failed} 只股票的日线没读到，这些建议下次再核对。</p>}
@@ -90,12 +102,13 @@ function SignalRow({ signal, confirmDelete, onRequestDelete, onCancelDelete, onU
   onOpenStock?: ((security: Security) => void) | undefined;
 }) {
   const plan = planText(signal);
+  const metaText = signalMetaText(signal.meta);
   return <tr className={`status-${signal.status}`}>
     <td>{shortDate(signal.createdAt)}{signal.referencePrice !== null && Number.isFinite(signal.referencePrice) && <small>当时 {signal.referencePrice}</small>}</td>
     <td>{onOpenStock
       ? <button type="button" className="bond-identity" onClick={() => onOpenStock({ code: signal.code, name: signal.name, secid: inferSecid(signal.code), assetType: signal.assetType })}><b>{signal.name}</b><code>{signal.code}</code></button>
       : <span className="bond-identity"><b>{signal.name}</b><code>{signal.code}</code></span>}</td>
-    <td><span className={`agent-signal-action tone-${actionTone(signal.action)}`}>{ACTION_LABEL[signal.action]}</span><small>管 {HORIZON_LABEL[signal.horizon]}{signal.confidence ? ` · 把握${signal.confidence}` : ""}</small></td>
+    <td><span className={`agent-signal-action tone-${actionTone(signal.action)}`}>{ACTION_LABEL[signal.action]}</span><small>管 {HORIZON_LABEL[signal.horizon]}{signal.confidence ? ` · 把握${signal.confidence}` : ""}</small>{metaText && <small className="agent-signal-meta">{metaText}</small>}</td>
     <td className="agent-signal-plan" title={[signal.reason, signal.invalidation ? `失效条件：${signal.invalidation}` : "", ...signal.watch.map(item => `盯：${item}`), signal.guardrail].filter(Boolean).join("\n")}>
       {plan || "--"}{signal.invalidation && <small>失效：{signal.invalidation}</small>}{signal.guardrail && <small className="warn">{signal.guardrail}</small>}</td>
     {(["1", "3", "5", "10"] as const).map(days => { const result = outcomeText(signal.outcomes?.[days]); return <td key={days} className={`agent-signal-outcome ${result.tone}`}>{result.text}</td>; })}

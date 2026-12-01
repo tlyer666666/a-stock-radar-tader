@@ -1,4 +1,4 @@
-import { Fragment, useMemo, type ReactNode } from "react";
+import { Fragment, memo, useMemo, type ReactNode } from "react";
 import { parseAgentMarkdown, type InlineNode, type ListItem } from "./agentMarkdown";
 
 function Inline({ nodes }: { nodes: InlineNode[] }) {
@@ -18,7 +18,7 @@ function List({ ordered, start = 1, items }: { ordered: boolean; start?: number;
 }
 
 /** AI 回答正文：Markdown 子集 → React 元素（纯文本渲染，不解析 HTML 和链接）。 */
-export function AgentMarkdown({ text }: { text: string }) {
+export const AgentMarkdown = memo(function AgentMarkdown({ text }: { text: string }) {
   const blocks = useMemo(() => parseAgentMarkdown(text), [text]);
   return <div className="agent-markdown">{blocks.map((block, index): ReactNode => {
     switch (block.type) {
@@ -41,4 +41,4 @@ export function AgentMarkdown({ text }: { text: string }) {
       default: return null;
     }
   })}</div>;
-}
+});

@@ -253,6 +253,13 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
       }
       try { onToken(textDelta, content, { reasoningDelta: reasonDelta, reasoning }); } catch { /* ignore UI progress errors */ }
     };
+    const onAbort = () => {
+      reader.cancel(signal?.reason ?? Object.assign(new Error("请求已取消"), { name: "AbortError" })).catch(() => {});
+    };
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    }
     try {
       while (true) {
         signal?.throwIfAborted();
@@ -266,17 +273,20 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
           handleLine(line);
         }
       }
+      signal?.throwIfAborted();
       buffer += decoder.decode();
       if (buffer) {
         for (const line of buffer.split(/\r?\n/)) handleLine(line);
       }
     } catch (error) {
       try { await reader.cancel(error); } catch { /* preserve stream error */ }
+      if (signal?.aborted) signal.throwIfAborted();
       if (reader.state?.stalled) {
         throw Object.assign(new Error("流式响应停滞超过 90 秒（可能是接口或网络卡死），请重试"), { name: "TimeoutError", code: "ETIMEDOUT" });
       }
       throw error;
     } finally {
+      if (signal) { try { signal.removeEventListener("abort", onAbort); } catch { /* ignore */ } }
       try { reader.releaseLock(); } catch { /* already released */ }
     }
     // 停滞 cancel 也可能让 read() 返回 done 而不是抛出：循环正常退出时同样按停滞处理。
