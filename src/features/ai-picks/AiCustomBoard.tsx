@@ -1,13 +1,15 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { Bookmark, Briefcase, Eye, LoaderCircle, Plus, RefreshCw, Search, Settings, Sparkles, Target, Trash2 } from "lucide-react";
+import { Bookmark, Briefcase, Eye, LoaderCircle, MessagesSquare, Plus, RefreshCw, Search, Settings, Sparkles, Target, Trash2 } from "lucide-react";
 import { ConfirmDialog, type ConfirmDialogRequest } from "../../components/terminal/ConfirmDialog";
+import { useCockpitAdd } from "../../components/CockpitAddButton";
 import { saveQuickObservationPlansBatch } from "../../trendWorkspace";
 import { cockpitBatchMessage, emitAppToast, COCKPIT_TOAST_ACTION } from "../cockpit/cockpitAdd";
+import { canOpenAgent, openAgentFor } from "../ai-agent/agentModel";
 import { useSelectionQuotes } from "../strategy-selection/useSelectionQuotes";
 import { SelectionQuoteControls, SelectionQuotePrice } from "../strategy-selection/SelectionQuoteCells";
 import { SelectionKline } from "../strategy-selection/SelectionKline";
 import { aiErrorMessage, buildAiBoardRows, ratingTone, secidFor } from "../strategy-selection/aiSelectionModel";
-import { AI_CUSTOM_MAX, applyCustomListMutation, mergeNotice, profileFacts } from "./aiCustomModel";
+import { AI_CUSTOM_MAX, applyCustomListMutation, buildAiAgentContext, buildAiQuickPlanTarget, mergeNotice, profileFacts } from "./aiCustomModel";
 import { AiDimChips, AiScoreCell } from "./AiFrameworkParts";
 import { AiScoringCoverage, AiSelectAllHeader, AiSelectCell, AiSelectionBar, scoreAction, scoringCoverage, useRowSelection } from "./AiRowSelection";
 import { AiCommentRow } from "./AiCommentRow";
@@ -174,6 +176,7 @@ export function AiCustomBoard({ configured, reload, expectedModels = 1, historyR
   const partialModels = (shown?.models || []).filter(item => item.ok && item.missed);
   const listCodes = useMemo(() => list.map(item => item.code), [list]);
   const selection = useRowSelection(isHistory ? [] : listCodes);
+  const cockpit = useCockpitAdd(onShowToast);
   const coverage = scoringCoverage(ranking, listCodes, expectedModels);
   const action = scoreAction({ selected: selection.list, scored: coverage.complete, total: listCodes, answered: coverage.answered });
   if (!api?.customList) return null;
@@ -289,10 +292,13 @@ export function AiCustomBoard({ configured, reload, expectedModels = 1, historyR
       {!!pageRows.length && <div className="strategy-stock-table" tabIndex={0} role="region" aria-label="我的股票打分表格，可横向滚动">
         <table className="ai-ranking-table ai-picks-table"><thead><tr>
           {!isHistory && <AiSelectAllHeader selection={selection} pageCodes={pageRows.map(row => row.code)} />}
-          <th scope="col">{multi ? "综合分" : "AI 分"}</th>{multi && <th scope="col">各模型</th>}<th scope="col">股票</th><th scope="col">日K</th>{!isHistory && <th scope="col">现价</th>}{hasDims && <th scope="col">各维度</th>}</tr></thead>
+          <th scope="col">{multi ? "综合分" : "AI 分"}</th>{multi && <th scope="col">各模型</th>}<th scope="col">股票</th><th scope="col">日K</th>{!isHistory && <th scope="col">现价</th>}{hasDims && <th scope="col">各维度</th>}<th scope="col">快捷流转</th></tr></thead>
           <tbody>{pageRows.map(row => {
             const profile = profileByCode.get(row.code);
             const selected = selection.selected.has(row.code);
+            const isPlanned = cockpit.plannedCodes.has(row.code);
+            const livePrice = Number(quotes.entries[row.code]?.quote?.latest);
+            const refPrice = Number.isFinite(livePrice) && livePrice > 0 ? livePrice : (profile?.latest ?? null);
             const facts = profile ? profileFacts(profile).join(" · ") : "";
             return <Fragment key={row.code}><tr className={`${onOpen ? "clickable" : ""}${selected ? " selected" : ""}${row.ai || facts ? " has-comment" : ""}`} onClick={() => onOpen?.(toSecurity(row))}>
               {!isHistory && <AiSelectCell selection={selection} code={row.code} name={row.name} removeLabel="从清单删除" onRemove={() => remove([row.code])} />}
@@ -303,8 +309,41 @@ export function AiCustomBoard({ configured, reload, expectedModels = 1, historyR
               <td><SelectionKline security={toSecurity(row)} /></td>
               {!isHistory && <td className="strategy-stock-quote"><SelectionQuotePrice entry={quotes.entries[row.code]} selectionClose={profile?.latest ?? null} /></td>}
               {hasDims && <td className="ai-dims-cell"><AiDimChips dims={row.ai?.dims} /></td>}
+              <td className="ai-picks-quick-cell" onClick={event => event.stopPropagation()}>
+                <div className="ai-picks-quick-actions">
+                  <button
+                    type="button"
+                    className={`table-action${isPlanned ? " active" : ""}`}
+                    onClick={() => cockpit.open(buildAiQuickPlanTarget({
+                      code: row.code,
+                      name: row.name,
+                      secid: secidFor(row.code),
+                      referencePrice: refPrice,
+                      asOf: shown?.asOfDate,
+                      ai: row.ai,
+                      profile,
+                      source: "我的股票 AI 打分"
+                    }))}
+                    title={isPlanned ? "已在今日驾驶舱，点击可调整买点与止损" : (row.ai?.tradePlan?.stopPrice || profile?.riskReward?.stopPrice ? "按 AI 交易计划 / ATR 赔率预填买点、止损与目标位加入今日驾驶舱" : "一键加入今日驾驶舱")}
+                  >
+                    <Target size={12} />
+                    {isPlanned ? "已在驾驶舱" : "+驾驶舱"}
+                  </button>
+                  {canOpenAgent() && (
+                    <button
+                      type="button"
+                      className="table-action"
+                      onClick={() => openAgentFor({ code: row.code, name: row.name }, "full", buildAiAgentContext("ai_custom", row.ai))}
+                      title="带此股评分、多空逻辑与交易计划问 AI"
+                    >
+                      <MessagesSquare size={12} />
+                      问AI
+                    </button>
+                  )}
+                </div>
+              </td>
             </tr>
-            <AiCommentRow ai={row.ai} colSpan={(isHistory ? 0 : 2) + (multi ? 1 : 0) + (hasDims ? 1 : 0) + 3} extra={facts ? { label: "体检数据", text: facts } : undefined} selected={selected}
+            <AiCommentRow ai={row.ai} colSpan={(isHistory ? 0 : 2) + (multi ? 1 : 0) + (hasDims ? 1 : 0) + 4} extra={facts ? { label: "体检数据", text: facts } : undefined} selected={selected}
               onOpen={onOpen ? () => onOpen(toSecurity(row)) : undefined} /></Fragment>;
           })}</tbody></table>
       </div>}
@@ -319,5 +358,6 @@ export function AiCustomBoard({ configured, reload, expectedModels = 1, historyR
       if (confirmed && confirmClear) void save({ kind: "remove", codes: confirmClear.codes }, result => result.list.length
         ? `已删除 ${result.removed.length} 只，清单还剩 ${result.list.length} 只。` : "已清空清单。");
     }} />
+    {cockpit.modal}
   </>;
 }

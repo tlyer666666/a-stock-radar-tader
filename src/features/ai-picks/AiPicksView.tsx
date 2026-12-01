@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Award, Bookmark, BookmarkCheck, Bot, ChevronRight, CircleAlert, History, ListChecks, LoaderCircle, MessagesSquare, RefreshCw, Settings, Sparkles, Target, Wand2 } from "lucide-react";
 import { AiCustomBoard } from "./AiCustomBoard";
-import { profileFacts } from "./aiCustomModel";
+import { buildAiAgentContext, buildAiQuickPlanTarget, profileFacts } from "./aiCustomModel";
 import { PageHeading } from "../../components/terminal/TerminalPrimitives";
 import { AiDimChips, AiFrameworkPicker, AiScoreCell, useAiFrameworks } from "./AiFrameworkParts";
 import { AiScoringCoverage, AiSelectAllHeader, AiSelectCell, AiSelectionBar, scoreAction, scoringCoverage, useRowSelection } from "./AiRowSelection";
@@ -581,18 +581,19 @@ export default function AiPicksView({
             const sec = toSecurity({ code: row.code, name: row.name, secid: row.source?.secid });
             const isFav = favoriteCodes?.has(row.code) || false;
             const isPlanned = plannedCodes.has(row.code);
+            const profile = profileByCode.get(row.code);
             const livePrice = Number(quotes.entries[row.code]?.quote?.latest);
             const refPrice = Number.isFinite(livePrice) && livePrice > 0 ? livePrice : row.source?.latest;
-            const addPlan = () => setPlanTarget({
+            const addPlan = () => setPlanTarget(buildAiQuickPlanTarget({
               code: row.code,
               name: row.name,
               secid: sec.secid,
               referencePrice: refPrice,
               asOf: asOfDate || row.source?.signalDate,
-              defaultNote: row.ai?.highlights || (row.ai ? `AI评分 ${row.ai.score} (${row.ai.rating})` : "AI 候选关注"),
+              ai: row.ai,
+              profile,
               source: "AI 打分"
-            });
-            const profile = profileByCode.get(row.code);
+            }));
             const facts = profile ? profileFacts(profile).join(" · ") : "";
             return <Fragment key={row.code}><tr className={`${onOpen ? "clickable" : ""}${selection.selected.has(row.code) ? " selected" : ""}${row.ai || facts ? " has-comment" : ""}`} onClick={() => open({ code: row.code, name: row.name, secid: row.source?.secid })}>
             {selectable && <AiSelectCell selection={selection} code={row.code} name={row.name} removeLabel="从候选移除" removeDisabled={Boolean(busy)} onRemove={() => { if (!busy) updateExcluded([...excluded, row.code]); }} />}
@@ -620,7 +621,7 @@ export default function AiPicksView({
                   type="button"
                   className={`table-action${isPlanned ? " active" : ""}`}
                   onClick={addPlan}
-                  title={isPlanned ? "已在今日驾驶舱，点击可调整买点与止损" : "一键加入今日驾驶舱（按现价设买入区 -1%~+2%、止损 -6%，保留 5 个交易日）"}
+                  title={isPlanned ? "已在今日驾驶舱，点击可调整买点与止损" : (row.ai?.tradePlan?.stopPrice || profile?.riskReward?.stopPrice ? "按 AI 交易计划 / ATR 赔率预填买点、止损与目标位加入今日驾驶舱" : "一键加入今日驾驶舱（按现价设买入区 -1%~+2%、止损 -6%，保留 5 个交易日）")}
                 >
                   <Target size={12} />
                   {isPlanned ? "已在驾驶舱" : "+驾驶舱"}
@@ -629,11 +630,8 @@ export default function AiPicksView({
                   <button
                     type="button"
                     className="table-action"
-                    onClick={() => openAgentFor({ code: row.code, name: row.name }, "full", {
-                      origin: "ai_picks",
-                      ...(row.ai ? { aiScore: row.ai.score, aiRating: row.ai.rating, highlights: row.ai.highlights, risks: row.ai.risks } : {})
-                    })}
-                    title="带此股评分和看点问 AI"
+                    onClick={() => openAgentFor({ code: row.code, name: row.name }, "full", buildAiAgentContext("ai_picks", row.ai))}
+                    title="带此股评分、多空逻辑与交易计划问 AI"
                   >
                     <MessagesSquare size={12} />
                     问AI
