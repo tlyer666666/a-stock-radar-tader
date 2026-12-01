@@ -1,3 +1,5 @@
+import { parseEntryZone, type QuickPlanTarget } from "../../components/QuickPlanModal";
+
 /** 「我的股票」AI 打分：清单整理和体检数据的文字展示。 */
 export const AI_CUSTOM_MAX = 40;
 
@@ -90,4 +92,71 @@ export function mergeNotice(source: string, result: { added: number; duplicate: 
   if (result.duplicate) parts.push(`${result.duplicate} 只已在清单里`);
   if (result.overflow) parts.push(`${result.overflow} 只因清单已满 ${AI_CUSTOM_MAX} 只没加`);
   return `${parts.join("，")}。`;
+}
+
+/** 把 AI 选股（策略候选 / 我的股票）的点评与六维体检映射成预填价位的「今日驾驶舱」计划参数。 */
+export function buildAiQuickPlanTarget(input: {
+  code: string;
+  name: string;
+  secid?: string | undefined;
+  referencePrice?: number | null | undefined;
+  asOf?: string | undefined;
+  ai?: AiRankItem | null | undefined;
+  profile?: Partial<AiStockProfile> | undefined;
+  source?: string | undefined;
+}): QuickPlanTarget {
+  const refPrice = typeof input.referencePrice === "number" && Number.isFinite(input.referencePrice) && input.referencePrice > 0
+    ? input.referencePrice
+    : (typeof input.profile?.latest === "number" && Number.isFinite(input.profile.latest) && input.profile.latest > 0 ? input.profile.latest : null);
+  const atrPct = input.profile?.riskReward?.atrPct;
+  const atr = refPrice !== null && typeof atrPct === "number" && Number.isFinite(atrPct) && atrPct > 0
+    ? Math.round(refPrice * atrPct) / 100
+    : null;
+  const parsedEntry = parseEntryZone(input.ai?.tradePlan?.entryZone);
+  const aiStop = input.ai?.tradePlan?.stopPrice;
+  const rrStop = input.profile?.riskReward?.stopPrice;
+  const aiTarget = input.ai?.tradePlan?.targetPrice;
+  const rrTarget = input.profile?.riskReward?.target1Price;
+  const initialStopPrice = typeof aiStop === "number" && Number.isFinite(aiStop) && aiStop > 0
+    ? aiStop
+    : (typeof rrStop === "number" && Number.isFinite(rrStop) && rrStop > 0 ? rrStop : null);
+  const initialTargetPrice = typeof aiTarget === "number" && Number.isFinite(aiTarget) && aiTarget > 0
+    ? aiTarget
+    : (typeof rrTarget === "number" && Number.isFinite(rrTarget) && rrTarget > 0 ? rrTarget : null);
+  const hasAiPlan = Boolean(parsedEntry.low || (typeof aiStop === "number" && Number.isFinite(aiStop) && aiStop > 0) || (typeof aiTarget === "number" && Number.isFinite(aiTarget) && aiTarget > 0));
+  const hasRrPlan = Boolean((typeof rrStop === "number" && Number.isFinite(rrStop) && rrStop > 0) || (typeof rrTarget === "number" && Number.isFinite(rrTarget) && rrTarget > 0));
+  const noteParts = [
+    input.ai?.falsification ? `证伪：${input.ai.falsification}` : "",
+    input.ai?.highlights || (input.ai ? `AI评分 ${input.ai.score} (${input.ai.rating})` : "")
+  ].filter(Boolean);
+  return {
+    code: input.code,
+    name: input.name,
+    secid: input.secid,
+    referencePrice: refPrice,
+    atr,
+    asOf: input.asOf,
+    initialBuyLow: parsedEntry.low,
+    initialBuyHigh: parsedEntry.high,
+    initialStopPrice,
+    initialTargetPrice,
+    planSourceLabel: hasAiPlan ? "AI 交易计划" : hasRrPlan ? "ATR 赔率测算" : undefined,
+    defaultNote: (noteParts.join(" · ") || "AI 候选关注").slice(0, 120),
+    source: input.source || "AI 打分"
+  };
+}
+
+/** 把 AI 选股的评分、生态位、多空看点与交易计划带入 AI 问股上下文，避免重复铺垫。 */
+export function buildAiAgentContext(origin: string, ai: AiRankItem | null | undefined): Record<string, unknown> {
+  if (!ai) return { origin };
+  return {
+    origin,
+    aiScore: ai.score,
+    aiRating: ai.rating,
+    ...(ai.role ? { role: ai.role } : {}),
+    ...(ai.highlights ? { highlights: ai.highlights } : {}),
+    ...(ai.risks ? { risks: ai.risks } : {}),
+    ...(ai.falsification ? { falsification: ai.falsification } : {}),
+    ...(ai.tradePlan ? { tradePlan: ai.tradePlan } : {})
+  };
 }

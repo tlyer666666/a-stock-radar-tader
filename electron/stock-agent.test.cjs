@@ -1280,3 +1280,75 @@ test("L6: stock-agent-state owned save preserves rollback on failure and un-evic
   assert.throws(() => stateStore.save(withAnswer, { keepOnFailure: true, owned: true }), { code: "AGENT_PERSISTENCE" });
   assert.deepEqual(stateStore.read().conversations.map(c => c.id), ["c1", "c2"], "keepOnFailure retains un-evicted state");
 });
+
+test("extractStreamPreview decodes \\uXXXX escapes, guards chunk boundaries, and ignores non-string answer values; toolCallKey canonicalizes arg order", () => {
+  const { extractStreamPreview, toolCallKey } = require("./stock-agent.cjs");
+  assert.equal(extractStreamPreview('{"thought":"\\u5148\\u770b\\u91cf\\u4ef7"}'), "思考中：先看量价");
+  assert.equal(extractStreamPreview('{"final":{"answer":"\\u4e2d\\u5fc3\\u89c2\\u70b9\\n\\u4e00\\u3001\\u7ed3\\u8bba\\u4e'), "中心观点\n一、结论");
+  assert.equal(extractStreamPreview('{"answer": null, "stance": "偏多", "thought": "先核查"}'), "思考中：先核查");
+  assert.equal(
+    toolCallKey({ tool: "kline", args: { days: 60, code: "600519" } }),
+    toolCallKey({ tool: "kline", args: { code: "600519", days: 60 } })
+  );
+  assert.notEqual(
+    toolCallKey({ tool: "kline", args: { code: "600519", days: 60 } }),
+    toolCallKey({ tool: "kline", args: { code: "600519", days: 120 } })
+  );
+});
+
+test("registerAiIpc wires abortable runtime signals for ai:summary, ai:strategy-draft, ai:note-parse, and ai:test", async () => {
+  const { registerAiIpc } = require("./ipc/ai.ipc.cjs");
+  const handlers = new Map();
+  const seenRuntimes = {};
+  let cleanupCount = 0;
+  registerAiIpc({
+    handleTrustedIpc: (channel, fn) => handlers.set(channel, fn),
+    aiPayload: input => (input && typeof input === "object" ? input : {}),
+    aiService: () => ({
+      summary: async (_p, rt) => { seenRuntimes.summary = rt; return { ok: true }; },
+      draftStrategy: async (_p, rt) => { seenRuntimes.draft = rt; return { ok: true }; },
+      parseNote: async (_p, rt) => { seenRuntimes.note = rt; return { ok: true }; },
+      test: async (_p, rt) => { seenRuntimes.test = rt; return { ok: true }; }
+    }),
+    aiProfiles: () => ({ resolve: () => null }),
+    stockAgent: () => ({}),
+    AI_CUSTOM_MAX: 40,
+    loadAiStockProfiles: async () => ({ profiles: [], failed: [] }),
+    latestDate: () => "",
+    readAiCustomList: () => [],
+    normalizeAiCustomItem: x => x,
+    normalizeAiCustomItems: x => x,
+    isAiCustomList: () => true,
+    readAiFramework: () => ({}),
+    normalizeFrameworkState: x => x,
+    normalizeCustom: x => x,
+    frameworkCatalog: () => ({}),
+    isAiFrameworkState: () => true,
+    writeJson: () => {},
+    settingsForService: () => ({}),
+    resolveTestSecret: v => v || "",
+    sameOrigin: () => false,
+    getProfessionalReview: async () => ({}),
+    recordExternalFactorSnapshot: () => {},
+    createReviewSkills: () => ({}),
+    getFuyaoReviewData: async () => ({}),
+    getSectorStrengthBoard: async () => ({}),
+    analyzeSector: async () => ({}),
+    situationOf: () => "",
+    emitAiStream: () => {},
+    setWorkspaceAgentSnapshot: () => {},
+    serviceRequestRuntime: () => ({}),
+    trackAbortableRequest: () => {
+      const ac = new AbortController();
+      return { signal: ac.signal, cleanup: () => { cleanupCount += 1; } };
+    }
+  });
+  await handlers.get("ai:summary")({}, { picks: [] });
+  await handlers.get("ai:strategy-draft")({}, { text: "回踩企稳" });
+  await handlers.get("ai:note-parse")({}, { text: "盯一下茅台" });
+  await handlers.get("ai:test")({}, { baseUrl: "https://example.test/v1", model: "m", apiKey: "sk-test" });
+  for (const key of ["summary", "draft", "note", "test"]) {
+    assert.ok(seenRuntimes[key]?.signal instanceof AbortSignal, `${key} should receive an AbortSignal runtime`);
+  }
+  assert.equal(cleanupCount, 4);
+});

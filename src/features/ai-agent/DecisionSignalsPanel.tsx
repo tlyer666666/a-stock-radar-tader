@@ -1,14 +1,59 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
+import { RefreshCw, Target, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
 import { inferSecid } from "../../domain/securityIdentifiers";
+import { useCockpitAdd } from "../../components/CockpitAddButton";
+import type { QuickPlanTarget } from "../../components/QuickPlanModal";
 import { userErrorText } from "../../userErrorText";
 import {
   ACTION_LABEL, HORIZON_LABEL, STATUS_LABEL, actionTone, attributionBucketText, outcomeText, planText, shortDate, signalMetaText, summaryText,
-  type DecisionSignal, type DecisionSignalList, type MessageDecision, type SignalStatus
+  type DecisionSignal, type DecisionSignalList, type MessageDecision, type SignalAction, type SignalStatus
 } from "./decisionSignalModel";
 
+const COCKPIT_ACTIONS = new Set<SignalAction>(["buy", "add", "hold", "watch"]);
+
+export function isCockpitEligibleAction(action: SignalAction | undefined): boolean {
+  return Boolean(action && COCKPIT_ACTIONS.has(action));
+}
+
+/** 把 AI 问股 / 建议池的结构化计划转换成「今日驾驶舱」弹窗的预填参数。 */
+export function quickPlanFromDecision(input: {
+  code: string;
+  name: string;
+  assetType?: "stock" | "etf" | undefined;
+  decision: Pick<DecisionSignal, "entryLow" | "entryHigh" | "stopLoss" | "targetPrice" | "invalidation"> & { reason?: string | undefined };
+  referencePrice?: number | null | undefined;
+  source?: string | undefined;
+}): QuickPlanTarget {
+  const secid = input.assetType === "etf"
+    ? `${/^[59]/.test(input.code) ? 1 : 0}.${input.code}`
+    : inferSecid(input.code);
+  const noteParts = [
+    input.decision.invalidation ? `失效：${input.decision.invalidation}` : "",
+    input.decision.reason || ""
+  ].filter(Boolean);
+  return {
+    code: input.code,
+    name: input.name,
+    secid,
+    assetType: input.assetType || "stock",
+    referencePrice: input.referencePrice,
+    initialBuyLow: input.decision.entryLow,
+    initialBuyHigh: input.decision.entryHigh,
+    initialStopPrice: input.decision.stopLoss,
+    initialTargetPrice: input.decision.targetPrice,
+    planSourceLabel: "AI 问股计划",
+    defaultNote: (noteParts.join(" · ") || "AI 问股建议跟踪").slice(0, 120),
+    source: input.source || "AI 问股"
+  };
+}
+
 /** 问股回答下面的「已记入 AI 建议」卡片。 */
-export function DecisionCard({ decision, onOpen }: { decision: MessageDecision; onOpen?: (() => void) | undefined }) {
+export function DecisionCard({ decision, onOpen, onAddToCockpit, planned }: {
+  decision: MessageDecision;
+  onOpen?: (() => void) | undefined;
+  onAddToCockpit?: (() => void) | undefined;
+  planned?: boolean | undefined;
+}) {
   const plan = planText(decision);
   return <div className={`agent-decision tone-${actionTone(decision.action)}`} aria-label="已记入 AI 建议">
     <b>{decision.actionLabel}</b>
@@ -16,7 +61,10 @@ export function DecisionCard({ decision, onOpen }: { decision: MessageDecision; 
     {plan && <span>{plan}</span>}
     {decision.invalidation && <span>失效：{decision.invalidation}</span>}
     {decision.guardrail && <em title="软件的护栏把这条建议降级了">{decision.guardrail}</em>}
-    <small>已记入 AI 建议，1/3/5/10 个交易日后自动核对对错{onOpen ? <button type="button" className="link-btn" onClick={onOpen}>查看全部建议</button> : null}</small>
+    <small>已记入 AI 建议，1/3/5/10 个交易日后自动核对对错
+      {onAddToCockpit ? <button type="button" className="link-btn" onClick={onAddToCockpit}>{planned ? "调整驾驶舱计划" : "+加入驾驶舱"}</button> : null}
+      {onOpen ? <button type="button" className="link-btn" onClick={onOpen}>查看全部建议</button> : null}
+    </small>
   </div>;
 }
 
@@ -25,7 +73,7 @@ const FILTERS: Array<{ id: "" | SignalStatus; label: string }> = [
 ];
 
 /** 展示用（纯渲染，便于测试）。 */
-export function DecisionSignalsTable({ data, busy, filter, onFilter, onRefresh, onUpdate, onOpenStock }: {
+export function DecisionSignalsTable({ data, busy, filter, onFilter, onRefresh, onUpdate, onOpenStock, plannedCodes, onAddToCockpit }: {
   data: DecisionSignalList;
   busy: boolean;
   filter: "" | SignalStatus;
@@ -33,6 +81,8 @@ export function DecisionSignalsTable({ data, busy, filter, onFilter, onRefresh, 
   onRefresh: () => void;
   onUpdate: (input: { id: string; status?: "closed" | "invalidated"; feedback?: "useful" | "not_useful" | null; remove?: boolean }) => void;
   onOpenStock?: ((security: Security) => void) | undefined;
+  plannedCodes?: Set<string> | undefined;
+  onAddToCockpit?: ((signal: DecisionSignal) => void) | undefined;
 }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const rows = useMemo(() => filter ? data.signals.filter(item => item.status === filter) : data.signals, [data.signals, filter]);
@@ -86,20 +136,22 @@ export function DecisionSignalsTable({ data, busy, filter, onFilter, onRefresh, 
         : <div className="bond-table-wrap" role="region" aria-label="AI 建议列表" tabIndex={0}>
           <table className="bond-table agent-signals-table">
             <thead><tr><th scope="col">时间</th><th scope="col">股票</th><th scope="col">建议</th><th scope="col">计划</th><th scope="col">1 日</th><th scope="col">3 日</th><th scope="col">5 日</th><th scope="col">10 日</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
-            <tbody>{rows.map(signal => <SignalRow key={signal.id} signal={signal} confirmDelete={confirmDeleteId === signal.id} onRequestDelete={() => setConfirmDeleteId(signal.id)} onCancelDelete={() => setConfirmDeleteId(null)} onUpdate={input => { if (input.remove) setConfirmDeleteId(null); onUpdate(input); }} onOpenStock={onOpenStock} />)}</tbody>
+            <tbody>{rows.map(signal => <SignalRow key={signal.id} signal={signal} confirmDelete={confirmDeleteId === signal.id} onRequestDelete={() => setConfirmDeleteId(signal.id)} onCancelDelete={() => setConfirmDeleteId(null)} onUpdate={input => { if (input.remove) setConfirmDeleteId(null); onUpdate(input); }} onOpenStock={onOpenStock} planned={Boolean(plannedCodes?.has(signal.code))} onAddToCockpit={onAddToCockpit} />)}</tbody>
           </table>
         </div>}
     </div>
   </section>;
 }
 
-function SignalRow({ signal, confirmDelete, onRequestDelete, onCancelDelete, onUpdate, onOpenStock }: {
+function SignalRow({ signal, confirmDelete, onRequestDelete, onCancelDelete, onUpdate, onOpenStock, planned, onAddToCockpit }: {
   signal: DecisionSignal;
   confirmDelete: boolean;
   onRequestDelete: () => void;
   onCancelDelete: () => void;
   onUpdate: (input: { id: string; status?: "closed" | "invalidated"; feedback?: "useful" | "not_useful" | null; remove?: boolean }) => void;
   onOpenStock?: ((security: Security) => void) | undefined;
+  planned?: boolean | undefined;
+  onAddToCockpit?: ((signal: DecisionSignal) => void) | undefined;
 }) {
   const plan = planText(signal);
   const metaText = signalMetaText(signal.meta);
@@ -114,6 +166,11 @@ function SignalRow({ signal, confirmDelete, onRequestDelete, onCancelDelete, onU
     {(["1", "3", "5", "10"] as const).map(days => { const result = outcomeText(signal.outcomes?.[days]); return <td key={days} className={`agent-signal-outcome ${result.tone}`}>{result.text}</td>; })}
     <td>{STATUS_LABEL[signal.status]}{signal.endedReason && <small>{signal.endedReason}</small>}</td>
     <td className="agent-signal-ops">
+      {onAddToCockpit && signal.status === "active" && isCockpitEligibleAction(signal.action) && (
+        <button type="button" className={`link-btn${planned ? " active" : ""}`} title={planned ? "调整该股在今日驾驶舱的计划" : "按此建议的入场区、止损与目标价加入今日驾驶舱"} onClick={() => onAddToCockpit(signal)}>
+          <Target size={13} />{planned ? "调计划" : "+驾驶舱"}
+        </button>
+      )}
       <button type="button" className={`link-btn${signal.feedback === "useful" ? " active" : ""}`} aria-label="这条建议有用" aria-pressed={signal.feedback === "useful"} onClick={() => onUpdate({ id: signal.id, feedback: signal.feedback === "useful" ? null : "useful" })}><ThumbsUp size={13} /></button>
       <button type="button" className={`link-btn${signal.feedback === "not_useful" ? " active" : ""}`} aria-label="这条建议没用" aria-pressed={signal.feedback === "not_useful"} onClick={() => onUpdate({ id: signal.id, feedback: signal.feedback === "not_useful" ? null : "not_useful" })}><ThumbsDown size={13} /></button>
       {signal.status === "active" && <button type="button" className="link-btn" title="不再跟踪这条建议（仍会核对对错）" onClick={() => onUpdate({ id: signal.id, status: "closed" })}><X size={13} />关闭</button>}
@@ -153,6 +210,7 @@ export default function DecisionSignalsPanel({ onOpenStock }: { onOpenStock?: ((
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [filter, setFilterState] = useState<"" | SignalStatus>(() => signalsCache.filter);
+  const cockpit = useCockpitAdd();
   const mountedRef = useRef(true);
   const seqRef = useRef(0);
   // 操作（反馈、关闭、删除）用自己的计数：不能让它把正在进行的「核对」判成过期，否则按钮会一直停在「核对中…」。
@@ -210,6 +268,24 @@ export default function DecisionSignalsPanel({ onOpenStock }: { onOpenStock?: ((
   if (typeof api?.signals !== "function") return <p className="ai-agent-muted">当前连接没有 AI 建议接口，请使用桌面版。</p>;
   return <>
     {error && <div className="warning-banner" role="alert">{error}</div>}
-    <DecisionSignalsTable data={data} busy={busy} filter={filter} onFilter={setFilter} onRefresh={() => void load(true)} onUpdate={update} onOpenStock={onOpenStock} />
+    <DecisionSignalsTable
+      data={data}
+      busy={busy}
+      filter={filter}
+      onFilter={setFilter}
+      onRefresh={() => void load(true)}
+      onUpdate={update}
+      onOpenStock={onOpenStock}
+      plannedCodes={cockpit.plannedCodes}
+      onAddToCockpit={signal => cockpit.open(quickPlanFromDecision({
+        code: signal.code,
+        name: signal.name,
+        assetType: signal.assetType,
+        decision: signal,
+        referencePrice: signal.referencePrice,
+        source: "AI 建议池"
+      }))}
+    />
+    {cockpit.modal}
   </>;
 }

@@ -187,3 +187,75 @@ test("renders signal meta (R:R, regime, deep mode) and byRrTier / byRegime attri
     assert.ok(html.includes(text), `missing expected text: ${text}`);
   }
 });
+
+test("closed-loop cockpit prefill: parseEntryZone, computeInitialPlanValues, AI picks/decision targets & cockpit buttons", () => {
+  const qp = require("../../components/QuickPlanModal.tsx");
+  const customModel = require("../ai-picks/aiCustomModel.ts");
+
+  // Entry zone parsing ignores MA/percentage noise and handles ranges or single prices
+  assert.deepEqual(qp.parseEntryZone("回踩5日线 14.50~15.20 元"), { low: 14.5, high: 15.2 });
+  assert.deepEqual(qp.parseEntryZone("1450-1470"), { low: 1450, high: 1470 });
+  assert.deepEqual(qp.parseEntryZone("关注 -2% 回踩 20.5"), { low: 20.5, high: 20.5 });
+  assert.deepEqual(qp.parseEntryZone("观望等待"), { low: null, high: null });
+
+  // Explicit AI prices pre-fill cleanly while keeping form invariants valid
+  const prefilled = qp.computeInitialPlanValues({
+    code: "600519", name: "贵州茅台", referencePrice: 1465,
+    initialBuyLow: 1450, initialBuyHigh: 1470, initialStopPrice: 1400, initialTargetPrice: 1560
+  });
+  assert.deepEqual(prefilled, { buyLow: "1450.00", buyHigh: "1470.00", stopPrice: "1400.00", targetPrice: "1560.00", hasPrefill: true });
+
+  // AI picks target builder prefers AI tradePlan and falls back to profile ATR riskReward
+  const fromAi = customModel.buildAiQuickPlanTarget({
+    code: "600519", name: "贵州茅台", referencePrice: 1465,
+    ai: { code: "600519", name: "贵州茅台", score: 82, rating: "重点关注", highlights: "核心龙头", risks: "高估值", nextDay: "关注放量", falsification: "跌破1400", tradePlan: { entryZone: "1450~1470", stopPrice: 1400, targetPrice: 1580, rrText: "2.3:1" } },
+    profile: { latest: 1465, riskReward: { atrPct: 2.5, stopPrice: 1390, target1Price: 1550 } }
+  });
+  assert.equal(fromAi.initialBuyLow, 1450);
+  assert.equal(fromAi.initialBuyHigh, 1470);
+  assert.equal(fromAi.initialStopPrice, 1400);
+  assert.equal(fromAi.initialTargetPrice, 1580);
+  assert.equal(fromAi.planSourceLabel, "AI 交易计划");
+  assert.match(fromAi.defaultNote, /证伪：跌破1400/);
+
+  const fromRr = customModel.buildAiQuickPlanTarget({
+    code: "300750", name: "宁德时代", referencePrice: 200,
+    profile: { latest: 200, riskReward: { atrPct: 3, stopPrice: 191, target1Price: 222 } }
+  });
+  assert.equal(fromRr.initialStopPrice, 191);
+  assert.equal(fromRr.initialTargetPrice, 222);
+  assert.equal(fromRr.atr, 6);
+  assert.equal(fromRr.planSourceLabel, "ATR 赔率测算");
+
+  // DecisionSignalsPanel helpers and button visibility (active buy gets +驾驶舱, avoid/expired does not)
+  assert.equal(panel.isCockpitEligibleAction("buy"), true);
+  assert.equal(panel.isCockpitEligibleAction("watch"), true);
+  assert.equal(panel.isCockpitEligibleAction("avoid"), false);
+  const decTarget = panel.quickPlanFromDecision({
+    code: "600519", name: "贵州茅台", assetType: "stock",
+    decision: signal(), referencePrice: 1466.5
+  });
+  assert.equal(decTarget.initialBuyLow, 1450);
+  assert.equal(decTarget.initialStopPrice, 1400);
+  assert.equal(decTarget.initialTargetPrice, 1560);
+
+  const cardHtml = renderToStaticMarkup(React.createElement(panel.DecisionCard, {
+    decision: { id: "s1", action: "buy", actionLabel: "买入", horizon: "5d", horizonLabel: "5 个交易日", entryLow: 1450, entryHigh: 1470, stopLoss: 1400, targetPrice: 1560, invalidation: "跌破 1400", watch: [], guardrail: "", expiresAt: "", created: true },
+    onAddToCockpit() {}
+  }));
+  assert.match(cardHtml, /\+加入驾驶舱/);
+
+  const tableHtml = renderToStaticMarkup(React.createElement(panel.DecisionSignalsTable, {
+    data: {
+      signals: [
+        signal({ id: "s1", status: "active", action: "buy" }),
+        signal({ id: "s2", status: "active", action: "avoid", code: "000001", name: "平安银行" }),
+        signal({ id: "s3", status: "expired", action: "buy", code: "300750", name: "宁德时代" })
+      ],
+      stats: null, evaluation: null
+    },
+    busy: false, filter: "", onFilter() {}, onRefresh() {}, onUpdate() {},
+    onAddToCockpit() {}
+  }));
+  assert.equal((tableHtml.match(/\+驾驶舱/g) || []).length, 1, "only active long/watch signal renders +驾驶舱 button");
+});

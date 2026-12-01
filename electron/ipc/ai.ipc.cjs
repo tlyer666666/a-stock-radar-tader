@@ -126,7 +126,10 @@ function registerAiIpc({
     writeJson("ai-framework", next, isAiFrameworkState);
     return frameworkCatalog(next);
   });
-  handleTrustedIpc("ai:summary", (_, input) => aiService().summary(aiPayload(input)));
+  handleTrustedIpc("ai:summary", (event, input) => {
+    const payload = aiPayload(input);
+    return withAbortableRuntime(event, payload, runtime => aiService().summary(payload, runtime));
+  });
   handleTrustedIpc("ai:cached", (_, input) => { const payload = aiPayload(input); return { rank: aiService().cachedRank(payload), summary: aiService().cachedSummary(payload) }; });
   handleTrustedIpc("ai:history", () => aiService().history());
   handleTrustedIpc("ai:outcomes-leaderboard", (_, input) => aiService().outcomesLeaderboard({ days: Number(aiPayload(input).days) || 30 }));
@@ -190,28 +193,31 @@ function registerAiIpc({
   });
   handleTrustedIpc("ai:custom-cached", () => aiService().cachedCustom(readAiCustomList().map(item => item.code)));
   handleTrustedIpc("ai:history-day", (_, asOfDate) => aiService().historyDayWithOutcomes(String(asOfDate || "").slice(0, 10)));
-  handleTrustedIpc("ai:strategy-draft", (_, input) => aiService().draftStrategy(aiPayload(input)));
-  handleTrustedIpc("ai:note-parse", (_, input) => {
+  handleTrustedIpc("ai:strategy-draft", (event, input) => {
     const payload = aiPayload(input);
-    return aiService().parseNote({
+    return withAbortableRuntime(event, payload, runtime => aiService().draftStrategy(payload, runtime));
+  });
+  handleTrustedIpc("ai:note-parse", (event, input) => {
+    const payload = aiPayload(input);
+    return withAbortableRuntime(event, payload, runtime => aiService().parseNote({
       text: String(payload.text ?? "").slice(0, 600),
       now: String(payload.now ?? "").slice(0, 40),
       tradingDays: Array.isArray(payload.tradingDays) ? payload.tradingDays.slice(0, 15).map(day => String(day).slice(0, 10)) : []
-    });
+    }, runtime));
   });
   handleTrustedIpc("ai:profiles", () => aiProfiles().list());
   handleTrustedIpc("ai:profile-save", (_, input) => aiProfiles().save(aiPayload(input)));
   handleTrustedIpc("ai:profile-delete", (_, id) => aiProfiles().remove(String(id || "")));
   handleTrustedIpc("ai:profile-activate", (_, id) => aiProfiles().activate(String(id || "")));
   handleTrustedIpc("ai:rank-models", (_, ids) => aiProfiles().setRankIds(Array.isArray(ids) ? ids.slice(0, 8) : []));
-  handleTrustedIpc("ai:test", (_, input) => {
+  handleTrustedIpc("ai:test", (event, input) => {
     const payload = aiPayload(input);
     const saved = typeof payload.id === "string" && payload.id ? aiProfiles().resolve(payload.id) : null;
-    return aiService().test({
+    return withAbortableRuntime(event, payload, runtime => aiService().test({
       baseUrl: String(payload.baseUrl || ""),
       model: String(payload.model || ""),
       apiKey: resolveTestSecret(payload.apiKey, saved?.apiKey && sameOrigin(saved.baseUrl, payload.baseUrl) ? saved.apiKey : "")
-    });
+    }, runtime));
   });
 
   // AI 建议池：列表 + 统计；evaluate=true 时先补做事后验证（读日线，最多 60 只）。

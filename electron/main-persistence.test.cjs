@@ -775,6 +775,8 @@ test("M4: computeStorageSummary scans asynchronously with bounded depth and stor
     fs.writeFileSync(path.join(dir, "Cache", "d1", "d2", "d3", "d4", "too-deep.bin"), "123456789012345"); // beyond maxDepth 3 -> excluded
 
     let resolveFirstBarStats;
+    let notifyFirstBarStatsEntered;
+    const firstBarStatsEntered = new Promise((resolve) => { notifyFirstBarStatsEntered = resolve; });
     let barStatsCall = 0;
     const ctx = {
       fs, path, Set, Promise, Math, Number, String, Date, Error, TypeError, Object,
@@ -791,6 +793,7 @@ test("M4: computeStorageSummary scans asynchronously with bounded depth and stor
         getStorageStatsAsync: async () => {
           barStatsCall += 1;
           if (barStatsCall === 1) {
+            notifyFirstBarStatsEntered();
             return new Promise((resolve) => { resolveFirstBarStats = resolve; });
           }
           return { fileCount: 2, totalBytes: 200 };
@@ -802,9 +805,10 @@ test("M4: computeStorageSummary scans asynchronously with bounded depth and stor
     };
     vm.runInNewContext(snippet, ctx);
 
-    // Start an in-flight computeStorageSummary before cleanup
+    // Start an in-flight computeStorageSummary before cleanup and wait deterministically
+    // until it actually enters dailyBarStore.getStorageStatsAsync() (never race async fs I/O with setImmediate).
     const stalePromise = ctx.computeStorageSummary();
-    await new Promise((resolve) => setImmediate(resolve));
+    await firstBarStatsEntered;
 
     // Run cleanupStorageCache while the stale summary is still awaiting dailyBarStore
     const cleaned = await ctx.cleanupStorageCache({ target: "web-cache" });

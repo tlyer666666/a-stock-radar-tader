@@ -51,41 +51,64 @@ const oneLine = (value, max) => clip(String(value ?? "").replace(/\s+/g, " "), m
 const agentError = (message, code = "AGENT_INVALID") => Object.assign(new Error(message), { code });
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** 从正在流式生成的 JSON 或文本中提取可读中文预览（避免界面看到半截 JSON 花括号）。 */
+/** 从正在流式生成的 JSON 或文本中提取可读中文预览（避免界面看到半截 JSON 花括号，并正确解码 \uXXXX 转义）。 */
 function extractStreamPreview(raw) {
   const source = String(raw || "");
   if (!source.trim()) return "";
   const trimmed = source.trimStart();
   if (!trimmed.startsWith("{") && !trimmed.startsWith("```")) return clip(source, MAX_ANSWER);
   const decodePartialString = (key) => {
-    const idx = source.indexOf(`"${key}"`);
-    if (idx === -1) return "";
-    const colon = source.indexOf(":", idx + key.length + 2);
-    if (colon === -1) return "";
-    const quote = source.indexOf('"', colon + 1);
-    if (quote === -1) return "";
-    let out = "";
-    for (let i = quote + 1; i < source.length; i += 1) {
-      const ch = source[i];
-      if (ch === "\\" && i + 1 < source.length) {
-        const next = source[++i];
-        if (next === "n") out += "\n";
-        else if (next === "t") out += "\t";
-        else if (next === "r") out += "";
-        else out += next;
-      } else if (ch === '"') {
-        break;
-      } else if (ch !== "\\") {
-        out += ch;
+    const pattern = new RegExp(`"${key}"\\s*:\\s*"`, "g");
+    let match;
+    while ((match = pattern.exec(source)) !== null) {
+      let out = "";
+      for (let i = match.index + match[0].length; i < source.length; i += 1) {
+        const ch = source[i];
+        if (ch === "\\") {
+          if (i + 1 >= source.length) break;
+          const next = source[i + 1];
+          if (next === "u") {
+            if (i + 5 >= source.length) break;
+            const hex = source.slice(i + 2, i + 6);
+            if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+              out += String.fromCharCode(parseInt(hex, 16));
+              i += 5;
+              continue;
+            }
+          }
+          i += 1;
+          if (next === "n") out += "\n";
+          else if (next === "t") out += "\t";
+          else if (next === "r") out += "";
+          else if (next === "b") out += "\b";
+          else if (next === "f") out += "\f";
+          else out += next;
+        } else if (ch === '"') {
+          break;
+        } else {
+          out += ch;
+        }
       }
+      if (out.trim()) return out;
     }
-    return out;
+    return "";
   };
   const answer = decodePartialString("answer");
   if (answer.trim()) return clip(answer, MAX_ANSWER);
   const thought = decodePartialString("thought");
   return thought.trim() ? `思考中：${oneLine(thought, 120)}` : "";
 }
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (isRecord(value)) {
+    const keys = Object.keys(value).sort();
+    return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value === undefined ? null : value);
+}
+
+const toolCallKey = call => `${String(call?.tool || "")}:${canonicalJson(isRecord(call?.args) ? call.args : {})}`;
 
 /** 北京时间与交易时段（写进提示词，让模型知道现在是盘中还是收盘后）。 */
 function defaultClock(nowMs = Date.now()) {
@@ -430,7 +453,7 @@ async function runAgentTurn({ ai, tools, history = [], question, focus = null, p
   const baseCalls = prefetch && focus ? focusPrefetchCalls(focus, { analysisMode: mode }) : !focus && marketIntent ? focusPrefetchCalls({ kind: "market" }) : [];
   const prefetchCalls = baseCalls.length || skills.length ? skillLib.skillPrefetchCalls(skills, focus, baseCalls) : [];
   if (prefetchCalls.length) {
-    prefetchCalls.forEach(call => seen.add(`${call.tool}:${JSON.stringify(call.args)}`));
+    prefetchCalls.forEach(call => seen.add(toolCallKey(call)));
     const names = [...new Set(prefetchCalls.map(call => toolName(call.tool)))].join("、");
     initialData = packResults(await execute(`先读取${focus ? focus.name : !focus && marketIntent ? "大盘与外围" : ""}${skills.length ? `（按${skills.map(skill => `「${skill.name}」`).join("")}）` : ""}的${names}`, prefetchCalls, "prefetch"));
   }
@@ -522,7 +545,7 @@ async function runAgentTurn({ ai, tools, history = [], question, focus = null, p
       .filter(call => call.tool);
     const roundKeys = new Set();
     const calls = asked.filter(call => {
-      const key = `${call.tool}:${JSON.stringify(call.args)}`;
+      const key = toolCallKey(call);
       if (seen.has(key) || roundKeys.has(key)) return false;
       roundKeys.add(key); return true;
     }).slice(0, Math.min(MAX_CALLS_PER_ROUND, MAX_CALLS_PER_TURN - callCount));
@@ -542,7 +565,7 @@ async function runAgentTurn({ ai, tools, history = [], question, focus = null, p
           : allRepeated ? "这些数据已经查过，结果就在前面的 initialData / toolResults 里，请直接用已有数据输出 final，或调用别的工具。" : "请调用工具，或直接输出 final。" }) });
       continue;
     }
-    calls.forEach(call => seen.add(`${call.tool}:${JSON.stringify(call.args)}`));
+    calls.forEach(call => seen.add(toolCallKey(call)));
     callCount += calls.length;
     const outcome = await execute(thought, calls);
     const remaining = MAX_TOOL_ROUNDS - round - 1;
@@ -907,4 +930,5 @@ function compactSteps(steps) {
 }
 
 module.exports = { createStockAgentService, runAgentTurn, systemPrompt, validateFinal, fitJson, trimMessagesToBudget, defaultClock, isAgentStore, compactSteps, securityOf, normalizeFocus, focusPrefetchCalls,
+  extractStreamPreview, toolCallKey,
   sanitizeUserContext, isMarketQuestion, MARKET_PREFETCH, DEEP_PREFETCH_EXTRA, ANALYSIS_MODES, MAX_ACTIVE_RUNS, MAX_TOOL_ROUNDS, MAX_CALLS_PER_ROUND, MAX_CONTEXT_CHARS, STANCES, PREFETCH_TOOLS, MAX_STORE_BYTES, TURN_WRAP_UP_MS };

@@ -3,7 +3,7 @@ import {
   Bot, Check, ChevronDown, CircleAlert, CircleStop, Copy, ExternalLink, LoaderCircle, MessagesSquare, PenLine, Plus, RotateCcw, Search, SendHorizontal, Settings, Trash2, Wrench, X
 } from "lucide-react";
 import { SkillBar, SkillTags, SkillVerdicts } from "./AgentSkills";
-import { DecisionCard } from "./DecisionSignalsPanel";
+import { DecisionCard, isCockpitEligibleAction, quickPlanFromDecision } from "./DecisionSignalsPanel";
 import { PageHeading } from "../../components/terminal/TerminalPrimitives";
 import { startVisibleInterval } from "../../visiblePolling";
 import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
@@ -27,7 +27,7 @@ const readLocalNotes = (): Note[] => {
 };
 
 import { inferSecid } from "../../domain/securityIdentifiers";
-import CockpitAddButton from "../../components/CockpitAddButton";
+import CockpitAddButton, { useCockpitAdd } from "../../components/CockpitAddButton";
 
 const errorText = (reason: unknown) => aiErrorMessage(reason).replace(/^\[[A-Z_]+\]\s*/, "").replace(/（可重试）$/, "");
 const secidFor = inferSecid;
@@ -56,6 +56,7 @@ export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals
   };
   const { state, setState, loadError, refreshState, activeId, thread, focus, setFocus, draft, setDraft, hasDraft, run, error, setError, sending, saving,
     persistenceError, retryPersistence, confirmDelete, skillIds, setSkillIds, analysisMode, chooseAnalysisMode, openConversation, send, stop, remove, running } = useAgentConversation(api, embeddedFocus, userContext, allowPersonalContext, embeddedMode);
+  const decisionCockpit = useCockpitAdd();
   const buildContextForFocus = useCallback((targetFocus: { code: string; name: string } | null | undefined) => {
     const holding = targetFocus && holdings?.length ? holdings.find(item => item.code === targetFocus.code) : undefined;
     const merged: Record<string, unknown> = {
@@ -247,9 +248,20 @@ export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals
           {messages.map(message => message.role === "user"
             ? <div className="ai-agent-msg user" key={message.id}><div className="ai-agent-bubble">{message.content}</div>
               <small>{[message.focus ? focusLabel(message.focus) : "", message.skills?.length ? `打法：${message.skills.map(skill => skill.name).join("、")}` : ""].filter(Boolean).join(" · ")}</small></div>
-            : <AnswerCard key={message.id} message={message} latest={message.id === lastAnswer?.id && !running} disabled={running || sending || !state?.configured}
+            : (() => {
+              const msgFocus = message.focus || focus;
+              const canAddDecision = Boolean(message.decision && isCockpitEligibleAction(message.decision.action) && hasSecurity(msgFocus));
+              return <AnswerCard key={message.id} message={message} latest={message.id === lastAnswer?.id && !running} disabled={running || sending || !state?.configured}
               savedMemory={state?.memory || ""} onSaveMemory={saveMemoryCandidate}
               onOpenSignals={!embeddedFocus ? onOpenSignals : undefined}
+              decisionPlanned={Boolean(canAddDecision && msgFocus?.code && decisionCockpit.plannedCodes.has(msgFocus.code))}
+              onAddDecisionToCockpit={canAddDecision && msgFocus && message.decision ? () => decisionCockpit.open(quickPlanFromDecision({
+                code: msgFocus.code,
+                name: msgFocus.name,
+                assetType: msgFocus.kind === "etf" ? "etf" : "stock",
+                decision: message.decision!,
+                source: "AI 问股"
+              })) : undefined}
               onFollowUp={text => void send(text, effectiveContext ? { userContext: effectiveContext } : undefined)}
               onRetry={() => {
                 const question = questionBefore(messages, message.id);
@@ -257,7 +269,8 @@ export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals
                 const retryFocus = question.focus || focus;
                 const retryCtx = buildContextForFocus(retryFocus);
                 void send(question.content, { focus: retryFocus, ...(retryCtx ? { userContext: retryCtx } : {}) });
-              }} />)}
+              }} />;
+            })())}
           {running && run && <RunCard run={run} onStop={() => void stop()} />}
         </div>
 
@@ -270,6 +283,7 @@ export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals
           onSend={() => void send(draft, { fromDraft: true, ...(effectiveContext ? { userContext: effectiveContext } : {}) })} onStop={() => void stop()} />
       </section>
     </div>
+    {decisionCockpit.modal}
   </div>;
 }
 
@@ -322,13 +336,15 @@ function RunCard({ run, onStop }: { run: AgentRun; onStop: () => void }) {
   </article>;
 }
 
-function AnswerCard({ message, latest, disabled, savedMemory, onSaveMemory, onOpenSignals, onFollowUp, onRetry }: {
+function AnswerCard({ message, latest, disabled, savedMemory, onSaveMemory, onOpenSignals, onAddDecisionToCockpit, decisionPlanned, onFollowUp, onRetry }: {
   message: AgentMessage;
   latest: boolean;
   disabled: boolean;
   savedMemory: string;
   onSaveMemory: (candidate: string) => Promise<boolean>;
   onOpenSignals?: (() => void) | undefined;
+  onAddDecisionToCockpit?: (() => void) | undefined;
+  decisionPlanned?: boolean | undefined;
   onFollowUp: (text: string) => void;
   onRetry: () => void;
 }) {
@@ -367,7 +383,7 @@ function AnswerCard({ message, latest, disabled, savedMemory, onSaveMemory, onOp
     <AgentMarkdown text={message.content} />
     {message.riskReview && message.riskReview.verdict !== "pass" && <p className={`agent-risk-review ${message.riskReview.verdict}`} role="note">
       <b>{message.riskReview.independent ? "独立风控复核" : "风险复核"}：{message.riskReview.verdict === "veto" ? "否决" : "降级"}</b>{message.riskReview.reasons.join("；") || "风险大于收益"}</p>}
-    {message.decision && <DecisionCard decision={message.decision} onOpen={onOpenSignals} />}
+    {message.decision && <DecisionCard decision={message.decision} onOpen={onOpenSignals} onAddToCockpit={onAddDecisionToCockpit} planned={decisionPlanned} />}
     {message.fallback && <p className="ai-agent-muted">模型没有按约定格式回答，这段是用已查到的数据直接写的。</p>}
     {(message.memoryCandidates?.length || 0) > 0 && (
       <div className="ai-agent-memory-candidates" aria-label="可沉淀的长期偏好">
