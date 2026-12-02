@@ -749,3 +749,29 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
 :root .terminal-shell .cockpit-hot-reason { color: var(--ink-3); font-size: var(--fs-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :root .terminal-shell .cockpit-hot-more { align-self: center; }
 @media (max-width: 1180px) { :root .terminal-shell .cockpit-heat-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* —— 分时图大单打点 + 同行业排行 —— */
+:root .terminal-shell .time-share-big { stroke: var(--surface-1); stroke-width: 1; opacity: 0.85; }
+:root .terminal-shell .time-share-big.buy { fill: var(--up); }
+:root .terminal-shell .time-share-big.sell { fill: var(--down); }
+:root .terminal-shell .time-share-big-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 6px; font-size: var(--fs-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+:root .terminal-shell .time-share-big-legend label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+:root .terminal-shell .time-share-big-legend .dot { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; vertical-align: middle; }
+:root .terminal-shell .time-share-big-legend .dot.buy { background: var(--up); }
+:root .terminal-shell .time-share-big-legend .dot.sell { background: var(--down); }
+:root .terminal-shell .time-share-big-legend .rise { color: var(--up); }
+:root .terminal-shell .time-share-big-legend .fall { color: var(--down); }
+:root .terminal-shell .stock-peers-panel { display: flex; flex-direction: column; gap: var(--space-sm); }
+:root .terminal-shell .stock-peers-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+:root .terminal-shell .stock-peers-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+:root .terminal-shell .stock-peers-title h3 { margin: 0; font-size: var(--fs-md); color: var(--ink-1); }
+:root .terminal-shell .stock-peers-rank { color: var(--accent); font-size: var(--fs-sm); }
+:root .terminal-shell .stock-peers-table td, :root .terminal-shell .stock-peers-table th { font-variant-numeric: tabular-nums; }
+:root .terminal-shell .stock-peers-table tr.is-self td { background: var(--accent-soft); font-weight: var(--fw-semibold); }
+:root .terminal-shell .stock-peers-table .stock-peers-idx { color: var(--ink-3); width: 32px; }
+:root .terminal-shell .stock-peers-table .rise { color: var(--up); }
+:root .terminal-shell .stock-peers-table .fall { color: var(--down); }
+:root .terminal-shell .stock-peers-gap td { text-align: center; color: var(--ink-3); padding: 0; }
+:root .terminal-shell .stock-peers-more { align-self: center; }
+:root .terminal-shell .stock-peers-panel .rise { color: var(--up); }
+:root .terminal-shell .stock-peers-panel .fall { color: var(--down); }

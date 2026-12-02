@@ -1,4 +1,5 @@
 import type { StockApi } from "../shared/ipc-contract";
+import { inferSecid } from "../domain/securityIdentifiers";
 import type { EtfItem } from "../features/etf/etfTypes";
 import type { LimitSealRecord, LimitSealTick } from "../features/dashboard/limitSealModel";
 import type { BatchQuote, BatchQuoteRequest } from "../domain/batchQuoteTypes";
@@ -36,6 +37,8 @@ export type PreviewMarketApi = Pick<
   | "getIndexBoard"
   | "getMarketAnomalies"
   | "getStockTape"
+  | "getStockPeers"
+  | "getDayBigTrades"
   | "getHotStocks"
   | "getMarketBreadth"
   | "subscribeIndexStream"
@@ -260,6 +263,7 @@ export const buildPreviewPayload = (input: Security | string) => {
       executionReadiness
     },
     sector: {
+      code: "881273",
       name: quote.industry,
       score: 76,
       state: "相对强势",
@@ -796,6 +800,17 @@ export function createPreviewMarketMethods(): PreviewMarketApi {
         tickSummary: { count: 120, buyAmount: 55438250, sellAmount: 29207406, bigBuyAmount: 42173678, bigSellAmount: 12667086, bigBuyCount: 18, bigSellCount: 9, netBigAmount: 29506592, from: "14:15:42", to: "14:22:45" },
         bigOrderThreshold: 1_000_000, source: "浏览器预览演示数据"
       };
+    },
+    async getStockPeers(options: { code: string; sectorCode: string; sectorName?: string }) {
+      const rows: Array<[string, string, number, number]> = [["000860", "顺鑫农业", 12.08, 10.02], ["603198", "迎驾贡酒", 45.2, 4.25], ["600809", "山西汾酒", 188.5, 3.82], ["000568", "泸州老窖", 132.4, 2.9], ["000858", "五粮液", 128.7, 2.41], ["600702", "舍得酒业", 62.3, 1.85], ["603369", "今世缘", 48.1, 1.2], ["600519", "贵州茅台", 1488.99, 0.54], ["000799", "酒鬼酒", 56.2, -0.31]];
+      const members = rows.map(([code, name, latest, changePct]) => ({ code, name, secid: inferSecid(code), latest, changePct, amount: 3.2e8, turnover: 1.8 }));
+      const idx = members.findIndex(m => m.code === options?.code);
+      return { sectorCode: options?.sectorCode || "881273", sectorName: options?.sectorName || "白酒", fetchedAt: new Date().toISOString(), members, rank: idx >= 0 ? idx + 1 : null, total: members.length, up: 8, down: 1, averageChangePct: 2.74, complete: true, source: "浏览器预览演示数据" };
+    },
+    async getDayBigTrades(options: { code: string }) {
+      const times = ["09:31:12", "09:45:03", "10:02:41", "10:18:30", "10:47:09", "11:05:55", "13:12:20", "13:41:02", "14:05:44", "14:22:45"];
+      const trades = times.map((time, i) => ({ seq: i, time, price: 1475 + i * 1.5, change: 0, volume: 900, amount: 1.2e6 + i * 4e5, side: i % 3 === 1 ? "sell" as const : "buy" as const, big: true }));
+      return { code: String(options?.code || ""), fetchedAt: new Date().toISOString(), pages: 60, trades, summary: { count: 10, buyAmount: 0, sellAmount: 0, bigBuyAmount: 2.38e7, bigSellAmount: 6.9e6, bigBuyCount: 7, bigSellCount: 3, netBigAmount: 1.69e7, from: "09:31:12", to: "14:22:45" }, threshold: 1_000_000, markerThreshold: 1_000_000 };
     },
     async getHotStocks(options?: { period?: "hour" | "day" }) {
       const rows: Array<[string, string, number, string, string, string[]]> = [

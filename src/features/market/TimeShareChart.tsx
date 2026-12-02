@@ -1,6 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { fmt, fmtMoney } from "../../domain/formatters";
-import { buildTimeShare, TIME_SHARE_SLOTS, type TimeShare, type TimeShareOptions } from "./timeShareModel";
+import { buildTimeShare, TIME_SHARE_SLOTS, timeShareSlot, type TimeShare, type TimeShareOptions } from "./timeShareModel";
+
+export type TimeShareBigTrade = { time: string; price: number; amount: number | null; side: "buy" | "sell" | "neutral" };
 
 const WIDTH = 760, HEIGHT = 250, VOLUME_HEIGHT = 72, PAD_X = 44, PAD_Y = 14;
 const TIME_TICKS: Array<[number, string]> = [[0, "09:30"], [60, "10:30"], [120, "11:30/13:00"], [180, "14:00"], [240, "15:00"]];
@@ -60,8 +62,28 @@ const StaticTimeShareVolumeLayers = memo(function StaticTimeShareVolumeLayers({ 
   );
 });
 
+/** 分时图上的大单打点：红点主动买入、绿点主动卖出，点越大金额越大（同花顺「大单」标记）。 */
+const BigTradeMarkers = memo(function BigTradeMarkers({ trades, share }: { trades: TimeShareBigTrade[]; share: TimeShare }) {
+  const maxAmount = Math.max(1, ...trades.map(t => t.amount || 0));
+  return (
+    <g className="time-share-big-trades" aria-hidden="true">
+      {trades.map((trade, index) => {
+        const slot = timeShareSlot(trade.time.slice(0, 5));
+        if (slot === null || trade.side === "neutral") return null;
+        const r = 2 + Math.sqrt((trade.amount || 0) / maxAmount) * 4;
+        return (
+          <circle key={`${trade.time}-${index}`} cx={slotX(slot)} cy={priceY(Math.min(share.scale.max, Math.max(share.scale.min, trade.price)), share.scale)} r={r}
+            className={trade.side === "buy" ? "time-share-big buy" : "time-share-big sell"}>
+            <title>{`${trade.time} ${trade.side === "buy" ? "大单买入" : "大单卖出"} ${trade.price} · ${trade.amount ? `${Math.round(trade.amount / 1e4)}万` : ""}`}</title>
+          </circle>
+        );
+      })}
+    </g>
+  );
+});
+
 /** 同花顺式分时：价格线 + 均价线，昨收为中轴，左价右幅，下方逐分钟成交量。 */
-function TimeShareChart({ rows, preClose: sourcePreClose = null, assetType, unitsPerLot, volumeUnit }: { rows: Array<Record<string, unknown>> } & TimeShareOptions) {
+function TimeShareChart({ rows, preClose: sourcePreClose = null, assetType, unitsPerLot, volumeUnit, bigTrades }: { rows: Array<Record<string, unknown>>; bigTrades?: TimeShareBigTrade[] | undefined } & TimeShareOptions) {
   const share = useMemo(() => buildTimeShare(rows, { preClose: sourcePreClose, assetType, unitsPerLot, volumeUnit }), [rows, sourcePreClose, assetType, unitsPerLot, volumeUnit]);
   const [hover, setHover] = useState<number | null>(null);
   const priceSvgRef = useRef<SVGSVGElement>(null);
@@ -161,6 +183,7 @@ function TimeShareChart({ rows, preClose: sourcePreClose = null, assetType, unit
       </div>
       <svg ref={priceSvgRef} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" role="img" aria-label="分时走势" onMouseEnter={captureRect} onMouseMove={move} onMouseLeave={leave}>
         <StaticTimeSharePriceLayers share={share} />
+        {bigTrades && bigTrades.length > 0 && <BigTradeMarkers trades={bigTrades} share={share} />}
         <g className="chart-crosshair-layer">
           {hover !== null && <>
             <line x1={slotX(selected.slot)} x2={slotX(selected.slot)} y1={PAD_Y} y2={HEIGHT - PAD_Y} className="chart-crosshair" />

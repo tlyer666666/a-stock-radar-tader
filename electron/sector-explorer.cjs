@@ -84,7 +84,9 @@ function parseQuotePage(html, entry, expectedPage = 1) {
     const headers = [...table[1].matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/gi)].map(m => clean(m[1]).replace(/[()%（）\s]/g, ''));
     if (JSON.stringify(headers) !== JSON.stringify(expectedHeaders))
         throw new Error('来源成分表列顺序已变化');
-    const page = html.match(/class=["']page_info["'][^>]*>\s*(\d+)\s*\/\s*(\d+)/i);
+    // 成分不足一页的小板块（如白酒 19 只）同花顺只渲染一个空的 m-pager，没有 page_info：按第 1/1 页处理。
+    const emptyPager = /<div\b[^>]*class=["']m-pager["'][^>]*>\s*<\/div>/i.test(html);
+    const page = html.match(/class=["']page_info["'][^>]*>\s*(\d+)\s*\/\s*(\d+)/i) || (emptyPager && expectedPage === 1 ? [null, "1", "1"] : null);
     if (!page || Number(page[1]) !== expectedPage || Number(page[2]) < expectedPage)
         throw new Error('来源分页标记缺失或不一致');
     let excluded = 0, invalid = 0;

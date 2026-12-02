@@ -228,6 +228,35 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
     });
   }
 
+  /** 当日全部大单（≥100 万）：并发扫完腾讯逐笔全部分页，只保留大单，给分时图打点用。 */
+  async function dayBigTrades({ code, forceRefresh = false, signal } = {}) {
+    const clean = String(code || "").trim();
+    if (!/^\d{6}$/.test(clean)) throw new Error("请输入六位证券代码");
+    return cached(`big:${clean}`, 60_000, forceRefresh, async () => {
+      const sym = tencentSymbol(clean);
+      const timelineText = await fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=timeline&c=${sym}`, { signal }, 5000, "gb18030");
+      const pageMatch = String(timelineText).match(/"([^"]*)"/);
+      const pageCount = Math.min(160, pageMatch ? pageMatch[1].split("|").filter(Boolean).length : 0);
+      const trades = [];
+      for (let start = 0; start < pageCount; start += 8) {
+        const batch = Array.from({ length: Math.min(8, pageCount - start) }, (_, i) => start + i);
+        const texts = await Promise.all(batch.map(page =>
+          fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c=${sym}&p=${page}`, { signal }, 5000, "gb18030").catch(() => "")
+        ));
+        for (const text of texts) for (const t of parseTicks(text)) if (t.big && t.side !== "neutral") trades.push(t);
+      }
+      trades.sort((a, b) => a.time.localeCompare(b.time) || a.seq - b.seq);
+      // 汇总按全部 ≥100 万大单算；图上只打金额最大的 60 笔（大盘股一天上千笔，全画出来看不清）。
+      const summary = summarizeTicks(trades);
+      const MARKER_LIMIT = 60;
+      const markers = trades.length <= MARKER_LIMIT ? trades : [...trades].sort((a, b) => (b.amount || 0) - (a.amount || 0)).slice(0, MARKER_LIMIT)
+        .sort((a, b) => a.time.localeCompare(b.time) || a.seq - b.seq);
+      const markerThreshold = markers.reduce((min, t) => Math.min(min, t.amount || Infinity), Infinity);
+      return { code: clean, fetchedAt: new Date(now()).toISOString(), pages: pageCount, trades: markers, summary,
+        threshold: BIG_ORDER_RMB, markerThreshold: Number.isFinite(markerThreshold) ? Math.round(markerThreshold) : BIG_ORDER_RMB };
+    });
+  }
+
   async function hotList({ period = "hour", forceRefresh = false, signal } = {}) {
     const type = period === "day" ? "day" : "hour";
     return cached(`hot:${type}`, HOT_CACHE_MS, forceRefresh, async () => {
@@ -255,7 +284,7 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
     });
   }
 
-  return { stockTape, hotList, marketBreadth };
+  return { stockTape, dayBigTrades, hotList, marketBreadth };
 }
 
 module.exports = {

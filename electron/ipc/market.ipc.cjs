@@ -16,6 +16,8 @@ function registerMarketIpc({
   getIndexBoard = async () => { throw new Error("指数行情暂不可用"); },
   getMarketAnomalies = async () => { throw new Error("盘口异动雷达暂不可用"); },
   getStockTape = async () => { throw new Error("个股盘口暂不可用"); },
+  getStockPeers = async () => { throw new Error("同行业排行暂不可用"); },
+  getDayBigTrades = async () => { throw new Error("大单数据暂不可用"); },
   getHotStocks = async () => { throw new Error("热股榜暂不可用"); },
   getMarketBreadth = async () => { throw new Error("涨跌分布暂不可用"); },
   subscribeIndexStream = () => ({ active: false, connected: 0, total: 0, lastTickAt: "", quotes: [] }),
@@ -51,6 +53,16 @@ function registerMarketIpc({
   handleTrustedIpc("market:index-board", (_, options = {}) => getIndexBoard({ forceRefresh: options?.forceRefresh === true, withTrends: options?.withTrends !== false }));
   handleTrustedIpc("market:stock-tape", (_, options = {}) => getStockTape({
     code: typeof options?.code === "string" ? options.code.slice(0, 6) : "",
+    forceRefresh: options?.forceRefresh === true
+  }));
+  handleTrustedIpc("market:big-trades", (_, options = {}) => getDayBigTrades({
+    code: typeof options?.code === "string" ? options.code.slice(0, 6) : "",
+    forceRefresh: options?.forceRefresh === true
+  }));
+  handleTrustedIpc("market:stock-peers", (_, options = {}) => getStockPeers({
+    code: typeof options?.code === "string" ? options.code.slice(0, 6) : "",
+    sectorCode: typeof options?.sectorCode === "string" ? options.sectorCode.slice(0, 6) : "",
+    sectorName: typeof options?.sectorName === "string" ? options.sectorName.slice(0, 20) : "",
     forceRefresh: options?.forceRefresh === true
   }));
   handleTrustedIpc("market:hot-stocks", (_, options = {}) => getHotStocks({

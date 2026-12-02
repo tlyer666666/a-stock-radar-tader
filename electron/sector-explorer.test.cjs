@@ -197,3 +197,11 @@ test('with a Fuyao key a board beyond the anonymous five pages is completed from
   assert.doesNotMatch(r.warnings.join(), /未登录只开放前 5 页/);
   await s.dispose();
 });
+test('a one-page sector with an empty pager div (no page_info) parses as page 1 of 1; page 2 still fails closed', () => {
+  const single = page(1, 1).replace(/<span class="page_info">[^<]*<\/span>/, '<div class="m-pager" id="m-page">\n                \n            </div>');
+  const r = parseQuotePage(single, entry, 1);
+  assert.equal(r.members.length, 1);
+  assert.equal(r.pagesTotal, 1);
+  assert.throws(() => parseQuotePage(single, entry, 2));
+  assert.throws(() => parseQuotePage(page(1, 1).replace(/<span class="page_info">[^<]*<\/span>/, ''), entry, 1), /分页标记/);
+});
