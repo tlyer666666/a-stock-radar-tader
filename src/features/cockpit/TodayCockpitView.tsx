@@ -57,6 +57,7 @@ import {
 } from "./cockpitModel";
 import MarketPulseCard from "./MarketPulseCard";
 import IndexBoard from "./IndexBoard";
+import MarketAnomalyRadar from "./MarketAnomalyRadar";
 import { applyIndexTick, inMarketStreamWindow, mergeIndexSnapshot, type IndexBoardSnapshot } from "./indexBoardModel";
 import { canOpenAgent, openAgentFor, openAgentForMarket, openAgentWithPrompt } from "../ai-agent/agentModel";
 
@@ -701,6 +702,9 @@ export default function TodayCockpitView({
     () => new Map(holdings.map(h => [h.code, h])),
     [holdings]
   );
+  const holdingCodeSet = useMemo(() => new Set(holdings.map(h => h.code)), [holdings]);
+  const favoriteCodeSet = useMemo(() => new Set(favorites.map(f => f.code)), [favorites]);
+  const planCodeSet = useMemo(() => new Set(activePlans.map(p => p.candidate.security.code)), [activePlans]);
 
   const holdingLiveRows = useMemo(() => {
     return holdings
@@ -1334,6 +1338,15 @@ export default function TodayCockpitView({
           </button>
         </section>
       )}
+
+      <MarketAnomalyRadar
+        live={live}
+        holdingCodes={holdingCodeSet}
+        favoriteCodes={favoriteCodeSet}
+        planCodes={planCodeSet}
+        onOpenStock={onOpenStock}
+        onAddToPlan={target => setAdjustTarget(target)}
+      />
 
       {morningPriorities.length > 0 && (
         <section className="panel cockpit-priority-strip" aria-label="今日开盘先盯事项">
