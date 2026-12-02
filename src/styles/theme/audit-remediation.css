@@ -76,3 +76,193 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
   min-height: var(--space-2xl);
 }
 :root .terminal-shell dialog.confirm-dialog .danger-btn { background-color: var(--danger-soft); }
+
+/* —— v1.7 高频主界面交互密度与首屏直达优化 —— */
+:root .app-shell.terminal-shell .search-box .search-kbd-btn {
+  flex: 0 0 auto;
+  height: 20px;
+  min-height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  line-height: 18px;
+  cursor: pointer;
+}
+:root .app-shell.terminal-shell .search-box .search-kbd-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+:root .app-shell.terminal-shell .workspace-navigation .sidebar-more-modules-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  margin-top: var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+:root .app-shell.terminal-shell .workspace-navigation .sidebar-more-modules-btn span {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--accent);
+}
+:root .app-shell.terminal-shell .workspace-navigation .sidebar-more-modules-btn small {
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  line-height: 1.35;
+}
+:root .app-shell.terminal-shell .workspace-navigation .sidebar-more-modules-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+:root .terminal-shell .cockpit-kpi.is-interactive {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+:root .terminal-shell .cockpit-kpi.is-interactive > span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+:root .terminal-shell .cockpit-kpi.is-interactive > span svg {
+  opacity: 0.45;
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+:root .terminal-shell .cockpit-kpi.is-interactive:hover {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+:root .terminal-shell .cockpit-kpi.is-interactive:hover > span svg {
+  opacity: 1;
+  color: var(--accent);
+  transform: translate(1px, -1px);
+}
+
+:root .terminal-shell .cockpit-quick-add-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: var(--space-sm) 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+:root .terminal-shell .cockpit-quick-add-input {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex: 1 1 280px;
+  min-width: 220px;
+  height: 32px;
+  padding: 0 var(--space-sm);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-xs);
+  background: var(--page);
+  color: var(--ink-2);
+}
+:root .terminal-shell .cockpit-quick-add-input input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink-1);
+  font-size: var(--fs-xs);
+}
+:root .terminal-shell .cockpit-quick-add-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+:root .terminal-shell .cockpit-pulse.is-compact {
+  padding: var(--space-xs) var(--space-md);
+}
+:root .terminal-shell .cockpit-pulse-compact-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+:root .terminal-shell .cockpit-pulse-compact-row .cockpit-pulse-headline {
+  font-size: var(--fs-xs);
+  color: var(--ink-1);
+}
+:root .terminal-shell .cockpit-pulse-compact-row .cockpit-pulse-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root .terminal-shell .mw-federation-details {
+  padding: var(--space-xs) var(--space-md);
+}
+:root .terminal-shell .mw-federation-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-height: 28px;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+:root .terminal-shell .mw-federation-summary::-webkit-details-marker {
+  display: none;
+}
+:root .terminal-shell .mw-federation-summary-main {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+:root .terminal-shell .mw-federation-summary-main b {
+  color: var(--ink-1);
+  font-weight: var(--fw-semibold);
+}
+:root .terminal-shell .mw-federation-badge {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: var(--fs-2xs);
+  font-style: normal;
+}
+:root .terminal-shell .mw-federation-details.consistent .mw-federation-badge {
+  color: var(--down);
+  background: var(--down-soft);
+}
+:root .terminal-shell .mw-federation-details.review .mw-federation-badge {
+  color: var(--up);
+  background: var(--up-soft);
+}
+:root .terminal-shell .mw-federation-body {
+  margin-top: var(--space-sm);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--line-1);
+}

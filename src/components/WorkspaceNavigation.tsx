@@ -15,6 +15,14 @@ const groups = [
 ];
 const TOTAL_ENTRIES = groups.reduce((sum, group) => sum + group.ids.length, 0);
 const CORE_IDS = new Set(['cockpit', 'signals', 'ai-picks', 'ai-agent', 'decision', 'dashboard', 't-assistant', 'favorites', 'holdings', 'notes', 'review', 'news']);
+const SHORTCUT_HINTS: Record<string, string> = {
+  cockpit: '⌘1',
+  dashboard: '⌘2',
+  favorites: '⌘3',
+  holdings: '⌘4',
+  signals: '⌘5',
+  'ai-agent': '⌘6'
+};
 
 export default function WorkspaceNavigation({
   items, active, counts, collapsed, coreOnly = false, onToggleCoreOnly, onCollapse, onNavigate
@@ -24,6 +32,10 @@ export default function WorkspaceNavigation({
   onCollapse: () => void; onNavigate: (id: string) => void;
 }) {
   const selected = active === 'announcements' ? 'news' : active === 'trend-screener' ? 'signals' : active === 'watchlist' ? 'favorites' : active;
+  const shownCount = coreOnly
+    ? groups.reduce((sum, group) => sum + group.ids.filter(id => (CORE_IDS.has(id) || id === selected) && items.some(item => item.id === id)).length, 0)
+    : TOTAL_ENTRIES;
+  const hiddenCount = Math.max(0, TOTAL_ENTRIES - shownCount);
   return <aside className="sidebar workspace-navigation" aria-label="工作台导航">
     <div className="workspace-nav-top">
       <span>工作台</span>
@@ -50,7 +62,7 @@ export default function WorkspaceNavigation({
       return <section className="workspace-nav-group" key={group.label} aria-label={group.label}>
       <p className="nav-caption">{group.label}</p>
       {visibleIds.map(id => items.find(item => item.id === id)).filter((item): item is Item => Boolean(item)).map(item => <button key={item.id}
-        className={`nav-item ${selected === item.id ? 'active' : ''}`} onClick={() => onNavigate(item.id)} title={item.label} aria-label={item.label}
+        className={`nav-item ${selected === item.id ? 'active' : ''}`} onClick={() => onNavigate(item.id)} title={SHORTCUT_HINTS[item.id] ? `${item.label} (${SHORTCUT_HINTS[item.id]})` : item.label} aria-label={item.label}
         aria-current={selected === item.id ? 'page' : undefined}
         data-professional-review-nav={item.id === 'review' ? true : undefined}
         data-information-center-nav={item.id === 'news' ? true : undefined}
@@ -58,7 +70,17 @@ export default function WorkspaceNavigation({
         <item.icon size={18} /><span>{item.label}</span>{(counts[item.id] || 0) > 0 && <em>{counts[item.id]}</em>}
       </button>)}
     </section>;
-    })}</nav>
+    })}{coreOnly && hiddenCount > 0 && onToggleCoreOnly && !collapsed && (
+      <button
+        type="button"
+        className="sidebar-more-modules-btn"
+        onClick={onToggleCoreOnly}
+        title="展开板块热度、炸板观察、多股同列、回测验证、ETF、可转债、北交所等全部模块"
+      >
+        <span>展开更多 {hiddenCount} 个工具</span>
+        <small>板块 · 炸板 · 多股同列 · 回测 · ETF</small>
+      </button>
+    )}</nav>
     <div className="workspace-nav-bottom"><button className={`nav-item ${active === 'settings' ? 'active' : ''}`} title="数据源设置" aria-label="数据源设置" aria-current={active === 'settings' ? 'page' : undefined} onClick={() => onNavigate('settings')}><SettingsIcon size={18} /><span>数据源设置</span></button></div>
   </aside>;
 }
