@@ -116,3 +116,28 @@ test("feeds cache within TTL, forceRefresh refetches, and stock tape merges the 
   assert.match(calls.at(-1), /type=day/);
   await assert.rejects(feeds.stockTape({ code: "abc" }), /六位/);
 });
+
+test("day big trades scan every tick page, summarize all big trades, and mark only the 60 largest on the chart", async () => {
+  const pages = 5;
+  const feeds = createMarketPulseFeeds({
+    fetchJson: async () => ({}),
+    fetchText: async url => {
+      if (url.includes("action=timeline")) return `v_detail_time_sh600519=[20261202,"${Array.from({ length: pages }, (_, i) => `09:${30 + i}:00~09:${30 + i}:59`).join("|")}"]`;
+      const page = Number(new URL(url).searchParams.get("p"));
+      const rows = Array.from({ length: 20 }, (_, i) => {
+        const n = page * 20 + i;
+        const amount = 1_000_000 + n * 10_000;
+        return `${n}/09:${String(30 + page).padStart(2, "0")}:${String(i).padStart(2, "0")}/1480/0/700/${amount}/${n % 3 === 0 ? "S" : "B"}`;
+      });
+      rows.push(`999/09:${30 + page}:59/1480/0/1/148000/B`);
+      return `[${page},"${rows.join("|")}"]`;
+    }
+  });
+  const value = await feeds.dayBigTrades({ code: "600519" });
+  assert.equal(value.pages, pages);
+  assert.equal(value.summary.count, 100, "small trades are excluded, all big trades counted");
+  assert.equal(value.summary.bigBuyCount + value.summary.bigSellCount, 100);
+  assert.equal(value.trades.length, 60);
+  assert.ok(value.trades.every(t => t.amount >= value.markerThreshold));
+  assert.ok(value.trades.every((t, i, a) => i === 0 || a[i - 1].time <= t.time), "markers stay in time order");
+});

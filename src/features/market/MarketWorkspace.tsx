@@ -46,11 +46,13 @@ import { limitPoolProviderLabel } from "./marketLabels";
 import { startVisibleInterval } from "../../visiblePolling";
 import { formatShanghaiDateTime } from "../../dateUtils";
 import { averageAt, calculateBollingerBands, calculatePriceMovingAverages } from "../../priceChartSeries";
-import TimeShareChart from "./TimeShareChart";
+import TimeShareChart, { type TimeShareBigTrade } from "./TimeShareChart";
 import QuickNote from "../notes/QuickNote";
 import { userErrorText } from "../../userErrorText";
 import LimitSealPanel from "../dashboard/LimitSealPanel";
 import StockTapePanel from "./StockTapePanel";
+import { inMarketStreamWindow } from "../cockpit/indexBoardModel";
+import StockPeersPanel from "./StockPeersPanel";
 
 function MiniBar({ label, value }: { label: string; value: number }) {
   return <div className="mini-bar"><span>{label}<b>{value}</b></span><i><em style={{ width: `${value}%` }} /></i></div>;
@@ -1082,6 +1084,10 @@ export function Dashboard({
         <StockTapePanel code={String(quote.code || security.code || "")} live={live} digits={security.assetType === "etf" ? 3 : 2} />
       ) : null}
 
+      {!assetLabel && payload.sector && /^\d{6}$/.test(String(payload.sector.code || "")) ? (
+        <StockPeersPanel code={String(quote.code || security.code || "")} sectorCode={String(payload.sector.code)} sectorName={payload.sector.name} live={live} onOpen={onOpen} />
+      ) : null}
+
       {!assetLabel && (() => {
         const activeCode = quote.code || security.code;
         const activeName = quote.name || security.name;
@@ -1837,6 +1843,27 @@ const TrendChartPanel = memo(function TrendChartPanel({
   const [frame, setFrame] = useState<ChartFrameValue>(rememberedChartFrame);
   const [range, setRange] = useState(chartFrameDefaults[rememberedChartFrame] || "3m");
   const isTimeShare = frame === "time";
+  // 分时图大单打点：只在分时模式下按需读取（全天逐笔扫描较重，60 秒缓存，盘中每分钟刷新）。
+  const [bigTrades, setBigTrades] = useState<TimeShareBigTrade[]>([]);
+  const [bigSummary, setBigSummary] = useState<{ buyCount: number; sellCount: number; buyAmount: number; sellAmount: number; markerThreshold: number } | null>(null);
+  const [showBigTrades, setShowBigTrades] = useState(true);
+  useEffect(() => {
+    setBigTrades([]);
+    setBigSummary(null);
+    if (!isTimeShare || !showBigTrades || security.assetType === "convertibleBond" || typeof window === "undefined" || typeof window.stockApi?.getDayBigTrades !== "function") return undefined;
+    let alive = true;
+    const code = security.code;
+    const run = () => {
+      void window.stockApi!.getDayBigTrades!({ code }).then(value => {
+        if (!alive) return;
+        setBigTrades(value.trades);
+        setBigSummary(value.summary ? { buyCount: value.summary.bigBuyCount, sellCount: value.summary.bigSellCount, buyAmount: value.summary.bigBuyAmount, sellAmount: value.summary.bigSellAmount, markerThreshold: value.markerThreshold ?? value.threshold } : null);
+      }).catch(() => undefined);
+    };
+    run();
+    const stop = live ? startVisibleInterval(() => { if (inMarketStreamWindow(Date.now())) run(); }, 60_000, { resumeOnVisible: true }) : undefined;
+    return () => { alive = false; stop?.(); };
+  }, [isTimeShare, showBigTrades, security.code, security.assetType, live]);
   const [density, setDensity] = useState("120");
   const [adjustment, setAdjustment] = useState("front");
   const [windowOffset, setWindowOffset] = useState(0);
@@ -2058,8 +2085,26 @@ const TrendChartPanel = memo(function TrendChartPanel({
           {chartError && !chartData.length ? (
             <div className="chart-error"><CircleAlert size={18} />{chartError}<button onClick={() => loadChart(false)}>重试</button></div>
           ) : isTimeShare ? (
-            <TimeShareChart rows={chartData} preClose={Number.isFinite(Number(chartMeta.preClose)) ? Number(chartMeta.preClose) : null}
-              assetType={security.assetType} unitsPerLot={chartMeta.unitsPerLot} volumeUnit={chartMeta.volumeUnit === "lots" || chartMeta.volumeUnit === "shares" ? chartMeta.volumeUnit : undefined} />
+            <>
+              <TimeShareChart rows={chartData} preClose={Number.isFinite(Number(chartMeta.preClose)) ? Number(chartMeta.preClose) : null}
+                assetType={security.assetType} unitsPerLot={chartMeta.unitsPerLot} volumeUnit={chartMeta.volumeUnit === "lots" || chartMeta.volumeUnit === "shares" ? chartMeta.volumeUnit : undefined}
+                bigTrades={showBigTrades ? bigTrades : undefined} />
+              {security.assetType !== "convertibleBond" && typeof window !== "undefined" && typeof window.stockApi?.getDayBigTrades === "function" && (
+                <div className="time-share-big-legend">
+                  <label><input type="checkbox" checked={showBigTrades} onChange={event => setShowBigTrades(event.target.checked)} /> 显示大单（≥100 万）</label>
+                  {showBigTrades && bigSummary && (() => {
+                    const net = bigSummary.buyAmount - bigSummary.sellAmount;
+                    const wan = (v: number) => (Math.abs(v) >= 1e8 ? `${(v / 1e8).toFixed(2)}亿` : `${Math.round(v / 1e4).toLocaleString("zh-CN")}万`);
+                    return <>
+                      <span><i className="dot buy" />大买 {bigSummary.buyCount} 笔 {wan(bigSummary.buyAmount)}</span>
+                      <span><i className="dot sell" />大卖 {bigSummary.sellCount} 笔 {wan(bigSummary.sellAmount)}</span>
+                      <b className={net >= 0 ? "rise" : "fall"}>全天大单净额 {net >= 0 ? "+" : ""}{wan(net)}</b>
+                      {bigTrades.length > 0 && <small className="cockpit-muted">图上标注最大 {bigTrades.length} 笔（≥{wan(bigSummary.markerThreshold)}）</small>}
+                    </>;
+                  })()}
+                </div>
+              )}
+            </>
           ) : (
             <>
               <MemoizedPriceChart

@@ -133,11 +133,44 @@ const marketPulseFeeds = createMarketPulseFeeds({
 async function getStockTape(options = {}) {
   return marketPulseFeeds.stockTape({ code: options?.code, forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
 }
+async function getDayBigTrades(options = {}) {
+  return marketPulseFeeds.dayBigTrades({ code: options?.code, forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
+}
 async function getHotStocks(options = {}) {
   return marketPulseFeeds.hotList({ period: options?.period, forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
 }
 async function getMarketBreadth(options = {}) {
   return marketPulseFeeds.marketBreadth({ forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
+}
+// 个股页「同行业涨幅排行」：同花顺行业成分 + 实时涨跌，标出当前股票的板块内名次。
+async function getStockPeers(options = {}) {
+  const code = String(options?.code || "").trim();
+  const sectorCode = String(options?.sectorCode || "").trim();
+  if (!/^\d{6}$/.test(code) || !/^\d{6}$/.test(sectorCode)) throw new Error("缺少股票或行业代码");
+  const id = `ths:industry:${sectorCode}`;
+  let detail;
+  try {
+    detail = await sectorExplorer.getSectorDetail({ id, forceRefresh: options?.forceRefresh === true });
+  } catch (error) {
+    if (!/未知板块/.test(String(error?.message || ""))) throw error;
+    await sectorExplorer.getSectorCatalog({});
+    detail = await sectorExplorer.getSectorDetail({ id, forceRefresh: options?.forceRefresh === true });
+  }
+  const members = (Array.isArray(detail?.members) ? detail.members : [])
+    .filter(m => /^\d{6}$/.test(String(m?.code || "")) && Number.isFinite(Number(m?.changePercent)))
+    .map(m => ({ code: m.code, name: m.name, secid: m.secid, latest: Number.isFinite(Number(m.latest)) ? Number(m.latest) : null,
+      changePct: Number(m.changePercent), amount: Number.isFinite(Number(m.amount)) ? Number(m.amount) : null,
+      turnover: Number.isFinite(Number(m.turnover)) ? Number(m.turnover) : null }))
+    .sort((a, b) => b.changePct - a.changePct);
+  if (!members.length) throw new Error("同行业成分暂时没取到");
+  const index = members.findIndex(m => m.code === code);
+  const up = members.filter(m => m.changePct > 0).length;
+  return {
+    sectorCode, sectorName: String(detail?.entry?.name || options?.sectorName || ""), fetchedAt: detail?.fetchedAt || new Date().toISOString(),
+    members, rank: index >= 0 ? index + 1 : null, total: members.length, up, down: members.filter(m => m.changePct < 0).length,
+    averageChangePct: Math.round((members.reduce((s, m) => s + m.changePct, 0) / members.length) * 100) / 100,
+    complete: detail?.coverage?.complete === true, source: "同花顺行业成分"
+  };
 }
 // 盘口异动雷达（短线精灵：极速拉升、大笔买入/卖出、急速跳水、封涨跌停板）。
 const { createMarketAnomalies } = require("./market-anomalies.cjs");
@@ -332,6 +365,8 @@ module.exports = {
   getIndexBoard,
   getMarketAnomalies,
   getStockTape,
+  getStockPeers,
+  getDayBigTrades,
   getHotStocks,
   getMarketBreadth,
   getFundamentals,

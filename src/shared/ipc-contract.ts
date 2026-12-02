@@ -95,8 +95,10 @@ export const MAIN_IPC_CHANNELS = [
   "market:anomalies",
   "market:breadth",
   "market:hot-stocks",
+  "market:stock-peers",
   "market:stock-tape",
   "market:batch-quotes",
+  "market:big-trades",
   "market:index-board",
   "market:index-stream",
   "market:industries",
@@ -388,6 +390,9 @@ export type StockTapeSnapshot = {
   tickSummary: { count: number; buyAmount: number; sellAmount: number; bigBuyAmount: number; bigSellAmount: number; bigBuyCount: number; bigSellCount: number; netBigAmount: number; from: string; to: string };
   bigOrderThreshold: number; source: string;
 };
+export type StockPeer = { code: string; name: string; secid: string; latest: number | null; changePct: number; amount: number | null; turnover: number | null };
+export type StockPeersSnapshot = { sectorCode: string; sectorName: string; fetchedAt: string; members: StockPeer[]; rank: number | null; total: number; up: number; down: number; averageChangePct: number; complete: boolean; source: string };
+export type DayBigTrades = { code: string; fetchedAt: string; pages: number; trades: StockTapeTick[]; summary?: StockTapeSnapshot["tickSummary"]; threshold: number; markerThreshold?: number };
 export type HotStockItem = { rank: number; code: string; name: string; changePct: number | null; heat: number | null; rankChange: number | null; reason: string; detail: string; concepts: string[]; popularity: string };
 export type HotStockList = { period: "hour" | "day"; fetchedAt: string; items: HotStockItem[]; source: string };
 export type MarketBreadthBucket = { id: string; label: string; tone: "up" | "down" | "flat"; count: number };
@@ -405,6 +410,8 @@ export type StockApi = SectorExplorerApi & {
   getEtfRotation?(config?: Partial<EtfRotationConfig>): Promise<EtfRotationReport>;
   screenFactors?(input?: { strategyId?: string; top?: number }): Promise<FactorScreenResult>;
   getIndexBoard?(options?: { forceRefresh?: boolean; withTrends?: boolean }): Promise<IndexBoardSnapshot>;
+  getDayBigTrades?(options: { code: string; forceRefresh?: boolean }): Promise<DayBigTrades>;
+  getStockPeers?(options: { code: string; sectorCode: string; sectorName?: string; forceRefresh?: boolean }): Promise<StockPeersSnapshot>;
   getStockTape?(options: { code: string; forceRefresh?: boolean }): Promise<StockTapeSnapshot>;
   getHotStocks?(options?: { period?: "hour" | "day"; forceRefresh?: boolean }): Promise<HotStockList>;
   getMarketBreadth?(options?: { forceRefresh?: boolean }): Promise<MarketBreadthSnapshot>;

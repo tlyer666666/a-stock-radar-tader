@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld("stockApi", {
   getIndexBoard: (options = {}) => invoke("market:index-board", options),
   getMarketAnomalies: (options = {}) => invoke("market:anomalies", options),
   getStockTape: (options = {}) => invoke("market:stock-tape", options),
+  getStockPeers: (options = {}) => invoke("market:stock-peers", options),
+  getDayBigTrades: (options = {}) => invoke("market:big-trades", options),
   getHotStocks: (options = {}) => invoke("market:hot-stocks", options),
   getMarketBreadth: (options = {}) => invoke("market:breadth", options),
   alertRules: (input = {}) => invoke("alerts:rules", input),
