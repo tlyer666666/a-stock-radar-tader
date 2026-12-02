@@ -728,9 +728,6 @@ function App() {
     tAssistant,
     notes,
     toggleNewsVoice,
-    launchStripDismissed,
-    setLaunchStripDismissed,
-    launchArchive,
     sourceNotice,
     copilotOpen,
     setCopilotOpen,
@@ -972,32 +969,6 @@ function App() {
             {paperSnapshotSaveError && <p>纸面账户存在未保存的行情更新，请保存后再关闭软件。</p>}
             {paperSnapshotSaveError && <button className="secondary-btn" onClick={retryPaperSave}>重试保存纸面账户</button>}
           </div>
-        )}
-
-        {view === "signals" && !launchStripDismissed && (
-          <section className="copilot-launch-strip" aria-label="交易时段与AI副驾驶速览">
-            <div className="copilot-launch-meta">
-              <span className="copilot-launch-pill phase" title={copilotPhase.tip}>
-                <Radar size={13} />
-                <b>{copilotPhase.label}</b>
-              </span>
-              <span className="copilot-launch-pill regime" title={launchArchive?.regimeAdvice?.summary || "进入市场研判/专业复盘会自动沉淀每日外生情绪快照"}>
-                {launchArchive?.days
-                  ? `周期：${launchArchive.regimeAdvice.regimeLabel}（已归档 ${launchArchive.days} 日）`
-                  : "周期：待同步外生快照"}
-              </span>
-              <span className="copilot-launch-stats">
-                持仓 {holdings.length} · 随心记待办 {notes.awaitingCount} · 做T {tAssistant.store.items.length} · 预警 {copilotAlerts.length}
-              </span>
-            </div>
-            <div className="copilot-launch-actions">
-              <button type="button" className="secondary-btn" onClick={() => navigateTo("cockpit")}>今日驾驶舱</button>
-              {!defaultCockpit && <button type="button" className="secondary-btn" onClick={() => { toggleDefaultCockpit(true); navigateTo("cockpit"); }} title="下次打开软件直接进入今日驾驶舱">设为默认首页</button>}
-              <button type="button" className="secondary-btn" onClick={() => navigateTo("ai-picks")}>AI 选股</button>
-              <button type="button" className="secondary-btn" onClick={() => navigateTo("ai-agent")}>AI 问股</button>
-              <button type="button" className="icon-button" aria-label="收起速览条" title="收起" onClick={() => setLaunchStripDismissed(true)}><X size={14} /></button>
-            </div>
-          </section>
         )}
 
         {renderAppWorkspaceRoutes({

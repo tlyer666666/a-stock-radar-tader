@@ -110,7 +110,8 @@ test("TodayCockpitView renders cleanly in SSR across session phases", () => {
   );
   assert.match(html, /今日驾驶舱/);
   assert.match(html, /贵州茅台/);
-  assert.match(html, /全账户融合实时哨兵/);
+  assert.match(html, /实盘实时哨兵/);
+  assert.doesNotMatch(html, /模拟盘净值/);
 });
 
 test("cockpitModel ranks preopen gaps and builds morning priority actions cleanly", () => {
@@ -372,7 +373,7 @@ test("fetchLatestPrice infers ETF and convertibleBond assetType instead of hardc
   }
 });
 
-test("M7: TodayCockpitView tracks cachedMarketReview and outcomesLeaderboard timestamps independently", async (t) => {
+test("M7: TodayCockpitView stays real-time only (no offline review/leaderboard fetch) and throttles news feed independently", async (t) => {
   const { createHookHarness } = require("../../../qa/research-hook-harness.cjs");
   const prevWindow = global.window;
   const prevDocument = global.document;
@@ -380,7 +381,7 @@ test("M7: TodayCockpitView tracks cachedMarketReview and outcomesLeaderboard tim
 
   let reviewCalls = 0;
   let leaderboardCalls = 0;
-  let failLeaderboard = true;
+  let newsCalls = 0;
   let cockpitIntervalCb = null;
   const intervalCbs = [];
 
@@ -405,11 +406,13 @@ test("M7: TodayCockpitView tracks cachedMarketReview and outcomesLeaderboard tim
         },
         outcomesLeaderboard: async () => {
           leaderboardCalls += 1;
-          if (failLeaderboard) throw new Error("leaderboard temporarily unavailable");
           return { rows: [], summary: {} };
         }
       },
-      getNewsFeed: async () => ({ items: [] }),
+      getNewsFeed: async () => {
+        newsCalls += 1;
+        return { items: [] };
+      },
       getProfessionalReview: async () => null,
       getIndexBoard: async () => null
     }
@@ -434,30 +437,30 @@ test("M7: TodayCockpitView tracks cachedMarketReview and outcomesLeaderboard tim
   }));
 
   try {
-    // Initial mount refresh: review succeeds, leaderboard fails
+    // Initial mount: real-time cockpit fetches news feed, never offline AI review or leaderboard
     harness.render();
     await harness.flush();
     await harness.flush();
-    assert.equal(reviewCalls, 1);
-    assert.equal(leaderboardCalls, 1);
+    assert.equal(reviewCalls, 0, "real-time cockpit must not fetch cachedMarketReview");
+    assert.equal(leaderboardCalls, 0, "real-time cockpit must not fetch outcomesLeaderboard");
+    assert.equal(newsCalls, 1);
     assert.ok(cockpitIntervalCb, "15s live refresh interval should be registered");
 
-    // 15s auto-refresh: leaderboard retries and succeeds; review MUST NOT refetch within 30min window
+    // 15s auto-refresh: news stays throttled within 60s window
     t.mock.timers.tick(15_000);
-    failLeaderboard = false;
     cockpitIntervalCb();
     await harness.flush();
     await harness.flush();
-    assert.equal(reviewCalls, 1, "succeeded cachedMarketReview must not be refetched just because leaderboard failed");
-    assert.equal(leaderboardCalls, 2, "failed outcomesLeaderboard must retry independently");
+    assert.equal(newsCalls, 1);
+    assert.equal(reviewCalls, 0);
+    assert.equal(leaderboardCalls, 0);
 
-    // Another 15s auto-refresh: neither should refetch since both succeeded for today within 30min
-    t.mock.timers.tick(15_000);
+    // After >60s: news refreshes cleanly
+    t.mock.timers.tick(65_000);
     cockpitIntervalCb();
     await harness.flush();
     await harness.flush();
-    assert.equal(reviewCalls, 1);
-    assert.equal(leaderboardCalls, 2);
+    assert.equal(newsCalls, 2);
   } finally {
     harness.dispose();
     if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
