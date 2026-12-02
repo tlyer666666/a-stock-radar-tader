@@ -794,3 +794,88 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
 :root .terminal-shell .stock-dragon-desk.fall small { color: var(--down); }
 :root .terminal-shell .stock-dragon-panel .rise { color: var(--up); }
 :root .terminal-shell .stock-dragon-panel .fall { color: var(--down); }
+
+/* —— 选股工作流：策略选股 → 决策中心 → 回测中心 —— */
+:root .terminal-shell .selection-workflow { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-sm) var(--space-md); margin-bottom: var(--space-md); }
+:root .terminal-shell .selection-workflow-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
+:root .terminal-shell .selection-workflow-cell { display: flex; align-items: stretch; min-width: 0; }
+:root .terminal-shell .selection-workflow-step { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border: 1px solid var(--line-1); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); text-align: left; cursor: pointer; transition: border-color 0.14s ease, background-color 0.14s ease; }
+:root .terminal-shell .selection-workflow-step:hover { border-color: var(--line-3); }
+:root .terminal-shell .selection-workflow-step.active { border-color: var(--accent); background: var(--accent-soft); }
+:root .terminal-shell .selection-workflow-head { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-1); }
+:root .terminal-shell .selection-workflow-head b { font-size: var(--fs-sm); }
+:root .terminal-shell .selection-workflow-head .n { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--ink-3); color: var(--surface-1); font-size: var(--fs-2xs); font-style: normal; font-weight: var(--fw-semibold); }
+:root .terminal-shell .selection-workflow-step.active .n { background: var(--accent); }
+:root .terminal-shell .selection-workflow-step .what { font-size: var(--fs-2xs); color: var(--ink-3); line-height: 1.5; }
+:root .terminal-shell .selection-workflow-step .result { font-size: var(--fs-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+:root .terminal-shell .selection-workflow-step .result b { color: var(--ink-1); }
+:root .terminal-shell .selection-workflow-arrow { flex: 0 0 auto; align-self: center; margin: 0 6px; color: var(--ink-3); }
+:root .terminal-shell .selection-workflow-proof { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--fs-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+:root .terminal-shell .selection-workflow-proof .label { font-weight: var(--fw-semibold); color: var(--ink-1); }
+:root .terminal-shell .selection-workflow-proof .item b { color: var(--ink-1); font-weight: var(--fw-medium); }
+:root .terminal-shell .selection-workflow-proof .baseline { color: var(--ink-3); }
+:root .terminal-shell .selection-workflow-proof em { font-style: normal; }
+:root .terminal-shell .selection-workflow-proof .rise { color: var(--up); }
+:root .terminal-shell .selection-workflow-proof .fall { color: var(--down); }
+:root .terminal-shell .selection-workflow-proof .link-btn { margin-left: auto; }
+@media (max-width: 1100px) {
+  :root .terminal-shell .selection-workflow-steps { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  :root .terminal-shell .selection-workflow-arrow { display: none; }
+}
+
+/* —— 今日操作 —— */
+:root .terminal-shell .daily-plan-card { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-md); margin-bottom: var(--space-md); border-left: 3px solid var(--line-3); }
+:root .terminal-shell .daily-plan-card.is-go { border-left-color: var(--up); }
+:root .terminal-shell .daily-plan-card.is-wait { border-left-color: var(--ink-3); }
+:root .terminal-shell .daily-plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+:root .terminal-shell .daily-plan-head h2 { margin: 0; font-size: var(--fs-lg); color: var(--ink-1); }
+:root .terminal-shell .daily-plan-verdict { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: var(--radius-full); font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
+:root .terminal-shell .daily-plan-verdict.go { background: var(--up-soft); color: var(--up); }
+:root .terminal-shell .daily-plan-verdict.wait { background: var(--surface-2); color: var(--ink-2); }
+:root .terminal-shell .daily-plan-reason { margin: 0; font-size: var(--fs-sm); color: var(--ink-1); }
+:root .terminal-shell .daily-plan-table td, :root .terminal-shell .daily-plan-table th { font-variant-numeric: tabular-nums; }
+:root .terminal-shell .daily-plan-buy { color: var(--up); font-weight: var(--fw-semibold); }
+:root .terminal-shell .daily-plan-stop { color: var(--down); font-weight: var(--fw-semibold); }
+:root .terminal-shell .daily-plan-watch { margin: 0; font-size: var(--fs-xs); color: var(--ink-3); }
+:root .terminal-shell .daily-plan-rules { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-md); padding-top: var(--space-sm); border-top: 1px solid var(--line-1); }
+:root .terminal-shell .daily-plan-rules ol { margin: 0; padding-left: 18px; font-size: var(--fs-xs); color: var(--ink-2); line-height: 1.8; }
+:root .terminal-shell .daily-plan-evidence { margin: 0; font-size: var(--fs-2xs); color: var(--ink-3); line-height: 1.7; }
+:root .terminal-shell .daily-plan-evidence svg { vertical-align: -2px; margin-right: 4px; }
+@media (max-width: 1100px) { :root .terminal-shell .daily-plan-rules { grid-template-columns: minmax(0, 1fr); } }
+
+/* —— 今日操作 · 实盘记录 —— */
+:root .terminal-shell .daily-plan-journal { display: flex; flex-direction: column; gap: 6px; padding-top: var(--space-sm); border-top: 1px solid var(--line-1); }
+:root .terminal-shell .daily-plan-journal-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: var(--fs-xs); }
+:root .terminal-shell .daily-plan-journal-head > b { font-size: var(--fs-sm); color: var(--ink-1); }
+:root .terminal-shell .daily-plan-journal-stats { margin-left: auto; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+:root .terminal-shell .daily-plan-journal-stats b { color: var(--ink-1); }
+:root .terminal-shell .daily-plan-journal-empty { margin: 0; font-size: var(--fs-xs); }
+:root .terminal-shell .daily-plan-journal-table td { font-variant-numeric: tabular-nums; font-size: var(--fs-xs); }
+:root .terminal-shell .daily-plan-journal-more { align-self: flex-start; font-size: var(--fs-xs); }
+:root .terminal-shell .daily-plan-journal .rise { color: var(--up); }
+:root .terminal-shell .daily-plan-journal .fall { color: var(--down); }
+:root .terminal-shell .daily-plan-journal .muted { color: var(--ink-3); }
+
+/* —— daily_stock_analysis 技术面评分 —— */
+:root .terminal-shell .dsa-score-panel { display: flex; flex-direction: column; gap: var(--space-sm); }
+:root .terminal-shell .dsa-score-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+:root .terminal-shell .dsa-score-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+:root .terminal-shell .dsa-score-title h3 { margin: 0; font-size: var(--fs-md); color: var(--ink-1); }
+:root .terminal-shell .dsa-score-total { display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; }
+:root .terminal-shell .dsa-score-total b { font-size: 22px; line-height: 1; }
+:root .terminal-shell .dsa-score-total small { color: var(--ink-3); }
+:root .terminal-shell .dsa-score-total span { margin-left: 8px; padding: 2px 9px; border-radius: var(--radius-full); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+:root .terminal-shell .dsa-score-total.tone-up b { color: var(--up); }
+:root .terminal-shell .dsa-score-total.tone-up span { background: var(--up-soft); color: var(--up); }
+:root .terminal-shell .dsa-score-total.tone-flat span { background: var(--surface-2); color: var(--ink-2); }
+:root .terminal-shell .dsa-score-total.tone-down b { color: var(--down); }
+:root .terminal-shell .dsa-score-total.tone-down span { background: var(--down-soft); color: var(--down); }
+:root .terminal-shell .dsa-score-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 18px; }
+:root .terminal-shell .dsa-score-part { display: grid; grid-template-columns: 44px minmax(60px, 1fr) 48px; grid-template-rows: auto auto; align-items: center; gap: 2px 8px; font-size: var(--fs-xs); }
+:root .terminal-shell .dsa-score-part .label { color: var(--ink-1); font-weight: var(--fw-medium); }
+:root .terminal-shell .dsa-score-part .bar { display: block; height: 6px; border-radius: var(--radius-full); background: var(--surface-3); overflow: hidden; }
+:root .terminal-shell .dsa-score-part .bar > i { display: block; height: 100%; background: var(--accent); }
+:root .terminal-shell .dsa-score-part .val { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-1); }
+:root .terminal-shell .dsa-score-part .val small { color: var(--ink-3); }
+:root .terminal-shell .dsa-score-part .note { grid-column: 1 / -1; color: var(--ink-3); font-size: var(--fs-2xs); }
+:root .terminal-shell .dsa-score-caveat { margin: 0; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--warn-soft); color: var(--ink-2); font-size: var(--fs-2xs); line-height: 1.7; }

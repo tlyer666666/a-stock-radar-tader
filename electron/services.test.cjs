@@ -871,24 +871,27 @@ test("malicious or inconsistent code, secid, QuoteID and thscode values fail clo
   }), null);
 });
 
-test("search query metacharacters stay inside the encoded input parameter", async (t) => {
+test("search query metacharacters stay inside the encoded query parameter", async (t) => {
   const originalFetch = global.fetch;
   t.after(() => {
     global.fetch = originalFetch;
   });
-  let capturedUrl = "";
+  const captured = [];
   global.fetch = async (url) => {
-    capturedUrl = String(url);
-    return mockJsonResponse({ QuotationCodeTable: { Data: [] } });
+    captured.push(String(url));
+    return new Response(String(url).includes("smartbox.gtimg.cn") ? 'v_hint="N"' : "jsonp([[],[],[]])");
   };
 
   const maliciousQuery = "600000&count=999&type=1#fragment";
   assert.deepEqual(await searchSecurities(maliciousQuery), []);
-  const parsed = new URL(capturedUrl);
-  assert.equal(parsed.searchParams.get("input"), maliciousQuery);
-  assert.deepEqual(parsed.searchParams.getAll("count"), ["40"]);
-  assert.deepEqual(parsed.searchParams.getAll("type"), ["14"]);
-  assert.equal(parsed.hash, "");
+  const tencent = new URL(captured.find(url => url.includes("smartbox.gtimg.cn")));
+  assert.equal(tencent.searchParams.get("q"), maliciousQuery);
+  assert.deepEqual(tencent.searchParams.getAll("t"), ["all"]);
+  assert.deepEqual(tencent.searchParams.getAll("count"), []);
+  assert.equal(tencent.hash, "");
+  const ths = captured.find(url => url.includes("10jqka.com.cn"));
+  assert.ok(ths && ths.includes(encodeURIComponent(maliciousQuery)), "THS path segment is percent-encoded");
+  assert.ok(!captured.some(url => url.includes("searchapi.eastmoney.com")), "retired Eastmoney suggest endpoint is no longer called");
 });
 
 test("backtest security resolver accepts a code or one uniquely matched A-share name", async () => {

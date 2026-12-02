@@ -18,7 +18,25 @@ export type StrategySignalGroup = {
   featured?: boolean | undefined;
   stocks: StrategySignalStock[];
 };
+export type DailyPlanPick = { code: string; name: string; secid: string; industry?: string | undefined; close: number; maxBuyPrice: number; stopPrice: number; ma60GapPercent: number | null; positionPercent: number };
+export type DailyPlan = {
+  asOfDate: string; canTrade: boolean; reason: string;
+  market: { changePercent: number; sample: number; rising: boolean } | null;
+  picks: DailyPlanPick[]; watch: DailyPlanPick[];
+  rule: { name: string; steps: string[]; holdDays: number; maxPositions: number; gapMax: number };
+  evidence: { trades: number; winRate: number; averageReturn: number; maxDrawdown: number; window: string };
+};
+export type DailyPlanResult = { status: "pending" | "skipped" | "holding" | "closed"; reason?: string | undefined; note?: string | undefined; how?: "stop" | "time" | undefined;
+  entryDate?: string | undefined; entryPrice?: number | undefined; exitDate?: string | undefined; exitPrice?: number | undefined; returnPercent?: number | undefined; heldDays?: number | undefined; lastClose?: number | null | undefined };
+export type DailyPlanJournal = {
+  summary: { planDays: number; tradeDays: number; waitDays: number; closed: number; holding: number; skipped: number; winRate: number | null; averageReturn: number | null; totalReturn: number | null; since: string };
+  plans: Array<{ asOfDate: string; canTrade: boolean; reason: string; holdDays: number; picks: Array<{ code: string; name: string; close: number; maxBuyPrice: number; stopPrice: number; result?: DailyPlanResult | undefined }> }>;
+};
 export type StrategySignalReport = {
+  /** 「今日操作」：唯一一条经实测有效的规则给出的明日计划。 */
+  dailyPlan?: DailyPlan | undefined;
+  /** 「今日操作」的实盘记录：之前每天的计划和按真实日线核对的结果。 */
+  dailyPlanJournal?: DailyPlanJournal | undefined;
   cacheValidUntil?: number | null | undefined;
   generatedAt?: string | undefined; asOfDate?: string | undefined; source?: string | undefined; warning?: string | undefined; universeSize?: number | undefined;
   availableUniverseSize?: number | undefined; processed?: number | undefined; failed?: number | undefined; notes?: string[] | undefined;
@@ -55,7 +73,66 @@ type RawSignalReportInput = {
   selectionDiagnostics?: { failures?: unknown; sources?: unknown };
   universeCoverage?: { boards?: unknown; listed?: unknown; eligible?: unknown; excludedRisk?: unknown; failed?: unknown; requestsComplete?: unknown; complete?: unknown };
   dataQuality?: { requested?: unknown; processed?: unknown; invalid?: unknown; stale?: unknown; missing?: unknown; excluded?: unknown; benchmarkReady?: unknown; calendarState?: unknown; reasons?: unknown };
+  dailyPlan?: unknown;
+  dailyPlanJournal?: unknown;
 };
+
+function normalizeDailyPlanJournal(raw: unknown): DailyPlanJournal | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const j = raw as Record<string, unknown>;
+  const sm = (j.summary && typeof j.summary === "object" ? j.summary : {}) as Record<string, unknown>;
+  const statuses = new Set(["pending", "skipped", "holding", "closed"]);
+  const plans = (Array.isArray(j.plans) ? j.plans : []).slice(0, 60).map(value => {
+    const p = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+    const asOfDate = dateOnly(p.asOfDate);
+    if (!asOfDate) return null;
+    const picks = (Array.isArray(p.picks) ? p.picks : []).slice(0, 10).map(item => {
+      const x = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      const code = String(x.code || "");
+      if (!/^\d{6}$/.test(code)) return null;
+      const r = x.result && typeof x.result === "object" ? x.result as Record<string, unknown> : null;
+      const result: DailyPlanResult | undefined = r && statuses.has(String(r.status)) ? {
+        status: String(r.status) as DailyPlanResult["status"], reason: text(r.reason), note: text(r.note),
+        how: r.how === "stop" || r.how === "time" ? r.how : undefined,
+        entryDate: dateOnly(r.entryDate), entryPrice: numeric(r.entryPrice) ?? undefined, exitDate: dateOnly(r.exitDate), exitPrice: numeric(r.exitPrice) ?? undefined,
+        returnPercent: numeric(r.returnPercent) ?? undefined, heldDays: counter(r.heldDays), lastClose: numeric(r.lastClose)
+      } : undefined;
+      return { code, name: String(x.name || code), close: numeric(x.close) ?? 0, maxBuyPrice: numeric(x.maxBuyPrice) ?? 0, stopPrice: numeric(x.stopPrice) ?? 0, ...(result ? { result } : {}) };
+    }).filter((x): x is NonNullable<typeof x> => x !== null);
+    return { asOfDate, canTrade: p.canTrade === true, reason: String(p.reason || "").slice(0, 120), holdDays: counter(p.holdDays) ?? 5, picks };
+  }).filter((x): x is NonNullable<typeof x> => x !== null);
+  return { plans, summary: {
+    planDays: counter(sm.planDays) ?? plans.length, tradeDays: counter(sm.tradeDays) ?? 0, waitDays: counter(sm.waitDays) ?? 0,
+    closed: counter(sm.closed) ?? 0, holding: counter(sm.holding) ?? 0, skipped: counter(sm.skipped) ?? 0,
+    winRate: numeric(sm.winRate), averageReturn: numeric(sm.averageReturn), totalReturn: numeric(sm.totalReturn), since: String(sm.since || "")
+  } };
+}
+
+function normalizeDailyPlan(raw: unknown): DailyPlan | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const p = raw as Record<string, unknown>;
+  const asOfDate = dateOnly(p.asOfDate);
+  const rule = (p.rule && typeof p.rule === "object" ? p.rule : {}) as Record<string, unknown>;
+  const evidence = (p.evidence && typeof p.evidence === "object" ? p.evidence : {}) as Record<string, unknown>;
+  const market = p.market && typeof p.market === "object" ? p.market as Record<string, unknown> : null;
+  if (!asOfDate) return undefined;
+  const pick = (value: unknown): DailyPlanPick | null => {
+    const item = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+    const code = String(item.code || "");
+    const close = numeric(item.close), maxBuyPrice = numeric(item.maxBuyPrice), stopPrice = numeric(item.stopPrice);
+    if (!/^\d{6}$/.test(code) || close === null || maxBuyPrice === null || stopPrice === null) return null;
+    return { code, name: String(item.name || code), secid: typeof item.secid === "string" && /^[01]\.\d{6}$/.test(item.secid) ? item.secid : inferSecid(code),
+      industry: text(item.industry), close, maxBuyPrice, stopPrice, ma60GapPercent: numeric(item.ma60GapPercent), positionPercent: numeric(item.positionPercent) ?? 20 };
+  };
+  const list = (value: unknown) => (Array.isArray(value) ? value.map(pick).filter((x): x is DailyPlanPick => x !== null).slice(0, 10) : []);
+  return {
+    asOfDate, canTrade: p.canTrade === true, reason: String(p.reason || "").slice(0, 120),
+    market: market && numeric(market.changePercent) !== null ? { changePercent: numeric(market.changePercent)!, sample: counter(market.sample) ?? 0, rising: market.rising === true } : null,
+    picks: list(p.picks), watch: list(p.watch),
+    rule: { name: String(rule.name || ""), steps: textList(rule.steps).slice(0, 6), holdDays: counter(rule.holdDays) ?? 5, maxPositions: counter(rule.maxPositions) ?? 5, gapMax: numeric(rule.gapMax) ?? 3 },
+    evidence: { trades: counter(evidence.trades) ?? 0, winRate: numeric(evidence.winRate) ?? 0, averageReturn: numeric(evidence.averageReturn) ?? 0, maxDrawdown: numeric(evidence.maxDrawdown) ?? 0, window: String(evidence.window || "") }
+  };
+}
 
 // Keep only selection fields at the renderer boundary. Strategies are for picking
 // stocks: legacy audit or historical statistics in a payload are not rendered.
@@ -68,6 +145,8 @@ export const normalizeSignalReport = (rawInput: unknown): StrategySignalReport =
     availableUniverseSize: numeric(input.availableUniverseSize) ?? undefined,
     processed: numeric(input.processed) ?? undefined, failed: numeric(input.failed) ?? undefined,
     notes: textList(input.notes),
+    dailyPlan: normalizeDailyPlan(input.dailyPlan),
+    dailyPlanJournal: normalizeDailyPlanJournal(input.dailyPlanJournal),
     cacheValidUntil: input.cacheValidUntil === null ? null : typeof input.cacheValidUntil === "number" && Number.isFinite(new Date(input.cacheValidUntil).getTime()) && input.cacheValidUntil > 0 ? input.cacheValidUntil : undefined,
     watchlistCoverage: input.watchlistCoverage && typeof input.watchlistCoverage === "object" ? {
       requested: counter(input.watchlistCoverage.requested), processed: counter(input.watchlistCoverage.processed),

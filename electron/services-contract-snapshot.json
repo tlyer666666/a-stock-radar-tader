@@ -48,6 +48,7 @@
   "getChart:function",
   "getConceptChain:function",
   "getConvertibleBonds:function",
+  "getDailyPlanJournal:function",
   "getDataFederation:function",
   "getDayBigTrades:function",
   "getEtfMarket:function",

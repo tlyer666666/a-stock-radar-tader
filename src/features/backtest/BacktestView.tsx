@@ -536,7 +536,7 @@ export function BacktestView({
       <PageHeading
         eyebrow="HISTORY BACKTEST"
         title="策略单股回测"
-        description="选择一套或多套策略、一只股票和起始日期，逐笔回放历史买卖，并直接对比各策略与组合收益。"
+        description="挑一只股票和起始日期，看各个策略在它身上历史买卖的真实盈亏。想看「哪个策略整体最有效」，点右上「策略实测榜」。"
         actions={
           <>
             <button className="secondary-btn" onClick={onBack}>

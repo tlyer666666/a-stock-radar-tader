@@ -234,3 +234,51 @@ test("falls back seamlessly to Sina ETF market when Eastmoney clist resets socke
   await market.load({ forceRefresh: true });
   assert.ok(eastCalls > eastAfterFirst, "forceRefresh must probe Eastmoney again");
 });
+
+test("Sina fallback is enriched with Tencent IOPV and volume ratio; money ETFs never get a premium", async () => {
+  const sinaRows = [
+    { symbol: "sh513100", code: "513100", name: "纳指ETF国泰", trade: "2.163", changepercent: 0.5, settlement: "2.152", open: "2.15", high: "2.17", low: "2.14", volume: 1e8, amount: 2.1e8, mktcap: 500000, turnoverratio: 3 },
+    { symbol: "sh511880", code: "511880", name: "银华日利", trade: "101.023", changepercent: 0, settlement: "101.02", open: "101.02", high: "101.03", low: "101.01", volume: 2e7, amount: 2e9, mktcap: 8e6, turnoverratio: 2 },
+    { symbol: "sz159915", code: "159915", name: "创业板ETF易方达", trade: "2.500", changepercent: 0.6, settlement: "2.485", open: "2.49", high: "2.51", low: "2.48", volume: 3e8, amount: 7.5e8, mktcap: 9e6, turnoverratio: 4 }
+  ];
+  const line = (sym, iopv, vr) => { const f = Array(88).fill(""); f[2] = sym.slice(2); f[49] = vr; f[78] = iopv; return `v_${sym}="${f.join("~")}";`; };
+  const tencentUrls = [];
+  const market = createEtfMarket({
+    fetchJson: async url => {
+      if (url.includes("eastmoney.com")) throw new Error("fetch failed");
+      return Number(new URL(url).searchParams.get("page")) === 1 ? sinaRows : [];
+    },
+    fetchText: async url => {
+      tencentUrls.push(url);
+      return [line("sh513100", "1.8384", "1.13"), line("sh511880", "", "0.62"), line("sz159915", "2.5020", "0.89")].join("\n");
+    }
+  });
+  const value = await market.load();
+  const by = Object.fromEntries(value.items.map(item => [item.code, item]));
+  assert.equal(tencentUrls.length, 1, "three ETFs fit in one Tencent batch");
+  assert.match(tencentUrls[0], /sh513100.*sh511880.*sz159915|sh513100|sz159915/);
+  assert.equal(by["513100"].iopv, 1.8384);
+  assert.equal(by["513100"].premiumPct, 17.66);
+  assert.equal(by["513100"].volumeRatio, 1.13);
+  assert.equal(by["511880"].iopv, null);
+  assert.equal(by["511880"].premiumPct, null);
+  assert.equal(by["511880"].volumeRatio, 0.62);
+  assert.equal(by["159915"].premiumPct, -0.08);
+  assert.match(value.source, /腾讯实时净值/);
+  assert.match(value.warnings[0], /2\/3 只/);
+  assert.equal(value.summary.highPremium, 1);
+});
+
+test("Sina fallback does not double-count duplicate Tencent lines", async () => {
+  const sinaRows = [
+    { symbol: "sh513100", code: "513100", name: "纳指ETF国泰", trade: "2.163", changepercent: 0.5, settlement: "2.152", open: "2.15", high: "2.17", low: "2.14", volume: 1e8, amount: 2.1e8, mktcap: 500000, turnoverratio: 3 }
+  ];
+  const f = Array(88).fill(""); f[2] = "513100"; f[49] = "1.1"; f[78] = "1.8384";
+  const dupLine = `v_sh513100="${f.join("~")}";`;
+  const market = createEtfMarket({
+    fetchJson: async url => (url.includes("eastmoney.com") ? Promise.reject(new Error("fetch failed")) : Number(new URL(url).searchParams.get("page")) === 1 ? sinaRows : []),
+    fetchText: async () => `${dupLine}\n${dupLine}`
+  });
+  const value = await market.load();
+  assert.match(value.warnings[0], /1\/1 只/);
+});

@@ -30,7 +30,7 @@ const GLOBAL_INSTRUMENTS = Object.freeze([
   { group: "亚太", secid: "100.KS11", name: "韩国KOSPI", fallback: { src: "sina", sym: "b_KOSPI", kind: "b" } },
   { group: "亚太", secid: "100.HSI", name: "恒生指数", fallback: { src: "tencent", sym: "hkHSI" } },
   { group: "亚太", secid: "124.HSTECH", name: "恒生科技", fallback: { src: "tencent", sym: "hkHSTECH" } },
-  { group: "亚太", secid: "100.TWII", name: "台湾加权" },
+  { group: "亚太", secid: "100.TWII", name: "台湾加权", fallback: { src: "yahoo", sym: "^TWII" } },
   { group: "亚太", secid: "100.STI", name: "新加坡海峡时报", fallback: { src: "sina", sym: "b_FSSTI", kind: "b" } },
   { group: "亚太", secid: "100.SENSEX", name: "印度SENSEX", fallback: { src: "sina", sym: "b_SENSEX", kind: "b" } },
   { group: "欧洲", secid: "100.GDAXI", name: "德国DAX", fallback: { src: "sina", sym: "b_DAX", kind: "b" } },
@@ -39,7 +39,7 @@ const GLOBAL_INSTRUMENTS = Object.freeze([
   { group: "A50", secid: "104.CN00Y", name: "富时A50期指", fallback: { src: "sina", sym: "hf_CHA50CFD", kind: "hf" } },
   { group: "汇率利率", secid: "133.USDCNH", name: "美元兑离岸人民币", fallback: { src: "sina", sym: "fx_susdcnh", kind: "fx" } },
   { group: "汇率利率", secid: "100.UDI", name: "美元指数", fallback: { src: "sina", sym: "DINIW", kind: "fx" } },
-  { group: "汇率利率", secid: "171.US10Y", name: "美国10年期国债收益率" },
+  { group: "汇率利率", secid: "171.US10Y", name: "美国10年期国债收益率", fallback: { src: "yahoo", sym: "^TNX" } },
   { group: "商品", secid: "101.GC00Y", name: "COMEX黄金", fallback: { src: "sina", sym: "hf_GC", kind: "hf" } },
   { group: "商品", secid: "101.SI00Y", name: "COMEX白银", fallback: { src: "sina", sym: "hf_SI", kind: "hf" } },
   { group: "商品", secid: "102.CL00Y", name: "NYMEX原油", fallback: { src: "sina", sym: "hf_CL", kind: "hf" } }
@@ -115,10 +115,21 @@ function parseSinaText(text) {
   return out;
 }
 
-function fallbackQuote(instrument, tencent, sina) {
+/** Yahoo Finance chart 接口 meta → 行情（只用于东方财富、腾讯、新浪都没有可靠数据的台湾加权与美债收益率）。 */
+function yahooQuote(base, json) {
+  const meta = json?.chart?.result?.[0]?.meta;
+  if (!meta) return base;
+  const latest = num(meta.regularMarketPrice);
+  const preClose = num(meta.chartPreviousClose ?? meta.previousClose);
+  const at = num(meta.regularMarketTime);
+  return { ...withChange(base, latest, preClose), time: at ? new Date(at * 1000 + 8 * 3600_000).toISOString().slice(5, 16).replace("T", " ") : "" };
+}
+
+function fallbackQuote(instrument, tencent, sina, yahoo = new Map()) {
   const base = emptyQuote(instrument);
   const spec = instrument.fallback;
   if (!spec) return base;
+  if (spec.src === "yahoo") return yahooQuote(base, yahoo.get(spec.sym));
   if (spec.src === "tencent") {
     const p = tencent.get(spec.sym);
     if (!p) return base;
@@ -248,18 +259,34 @@ function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now(
   let newsPending = null;
   let newsGeneration = 0;
 
+  async function fetchYahoo(symbols, signal) {
+    const out = new Map();
+    await Promise.all(symbols.map(async sym => {
+      try {
+        const json = await fetchJson(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=1d&interval=1d`, { signal }, 6000);
+        out.set(sym, json);
+      } catch {
+        signal?.throwIfAborted?.();
+      }
+    }));
+    return out;
+  }
+
   async function fetchFallbackQuotes(signal) {
     if (typeof fetchText !== "function") return null;
     const withFallback = GLOBAL_INSTRUMENTS.filter(item => item.fallback);
     const tencentSyms = withFallback.filter(item => item.fallback.src === "tencent").map(item => item.fallback.sym);
     const sinaSyms = withFallback.filter(item => item.fallback.src === "sina").map(item => item.fallback.sym);
-    const [tencentText, sinaText] = await Promise.all([
-      tencentSyms.length ? fetchText(`https://qt.gtimg.cn/q=${tencentSyms.join(",")}`, { signal }, 6000, "gb18030").catch(() => "") : "",
-      sinaSyms.length ? fetchText(`https://hq.sinajs.cn/list=${sinaSyms.join(",")}`, { signal, headers: { Referer: "https://finance.sina.com.cn/" } }, 6000, "gb18030").catch(() => "") : ""
+    const yahooSyms = withFallback.filter(item => item.fallback.src === "yahoo").map(item => item.fallback.sym);
+    const [tencentText, sinaText, yahoo] = await Promise.all([
+      tencentSyms.length ? fetchText(`https://qt.gtimg.cn/q=${tencentSyms.join(",")}`, { signal }, 6000, "gb18030").catch(() => { signal?.throwIfAborted?.(); return ""; }) : "",
+      sinaSyms.length ? fetchText(`https://hq.sinajs.cn/list=${sinaSyms.join(",")}`, { signal, headers: { Referer: "https://finance.sina.com.cn/" } }, 6000, "gb18030").catch(() => { signal?.throwIfAborted?.(); return ""; }) : "",
+      yahooSyms.length ? fetchYahoo(yahooSyms, signal) : new Map()
     ]);
+    signal?.throwIfAborted?.();
     const tencent = parseTencentText(tencentText);
     const sina = parseSinaText(sinaText);
-    const quotes = GLOBAL_INSTRUMENTS.map(instrument => fallbackQuote(instrument, tencent, sina));
+    const quotes = GLOBAL_INSTRUMENTS.map(instrument => fallbackQuote(instrument, tencent, sina, yahoo));
     return quotes.some(item => item.latest !== null) ? quotes : null;
   }
 
@@ -286,6 +313,8 @@ function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now(
       const fallback = await fetchFallbackQuotes(signal).catch(() => null);
       if (fallback) { quotes = fallback; source = "腾讯/新浪全球行情（备用通道）"; }
     }
+    source = quotes.some((item, i) => item.latest !== null && GLOBAL_INSTRUMENTS[i].fallback?.src === "yahoo" && source.includes("备用"))
+      ? "腾讯/新浪/Yahoo 全球行情（备用通道）" : source;
     const missing = quotes.filter(item => item.latest === null).map(item => item.name);
     return {
       fetchedAt: new Date(now()).toISOString(),

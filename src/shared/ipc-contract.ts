@@ -424,7 +424,7 @@ export type StockApi = SectorExplorerApi & {
   onLimitSealTick?(listener: (tick: LimitSealTick) => void): () => void;
   onIndexTick?(listener: (tick: IndexTick) => void): () => void;
   /** 策略实测榜（回测中心）：全市场日线按批回放后的排行榜；statusOnly 只取进度。 */
-  getStrategyLeaderboard?(options?: { refresh?: boolean; statusOnly?: boolean }): Promise<StrategyLeaderboardReport>;
+  getStrategyLeaderboard?(options?: { refresh?: boolean; statusOnly?: boolean; cachedOnly?: boolean }): Promise<StrategyLeaderboardReport>;
   getBatchQuotes?(securities: BatchQuoteRequest[]): Promise<BatchQuoteResult>;
   getLimitEcology?(options?: { forceRefresh?: boolean }): Promise<Record<string, unknown>>;
   ai?: {

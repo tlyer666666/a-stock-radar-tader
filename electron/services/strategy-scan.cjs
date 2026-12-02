@@ -414,6 +414,24 @@ const strategySelectionLoader = createStrategySelectionService({
   assertActive: () => serviceSignal()?.throwIfAborted()
 });
 
+// 「今日操作」实盘记录：每次选股完成后记下当天计划，并用本机日线核对之前的计划。
+const { createDailyPlanJournal } = require("../daily-plan-journal.cjs");
+const dailyPlanJournal = createDailyPlanJournal({
+  file: () => {
+    const directory = typeof dailyBarDirectory === "function" ? dailyBarDirectory() : dailyBarDirectory;
+    return directory ? require("node:path").join(require("node:path").dirname(directory), "daily-plan-journal.json") : null;
+  },
+  readRows: code => dailyBarStore.readLocal(code)
+});
+async function recordDailyPlan(value) {
+  if (!value?.dailyPlan) return;
+  try { value.dailyPlanJournal = await dailyPlanJournal.record(value.dailyPlan); }
+  catch { /* 记录失败不影响选股结果 */ }
+}
+function getDailyPlanJournal() {
+  return dailyPlanJournal.list();
+}
+
 function loadStrategySignals(options, runtime = {}) {
   return strategySelectionLoader.load(options, runtime);
 }
@@ -434,6 +452,7 @@ function scanStrategySignals(rawOptions = {}, runtime = {}) {
     if (!forceRefresh) {
       const saved = await readSavedSelectionReport(cacheKey);
       if (saved) {
+        if (typeof recordDailyPlan === "function") await recordDailyPlan(saved.value);
         strategySignalCache.set(cacheKey, { value: saved.value, expiresAt: Number(saved.expiresAt) });
         return saved.value;
       }
@@ -443,6 +462,8 @@ function scanStrategySignals(rawOptions = {}, runtime = {}) {
     try {
       const value = await loadStrategySignals(options, { forceRefresh });
       serviceRuntime.checkpoint();
+      // 记录「今日操作」实盘计划；单独抽取本函数做测试时没有这个辅助函数，直接跳过。
+      if (typeof recordDailyPlan === "function") await recordDailyPlan(value);
       // A newer load may already have published and removed its generation.
       // Absence is not permission for an older producer to replace that result.
       if (strategySignalLoads.get(cacheKey) === generation) {
@@ -463,6 +484,7 @@ function scanStrategySignals(rawOptions = {}, runtime = {}) {
 
 
 module.exports = {
+  getDailyPlanJournal,
   strategyLeaderboard,
   getStrategyLeaderboardProgress,
   strategySignalLoads,
@@ -594,6 +616,16 @@ function strategyLeaderboard(rawOptions = {}, runtime = {}) {
   const signalTo = leaderboardSignalTo();
   const forceRefresh = rawOptions?.refresh === true;
   const cacheKey = JSON.stringify(["leaderboard-v1", signalTo, leaderboardEngineKey()]);
+  // cachedOnly：只读已算好的榜单（内存 / 磁盘），没有就返回 null，绝不开始几分钟的全市场回放。
+  // 选股工作流的顶部摘要用它，避免打开「策略选股」就在后台跑满 CPU。
+  if (rawOptions?.cachedOnly === true) {
+    if (leaderboardMemory?.cacheKey === cacheKey && leaderboardMemory.expiresAt > Date.now()) return Promise.resolve(leaderboardMemory.value);
+    return readSavedLeaderboard(cacheKey).then(saved => {
+      if (!saved) return null;
+      leaderboardMemory = { cacheKey, expiresAt: Number(saved.expiresAt), value: saved.value };
+      return saved.value;
+    }).catch(() => null);
+  }
   return serviceRuntime.run("selection", JSON.stringify([cacheKey, forceRefresh]), runtime, async () => {
     if (!forceRefresh) {
       if (leaderboardMemory?.cacheKey === cacheKey && leaderboardMemory.expiresAt > Date.now()) return leaderboardMemory.value;

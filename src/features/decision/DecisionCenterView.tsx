@@ -43,7 +43,7 @@ export default function DecisionCenterView({ onOpenStock }: { onOpenStock?: ((se
     }
   };
   return <div className="decision-center">
-    <PageHeading eyebrow="DECISION CENTER" title="决策中心" description="规则化的决策工具集中在这里：AI 的建议会被记下来并在事后核对对错，指标预警替你盯技术信号，多因子和 ETF 轮动按固定规则选标的。都只给信号和记录，不下单。" />
+    <PageHeading eyebrow="DECISION CENTER" title="决策中心" description="AI 给过的买卖建议都记在这里，到期自动核对对没对；其余页签是按固定规则出信号的工具。只给信号，不下单。" />
     <div className="decision-tabs-bar">
       <div className="decision-tabs" role="tablist" aria-label="决策中心功能" onKeyDown={handleTabKeyDown}>
         {DECISION_TABS.map((item, index) => <button key={item.id} ref={node => { tabRefs.current[index] = node; }} type="button" role="tab" id={`decision-tab-${item.id}`} aria-selected={tab === item.id} aria-controls={`decision-panel-${item.id}`} tabIndex={tab === item.id ? 0 : -1}

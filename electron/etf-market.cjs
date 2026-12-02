@@ -164,7 +164,7 @@ function waitWithSignal(promise, signal) {
   });
 }
 
-function createEtfMarket({ fetchJson, now = () => Date.now(), concurrency = 3 } = {}) {
+function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), concurrency = 3 } = {}) {
   if (typeof fetchJson !== "function") throw new TypeError("fetchJson is required");
   let cached = null;
   let pending = null;
@@ -232,6 +232,44 @@ function createEtfMarket({ fetchJson, now = () => Date.now(), concurrency = 3 } 
     return [...byCode.values()].sort((a, b) => (b.amount ?? -1) - (a.amount ?? -1));
   }
 
+  /**
+   * 新浪通道没有盘中 IOPV 与量比：用腾讯批量行情补齐（字段 78 = 实时净值估算 IOPV，49 = 量比），
+   * 每批 60 只、最多 4 批并发；补不到的保持 null，不影响其余字段。
+   */
+  async function enrichFromTencent(items, signal) {
+    if (typeof fetchText !== "function" || !items.length) return 0;
+    const batches = [];
+    for (let i = 0; i < items.length; i += 60) batches.push(items.slice(i, i + 60));
+    const byCode = new Map(items.map(item => [item.code, item]));
+    let enriched = 0;
+    for (let i = 0; i < batches.length; i += 4) {
+      signal?.throwIfAborted?.();
+      const texts = await Promise.all(batches.slice(i, i + 4).map(batch =>
+        fetchText(`https://qt.gtimg.cn/q=${batch.map(item => `${item.secid.startsWith("1.") ? "sh" : "sz"}${item.code}`).join(",")}`, { signal }, 6000, "gb18030")
+          .catch(() => { signal?.throwIfAborted?.(); return ""; })
+      ));
+      signal?.throwIfAborted?.();
+      for (const text of texts) {
+        for (const line of String(text).split(";")) {
+          const match = line.trim().match(/^v_(?:sh|sz)(\d{6})="([^"]*)"/);
+          if (!match) continue;
+          const item = byCode.get(match[1]);
+          const p = match[2].split("~");
+          if (!item || p.length < 80) continue;
+          const iopv = num(p[78]);
+          const volumeRatio = num(p[49]);
+          if (iopv !== null && iopv > 0) {
+            if (item.iopv === null) enriched += 1;
+            item.iopv = iopv;
+            item.premiumPct = item.category === "货币" ? null : premiumPercent(item.latest, iopv);
+          }
+          if (volumeRatio !== null && volumeRatio >= 0) item.volumeRatio = volumeRatio;
+        }
+      }
+    }
+    return enriched;
+  }
+
   async function build(signal, { skipEastmoney = false } = {}) {
     const byCode = new Map();
     const warnings = [];
@@ -257,6 +295,7 @@ function createEtfMarket({ fetchJson, now = () => Date.now(), concurrency = 3 } 
       try {
         const sinaItems = await readSinaFallback(signal);
         if (sinaItems.length > 0) {
+          const enriched = await enrichFromTencent(sinaItems, signal).catch(() => { signal?.throwIfAborted?.(); return 0; });
           return {
             fetchedAt: new Date(now()).toISOString(),
             items: sinaItems,
@@ -264,8 +303,10 @@ function createEtfMarket({ fetchJson, now = () => Date.now(), concurrency = 3 } 
             topThemes: topThemes(sinaItems),
             highPremiumPercent: HIGH_PREMIUM_PERCENT,
             complete: true,
-            source: "新浪财经 ETF 实时行情（备用通道）",
-            warnings: ["东方财富列表通道暂不可用，已自动切换新浪财经 ETF 实时行情（暂不含盘中 IOPV 溢价率与量比）"]
+            source: enriched > 0 ? "新浪财经 ETF 行情 + 腾讯实时净值（备用通道）" : "新浪财经 ETF 实时行情（备用通道）",
+            warnings: [enriched > 0
+              ? `东方财富列表通道暂不可用，已自动切换新浪财经 ETF 行情；溢价率与量比由腾讯实时净值补齐（${enriched}/${sinaItems.length} 只）`
+              : "东方财富列表通道暂不可用，已自动切换新浪财经 ETF 实时行情（暂不含盘中 IOPV 溢价率与量比）"]
           };
         }
       } catch {

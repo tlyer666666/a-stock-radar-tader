@@ -164,7 +164,11 @@ test("global quotes fall back to Tencent/Sina text feeds when the Eastmoney batc
   const urls = [];
   const market = createGlobalMarket({
     now: () => Date.parse("2026-12-02T04:50:00.000Z"),
-    fetchJson: async () => { throw new Error("fetch failed"); },
+    fetchJson: async (url) => {
+      if (url.includes("finance.yahoo.com") && url.includes("TWII")) return { chart: { result: [{ meta: { regularMarketPrice: 41252.01, chartPreviousClose: 41119.6, regularMarketTime: Date.parse("2026-12-02T05:33:00Z") / 1000 } }] } };
+      if (url.includes("finance.yahoo.com")) throw new Error("yahoo offline for this symbol");
+      throw new Error("fetch failed");
+    },
     fetchText: async (url, options) => {
       urls.push(url);
       if (url.includes("qt.gtimg.cn")) {
@@ -191,8 +195,12 @@ test("global quotes fall back to Tencent/Sina text feeds when the Eastmoney batc
   assert.equal(pick("COMEX黄金").latest, 3629.51);
   assert.equal(pick("COMEX黄金").changePct, 0.05, "derived from latest vs previous settle");
   assert.equal(pick("美元兑离岸人民币").latest, 6.6636);
-  assert.equal(pick("台湾加权").latest, null, "instruments without a reliable fallback stay missing, never invented");
-  assert.ok(value.missing.includes("台湾加权"));
+  assert.equal(pick("台湾加权").latest, 41252.01, "Taiwan index comes from the Yahoo fallback");
+  assert.equal(pick("台湾加权").changePct, 0.32);
+  assert.equal(pick("台湾加权").time, "12-02 13:33");
+  assert.equal(pick("美国10年期国债收益率").latest, null, "a failed fallback stays missing, never invented");
+  assert.ok(value.missing.includes("美国10年期国债收益率"));
+  assert.ok(!value.missing.includes("台湾加权"));
   assert.match(value.summary, /道琼斯\+0\.22%/);
   assert.ok(urls.some(url => url.includes("hq.sinajs.cn")) && urls.some(url => url.includes("qt.gtimg.cn")));
 });
