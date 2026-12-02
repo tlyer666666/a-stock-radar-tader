@@ -266,3 +266,125 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
   padding-top: var(--space-sm);
   border-top: 1px solid var(--line-1);
 }
+
+/* 实时涨停热度条 & 实盘驾驶舱交互强化 */
+:root .terminal-shell .cockpit-limitup-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: var(--space-xs) var(--space-md);
+}
+:root .terminal-shell .cockpit-limitup-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+:root .terminal-shell .cockpit-limitup-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  color: var(--up);
+}
+:root .terminal-shell .cockpit-limitup-title b {
+  color: var(--ink-1);
+  font-weight: var(--fw-semibold);
+}
+:root .terminal-shell .cockpit-limitup-title em {
+  font-style: normal;
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+:root .terminal-shell .cockpit-limitup-leaders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+:root .terminal-shell .cockpit-limitup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--ink-1);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+:root .terminal-shell .cockpit-limitup-chip:hover {
+  border-color: var(--up);
+  background: var(--up-soft);
+}
+:root .terminal-shell .cockpit-limitup-chip b {
+  font-weight: var(--fw-medium);
+}
+:root .terminal-shell .cockpit-limitup-chip small {
+  color: var(--up);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+:root .terminal-shell .cockpit-limitup-more {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+:root .terminal-shell .cockpit-holding-live-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+:root .terminal-shell .cockpit-holding-live-main .link-btn {
+  padding: 0;
+}
+:root .terminal-shell .cockpit-news-ai-btn {
+  margin-left: auto;
+}
+:root .terminal-shell .cockpit-news-stock-btn {
+  font-weight: var(--fw-medium);
+}
+
+/* 个股分析页纸面交易折叠收纳 */
+:root .terminal-shell .paper-sim-panel {
+  padding: var(--space-sm) var(--space-md);
+}
+:root .terminal-shell .mw-paper-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-height: 28px;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+:root .terminal-shell .mw-paper-summary::-webkit-details-marker {
+  display: none;
+}
+:root .terminal-shell .mw-paper-summary-main {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+:root .terminal-shell .mw-paper-summary-main b {
+  color: var(--ink-1);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+:root .terminal-shell .mw-paper-body {
+  margin-top: var(--space-md);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--line-1);
+}

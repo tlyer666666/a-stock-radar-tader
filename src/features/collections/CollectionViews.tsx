@@ -849,7 +849,7 @@ export function HoldingsView({
       {hasPaperSwitch && ledgerTab === "paper" ? (
         <>
           <section className="panel holdings-summary-panel">
-            <PanelTitle title="模拟盘总览" subtitle="与驾驶舱及个股分析纸面交易实时同步" icon={WalletCards} badge={`${paperPositions?.length ?? 0} 只`} />
+            <PanelTitle title="模拟盘总览" subtitle="独立模拟演练账户（已从今日驾驶舱移出），与个股分析纸面交易实时同步" icon={WalletCards} badge={`${paperPositions?.length ?? 0} 只`} />
             <div className="fact-grid holdings-summary-grid">
               <Fact label="模拟账户总权益" value={typeof paperMetrics?.equity === "number" ? maskSensitiveText(fmtMoney(paperMetrics.equity), privacyMask) : "--"} />
               <Fact label="模拟持仓市值" value={typeof paperMetrics?.openValue === "number" ? maskSensitiveText(fmtMoney(paperMetrics.openValue), privacyMask) : "--"} />

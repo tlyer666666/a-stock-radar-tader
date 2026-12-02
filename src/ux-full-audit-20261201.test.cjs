@@ -366,3 +366,73 @@ test("TodayCockpitView deduplicates badge, surfaces real holdings KPI & quick-ad
   assert.match(navHtml, /展开更多 8 个工具/);
 });
 
+test("TodayCockpitView separates review and paper simulation cleanly, surfaces live limit-up ribbon and full sentinel actions", () => {
+  const baseProps = {
+    holdings: [],
+    favorites: [{ code: "000858", name: "五粮液", secid: "0.000858", assetType: "stock" }],
+    watchlist: [],
+    limitUps: [
+      { code: "300750", name: "宁德时代", secid: "0.300750", consecutiveBoards: 3, firstSealTime: "09:32:00", changePct: 20.0 },
+      { code: "600519", name: "贵州茅台", secid: "1.600519", consecutiveBoards: 1, firstSealTime: "10:05:00", changePct: 10.0 }
+    ],
+    notesApi: { store: { notes: [] } },
+    tAssistant: { store: { items: [], trades: {} }, runtimes: {} },
+    stockMonitors: { configs: {}, runtimes: {}, latestQuotes: {}, alerts: [] },
+    paperSummary: {
+      equity: 205000,
+      openPnl: 5000,
+      closedCount: 2,
+      winCount: 1,
+      cumulativeReturnPercent: 2.5,
+      portfolioKill: true,
+      normalized: { openPositions: [{ id: "p1", code: "601318", name: "中国平安", shares: 100, entryPrice: 45, latestPrice: 48 }] }
+    },
+    copilotAlerts: [
+      { id: "risk:paper", kind: "risk", tag: "风控", title: "模拟风控提示", detail: "测试", targetView: "holdings" }
+    ],
+    live: true,
+    isDefaultView: true,
+    onToggleDefaultView() {},
+    onOpenStock() {},
+    onNavigate() {}
+  };
+
+  // Preopen: no AI review card, no paper simulation KPI, shows real holdings monitor + live limit-up ribbon
+  const preopenHtml = renderToStaticMarkup(React.createElement(TodayCockpitView, {
+    ...baseProps,
+    phase: { id: "preopen", label: "开盘前", tip: "盘前" }
+  }));
+  assert.doesNotMatch(preopenHtml, /最近 AI 市场复盘策略/);
+  assert.doesNotMatch(preopenHtml, /模拟盘净值/);
+  assert.doesNotMatch(preopenHtml, /模拟风控提示/);
+  assert.match(preopenHtml, /自选与实时盯盘/);
+  assert.match(preopenHtml, /实盘持仓实时盯盘/);
+  assert.match(preopenHtml, /实时涨停/);
+  assert.match(preopenHtml, /最高 3 连板/);
+  assert.match(preopenHtml, /宁德时代/);
+
+  // Intraday: real-time sentinels exclude paper positions (中国平安) and include quick actions (+观察)
+  const intradayHtml = renderToStaticMarkup(React.createElement(TodayCockpitView, {
+    ...baseProps,
+    phase: { id: "intraday", label: "盘中盯盘", tip: "盘中" }
+  }));
+  assert.match(intradayHtml, /实盘实时哨兵/);
+  assert.doesNotMatch(intradayHtml, /中国平安/);
+  assert.doesNotMatch(intradayHtml, /模拟仓状态/);
+  assert.match(intradayHtml, /五粮液/);
+  assert.match(intradayHtml, /观察/);
+  assert.match(intradayHtml, /盘中关联公告与实时快讯/);
+
+  // Afterclose: no AI review / leaderboard card, no paper settlement card
+  const aftercloseHtml = renderToStaticMarkup(React.createElement(TodayCockpitView, {
+    ...baseProps,
+    phase: { id: "afterclose", label: "盘后复盘", tip: "收盘" }
+  }));
+  assert.doesNotMatch(aftercloseHtml, /收盘后 AI 复盘与回看/);
+  assert.doesNotMatch(aftercloseHtml, /当日做T与模拟交易结算/);
+  assert.doesNotMatch(aftercloseHtml, /模拟组合累计已平仓/);
+  assert.match(aftercloseHtml, /当日做T与实盘持仓核对/);
+  assert.match(aftercloseHtml, /今日预警触发与待办/);
+  assert.match(aftercloseHtml, /前往专业复盘/);
+});
+

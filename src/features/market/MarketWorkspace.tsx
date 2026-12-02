@@ -1326,12 +1326,16 @@ export function Dashboard({
       </section>
 
       <section className="panel paper-sim-panel">
-        <PanelTitle
-          title="纸面交易日志"
-          subtitle="基于模拟资金的持仓与盈亏追踪（不接入真实下单）"
-          icon={Bookmark}
-          badge={`总交易 ${paperSummary.normalized.totalTradeCount || 0} 笔`}
-        />
+        <details className="mw-paper-details" open={paperSummary.normalized.openPositions.length > 0 || undefined}>
+          <summary className="mw-paper-summary">
+            <span className="mw-paper-summary-main">
+              <Bookmark size={15} />
+              <b>纸面交易日志（模拟演练）</b>
+              <em className="mw-federation-badge">持仓 {paperSummary.normalized.openPositions.length} 只 · 总交易 {paperSummary.normalized.totalTradeCount || 0} 笔</em>
+            </span>
+            <small>模拟盘统一归档于「持仓股 → 模拟盘持仓」· 点击展开/收起演练明细</small>
+          </summary>
+          <div className="mw-paper-body">
         <div className={`paper-governance-card ${paperSummary.strategyGovernance.stage}`}>
           <div className="paper-governance-head">
             <div>
@@ -1467,6 +1471,8 @@ export function Dashboard({
             </div>
           )}
         </div>
+          </div>
+        </details>
       </section>
 
       <HistoricalStatsPanel

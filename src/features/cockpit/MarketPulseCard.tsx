@@ -65,7 +65,7 @@ export default function MarketPulseCard({
             </span>
           ) : null}
           <span className="cockpit-pulse-actions">
-            <button type="button" className="table-action" onClick={onOpenReview}>看完整复盘</button>
+            <button type="button" className="table-action" onClick={onOpenReview}>专业复盘</button>
             {onAskAi ? <button type="button" className="table-action" onClick={onAskAi}>问 AI 怎么看大盘</button> : null}
           </span>
         </div>
