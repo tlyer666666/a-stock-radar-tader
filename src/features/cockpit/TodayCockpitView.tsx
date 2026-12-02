@@ -58,6 +58,7 @@ import {
 import MarketPulseCard from "./MarketPulseCard";
 import IndexBoard from "./IndexBoard";
 import MarketAnomalyRadar from "./MarketAnomalyRadar";
+import { HotStocksCard, MarketBreadthCard } from "./MarketHeatCards";
 import { applyIndexTick, inMarketStreamWindow, mergeIndexSnapshot, type IndexBoardSnapshot } from "./indexBoardModel";
 import { canOpenAgent, openAgentFor, openAgentForMarket, openAgentWithPrompt } from "../ai-agent/agentModel";
 
@@ -1348,6 +1349,16 @@ export default function TodayCockpitView({
         onOpenStock={onOpenStock}
         onAddToPlan={target => setAdjustTarget(target)}
       />
+
+      <div className="cockpit-heat-grid">
+        <MarketBreadthCard live={live} />
+        <HotStocksCard
+          live={live}
+          holdingCodes={holdingCodeSet}
+          onOpenStock={onOpenStock}
+          onAddToPlan={target => setAdjustTarget(target)}
+        />
+      </div>
 
       {morningPriorities.length > 0 && (
         <section className="panel cockpit-priority-strip" aria-label="今日开盘先盯事项">

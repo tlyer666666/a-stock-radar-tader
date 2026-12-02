@@ -35,6 +35,9 @@ export type PreviewMarketApi = Pick<
   | "getEtfMarket"
   | "getIndexBoard"
   | "getMarketAnomalies"
+  | "getStockTape"
+  | "getHotStocks"
+  | "getMarketBreadth"
   | "subscribeIndexStream"
   | "onIndexTick"
   | "subscribeLimitSeals"
@@ -769,6 +772,53 @@ export function createPreviewMarketMethods(): PreviewMarketApi {
         ],
         source: "浏览器预览演示数据"
       };
+    },
+    async getStockTape(options: { code: string }) {
+      const code = String(options?.code || "600519");
+      const base = code === "600519" ? 1488.99 : 25.6;
+      const pre = Math.round(base / 1.006 * 100) / 100;
+      const step = base > 100 ? 0.01 : 0.01;
+      const ticks = Array.from({ length: 40 }, (_, i) => {
+        const side = (i * 7) % 3 === 0 ? "sell" as const : "buy" as const;
+        const volume = i % 6 === 0 ? 900 + i * 10 : 5 + (i % 9) * 4;
+        const price = Math.round((base - (i % 4) * step) * 100) / 100;
+        const amount = Math.round(price * volume * 100);
+        const sec = 45 - (i % 45);
+        return { seq: 3700 - i, time: `14:${String(22 - Math.floor(i / 6)).padStart(2, "0")}:${String(sec).padStart(2, "0")}`, price, change: 0, volume, amount, side, big: amount >= 1_000_000 };
+      });
+      return {
+        code, name: code === "600519" ? "贵州茅台" : code, fetchedAt: new Date().toISOString(), time: "14:22:45",
+        latest: base, preClose: pre, changePct: Math.round((base / pre - 1) * 10000) / 100,
+        bids: [0, 1, 2, 3, 4].map(i => ({ price: Math.round((base - (i + 1) * step) * 100) / 100, volume: 3 + i * 7 })),
+        asks: [0, 1, 2, 3, 4].map(i => ({ price: Math.round((base + i * step) * 100) / 100, volume: 2 + i * 11 })),
+        outerVolume: 20083, innerVolume: 14438, commissionRatio: -58.14,
+        ticks,
+        tickSummary: { count: 120, buyAmount: 55438250, sellAmount: 29207406, bigBuyAmount: 42173678, bigSellAmount: 12667086, bigBuyCount: 18, bigSellCount: 9, netBigAmount: 29506592, from: "14:15:42", to: "14:22:45" },
+        bigOrderThreshold: 1_000_000, source: "浏览器预览演示数据"
+      };
+    },
+    async getHotStocks(options?: { period?: "hour" | "day" }) {
+      const rows: Array<[string, string, number, string, string, string[]]> = [
+        ["002242", "九阳股份", -1.53, "持续上榜", "", ["净水概念", "智能家居"]],
+        ["000158", "常山北明", 10.01, "5天5板", "华为昇腾+算力+词元工厂", ["算力租赁", "ERP概念"]],
+        ["600410", "华胜天成", 10.0, "持续上榜", "华为算力+算力服务+此前涨幅较大", ["云计算", "网络安全"]],
+        ["300750", "宁德时代", 4.82, "新进榜", "固态电池+储能订单", ["固态电池", "储能"]],
+        ["603881", "数据港", 10.02, "2天2板", "算力IDC+液冷", ["东数西算", "液冷服务器"]],
+        ["601318", "中国平安", 0.85, "持续上榜", "", ["保险", "MSCI中国"]]
+      ];
+      return {
+        period: options?.period === "day" ? "day" as const : "hour" as const,
+        fetchedAt: new Date().toISOString(),
+        items: rows.map(([code, name, changePct, popularity, reason, concepts], i) => ({ rank: i + 1, code, name, changePct, heat: 1_600_000 - i * 120_000, rankChange: 0, reason, detail: reason, concepts, popularity })),
+        source: "浏览器预览演示数据"
+      };
+    },
+    async getMarketBreadth() {
+      const buckets = [
+        ["limitUp", "涨停", "up", 83], ["gt7", ">7%", "up", 115], ["5to7", "5~7%", "up", 231], ["3to5", "3~5%", "up", 585], ["0to3", "0~3%", "up", 2657],
+        ["flat", "平", "flat", 154], ["0toM3", "0~-3%", "down", 1449], ["M3toM5", "-3~-5%", "down", 92], ["M5toM7", "-5~-7%", "down", 14], ["ltM7", "<-7%", "down", 4], ["limitDown", "跌停", "down", 0]
+      ].map(([id, label, tone, count]) => ({ id: String(id), label: String(label), tone: tone as "up" | "down" | "flat", count: Number(count) }));
+      return { date: previewShanghaiDate(), fetchedAt: new Date().toISOString(), buckets, up: 3671, down: 1559, flat: 154, total: 5384, limitUp: 83, limitDown: 0, temperature: 68, mood: "偏暖", source: "浏览器预览演示数据" };
     },
     // 浏览器预览的实时推送：订阅后每 1.5 秒随机挑几个指数跳一下，用来检查跳动闪烁和推送标识。
     async subscribeIndexStream(options?: { active?: boolean }) {

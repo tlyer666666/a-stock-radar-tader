@@ -93,6 +93,9 @@ export const MAIN_IPC_CHANNELS = [
   "market:analyze",
   "market:analyze-sector",
   "market:anomalies",
+  "market:breadth",
+  "market:hot-stocks",
+  "market:stock-tape",
   "market:batch-quotes",
   "market:index-board",
   "market:index-stream",
@@ -374,6 +377,22 @@ export type MarketAnomalySnapshot = {
   source: string;
 };
 
+export type StockTapeLevel = { price: number; volume: number | null };
+export type StockTapeTick = { seq: number; time: string; price: number; change: number | null; volume: number | null; amount: number | null; side: "buy" | "sell" | "neutral"; big: boolean };
+export type StockTapeSnapshot = {
+  code: string; name: string; fetchedAt: string; time: string;
+  latest: number | null; preClose: number | null; changePct: number | null;
+  bids: StockTapeLevel[]; asks: StockTapeLevel[];
+  outerVolume: number | null; innerVolume: number | null; commissionRatio: number | null;
+  ticks: StockTapeTick[];
+  tickSummary: { count: number; buyAmount: number; sellAmount: number; bigBuyAmount: number; bigSellAmount: number; bigBuyCount: number; bigSellCount: number; netBigAmount: number; from: string; to: string };
+  bigOrderThreshold: number; source: string;
+};
+export type HotStockItem = { rank: number; code: string; name: string; changePct: number | null; heat: number | null; rankChange: number | null; reason: string; detail: string; concepts: string[]; popularity: string };
+export type HotStockList = { period: "hour" | "day"; fetchedAt: string; items: HotStockItem[]; source: string };
+export type MarketBreadthBucket = { id: string; label: string; tone: "up" | "down" | "flat"; count: number };
+export type MarketBreadthSnapshot = { date: string; fetchedAt: string; buckets: MarketBreadthBucket[]; up: number; down: number; flat: number; total: number; limitUp: number; limitDown: number; temperature: number; mood: string; source: string };
+
 export type StockApi = SectorExplorerApi & {
   search(query: string): Promise<Security[]>;
   analyze(security: Security | string, options?: { forceRefresh?: boolean }): Promise<AnalysisPayload>;
@@ -386,6 +405,9 @@ export type StockApi = SectorExplorerApi & {
   getEtfRotation?(config?: Partial<EtfRotationConfig>): Promise<EtfRotationReport>;
   screenFactors?(input?: { strategyId?: string; top?: number }): Promise<FactorScreenResult>;
   getIndexBoard?(options?: { forceRefresh?: boolean; withTrends?: boolean }): Promise<IndexBoardSnapshot>;
+  getStockTape?(options: { code: string; forceRefresh?: boolean }): Promise<StockTapeSnapshot>;
+  getHotStocks?(options?: { period?: "hour" | "day"; forceRefresh?: boolean }): Promise<HotStockList>;
+  getMarketBreadth?(options?: { forceRefresh?: boolean }): Promise<MarketBreadthSnapshot>;
   getMarketAnomalies?(options?: { category?: MarketAnomalyCategory; limit?: number; forceRefresh?: boolean }): Promise<MarketAnomalySnapshot>;
   alertRules?(input?: AlertRulesRequest): Promise<AlertRulesState>;
   /** 代码 → 同花顺行业；查不到的代码不出现在结果里。 */

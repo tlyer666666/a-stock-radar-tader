@@ -15,6 +15,9 @@ function registerMarketIpc({
   getEtfMarket,
   getIndexBoard = async () => { throw new Error("指数行情暂不可用"); },
   getMarketAnomalies = async () => { throw new Error("盘口异动雷达暂不可用"); },
+  getStockTape = async () => { throw new Error("个股盘口暂不可用"); },
+  getHotStocks = async () => { throw new Error("热股榜暂不可用"); },
+  getMarketBreadth = async () => { throw new Error("涨跌分布暂不可用"); },
   subscribeIndexStream = () => ({ active: false, connected: 0, total: 0, lastTickAt: "", quotes: [] }),
   subscribeLimitSeals = () => ({ active: false, items: [] }),
   alertRules = null,
@@ -46,6 +49,15 @@ function registerMarketIpc({
   handleTrustedIpc("bond:list", (_, options = {}) => getConvertibleBonds(options));
   handleTrustedIpc("etf:list", (_, options = {}) => getEtfMarket({ forceRefresh: options?.forceRefresh === true }));
   handleTrustedIpc("market:index-board", (_, options = {}) => getIndexBoard({ forceRefresh: options?.forceRefresh === true, withTrends: options?.withTrends !== false }));
+  handleTrustedIpc("market:stock-tape", (_, options = {}) => getStockTape({
+    code: typeof options?.code === "string" ? options.code.slice(0, 6) : "",
+    forceRefresh: options?.forceRefresh === true
+  }));
+  handleTrustedIpc("market:hot-stocks", (_, options = {}) => getHotStocks({
+    period: options?.period === "day" ? "day" : "hour",
+    forceRefresh: options?.forceRefresh === true
+  }));
+  handleTrustedIpc("market:breadth", (_, options = {}) => getMarketBreadth({ forceRefresh: options?.forceRefresh === true }));
   handleTrustedIpc("market:anomalies", (_, options = {}) => getMarketAnomalies({
     category: typeof options?.category === "string" ? options.category : "all",
     limit: options?.limit,
