@@ -775,3 +775,22 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
 :root .terminal-shell .stock-peers-more { align-self: center; }
 :root .terminal-shell .stock-peers-panel .rise { color: var(--up); }
 :root .terminal-shell .stock-peers-panel .fall { color: var(--down); }
+
+/* —— 个股页龙虎榜 —— */
+:root .terminal-shell .stock-dragon-panel { display: flex; flex-direction: column; gap: var(--space-sm); }
+:root .terminal-shell .stock-dragon-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+:root .terminal-shell .stock-dragon-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+:root .terminal-shell .stock-dragon-title h3 { margin: 0; font-size: var(--fs-md); color: var(--ink-1); }
+:root .terminal-shell .stock-dragon-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+:root .terminal-shell .stock-dragon-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+:root .terminal-shell .stock-dragon-facts > div { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line-1); border-radius: var(--radius-sm); background: var(--surface-2); font-variant-numeric: tabular-nums; }
+:root .terminal-shell .stock-dragon-facts span { font-size: var(--fs-2xs); color: var(--ink-3); }
+:root .terminal-shell .stock-dragon-facts b { font-size: var(--fs-md); color: var(--ink-1); }
+:root .terminal-shell .stock-dragon-facts small { font-size: var(--fs-2xs); color: var(--ink-3); }
+:root .terminal-shell .stock-dragon-desks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+:root .terminal-shell .stock-dragon-desks-label { font-size: var(--fs-xs); color: var(--ink-2); font-weight: var(--fw-semibold); }
+:root .terminal-shell .stock-dragon-desk { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid var(--line-2); border-radius: var(--radius-full); background: var(--surface-2); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+:root .terminal-shell .stock-dragon-desk.rise small { color: var(--up); }
+:root .terminal-shell .stock-dragon-desk.fall small { color: var(--down); }
+:root .terminal-shell .stock-dragon-panel .rise { color: var(--up); }
+:root .terminal-shell .stock-dragon-panel .fall { color: var(--down); }

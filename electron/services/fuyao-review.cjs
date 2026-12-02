@@ -135,7 +135,9 @@ async function getFuyaoReviewSnapshot(options = {}) {
         desks: value.dragonTiger.desks.slice(0, 6),
         byCode: Object.fromEntries(value.dragonTiger.stocks.slice(0, 200).map((row) => [row.code, { name: row.name, changePct: row.changePct, net: row.net, buy: row.buy, sell: row.sell,
           orgNet: row.orgNet, hotMoneyNet: row.hotMoneyNet, reason: row.reason, concepts: row.concepts, days: row.days,
-          desks: value.dragonTiger.desks.filter((desk) => desk.stocks.some((item) => item.code === row.code)).map((desk) => desk.name).slice(0, 4) }]))
+          orgBuyCount: row.orgBuyCount ?? null, orgSellCount: row.orgSellCount ?? null, netRate: row.netRate ?? null,
+          desks: (Array.isArray(row.desks) ? row.desks : []).map((desk) => desk.name).slice(0, 4),
+          deskDetails: (Array.isArray(row.desks) ? row.desks : []).slice(0, 6) }]))
       } : null,
       anomalies: value.anomalies ? value.anomalies.rows.slice(0, 30) : null,
       warnings

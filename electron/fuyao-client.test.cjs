@@ -136,6 +136,32 @@ test('special data: limit-up pool pages by Shanghai day start, ladder tiers and 
   assert.equal(lhb.desks[0].stocks[0].net, 2e7);
 });
 
+test('dragon-tiger merges hot-money desks (only on board_type=hot_money) and org seat counts into each stock', async () => {
+  const calls = [];
+  const c = client({
+    '/api/a-share/special-data/dragon-tiger-list': (url) => {
+      const params = Object.fromEntries(url.searchParams);
+      if (params.board_type === 'hot_money') return { code: 0, data: { trade_date: '2026-12-01', stock_items: [], hot_money_items: [
+        { name: '章盟主', buying: 3e7, rows: [{ thscode: '600002.SH', ticker: '600002', name: '乙', change: 0.1, hot_money_item_net_value: 2e7, limit_reason: '机器人' }] },
+        { name: '赵老哥', buying: 1e7, rows: [{ thscode: '600002.SH', ticker: '600002', name: '乙', hot_money_item_net_value: -5e6 }] }] } };
+      if (params.board_type === 'org') return { code: 0, data: { trade_date: '2026-12-01', stock_items: [{ thscode: '600002.SH', ticker: '600002', name: '乙', org_buy_num: 3, org_sell_num: 1 }], hot_money_items: [] } };
+      return { code: 0, data: { trade_date: '2026-12-01', count: 2, hot_money_items: [], stock_items: [
+        { thscode: '600002.SH', ticker: '600002', name: '乙', change: 0.0998, net_value: 1.2e8, org_net_value: 5e7, hot_money_net_value: 1.5e7, concept_list: [{ name: '机器人' }, { name: '减速器' }] },
+        { thscode: '600003.SH', ticker: '600003', name: '丙', change: -0.05, net_value: -3e7 }] } };
+    }
+  }, calls);
+  const lhb = await c.dragonTiger();
+  assert.deepEqual(calls.map(call => call.params.board_type).sort(), ['all', 'hot_money', 'org']);
+  const yi = lhb.stocks.find(row => row.code === '600002');
+  assert.deepEqual(yi.concepts, ['机器人', '减速器'], 'concept objects become names, not "[object Object]"');
+  assert.equal(yi.orgBuyCount, 3);
+  assert.equal(yi.orgSellCount, 1);
+  assert.deepEqual(yi.desks, [{ name: '章盟主', net: 2e7 }, { name: '赵老哥', net: -5e6 }]);
+  assert.deepEqual(lhb.stocks.find(row => row.code === '600003').desks, []);
+  assert.equal(lhb.desks.length, 2);
+  assert.equal(lhb.desks[0].stocks[0].changePct, 10);
+});
+
 test('成交额量纲校验：换手率不会被当成成交额，缺失量/价时保留原值', async () => {
   const daily = (item) => client({ '/api/a-share/prices/historical': { code: 0, data: { item: [item] } } });
   const row = (patch) => ({ date_ms: dayMs('2026-10-22'), open_price: 9, high_price: 11, low_price: 8, close_price: 10, volume: 123400, ...patch });
