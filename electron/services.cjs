@@ -99,8 +99,19 @@ async function getFundamentals(code, options = {}) {
   return fundamentals.load(code, { signal: options?.signal || serviceSignal() });
 }
 // 驾驶舱指数条（同花顺手机版首页的指数区：上证、深证、创业板、科创50、北证50、沪深300 等）。
+const { fetchArrayBufferWithPolicy } = require("./http-client.cjs");
 const { createIndexBoard } = require("./index-board.cjs");
-const indexBoard = createIndexBoard({ fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs) });
+const indexBoard = createIndexBoard({
+  fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs),
+  fetchText: async (url, options = {}, timeoutMs = 6000, encoding = "gb18030") => {
+    const buffer = await fetchArrayBufferWithPolicy(url, options, {
+      timeoutMs,
+      retries: 1,
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/138.0.0.0 Safari/537.36" }
+    });
+    return new TextDecoder(encoding).decode(buffer);
+  }
+});
 async function getIndexBoard(options = {}) {
   return indexBoard.load({ forceRefresh: options?.forceRefresh === true, withTrends: options?.withTrends !== false, signal: options?.signal || serviceSignal() });
 }

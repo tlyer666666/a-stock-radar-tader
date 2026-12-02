@@ -29,5 +29,6 @@ export type EtfMarketSnapshot = {
   topThemes: Array<Pick<EtfItem, "code" | "name" | "secid" | "changePct" | "amount">>;
   highPremiumPercent: number;
   complete: boolean;
+  source?: string | undefined;
   warnings: string[];
 };

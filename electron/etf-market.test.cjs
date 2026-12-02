@@ -177,3 +177,60 @@ test("M-9: readGroup caps pagination at 50 pages and stops early when a page ret
   assert.equal(pageCalls.byBucket.get("MK0022"), 2, "pagination must break immediately on empty diff");
   assert.ok(snapshot.items.length >= 50);
 });
+
+test("falls back seamlessly to Sina ETF market when Eastmoney clist resets sockets, and respects cooldown", async () => {
+  let clock = Date.parse("2026-12-02T04:00:00.000Z");
+  let eastCalls = 0;
+  let sinaCalls = 0;
+  const sinaRows = [
+    { symbol: "sh511360", code: "511360", name: "短融ETF海富通", trade: "114.231", changepercent: 0.004, settlement: "114.226", open: "114.230", high: "114.232", low: "114.228", volume: 239454358, amount: 27352889987, mktcap: 9428519.77, turnoverratio: 29.91 },
+    { symbol: "sh513310", code: "513310", name: "中韩半导体ETF华泰柏瑞", trade: "3.852", changepercent: 2.995, settlement: "3.740", open: "3.760", high: "3.900", low: "3.750", volume: 50000000, amount: 1920000000, mktcap: 980000, turnoverratio: 19.6 },
+    { symbol: "sz159937", code: "159937", name: "黄金9999", trade: "5.820", changepercent: 0.45, settlement: "5.794", open: "5.800", high: "5.840", low: "5.790", volume: 66000000, amount: 384245869, mktcap: 1500000, turnoverratio: 2.5 },
+    { symbol: "sh511880", code: "511880", name: "银华日利", trade: "100.120", changepercent: 0.001, settlement: "100.119", open: "100.119", high: "100.122", low: "100.118", volume: 20000000, amount: 2002400000, mktcap: 8000000, turnoverratio: 2.5 },
+    { symbol: "sh510300", code: "510300", name: "沪深300ETF", trade: "4.146", changepercent: -0.31, settlement: "4.159", open: "4.156", high: "4.168", low: "4.128", volume: 431957900, amount: 1791212626, mktcap: 35000000, turnoverratio: 0.51 },
+    { symbol: "sz158055", code: "158055", name: "创算力", trade: "1.420", changepercent: 5.05, settlement: "1.352", open: "1.360", high: "1.430", low: "1.355", volume: 120000000, amount: 170000000, mktcap: 200000, turnoverratio: 8.5 }
+  ];
+  const market = createEtfMarket({
+    now: () => clock,
+    fetchJson: async (url) => {
+      if (url.includes("eastmoney.com")) {
+        eastCalls += 1;
+        throw new Error("fetch failed");
+      }
+      if (url.includes("sina.com.cn")) {
+        sinaCalls += 1;
+        const page = Number(new URL(url).searchParams.get("page"));
+        return page === 1 ? sinaRows : [];
+      }
+      throw new Error(`unexpected url: ${url}`);
+    }
+  });
+
+  const first = await market.load();
+  assert.equal(first.items.length, 6);
+  assert.equal(first.complete, true);
+  assert.match(first.source, /新浪财经/);
+  assert.match(first.warnings[0], /自动切换新浪财经/);
+  const byCode = Object.fromEntries(first.items.map(item => [item.code, item]));
+  assert.equal(byCode["511360"].category, "债券");
+  assert.equal(byCode["511360"].t0, true);
+  assert.equal(byCode["511360"].scale, 94285197700);
+  assert.equal(byCode["513310"].category, "跨境");
+  assert.equal(byCode["159937"].category, "商品");
+  assert.equal(byCode["511880"].category, "货币");
+  assert.equal(byCode["510300"].category, "宽基");
+  assert.equal(byCode["510300"].t0, false);
+  assert.equal(byCode["158055"].category, "行业主题");
+  assert.equal(first.topThemes[0].code, "158055");
+
+  // After 30s cache expires (still within 5m Eastmoney cooldown), normal load goes straight to Sina
+  const eastAfterFirst = eastCalls;
+  clock += 40_000;
+  await market.load();
+  assert.equal(eastCalls, eastAfterFirst, "must skip Eastmoney during 5m outage cooldown");
+  assert.equal(sinaCalls, 2);
+
+  // forceRefresh retries Eastmoney first to detect recovery
+  await market.load({ forceRefresh: true });
+  assert.ok(eastCalls > eastAfterFirst, "forceRefresh must probe Eastmoney again");
+});

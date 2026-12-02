@@ -201,7 +201,7 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
         : <div className="bond-empty" role={snapshot ? undefined : "status"}>{snapshot ? "没有符合条件的 ETF。" : "正在读取全市场 ETF 行情…"}</div>}
       {rows.length > limit && <button type="button" className="secondary-btn bond-more" onClick={() => setLimit(value => value + PAGE)}>再显示 {Math.min(PAGE, rows.length - limit)} 只（共 {rows.length} 只）</button>}
     </section>
-    <p className="bond-source">数据：东方财富 ETF 行情 · 规模为场内总市值 · 实时净值为交易所盘中估算（IOPV），仅供参考</p>
+    <p className="bond-source">数据：{snapshot?.source || "东方财富 ETF 行情"} · 规模为场内总市值 · 实时净值为交易所盘中估算（IOPV），仅供参考</p>
     <QuickPlanModal target={planTarget} onClose={() => setPlanTarget(null)}
       onSaved={res => { setPlannedCodes(prev => new Set(prev).add(res.code)); onShowToast?.(res.message); }}
       onError={message => onShowToast?.(message)} />
