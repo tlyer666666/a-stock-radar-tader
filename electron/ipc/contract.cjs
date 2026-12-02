@@ -74,6 +74,7 @@ const MAIN_IPC_CHANNELS = Object.freeze([
   "holdings:save",
   "market:analyze",
   "market:analyze-sector",
+  "market:anomalies",
   "market:batch-quotes",
   "market:chart",
   "market:concept-chain",
@@ -341,6 +342,7 @@ const NO_ARG_CHANNELS = new Set([
 const OPTIONAL_OBJECT_CHANNELS = new Set([
   "bond:list",
   "etf:list",
+  "market:anomalies",
   "market:index-board",
   "market:index-stream",
   "ths-web:show",

@@ -104,6 +104,17 @@ const indexBoard = createIndexBoard({ fetchJson: (url, options, timeoutMs) => _r
 async function getIndexBoard(options = {}) {
   return indexBoard.load({ forceRefresh: options?.forceRefresh === true, withTrends: options?.withTrends !== false, signal: options?.signal || serviceSignal() });
 }
+// 盘口异动雷达（短线精灵：极速拉升、大笔买入/卖出、急速跳水、封涨跌停板）。
+const { createMarketAnomalies } = require("./market-anomalies.cjs");
+const marketAnomalies = createMarketAnomalies({ fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs) });
+async function getMarketAnomalies(options = {}) {
+  return marketAnomalies.load({
+    category: options?.category,
+    limit: options?.limit,
+    forceRefresh: options?.forceRefresh === true,
+    signal: options?.signal || serviceSignal()
+  });
+}
 /** 指数实时推送的 1 秒快照轮询（不走缓存，返回 stock 字段格式，供 index-stream.cjs 与 SSE 推送合并）。 */
 async function pollIndexQuotes(options = {}) {
   return indexBoard.pollRaw({ signal: options?.signal || serviceSignal() });
@@ -284,6 +295,7 @@ module.exports = {
   getGlobalMarkets,
   getGlobalNews,
   getIndexBoard,
+  getMarketAnomalies,
   getFundamentals,
   pollIndexQuotes,
   getBatchQuotes,

@@ -388,3 +388,154 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
   padding-top: var(--space-sm);
   border-top: 1px solid var(--line-1);
 }
+
+/* 盘口异动雷达（短线精灵：极速拉升 · 大手笔买卖） */
+:root .terminal-shell .cockpit-anomaly-radar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+:root .terminal-shell .cockpit-anomaly-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+:root .terminal-shell .cockpit-anomaly-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+:root .terminal-shell .cockpit-anomaly-title h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  color: var(--ink-1);
+}
+:root .terminal-shell .cockpit-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  flex-shrink: 0;
+}
+:root .terminal-shell .cockpit-live-dot.is-live {
+  background: var(--up);
+  box-shadow: 0 0 0 3px var(--up-soft);
+  animation: cockpit-radar-pulse 1.8s ease-in-out infinite;
+}
+@keyframes cockpit-radar-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+:root .terminal-shell .cockpit-anomaly-tools {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+:root .terminal-shell .cockpit-anomaly-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+:root .terminal-shell .cockpit-anomaly-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+:root .terminal-shell .cockpit-anomaly-tab:hover {
+  border-color: var(--line-3);
+  color: var(--ink-1);
+}
+:root .terminal-shell .cockpit-anomaly-tab.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
+}
+:root .terminal-shell .cockpit-anomaly-hot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--surface-2);
+}
+:root .terminal-shell .cockpit-anomaly-hot-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--up);
+  flex-shrink: 0;
+}
+:root .terminal-shell .cockpit-anomaly-hot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+:root .terminal-shell .cockpit-anomaly-table-wrap {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+}
+:root .terminal-shell .cockpit-anomaly-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-2);
+}
+:root .terminal-shell .cockpit-anomaly-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+:root .terminal-shell .cockpit-anomaly-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
+:root .terminal-shell .cockpit-anomaly-badge.tone-up {
+  background: var(--up-soft);
+  color: var(--up);
+}
+:root .terminal-shell .cockpit-anomaly-badge.tone-down {
+  background: var(--down-soft);
+  color: var(--down);
+}
+:root .terminal-shell .cockpit-anomaly-badge.tone-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+:root .terminal-shell .cockpit-anomaly-detail {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+:root .terminal-shell .cockpit-anomaly-whale {
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-semibold);
+}
+:root .terminal-shell .cockpit-anomaly-mine td {
+  background: var(--selected-bg);
+}

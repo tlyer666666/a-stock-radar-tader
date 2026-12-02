@@ -34,6 +34,7 @@ export type PreviewMarketApi = Pick<
   | "getConvertibleBonds"
   | "getEtfMarket"
   | "getIndexBoard"
+  | "getMarketAnomalies"
   | "subscribeIndexStream"
   | "onIndexTick"
   | "subscribeLimitSeals"
@@ -741,6 +742,31 @@ export function createPreviewMarketMethods(): PreviewMarketApi {
       });
       return { fetchedAt: new Date().toISOString(), tradingDate: date, indices,
         totals: { amount: 7.24e11, up: 2901, down: 2273, flat: 119, scope: "沪深两市（不含北交所）" }, source: "浏览器预览演示数据" };
+    },
+    async getMarketAnomalies(options?: { category?: "all" | "surge" | "big-buy" | "big-sell" | "dive" | "limit"; limit?: number }) {
+      const category = options?.category || "all";
+      const sample = [
+        { id: "112954-300750-8193-0", time: "11:29:54", timeNum: 112954, code: "300750", secid: "0.300750", name: "宁德时代", typeCode: 8193, typeLabel: "大笔买入", category: "big-buy" as const, tone: "up" as const, price: 242.5, changePct: 4.82, shares: 245000, hands: 2450, amount: 59412500, detail: "5,941万 · 2,450手" },
+        { id: "112952-603881-4-1", time: "11:29:52", timeNum: 112952, code: "603881", secid: "1.603881", name: "数据港", typeCode: 4, typeLabel: "封涨停板", category: "limit" as const, tone: "up" as const, price: 20.86, changePct: 10.02, shares: 21623975, hands: 216240, amount: 451076118, detail: "封单 4.51亿 (21.62万手)" },
+        { id: "112951-603881-8201-2", time: "11:29:51", timeNum: 112951, code: "603881", secid: "1.603881", name: "数据港", typeCode: 8201, typeLabel: "火箭发射", category: "surge" as const, tone: "up" as const, price: 20.62, changePct: 8.75, shares: null, hands: null, amount: null, detail: "急速拉升至 +8.75%" },
+        { id: "112948-300750-8201-3", time: "11:29:48", timeNum: 112948, code: "300750", secid: "0.300750", name: "宁德时代", typeCode: 8201, typeLabel: "火箭发射", category: "surge" as const, tone: "up" as const, price: 241.2, changePct: 4.26, shares: null, hands: null, amount: null, detail: "急速拉升至 +4.26%" },
+        { id: "112945-002594-64-4", time: "11:29:45", timeNum: 112945, code: "002594", secid: "0.002594", name: "比亚迪", typeCode: 64, typeLabel: "有大买盘", category: "big-buy" as const, tone: "up" as const, price: 298.4, changePct: 2.35, shares: 92000, hands: 920, amount: 27452800, detail: "2,745万 · 920手" },
+        { id: "112940-600519-8194-5", time: "11:29:40", timeNum: 112940, code: "600519", secid: "1.600519", name: "贵州茅台", typeCode: 8194, typeLabel: "大笔卖出", category: "big-sell" as const, tone: "down" as const, price: 1512.0, changePct: -0.68, shares: 11500, hands: 115, amount: 17388000, detail: "1,739万 · 115手" },
+        { id: "112936-300059-8204-6", time: "11:29:36", timeNum: 112936, code: "300059", secid: "0.300059", name: "东方财富", typeCode: 8204, typeLabel: "高台跳水", category: "dive" as const, tone: "down" as const, price: 23.15, changePct: -2.41, shares: null, hands: null, amount: null, detail: "急速下挫至 -2.41%" },
+        { id: "112931-000151-16-7", time: "11:29:31", timeNum: 112931, code: "000151", secid: "0.000151", name: "中成股份", typeCode: 16, typeLabel: "打开涨停", category: "limit" as const, tone: "warn" as const, price: 9.88, changePct: 8.92, shares: null, hands: null, amount: null, detail: "涨停开板分歧" }
+      ];
+      const items = category === "all" ? sample : sample.filter(item => item.category === category);
+      return {
+        fetchedAt: new Date().toISOString(),
+        category,
+        items,
+        counts: { total: items.length, marketTotal: 6791, surge: 2, bigBuy: 2, bigSell: 1, dive: 1, limit: 2 },
+        hotStocks: [
+          { code: "603881", secid: "1.603881", name: "数据港", count: 2, latestTime: "11:29:52", latestLabel: "封涨停板", changePct: 10.02, totalAmount: 451076118 },
+          { code: "300750", secid: "0.300750", name: "宁德时代", count: 2, latestTime: "11:29:54", latestLabel: "大笔买入", changePct: 4.82, totalAmount: 59412500 }
+        ],
+        source: "浏览器预览演示数据"
+      };
     },
     // 浏览器预览的实时推送：订阅后每 1.5 秒随机挑几个指数跳一下，用来检查跳动闪烁和推送标识。
     async subscribeIndexStream(options?: { active?: boolean }) {

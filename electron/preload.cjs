@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld("stockApi", {
   getEtfRotation: (config = {}) => invoke("etf:rotation", config),
   screenFactors: (input = {}) => invoke("screen:factors", input),
   getIndexBoard: (options = {}) => invoke("market:index-board", options),
+  getMarketAnomalies: (options = {}) => invoke("market:anomalies", options),
   alertRules: (input = {}) => invoke("alerts:rules", input),
   getStockIndustries: (codes = []) => invoke("market:industries", codes),
   subscribeIndexStream: (options = {}) => invoke("market:index-stream", options),

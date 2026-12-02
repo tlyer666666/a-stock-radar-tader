@@ -14,6 +14,7 @@ function registerMarketIpc({
   getConvertibleBonds,
   getEtfMarket,
   getIndexBoard = async () => { throw new Error("指数行情暂不可用"); },
+  getMarketAnomalies = async () => { throw new Error("盘口异动雷达暂不可用"); },
   subscribeIndexStream = () => ({ active: false, connected: 0, total: 0, lastTickAt: "", quotes: [] }),
   subscribeLimitSeals = () => ({ active: false, items: [] }),
   alertRules = null,
@@ -45,6 +46,11 @@ function registerMarketIpc({
   handleTrustedIpc("bond:list", (_, options = {}) => getConvertibleBonds(options));
   handleTrustedIpc("etf:list", (_, options = {}) => getEtfMarket({ forceRefresh: options?.forceRefresh === true }));
   handleTrustedIpc("market:index-board", (_, options = {}) => getIndexBoard({ forceRefresh: options?.forceRefresh === true, withTrends: options?.withTrends !== false }));
+  handleTrustedIpc("market:anomalies", (_, options = {}) => getMarketAnomalies({
+    category: typeof options?.category === "string" ? options.category : "all",
+    limit: options?.limit,
+    forceRefresh: options?.forceRefresh === true
+  }));
   handleTrustedIpc("market:seal-stream", (_, input = {}) => subscribeLimitSeals({
     owner: String(input?.owner || "default"),
     codes: Array.isArray(input?.codes) ? input.codes : [],

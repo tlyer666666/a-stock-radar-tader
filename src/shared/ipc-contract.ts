@@ -92,6 +92,7 @@ export const MAIN_IPC_CHANNELS = [
   "holdings:save",
   "market:analyze",
   "market:analyze-sector",
+  "market:anomalies",
   "market:batch-quotes",
   "market:index-board",
   "market:index-stream",
@@ -316,6 +317,55 @@ export type StrategySignalScanResult = Record<string, unknown> & {
   } | null;
 };
 
+export type MarketAnomalyCategory = "all" | "surge" | "big-buy" | "big-sell" | "dive" | "limit";
+
+export type MarketAnomalyItem = {
+  id: string;
+  time: string;
+  timeNum: number;
+  code: string;
+  secid: string;
+  name: string;
+  typeCode: number;
+  typeLabel: string;
+  category: Exclude<MarketAnomalyCategory, "all">;
+  tone: "up" | "down" | "warn";
+  price: number | null;
+  changePct: number | null;
+  shares: number | null;
+  hands: number | null;
+  amount: number | null;
+  detail: string;
+};
+
+export type MarketAnomalyHotStock = {
+  code: string;
+  secid: string;
+  name: string;
+  count: number;
+  latestTime: string;
+  latestLabel: string;
+  changePct: number | null;
+  totalAmount: number;
+};
+
+export type MarketAnomalySnapshot = {
+  fetchedAt: string;
+  category: MarketAnomalyCategory;
+  items: MarketAnomalyItem[];
+  counts: {
+    total: number;
+    marketTotal: number;
+    surge: number;
+    bigBuy: number;
+    bigSell: number;
+    dive: number;
+    limit: number;
+  };
+  hotStocks: MarketAnomalyHotStock[];
+  source: string;
+};
+
 export type StockApi = SectorExplorerApi & {
   search(query: string): Promise<Security[]>;
   analyze(security: Security | string, options?: { forceRefresh?: boolean }): Promise<AnalysisPayload>;
@@ -328,6 +378,7 @@ export type StockApi = SectorExplorerApi & {
   getEtfRotation?(config?: Partial<EtfRotationConfig>): Promise<EtfRotationReport>;
   screenFactors?(input?: { strategyId?: string; top?: number }): Promise<FactorScreenResult>;
   getIndexBoard?(options?: { forceRefresh?: boolean; withTrends?: boolean }): Promise<IndexBoardSnapshot>;
+  getMarketAnomalies?(options?: { category?: MarketAnomalyCategory; limit?: number; forceRefresh?: boolean }): Promise<MarketAnomalySnapshot>;
   alertRules?(input?: AlertRulesRequest): Promise<AlertRulesState>;
   /** 代码 → 同花顺行业；查不到的代码不出现在结果里。 */
   getStockIndustries?(codes: string[]): Promise<Record<string, string>>;
