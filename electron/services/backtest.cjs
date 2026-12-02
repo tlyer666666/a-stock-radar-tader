@@ -241,7 +241,7 @@ function rankSuggestions(rows, text) {
 async function loadSecuritySuggestions(text) {
   // 腾讯（快，A 股 + ETF）与同花顺（慢 3s 左右，A 股 + 可转债 + 北交所）并发查询：
   // 腾讯先有结果时只再给同花顺一个很短的宽限期合并可转债，避免全局搜索每次卡 3 秒以上；
-  // 两者都没有结果才走东方财富应急。
+  // 两者都没有结果时，六位代码仍可直接按行情接口识别 ETF / 可转债。
   const notRisk = item => item.assetType !== "stock" || !isRiskStockName(item.name);
   const thsTask = thsSearchSuggestions(text).then(rows => rows.filter(notRisk), () => null);
   const tencentRows = await tencentSearchSuggestions(text).then(rows => rows.filter(notRisk), () => []);
@@ -271,25 +271,11 @@ async function loadSecuritySuggestions(text) {
     if (thsPending) Object.defineProperty(ranked, "partial", { value: true, enumerable: false });
     return ranked;
   }
-  const url = `${SEARCH_API}?input=${encodeURIComponent(text)}&count=40&type=14`;
-  let rows = [];
-  try {
-    const json = await fetchJson(url, {}, 3500);
-    const suggestions = json?.QuotationCodeTable?.Data;
-    rows = Array.isArray(suggestions) ? suggestions : [];
-  } catch {
-    serviceRuntime.checkpoint();
-    rows = [];
-  }
-  const result = rankSuggestions(rows
-    .map(normalizeSearchSecurity)
-    .filter(Boolean)
-    .filter(notRisk), text);
-  if (!result.length && /^\d{6}$/.test(text)) {
-    const direct = await directSearchAsset(text).catch(() => null);
-    if (direct) result.push(direct);
-  }
-  return result;
+  // 东方财富搜索联想（searchapi.eastmoney.com）2026-12 起只返回通行证账号、不再返回证券列表，
+  // 已不作为兜底；六位代码仍可直接按行情接口识别 ETF / 可转债。
+  if (!/^\d{6}$/.test(text)) return [];
+  const direct = await directSearchAsset(text).catch(() => null);
+  return direct ? [direct] : [];
 }
 
 function securityLookupKey(value = "") {

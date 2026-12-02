@@ -77,6 +77,27 @@ function parseTicks(text) {
   }).filter(Boolean);
 }
 
+/** 东方财富逐笔 "HH:mm:ss,price,volume(手),?,side(1卖/2买)" → 结构化（腾讯不覆盖北交所逐笔时兜底）。 */
+function parseEastTicks(json) {
+  const rows = Array.isArray(json?.data?.details) ? json.data.details : [];
+  return rows.map((row, index) => {
+    const [time, price, volume, , side] = String(row || "").split(",");
+    const p = num(price);
+    const v = num(volume);
+    if (!/^\d{2}:\d{2}:\d{2}$/.test(String(time)) || p === null || p <= 0) return null;
+    const amount = v !== null && v >= 0 ? Math.round(p * v * 100) : null;
+    return {
+      seq: index, time, price: p, change: null, volume: v, amount,
+      side: side === "2" ? "buy" : side === "1" ? "sell" : "neutral",
+      big: amount !== null && amount >= BIG_ORDER_RMB
+    };
+  }).filter(Boolean);
+}
+
+function eastSecid(code) {
+  return /^(?:60|68|50|51|52|56|58|11|90)\d{4}$/.test(code) ? `1.${code}` : `0.${code}`;
+}
+
 function summarizeTicks(ticks) {
   let buyAmount = 0;
   let sellAmount = 0;
@@ -215,7 +236,16 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
         seen.add(key);
         return true;
       }).sort((a, b) => a.time.localeCompare(b.time) || a.seq - b.seq);
-      const recent = ticks.slice(-120);
+      let recent = ticks.slice(-120);
+      let tickSource = "腾讯证券逐笔";
+      if (!recent.length) {
+        signal?.throwIfAborted?.();
+        // 腾讯逐笔不覆盖北交所：改读东方财富逐笔（只有量，成交额按 价 × 手 × 100 计算）。
+        const json = await fetchJson(`https://push2.eastmoney.com/api/qt/stock/details/get?secid=${eastSecid(clean)}&fields1=f1,f2,f3,f4&fields2=f51,f52,f53,f54,f55&pos=-120`,
+          { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 5000).catch(() => { signal?.throwIfAborted?.(); return null; });
+        recent = parseEastTicks(json).slice(-120);
+        if (recent.length) tickSource = "东方财富逐笔";
+      }
       return {
         code: clean,
         fetchedAt: new Date(now()).toISOString(),
@@ -223,7 +253,7 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
         ticks: recent.slice().reverse(),
         tickSummary: summarizeTicks(recent),
         bigOrderThreshold: BIG_ORDER_RMB,
-        source: "腾讯证券五档与逐笔成交"
+        source: `腾讯证券五档 · ${tickSource}`
       };
     });
   }
@@ -238,11 +268,20 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
       const pageMatch = String(timelineText).match(/"([^"]*)"/);
       const pageCount = Math.min(160, pageMatch ? pageMatch[1].split("|").filter(Boolean).length : 0);
       const trades = [];
+      if (pageCount === 0) {
+        signal?.throwIfAborted?.();
+        const json = await fetchJson(`https://push2.eastmoney.com/api/qt/stock/details/get?secid=${eastSecid(clean)}&fields1=f1,f2,f3,f4&fields2=f51,f52,f53,f54,f55&pos=-6000`,
+          { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 8000).catch(() => { signal?.throwIfAborted?.(); return null; });
+        for (const t of parseEastTicks(json)) if (t.big && t.side !== "neutral") trades.push(t);
+      }
       for (let start = 0; start < pageCount; start += 8) {
+        signal?.throwIfAborted?.();
         const batch = Array.from({ length: Math.min(8, pageCount - start) }, (_, i) => start + i);
         const texts = await Promise.all(batch.map(page =>
-          fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c=${sym}&p=${page}`, { signal }, 5000, "gb18030").catch(() => "")
+          fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c=${sym}&p=${page}`, { signal }, 5000, "gb18030")
+            .catch(() => { signal?.throwIfAborted?.(); return ""; })
         ));
+        signal?.throwIfAborted?.();
         for (const text of texts) for (const t of parseTicks(text)) if (t.big && t.side !== "neutral") trades.push(t);
       }
       trades.sort((a, b) => a.time.localeCompare(b.time) || a.seq - b.seq);
@@ -294,6 +333,7 @@ module.exports = {
   summarizeTicks,
   normalizeBreadth,
   normalizeHotList,
+  parseEastTicks,
   tencentSymbol,
   BIG_ORDER_RMB
 };

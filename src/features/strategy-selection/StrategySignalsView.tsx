@@ -5,6 +5,7 @@ import { Activity, Bot, Check, ChevronRight, CircleAlert, Clock3, Copy, Database
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog, type ConfirmDialogRequest } from "../../components/terminal/ConfirmDialog";
 import QuickPlanModal, { parseEntryZone, type QuickPlanTarget } from "../../components/QuickPlanModal";
+import DailyPlanCard from "./DailyPlanCard";
 import { cockpitBatchMessage, emitAppToast, COCKPIT_TOAST_ACTION } from "../cockpit/cockpitAdd";
 import StockRowActions from "../../components/StockRowActions";
 import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
@@ -633,6 +634,10 @@ export default function StrategySignalsView({
   const [aiRanking, setAiRanking] = useState<AiRanking | null>(null);
   const [editorAiText, setEditorAiText] = useState("");
   const [planTarget, setPlanTarget] = useState<QuickPlanTarget | null>(null);
+  const openDailyPlanStock = (security: Security) => {
+    const queueSource = report?.dailyPlan?.canTrade ? (report.dailyPlan.picks || []) : (report?.dailyPlan?.watch || []);
+    onOpen?.(security, queueSource.map(p => ({ code: p.code, name: p.name, secid: p.secid })));
+  };
   const [selectedCodes, setSelectedCodes] = useState<Set<string>>(() => new Set());
   const workspaceQuickEnabled = Boolean(
     onToggleFavorite || onOpenMonitor || onAddQuickPlan || onBatchAddFavorites || onBatchCompare || onShowToast || onOpenAiPicks
@@ -1153,6 +1158,7 @@ export default function StrategySignalsView({
       {loading && <button className="secondary-btn" onClick={() => { revision.current += 1; void jobs.current.cancelAll(); setLoading(false); setScanProgress(null); setError("本轮选股已取消，点击重新选股可重试。"); }}>取消</button>}
       <button className="primary-btn" disabled={loading} onClick={() => void load(true)}>{loading ? <LoaderCircle className="spin" size={17} /> : <RefreshCw size={17} />}{loading ? "正在选股" : "重新选股"}</button>
     </div></div>
+    {!initialBuildGuard || report ? <DailyPlanCard plan={report?.dailyPlan} journal={report?.dailyPlanJournal} onOpenStock={openDailyPlanStock} onAddPlan={target => setPlanTarget(target)} /> : null}
     {initialBuildGuard && !report && !loading && (
       <section className="panel strategy-initial-build-card" role="region" aria-label="首次建立全市场日线库确认" style={{ padding: 18, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap", marginBottom: 14 }}>
         <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>

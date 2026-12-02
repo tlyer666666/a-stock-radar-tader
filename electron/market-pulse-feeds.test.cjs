@@ -141,3 +141,53 @@ test("day big trades scan every tick page, summarize all big trades, and mark on
   assert.ok(value.trades.every(t => t.amount >= value.markerThreshold));
   assert.ok(value.trades.every((t, i, a) => i === 0 || a[i - 1].time <= t.time), "markers stay in time order");
 });
+
+test("Beijing stocks fall back to Eastmoney ticks when Tencent has no tick pages, computing amount from price × lots", async () => {
+  const urls = [];
+  const quote = (() => {
+    const f = Array(50).fill("");
+    f[1] = "秋乐种业"; f[2] = "920087"; f[3] = "14.08"; f[4] = "13.86"; f[7] = "63464"; f[8] = "63494"; f[9] = "14.07"; f[10] = "679"; f[19] = "14.08"; f[20] = "12"; f[30] = "20261202150000"; f[32] = "1.59";
+    return `v_bj920087="${f.join("~")}";`;
+  })();
+  const feeds = createMarketPulseFeeds({
+    fetchJson: async url => {
+      urls.push(url);
+      return { data: { details: ["14:59:57,14.07,16,0,1", "15:00:00,14.08,1843,0,2", "bad,row", "15:00:01,0,5,0,2"] } };
+    },
+    fetchText: async url => {
+      urls.push(url);
+      if (url.includes("qt.gtimg.cn")) return quote;
+      return "";
+    }
+  });
+  const tape = await feeds.stockTape({ code: "920087" });
+  assert.match(tape.source, /东方财富逐笔/);
+  assert.equal(tape.ticks.length, 2);
+  assert.equal(tape.ticks[0].time, "15:00:00");
+  assert.equal(tape.ticks[0].side, "buy");
+  assert.equal(tape.ticks[0].amount, Math.round(14.08 * 1843 * 100));
+  assert.equal(tape.ticks[0].big, true);
+  assert.equal(tape.ticks[1].side, "sell");
+  assert.ok(urls.some(u => u.includes("secid=0.920087")), "Beijing codes use Eastmoney market 0");
+  const big = await feeds.dayBigTrades({ code: "920087" });
+  assert.equal(big.summary.bigBuyCount, 1);
+  assert.equal(big.summary.bigSellCount, 0);
+});
+
+test("dayBigTrades stops fetching remaining batches immediately when aborted", async () => {
+  const controller = new AbortController();
+  let pageCalls = 0;
+  const feeds = createMarketPulseFeeds({
+    fetchJson: async () => null,
+    fetchText: async url => {
+      if (url.includes("action=timeline")) {
+        return `v_detail_timeline_sh600519="${Array.from({ length: 24 }, (_, i) => `09:${String(30 + i).padStart(2, "0")}`).join("|")}";`;
+      }
+      pageCalls += 1;
+      if (pageCalls === 8) controller.abort(new Error("switched stock"));
+      return "";
+    }
+  });
+  await assert.rejects(feeds.dayBigTrades({ code: "600519", signal: controller.signal }), /switched stock/);
+  assert.equal(pageCalls, 8, "must stop after the first 8-page batch instead of scanning all 24 pages");
+});

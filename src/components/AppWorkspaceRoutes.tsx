@@ -1,4 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useRef, type MutableRefObject } from "react";
+import SelectionWorkflowBar, { type SelectionStep } from "../features/strategy-selection/SelectionWorkflowBar";
 import { openDecisionTab } from "../features/decision/decisionTabs";
 import { LoadingState } from "./terminal/TerminalPrimitives";
 import { WorkspaceErrorBoundary } from "./AppErrorBoundary";
@@ -400,6 +401,14 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
   const handleToggleFavoriteSecurity = (stock: Security) => { void toggleFavorite(stock); };
   const handleOpenAiSettings = () => (openSettings ? openSettings("ai") : navigateTo("settings"));
   const returnToSignals = () => navigateTo("signals");
+  // 策略选股 → 决策中心 → 回测中心 三个页面共用的顶部三步条：说明每一步干什么并给出当前结果。
+  const goSelectionStep = (step: SelectionStep) => {
+    if (step === "backtest") { setBacktestCenterMode("single"); openBacktest(); }
+    else navigateTo(step);
+  };
+  const workflowBar = (active: SelectionStep) => (
+    <SelectionWorkflowBar active={active} onNavigate={goSelectionStep} onOpenLeaderboard={() => { openBacktest(); openLeaderboard(); }} />
+  );
 
   return (
     <div className={`page ${view === "review" ? "review-page-host" : ""}`}>
@@ -688,6 +697,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           </Suspense>
         </WorkspaceErrorBoundary>
       )}
+      {researchView && workflowBar("signals")}
       {researchView && (
         <WorkspaceErrorBoundary key={view} label="策略选股" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
@@ -735,6 +745,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           </Suspense>
         </WorkspaceErrorBoundary>
       )}
+      {view === "decision" && workflowBar("decision")}
       {view === "decision" && (
         <WorkspaceErrorBoundary key={view} label="决策中心" onReturnHome={() => navigateTo("signals")}>
           <Suspense fallback={<LoadingState />}>
@@ -856,6 +867,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           </WorkspaceErrorBoundary>
         </div>
       )}
+      {view === "backtest" && workflowBar("backtest")}
       {view === "backtest" && backtestCenterMode === "leaderboard" && (
         <WorkspaceErrorBoundary key="leaderboard" label="策略实测榜" onReturnHome={() => navigateTo("signals")}>
           <Suspense fallback={<LoadingState />}>

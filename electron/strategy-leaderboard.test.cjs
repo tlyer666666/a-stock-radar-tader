@@ -186,3 +186,21 @@ test("本机日线库只读入口：listLocalCodes 只列 6 位 json，readLocal
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("strategyLeaderboard({ cachedOnly: true }) returns null when uncached and never starts a replay", async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { loadServiceModule } = require("../qa/service-fixture.cjs");
+  const s = loadServiceModule(path.join(__dirname, "services.cjs"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lb-cached-only-"));
+  try {
+    s.configureDailyBarStore({ directory: dir });
+    const result = await s.strategyLeaderboard({ cachedOnly: true });
+    assert.equal(result, null, "cachedOnly must return null when no saved leaderboard exists");
+    assert.equal(s.getStrategyLeaderboardProgress().active, false, "cachedOnly must never launch a background replay");
+  } finally {
+    s.shutdownServiceResources();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -460,10 +460,22 @@ export function createPreviewStrategyMethods(): PreviewStrategyApi {
         universeCoverage: { boards: [], listed: stocks.length, eligible: stocks.length, excludedRisk: 0, failed: 0, requestsComplete: true, complete: true },
         compositeStrategyCount: strategies.filter(item => item.type === "composite").length,
         qualifiedCount: new Set(strategies.flatMap(item => item.stocks.map(stock => stock.code))).size,
-        strategies
+        strategies,
+        dailyPlan: {
+          asOfDate: new Date().toISOString().slice(0, 10), canTrade: true,
+          reason: "大盘近 5 日上涨（全市场平均 +2.31%），今天有 1 只符合条件（浏览器演示数据）",
+          market: { changePercent: 2.31, sample: 5028, rising: true },
+          picks: [{ code: "603880", name: "演示股", secid: "1.603880", close: 6.64, maxBuyPrice: 6.84, stopPrice: 5.85, ma60GapPercent: -17.1, positionPercent: 20 }],
+          watch: [],
+          rule: { name: "深跌底部首板 · 持有5天", holdDays: 5, maxPositions: 5, gapMax: 3, steps: ["只在大盘近 5 日上涨时做，否则空仓", "明天开盘买入，高开超过 3% 不追", "最多 5 只，每只 20% 仓位", "拿满 5 个交易日收盘卖出；收盘跌破止损价则次日开盘先卖"] },
+          evidence: { trades: 58, winRate: 53, averageReturn: 2.7, maxDrawdown: -21.8, window: "2025-08 至 2026-11" }
+        }
       };
     },
-    async getStrategyLeaderboard() {
+    async getStrategyLeaderboard(options?: { refresh?: boolean; statusOnly?: boolean; cachedOnly?: boolean }) {
+      if (options?.statusOnly === true) {
+        return { statusOnly: true, progress: { active: false } } as never;
+      }
       const rows = [
         ["weak_to_strong", "弱转强修复", "repair", false, [[247, 138, 78.5, 4.82, 3.88, 1.36], [230, 118, 71.3, 6.9, 5.4, 1.02], [198, 96, 66.4, 8.2, 6.1, 0.88]], "strong"],
         ["post_limit_contraction_resonance", "涨停后缩量共振", "contraction", false, [[173, 113, 54.9, 3.38, 2.96, -0.07], [160, 96, 58.2, 4.1, 3.5, 0.12], [140, 80, 60.1, 5.2, 4.2, 0.35]], "ahead"],

@@ -117,23 +117,36 @@ test('negative cache results expire even when their completed value is null', ()
 function searchFixture() {
   const s = load('services.cjs');
   rebindAll(s, 'thsSearchSuggestions', async () => []);
-  rebindAll(s, 'tencentSearchSuggestions', async () => []);
+  let loader = async () => '';
+  // 搜索主力来源是腾讯键盘精灵（东方财富联想已不再返回证券列表）。fetchArrayBufferWithPolicy 是 const 绑定、
+  // 不能打桩，这里替换腾讯联想函数本身，但仍走一遍与线上相同的 v_hint 文本解析，驱动缓存 / 并发 / 恢复测试。
+  rebindAll(s, 'tencentSearchSuggestions', async (text) => {
+    const raw = await loader(`https://smartbox.gtimg.cn/s3/?v=2&q=${encodeURIComponent(text)}&t=all&c=1`);
+    const match = String(raw).match(/v_hint="([^"]*)"/);
+    if (!match) throw new Error('腾讯搜索响应格式异常');
+    const seen = new Set();
+    return match[1].split('^').map(entry => entry.split('~')).filter(([market, code, , , type]) => {
+      if (!/^(sh|sz)$/.test(String(market)) || !/^\d{6}$/.test(String(code)) || !/^GP-A/.test(String(type)) || seen.has(code)) return false;
+      if ((market === 'sh') !== /^6/.test(code)) return false;
+      seen.add(code);
+      return true;
+    }).map(([market, code, name]) => ({ code, name: JSON.parse(`"${name}"`), secid: `${market === 'sh' ? 1 : 0}.${code}`, thscode: `${code}.${market.toUpperCase()}`,
+      marketName: 'A股', assetType: 'stock', defaultVisible: true, source: 'tencent' }));
+  });
   return {
     searchSecurities: (...args) => s.searchSecurities(...args),
-    setLoader(fn) { rebindAll(s, 'fetchJson', fn); },
+    setLoader(fn) { loader = fn; },
     shutdownServiceResources: () => s.shutdownServiceResources()
   };
 }
 
-const searchResponse = { QuotationCodeTable: { Data: [
-  { Code: '600000', Name: '浦发银行', Classify: 'AStock', QuoteID: '1.600000', MktNum: '1', SecurityTypeName: '沪A' }
-] } };
+const searchResponse = 'v_hint="sh~600000~\\u6d66\\u53d1\\u94f6\\u884c~pfyh~GP-A"';
 
 test('concurrent equivalent security searches share one producer and keep completed result caching', async () => {
   const s = searchFixture(), gate = deferred();
   let requests = 0;
   s.setLoader(async url => {
-    assert.equal(new URL(url).searchParams.get('input'), '浦发银行');
+    assert.equal(new URL(url).searchParams.get('q'), '浦发银行');
     requests++;
     await gate.promise;
     return searchResponse;
@@ -141,7 +154,6 @@ test('concurrent equivalent security searches share one producer and keep comple
   const first = s.searchSecurities('浦发银行');
   const second = s.searchSecurities('  浦发银行  ');
   try {
-    // 同花顺搜索先返回空（测试替身），之后才走东方财富；等它到达东方财富这一步。
     for (let i = 0; i < 20 && !requests; i++) await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests, 1);
     gate.resolve();
@@ -158,7 +170,7 @@ test('malformed and failed security suggestions are not cached and later searche
   let requests = 0;
   s.setLoader(async () => {
     requests++;
-    if (requests === 1) return { QuotationCodeTable: { Data: { unexpected: true } } };
+    if (requests === 1) return 'not a hint payload';
     if (requests === 2) throw new Error('offline fixture');
     return searchResponse;
   });
@@ -172,9 +184,7 @@ test('malformed and failed security suggestions are not cached and later searche
 
 test('security search skips malformed individual rows while retaining valid suggestions', async () => {
   const s = searchFixture();
-  s.setLoader(async () => ({ QuotationCodeTable: {
-    Data: [null, 'bad row', [], ...searchResponse.QuotationCodeTable.Data]
-  } }));
+  s.setLoader(async () => 'v_hint="bad^sz~12~x~y~GP-A^us~aapl~Apple~aapl~GP^sh~600000~\\u6d66\\u53d1\\u94f6\\u884c~pfyh~GP-A^sz~600000~dup~d~GP-A"');
   try {
     const rows = await s.searchSecurities('浦发银行');
     assert.equal(rows.length, 1);

@@ -1,0 +1,190 @@
+"use strict";
+
+/**
+ * 「今日操作」实盘记录：把每天的计划存下来，之后按真实日线自动核对结果。
+ * 思路来自 daily_stock_analysis 的「建议入库 → 到期核对 → 统计胜率」，按本软件「今日操作」的规则重写：
+ *   - 次日开盘买入；一字涨停买不到、开盘高于最高买入价不追，记为「未成交」；
+ *   - 持有满 holdDays 个交易日收盘卖出；期间收盘跌破止损价，次日开盘卖出；
+ *   - 扣 0.25% 双边成本（与回测同口径），所以这里的数字可以直接和回测对照。
+ * 只读本机日线库，不联网；缺数据的计划保持「进行中」，不猜结果。
+ */
+
+const fs = require("node:fs");
+const path = require("node:path");
+
+const COST_PERCENT = 0.25;
+const MAX_PLANS = 400;
+
+function limitRateFor(code) {
+  return /^(30|68)/.test(String(code)) ? 0.2 : /^(8|4|92)/.test(String(code)) ? 0.3 : 0.1;
+}
+
+/** 按日线核对一只计划股票。rows 为该股完整日线（升序），signalDate 为计划生成日（收盘后）。 */
+function settlePick(pick, rows, signalDate, holdDays) {
+  const days = Math.max(1, Math.round(Number(holdDays) || 5));
+  const index = rows.findIndex(row => String(row?.date || "").slice(0, 10) === signalDate);
+  if (index < 0) return { status: "pending", note: "本机日线还没有信号日" };
+  const signal = rows[index];
+  const entry = rows[index + 1];
+  if (!entry) return { status: "pending", note: "等待次日开盘" };
+  const signalClose = Number(signal?.close);
+  const open = Number(entry.open);
+  const entryHigh = Number(entry.high);
+  const entryLow = Number(entry.low);
+  if (!(signalClose > 0 && Number.isFinite(signalClose) && open > 0 && Number.isFinite(open))) {
+    return { status: "pending", note: "次日行情数据不完整" };
+  }
+  const limitUp = signalClose * (1 + limitRateFor(pick.code)) * 0.998;
+  if (Number.isFinite(entryHigh) && Number.isFinite(entryLow) && open === entryHigh && entryLow === entryHigh && open >= limitUp) {
+    return { status: "skipped", reason: "次日一字涨停，买不到", entryDate: entry.date };
+  }
+  if (Number.isFinite(pick.maxBuyPrice) && pick.maxBuyPrice > 0 && open > pick.maxBuyPrice) {
+    return { status: "skipped", reason: `次日高开到 ${open.toFixed(2)}，超过最高买入价 ${pick.maxBuyPrice.toFixed(2)}，按规则不追`, entryDate: entry.date };
+  }
+  for (let k = 0; k < days; k++) {
+    const row = rows[index + 1 + k];
+    if (!row) {
+      const prevClose = Number(rows[index + k]?.close);
+      return { status: "holding", entryDate: entry.date, entryPrice: open, heldDays: k, lastClose: prevClose > 0 && Number.isFinite(prevClose) ? prevClose : null };
+    }
+    const close = Number(row.close);
+    if (!(close > 0 && Number.isFinite(close))) {
+      return { status: "holding", entryDate: entry.date, entryPrice: open, heldDays: k, lastClose: null, note: "等待补全日线" };
+    }
+    if (k < days - 1 && Number.isFinite(pick.stopPrice) && pick.stopPrice > 0 && close < pick.stopPrice) {
+      const next = rows[index + 2 + k];
+      const nextOpen = Number(next?.open);
+      if (!next || !(nextOpen > 0 && Number.isFinite(nextOpen))) {
+        return { status: "holding", entryDate: entry.date, entryPrice: open, heldDays: k + 1, lastClose: close, note: "已跌破止损，次日开盘卖出" };
+      }
+      const ret = (nextOpen / open - 1) * 100 - COST_PERCENT;
+      return { status: "closed", how: "stop", entryDate: entry.date, entryPrice: open, exitDate: next.date, exitPrice: nextOpen, returnPercent: Math.round(ret * 100) / 100 };
+    }
+    if (k === days - 1) {
+      const ret = (close / open - 1) * 100 - COST_PERCENT;
+      return { status: "closed", how: "time", entryDate: entry.date, entryPrice: open, exitDate: row.date, exitPrice: close, returnPercent: Math.round(ret * 100) / 100 };
+    }
+  }
+  return { status: "pending" };
+}
+
+function summarize(plans) {
+  const closed = [];
+  let skipped = 0, holding = 0, tradeDays = 0, waitDays = 0;
+  let since = "";
+  const sortedAsc = [...(plans || [])].sort((a, b) => String(a?.asOfDate || "").localeCompare(String(b?.asOfDate || "")));
+  for (const plan of sortedAsc) {
+    if (plan?.asOfDate && (!since || String(plan.asOfDate) < since)) since = String(plan.asOfDate);
+    if (plan.canTrade) tradeDays += 1; else waitDays += 1;
+    for (const pick of plan.picks || []) {
+      const r = pick.result;
+      if (!r) continue;
+      if (r.status === "closed" && Number.isFinite(r.returnPercent)) {
+        const weight = Number(pick.positionPercent) > 0 && Number(pick.positionPercent) <= 100 ? Number(pick.positionPercent) / 100 : 0.2;
+        closed.push({ ret: r.returnPercent, weight });
+      } else if (r.status === "skipped") skipped += 1;
+      else if (r.status === "holding") holding += 1;
+    }
+  }
+  const avg = closed.length ? closed.reduce((s, x) => s + x.ret, 0) / closed.length : null;
+  // 按每笔对应仓位（默认 20%）复利估算组合累计收益，避免把多只股票的 100% 仓位收益直接相加。
+  const compounded = closed.length
+    ? (closed.reduce((equity, x) => equity * Math.max(0.01, 1 + (x.ret / 100) * x.weight), 1) - 1) * 100
+    : null;
+  return {
+    planDays: sortedAsc.length, tradeDays, waitDays,
+    closed: closed.length, holding, skipped,
+    winRate: closed.length ? Math.round(closed.filter(x => x.ret > 0).length / closed.length * 1000) / 10 : null,
+    averageReturn: avg === null ? null : Math.round(avg * 100) / 100,
+    totalReturn: compounded === null ? null : Math.round(compounded * 100) / 100,
+    since
+  };
+}
+
+function createDailyPlanJournal({ file, readRows }) {
+  if (typeof file !== "function") throw new TypeError("file is required");
+  if (typeof readRows !== "function") throw new TypeError("readRows is required");
+  let chain = Promise.resolve();
+
+  async function read() {
+    const target = file();
+    if (!target) return { v: 1, plans: [] };
+    try {
+      const data = JSON.parse(await fs.promises.readFile(target, "utf8"));
+      return data?.v === 1 && Array.isArray(data.plans) ? data : { v: 1, plans: [] };
+    } catch { return { v: 1, plans: [] }; }
+  }
+  async function write(data) {
+    const target = file();
+    if (!target) return;
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      await fs.promises.writeFile(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
+      await fs.promises.rename(tmp, target);
+    } catch (error) {
+      await fs.promises.rm(tmp, { force: true }).catch(() => { /* ignore cleanup error */ });
+      throw error;
+    }
+  }
+
+  /** 记录当天计划（同一天重复选股只保留最新一次），并核对所有未结束的历史计划。 */
+  function record(plan) {
+    const run = async () => {
+      const data = await read();
+      if (plan && /^\d{4}-\d{2}-\d{2}$/.test(String(plan.asOfDate || ""))) {
+        const seen = new Set();
+        const cleanPicks = (plan.canTrade && Array.isArray(plan.picks) ? plan.picks : []).filter(p => {
+          const code = String(p?.code || "");
+          if (!/^\d{6}$/.test(code) || seen.has(code)) return false;
+          if (!(Number(p?.close) > 0 && Number.isFinite(Number(p.close)))) return false;
+          seen.add(code);
+          return true;
+        }).map(p => ({
+          code: String(p.code), name: String(p.name || p.code), close: Number(p.close),
+          maxBuyPrice: Number(p.maxBuyPrice), stopPrice: Number(p.stopPrice),
+          positionPercent: Number(p.positionPercent) > 0 ? Number(p.positionPercent) : 20
+        }));
+        const entry = {
+          asOfDate: plan.asOfDate, canTrade: plan.canTrade === true, reason: String(plan.reason || "").slice(0, 120),
+          holdDays: Math.max(1, Math.round(Number(plan.rule?.holdDays) || 5)),
+          picks: cleanPicks
+        };
+        const existing = data.plans.findIndex(p => p.asOfDate === entry.asOfDate);
+        if (existing >= 0) {
+          // 已经开始核对的计划不覆盖结果，只在信号还没成交前刷新内容
+          const old = data.plans[existing];
+          const started = (old.picks || []).some(p => p.result && p.result.status !== "pending");
+          if (!started) data.plans[existing] = entry;
+        } else {
+          data.plans.unshift(entry);
+        }
+        data.plans.sort((a, b) => String(b.asOfDate).localeCompare(String(a.asOfDate)));
+        data.plans = data.plans.slice(0, MAX_PLANS);
+      }
+      for (const entry of data.plans) {
+        for (const pick of entry.picks || []) {
+          if (pick.result && (pick.result.status === "closed" || pick.result.status === "skipped")) continue;
+          let rows = null;
+          try { rows = (await readRows(pick.code))?.rows || null; } catch { rows = null; }
+          if (!Array.isArray(rows) || !rows.length) { pick.result = { status: "pending", note: "本机没有该股日线" }; continue; }
+          pick.result = settlePick(pick, rows, entry.asOfDate, entry.holdDays || 5);
+        }
+      }
+      await write(data);
+      return { plans: data.plans.slice(0, 60), summary: summarize(data.plans) };
+    };
+    const next = chain.then(run, run);
+    chain = next.catch(() => undefined);
+    return next;
+  }
+
+  async function list() {
+    const data = await read();
+    return { plans: data.plans.slice(0, 60), summary: summarize(data.plans) };
+  }
+
+  return { record, list };
+}
+
+module.exports = { createDailyPlanJournal, settlePick, summarize, COST_PERCENT };

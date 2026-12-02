@@ -58,7 +58,7 @@ export default function StockPeersPanel({ code, sectorCode, sectorName, live = t
               {data.rank ? <>本股第 <b className="stock-peers-rank">{data.rank}</b> / {data.total}{beat !== null ? `，跑赢 ${beat}% 同行` : ""}</> : `成分 ${data.total} 只`}
               {" · "}涨 <span className="rise">{data.up}</span> 跌 <span className="fall">{data.down}</span>
               {" · "}均涨 <span className={tone(data.averageChangePct)}>{pct(data.averageChangePct)}</span>
-              {!data.complete ? " · 仅前 100 只样本" : ""}
+              {!data.complete ? " · 仅前 100 只样本（配置扶摇 Key 可补全）" : data.source.includes("扶摇") ? " · 完整成分" : ""}
             </small>
           )}
         </div>

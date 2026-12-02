@@ -3555,6 +3555,106 @@ function selectionInvalidation(definition, feature) {
     : { price: null };
 }
 
+/**
+ * 「今日操作」：只用一条经过全A日线实测、前后两段都赚钱的规则，给出明天能不能做、做哪几只。
+ * 规则（与实测口径完全一致）：
+ *   1) 只在「全市场等权指数近 5 个交易日上涨」时出手，否则空仓；
+ *   2) 只做「深跌底部首板」：今天出现首个涨停、收盘仍低于 60 日线 15% 以上；
+ *   3) 明天开盘买，高开超过 3% 不追（一字涨停买不到）；
+ *   4) 同时最多 5 只，每只 1/5 仓位，按离 60 日线越远越优先；
+ *   5) 拿满 5 个交易日收盘卖出；收盘跌破首板最低价 3% 时次日开盘提前卖。
+ * 2025-08~2026-11 全A回放：58 笔，胜率 53%，平均每笔 +2.7%，最大回撤约 -22%；前后两段平均都约 +2.7%。
+ */
+const DAILY_PLAN_RULE = Object.freeze({
+  strategyId: "bottom_deep_first_board", marketLookback: 5, gapMax: 3, maxPositions: 5, holdDays: 5, stopBuffer: 3,
+  evidence: { trades: 58, winRate: 53, averageReturn: 2.7, maxDrawdown: -21.8, window: "2025-08 至 2026-11" }
+});
+
+function findBarIndexOnDate(rows, asOfDate) {
+  if (!Array.isArray(rows) || !rows.length) return -1;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const d = String(rows[i]?.date || "").slice(0, 10);
+    if (d === asOfDate) return i;
+    if (d && d < asOfDate) return -1;
+  }
+  return -1;
+}
+
+function equalWeightMarketTrend(historiesByCode, asOfDate, lookback) {
+  // 全市场等权均值：每只股票截至 asOfDate 的最近 lookback 个交易日涨跌幅，剔除异常跳变并要求覆盖足够多的股票。
+  const changes = [];
+  for (const rows of Object.values(historiesByCode || {})) {
+    const idx = findBarIndexOnDate(rows, asOfDate);
+    if (idx < lookback) continue;
+    const base = rows[idx - lookback];
+    const last = rows[idx];
+    const a = Number(base?.close), b = Number(last?.close);
+    if (!(a > 0 && b > 0 && Number.isFinite(a) && Number.isFinite(b))) continue;
+    const pct = (b / a - 1) * 100;
+    if (pct > -95 && pct < 300) changes.push(pct);
+  }
+  if (changes.length < 500) return null;
+  const mean = changes.reduce((sum, value) => sum + value, 0) / changes.length;
+  return { changePercent: round(mean, 2), sample: changes.length, rising: mean > 0 };
+}
+
+function buildDailyPlan(strategies, historiesByCode, asOfDate) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate || ""))) return null;
+  const rule = DAILY_PLAN_RULE;
+  const market = equalWeightMarketTrend(historiesByCode, asOfDate, rule.marketLookback);
+  const group = (strategies || []).find(item => item.id === rule.strategyId);
+  const seenCodes = new Set();
+  const fresh = (group?.stocks || []).filter(stock => {
+    const code = String(stock?.code || "");
+    if (!/^\d{6}$/.test(code) || seenCodes.has(code)) return false;
+    if (String(stock.signalDate || stock.limitDate || "") !== asOfDate) return false;
+    seenCodes.add(code);
+    return true;
+  });
+  const ranked = fresh.map(stock => {
+    const rows = historiesByCode?.[stock.code] || [];
+    const idx = findBarIndexOnDate(rows, asOfDate);
+    if (idx < 0) return { stock, close: 0, low: 0, ma60Gap: null };
+    const last = rows[idx] || {};
+    const close = Number(last.close);
+    const low = Number(last.low);
+    const closes = rows.slice(Math.max(0, idx - 59), idx + 1).map(row => Number(row.close)).filter(value => Number.isFinite(value) && value > 0);
+    const ma60 = closes.length >= 60 ? closes.reduce((sum, value) => sum + value, 0) / closes.length : null;
+    return { stock, close, low, ma60Gap: ma60 && close > 0 ? (close / ma60 - 1) * 100 : null };
+  }).filter(item => Number.isFinite(item.close) && item.close > 0 && Number.isFinite(item.low) && item.low > 0)
+    .sort((a, b) => (a.ma60Gap ?? 0) - (b.ma60Gap ?? 0));
+  const picks = ranked.slice(0, rule.maxPositions).map(item => ({
+    code: item.stock.code, name: item.stock.name, secid: item.stock.secid, industry: item.stock.industry,
+    close: round(item.close, 2),
+    maxBuyPrice: round(item.close * (1 + rule.gapMax / 100), 2),
+    stopPrice: round(item.low * (1 - rule.stopBuffer / 100), 2),
+    ma60GapPercent: item.ma60Gap === null ? null : round(item.ma60Gap, 1),
+    positionPercent: round(100 / rule.maxPositions, 0)
+  }));
+  const canTrade = Boolean(market?.rising) && picks.length > 0;
+  const reason = !market
+    ? "全市场日线不足，无法判断大盘方向，今天不出手"
+    : !market.rising
+      ? `大盘近 ${rule.marketLookback} 日${market.changePercent < 0 ? "下跌" : "未上涨"}（全市场平均 ${market.changePercent}%），按规则空仓等待`
+      : !picks.length
+        ? "大盘向上，但今天没有符合条件的深跌底部首板，空仓等待"
+        : `大盘近 ${rule.marketLookback} 日上涨（全市场平均 +${market.changePercent}%），今天有 ${picks.length} 只符合条件`;
+  return {
+    asOfDate, canTrade, reason, market, picks: canTrade ? picks : [], watch: canTrade ? [] : picks,
+    rule: {
+      name: "深跌底部首板 · 持有5天",
+      steps: [
+        `只在大盘近 ${rule.marketLookback} 日上涨时做，否则空仓`,
+        `明天开盘买入，高开超过 ${rule.gapMax}% 不追`,
+        `最多 ${rule.maxPositions} 只，每只 ${round(100 / rule.maxPositions, 0)}% 仓位`,
+        `拿满 ${rule.holdDays} 个交易日收盘卖出；收盘跌破止损价则次日开盘先卖`
+      ],
+      holdDays: rule.holdDays, maxPositions: rule.maxPositions, gapMax: rule.gapMax
+    },
+    evidence: rule.evidence
+  };
+}
+
 /** Run the current rule snapshot; optionally attach a historical reference that never gates picks. */
 function buildStrategySelectionReport(candidates = [], historiesByCode = {}, benchmarkHistory = [], rawOptions = {}) {
   const context = selectionRules.selectionContext(rawOptions, benchmarkHistory);
@@ -3647,11 +3747,13 @@ function buildStrategySelectionReport(candidates = [], historiesByCode = {}, ben
       }
     }
   }
+  const dailyPlan = buildDailyPlan(strategies, historiesByCode, context.asOfDate);
   return {
     mode: "selection", generatedAt: rawOptions.generatedAt || new Date().toISOString(),
     asOfDate: context.asOfDate, dataQuality,
     qualifiedCount: new Set(strategies.flatMap(group => group.stocks.map(stock => stock.code))).size,
     strategies,
+    ...(dailyPlan ? { dailyPlan } : {}),
     ...(historicalReview ? { historicalReview: { ...historicalReview, strategies: undefined } } : {})
   };
 }
@@ -4286,6 +4388,8 @@ module.exports = {
   robustStrategyScore,
   buildSelectionHistoricalReview,
   buildStrategyLeaderboardChunk,
+  buildDailyPlan,
+  DAILY_PLAN_RULE,
   LEADERBOARD_HORIZONS,
   compileCustomDefinitions,
   __test: {

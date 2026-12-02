@@ -78,7 +78,10 @@ async function getConvertibleBonds(options = {}) {
   });
 }
 const { createEtfMarket } = require("./etf-market.cjs");
-const etfMarket = createEtfMarket({ fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs) });
+const etfMarket = createEtfMarket({
+  fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs),
+  fetchText: (...args) => fetchFallbackText(...args)
+});
 async function getEtfMarket(options = {}) {
   return etfMarket.load({ forceRefresh: options?.forceRefresh === true, signal: serviceSignal() });
 }
@@ -158,9 +161,12 @@ async function getStockPeers(options = {}) {
   }
   const members = (Array.isArray(detail?.members) ? detail.members : [])
     .filter(m => /^\d{6}$/.test(String(m?.code || "")) && Number.isFinite(Number(m?.changePercent)))
-    .map(m => ({ code: m.code, name: m.name, secid: m.secid, latest: Number.isFinite(Number(m.latest)) ? Number(m.latest) : null,
-      changePct: Number(m.changePercent), amount: Number.isFinite(Number(m.amount)) ? Number(m.amount) : null,
-      turnover: Number.isFinite(Number(m.turnover)) ? Number(m.turnover) : null }))
+    // null / 空串经 Number() 会变成 0：先判空，避免把「没有换手率」显示成 0.00%。
+    .map(m => {
+      const finite = v => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+      return { code: m.code, name: m.name, secid: m.secid, latest: finite(m.latest),
+        changePct: Math.round(Number(m.changePercent) * 100) / 100, amount: finite(m.amount), turnover: finite(m.turnover) };
+    })
     .sort((a, b) => b.changePct - a.changePct);
   if (!members.length) throw new Error("同行业成分暂时没取到");
   const index = members.findIndex(m => m.code === code);
@@ -169,7 +175,9 @@ async function getStockPeers(options = {}) {
     sectorCode, sectorName: String(detail?.entry?.name || options?.sectorName || ""), fetchedAt: detail?.fetchedAt || new Date().toISOString(),
     members, rank: index >= 0 ? index + 1 : null, total: members.length, up, down: members.filter(m => m.changePct < 0).length,
     averageChangePct: Math.round((members.reduce((s, m) => s + m.changePct, 0) / members.length) * 100) / 100,
-    complete: detail?.coverage?.complete === true, source: "同花顺行业成分"
+    complete: detail?.coverage?.complete === true,
+    source: detail?.coverage?.complete === true && ((Array.isArray(detail?.sources) ? detail.sources : []).some(src => /扶摇/.test(String(src?.name || ""))) || members.every(m => m.turnover === null))
+      ? "同花顺扶摇完整成分" : "同花顺行业成分"
   };
 }
 // 盘口异动雷达（短线精灵：极速拉升、大笔买入/卖出、急速跳水、封涨跌停板）。
@@ -274,6 +282,7 @@ function dailyBarAsOf(...args) { return _strategy_scan.dailyBarAsOf(...args); }
 function configureDailyBarStore(...args) { return _strategy_scan.configureDailyBarStore(...args); }
 function scanStrategySignals(...args) { return _strategy_scan.scanStrategySignals(...args); }
 function strategyLeaderboard(...args) { return _strategy_scan.strategyLeaderboard(...args); }
+function getDailyPlanJournal(...args) { return _strategy_scan.getDailyPlanJournal(...args); }
 function getStrategyLeaderboardProgress(...args) { return _strategy_scan.getStrategyLeaderboardProgress(...args); }
 // ── 提取到 electron/services/fuyao-review.cjs（P0-2b 拆分）；此处回接保持原契约 ──
 const _fuyao_review = require("./services/fuyao-review.cjs");
@@ -390,6 +399,7 @@ module.exports = {
   discoverRecentLimitUps,
   scanStrategySignals,
   strategyLeaderboard,
+  getDailyPlanJournal,
   getStrategyLeaderboardProgress,
   getLimitUpSectorBoard,
   getSectorStrengthBoard,

@@ -54,6 +54,7 @@ import StockTapePanel from "./StockTapePanel";
 import { inMarketStreamWindow } from "../cockpit/indexBoardModel";
 import StockPeersPanel from "./StockPeersPanel";
 import StockDragonTigerPanel from "./StockDragonTigerPanel";
+import DsaScorePanel from "./DsaScorePanel";
 
 function MiniBar({ label, value }: { label: string; value: number }) {
   return <div className="mini-bar"><span>{label}<b>{value}</b></span><i><em style={{ width: `${value}%` }} /></i></div>;
@@ -1084,6 +1085,8 @@ export function Dashboard({
       {security.assetType !== "convertibleBond" ? (
         <StockTapePanel code={String(quote.code || security.code || "")} live={live} digits={security.assetType === "etf" ? 3 : 2} />
       ) : null}
+
+      {security.assetType !== "convertibleBond" ? <DsaScorePanel history={history} /> : null}
 
       {!assetLabel ? <StockDragonTigerPanel code={String(quote.code || security.code || "")} /> : null}
 
