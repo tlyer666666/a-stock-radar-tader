@@ -18,6 +18,10 @@ let buildMultiStockComparePrompt;
 let FactorScreenView;
 let EtfRotationView;
 let FavoritesView;
+let TodayCockpitView;
+let MarketPulseCard;
+let WorkspaceNavigation;
+let buildMarketPulse;
 
 before(() => {
   restoreTypeScript = registerTypeScript();
@@ -31,6 +35,10 @@ before(() => {
   ({ FactorScreenView } = require("./features/strategy-selection/FactorScreenPanel.tsx"));
   ({ EtfRotationView } = require("./features/etf/EtfRotationPanel.tsx"));
   ({ FavoritesView } = require("./features/collections/CollectionViews.tsx"));
+  TodayCockpitView = require("./features/cockpit/TodayCockpitView.tsx").default;
+  MarketPulseCard = require("./features/cockpit/MarketPulseCard.tsx").default;
+  WorkspaceNavigation = require("./components/WorkspaceNavigation.tsx").default;
+  ({ buildMarketPulse } = require("./features/cockpit/cockpitModel.ts"));
 });
 
 after(() => restoreTypeScript?.());
@@ -295,3 +303,66 @@ test("buildMultiStockComparePrompt, FactorScreenView, EtfRotationView, and Favor
     favHarness.dispose();
   }
 });
+
+test("TodayCockpitView deduplicates badge, surfaces real holdings KPI & quick-add, MarketPulseCard supports compact mode, and WorkspaceNavigation surfaces hidden module count", () => {
+  const cockpitHtml = renderToStaticMarkup(React.createElement(TodayCockpitView, {
+    phase: { id: "preopen", label: "开盘前", tip: "盘前准备" },
+    holdings: [{ code: "600519", name: "贵州茅台", secid: "1.600519", shares: 200, costPrice: 1500 }],
+    favorites: [],
+    watchlist: [],
+    limitUps: [],
+    notesApi: { store: { notes: [] } },
+    tAssistant: { store: { items: [], trades: {} }, runtimes: {} },
+    stockMonitors: { configs: {}, runtimes: {}, latestQuotes: {}, alerts: [] },
+    paperSummary: { equity: 200000, openPnl: 0, closedCount: 0, winCount: 0, cumulativeReturnPercent: 0, normalized: { openPositions: [] } },
+    copilotAlerts: [],
+    live: true,
+    isDefaultView: true,
+    onToggleDefaultView() {},
+    onOpenStock() {},
+    onNavigate() {}
+  }));
+  assert.doesNotMatch(cockpitHtml, /开盘前 · 开盘前/);
+  assert.match(cockpitHtml, /添加观察股/);
+  assert.match(cockpitHtml, /实盘持仓 \/ 浮盈亏/);
+  assert.match(cockpitHtml, /300,000 元/);
+
+  const pulse = buildMarketPulse({
+    date: "2026-12-01",
+    session: "收盘复盘",
+    generatedAt: "2026-12-01T07:10:00.000Z",
+    regime: { id: "attack", name: "主升进攻", tone: "attack", posture: "围绕主线积极做多" },
+    decision: { status: "ok", headline: "量价齐升，情绪回暖" },
+    market: { available: true, upCount: 3800, downCount: 1200, flatCount: 100 },
+    ecology: { available: true, limitUpCount: 72, limitDownCount: 3, failedRate: 0.18, maxHeight: 6 },
+    focusSectors: [{ name: "半导体", leaderName: "北方华创" }],
+    indices: [],
+    riskSignals: []
+  });
+  const compactPulseHtml = renderToStaticMarkup(React.createElement(MarketPulseCard, {
+    pulse,
+    state: "ready",
+    compact: true,
+    onRetry() {},
+    onOpenReview() {},
+    onAskAi() {}
+  }));
+  assert.match(compactPulseHtml, /cockpit-pulse-inner is-compact/);
+  assert.match(compactPulseHtml, /主升进攻/);
+  assert.match(compactPulseHtml, /较强方向：半导体（北方华创）/);
+
+  const icon = () => null;
+  const ids = ["cockpit", "dashboard", "previous-limit-up-failed", "sectors", "favorites", "holdings", "t-assistant", "signals", "ai-picks", "ai-agent", "decision", "compare", "backtest", "review", "news", "notes", "beijing", "bonds", "etf", "hsgt"];
+  const navHtml = renderToStaticMarkup(React.createElement(WorkspaceNavigation, {
+    items: ids.map(id => ({ id, label: id, icon })),
+    active: "cockpit",
+    counts: {},
+    collapsed: false,
+    coreOnly: true,
+    onToggleCoreOnly() {},
+    onCollapse() {},
+    onNavigate() {}
+  }));
+  assert.match(navHtml, /展开更多 8 个工具/);
+});
+

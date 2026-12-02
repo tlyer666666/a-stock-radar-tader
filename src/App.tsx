@@ -305,8 +305,37 @@ function App() {
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
     const onGlobalKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key === "/") {
+        const target = event.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !target?.isContentEditable) {
+          const searchInput = typeof document !== "undefined" ? document.querySelector<HTMLInputElement>("#global-security-search") : null;
+          if (searchInput) {
+            event.preventDefault();
+            searchInput.focus();
+            searchInput.select?.();
+          }
+        }
+        return;
+      }
       if (!(event.metaKey || event.ctrlKey)) return;
       const key = event.key.toLowerCase();
+      if (!event.shiftKey && !event.altKey && /^[1-6]$/.test(key)) {
+        const quickViews: Record<string, View> = {
+          "1": "cockpit",
+          "2": "dashboard",
+          "3": "favorites",
+          "4": "holdings",
+          "5": "signals",
+          "6": "ai-agent"
+        };
+        const nextView = quickViews[key];
+        if (nextView) {
+          event.preventDefault();
+          setView(nextView);
+          return;
+        }
+      }
       if (key === "k") {
         event.preventDefault();
         setPaletteOpen(current => !current);

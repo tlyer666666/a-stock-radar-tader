@@ -8,6 +8,7 @@ import useStockMonitors from "../../useStockMonitors";
 import { MAX_MONITOR_CONDITIONS } from "../../stockMonitorRules";
 import { readTrendPlans } from "../../trendWorkspace";
 import { startVisibleInterval } from "../../visiblePolling";
+import { inMarketStreamWindow } from "../cockpit/indexBoardModel";
 import { describeSourceHealth } from "../market/marketSourceHealth";
 import type { AnalysisPayload } from "../market/analysisTypes";
 import type { WorkspaceView as View } from "../../workspaceView";
@@ -144,9 +145,13 @@ export function useWorkspaceCopilot({
     }
     let active = true;
     let busy = false;
+    let lastPollAt = 0;
     const pollMajorNews = async () => {
       if (busy) return;
+      const now = Date.now();
+      if (voiceFeedSeeded.current && !inMarketStreamWindow(now) && now - lastPollAt < 120_000) return;
       busy = true;
+      lastPollAt = now;
       try {
         const feed = await window.stockApi.getNewsFeed({
           scope: "all",

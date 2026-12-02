@@ -180,6 +180,16 @@ export function renderAppHeaderBar({
           aria-controls="global-security-suggestions"
         />
         {searching && <LoaderCircle size={16} className="spin" />}
+        {!query && !searching && (
+          <button
+            type="button"
+            className="search-kbd-btn"
+            onClick={onOpenPalette}
+            title="打开全局命令与搜股面板 (⌘K / Ctrl+K，按 / 聚焦搜索)"
+          >
+            ⌘K
+          </button>
+        )}
         {query && !searching && (
           <button type="button" onClick={() => { searchEditVersion.current += 1; setQuery(""); }} aria-label="清空证券搜索"><X size={15} /></button>
         )}

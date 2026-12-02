@@ -13,9 +13,11 @@ export default function MarketPulseCard({
   onRetry,
   onOpenReview,
   onAskAi,
-  showIndices = true
+  showIndices = true,
+  compact = false
 }: {
   showIndices?: boolean;
+  compact?: boolean | undefined;
   pulse: MarketPulse | null;
   state: "loading" | "ready" | "error";
   onRetry: () => void;
@@ -42,6 +44,34 @@ export default function MarketPulseCard({
     ? `上个交易日 ${pulse.date} 收盘数据`
     : ["数据", pulse.date, pulse.session].filter(Boolean).join(" ");
   const total = pulse.breadth ? pulse.breadth.up + pulse.breadth.down + pulse.breadth.flat : 0;
+
+  if (compact) {
+    return (
+      <div className="cockpit-pulse-inner is-compact">
+        <div className="cockpit-pulse-compact-row">
+          <span className={`cockpit-pulse-chip tone-${pulse.tone}`}>{pulse.regimeName || "今日大盘"}</span>
+          <strong className="cockpit-pulse-headline">{pulse.headline || "—"}</strong>
+          {pulse.posture ? <span className="cockpit-pulse-posture">应对：{pulse.posture}</span> : null}
+          {pulse.limit ? (
+            <span className="cockpit-pulse-limit">
+              涨停 <b>{pulse.limit.up}</b> · 跌停 <b>{pulse.limit.down}</b>
+              {pulse.limit.failedRate !== null ? ` · 炸板率 ${(pulse.limit.failedRate * 100).toFixed(0)}%` : ""}
+              {pulse.limit.maxHeight !== null ? ` · 最高 ${pulse.limit.maxHeight} 板` : ""}
+            </span>
+          ) : null}
+          {pulse.sectors.length ? (
+            <span className="cockpit-pulse-sectors">
+              较强方向：{pulse.sectors.slice(0, 3).map((sector) => `${sector.name}${sector.leaderName ? `（${sector.leaderName}）` : ""}`).join("、")}
+            </span>
+          ) : null}
+          <span className="cockpit-pulse-actions">
+            <button type="button" className="table-action" onClick={onOpenReview}>看完整复盘</button>
+            {onAskAi ? <button type="button" className="table-action" onClick={onAskAi}>问 AI 怎么看大盘</button> : null}
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="cockpit-pulse-inner">

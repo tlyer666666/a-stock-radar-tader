@@ -7,6 +7,7 @@ import { ConfirmDialog, type ConfirmDialogRequest } from "../../components/termi
 import QuickPlanModal, { parseEntryZone, type QuickPlanTarget } from "../../components/QuickPlanModal";
 import { cockpitBatchMessage, emitAppToast, COCKPIT_TOAST_ACTION } from "../cockpit/cockpitAdd";
 import StockRowActions from "../../components/StockRowActions";
+import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
 import { CustomStrategyEditor } from "./CustomStrategyEditor";
 import { CUSTOM_CATALOG, copyCustomStrategy, describeCustomStrategy, emptyCustomStrategy, ipcMessage, type CustomStrategy, type PatternOption } from "./customStrategyModel";
 import { TREND_STRATEGY_CHOICES } from "../../trendStrategyConfig";
@@ -269,6 +270,7 @@ function StrategyBatchBar({
 
 function StrategyRowQuickActions({
   stock,
+  strategyLabel,
   livePrice,
   isFav,
   isPlanned,
@@ -277,6 +279,7 @@ function StrategyRowQuickActions({
   onAddQuickPlan
 }: {
   stock: StrategySignalStock;
+  strategyLabel?: string | undefined;
   livePrice?: number | null | undefined;
   isFav: boolean;
   isPlanned: boolean;
@@ -284,8 +287,10 @@ function StrategyRowQuickActions({
   onOpenMonitor?: ((security: Security) => void) | undefined;
   onAddQuickPlan?: ((stock: StrategySignalStock, livePrice?: number | null) => void) | undefined;
 }) {
-  if (!onToggleFavorite && !onOpenMonitor && !onAddQuickPlan) return null;
+  const canAskAi = canOpenAgent();
+  if (!onToggleFavorite && !onOpenMonitor && !onAddQuickPlan && !canAskAi) return null;
   const sec = toSecurity(stock);
+  const hitLabel = strategyLabel || (Array.isArray(stock.reasons) ? "" : "");
   return (
     <StockRowActions
       security={sec}
@@ -294,6 +299,15 @@ function StrategyRowQuickActions({
       onToggleFavorite={onToggleFavorite}
       onOpenMonitor={onOpenMonitor}
       onAddPlan={onAddQuickPlan ? () => onAddQuickPlan(stock, livePrice ?? null) : undefined}
+      onAskAi={canAskAi ? () => {
+        const reasons = Array.isArray(stock.reasons) && stock.reasons.length ? stock.reasons.slice(0, 3).join("；") : "";
+        openAgentWithPrompt(
+          sec,
+          `${stock.name}（${stock.code}）命中量化策略${hitLabel ? `「${hitLabel}」` : ""}${stock.invalidationPrice ? `（失效位 ${stock.invalidationPrice}）` : ""}${reasons ? `，命中依据：${reasons}` : ""}。请结合周/日多周期趋势、筹码套牢盘与基本面排雷，复核该策略信号成色，并给出买点与止损参考。`,
+          { title: `策略复核 · ${stock.name}` }
+        );
+      } : undefined}
+      askAiTitle="带命中策略与失效位打开 AI 问股深度复核"
       className="ai-picks-quick-actions"
     />
   );
@@ -397,6 +411,7 @@ export const StrategyStockPanel = memo(function StrategyStockPanel({
               {stock.matchRate !== null && stock.matchRate !== undefined ? <>{stock.matchRate}%<small className="strategy-stock-reasons">排序分 {stock.signalStrength ?? "--"}</small></> : <>{stock.signalStrength ?? "--"}{stock.overheatCount !== null && stock.overheatCount !== undefined && <small className="strategy-stock-reasons">过热 {stock.overheatCount} 项</small>}</>}
               <StrategyRowQuickActions
                 stock={stock}
+                strategyLabel={group.name}
                 livePrice={Number.isFinite(livePrice) && livePrice > 0 ? livePrice : stock.latest}
                 isFav={Boolean(favoriteCodes?.has(stock.code))}
                 isPlanned={Boolean(plannedCodes?.has(stock.code))}
@@ -521,6 +536,7 @@ export const StrategyStockSummaryPanel = memo(function StrategyStockSummaryPanel
               <div className="strategy-hit-chips">{stock.strategies.slice(0, 3).map(item => onStrategy ? <button key={item.id} type="button" className="strategy-hit-chip" onClick={event => { event.stopPropagation(); onStrategy(item.id); }}>{item.name}</button> : <span key={item.id}>{item.name}</span>)}{stock.strategies.length > 3 && <small>+{stock.strategies.length - 3}</small>}</div>
               <StrategyRowQuickActions
                 stock={stock}
+                strategyLabel={stock.strategies.slice(0, 3).map(item => item.name).join("、")}
                 livePrice={Number.isFinite(livePrice) && livePrice > 0 ? livePrice : stock.latest}
                 isFav={Boolean(favoriteCodes?.has(stock.code))}
                 isPlanned={Boolean(plannedCodes?.has(stock.code))}

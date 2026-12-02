@@ -610,13 +610,6 @@ export function Dashboard({
 
       {payload.warning && <div className="warning-banner"><CircleAlert size={17} />{payload.warning}</div>}
 
-      <MarketDataStatusPanel
-        federation={payload.dataFederation}
-        actualProvider={payload.actualProvider}
-        updatedAt={payload.updatedAt}
-      />
-
-
       <section className="hero-grid">
         <div className="price-card panel">
           <div className="price-block">
@@ -971,7 +964,7 @@ export function Dashboard({
                 {hasTradePlan && <span className="synthesis-pill buy">计划可交易</span>}
               </div>
               <div className="executive-synthesis-copy">
-                <span className="executive-synthesis-verdict"><b>人话结论</b>{humanVerdict}</span>
+                <span className="executive-synthesis-verdict"><b>核心结论</b>{humanVerdict}</span>
                 <span><b>主看点</b>{topHighlight}</span>
                 <span><b>主风险</b>{topRisk}</span>
               </div>
@@ -982,11 +975,10 @@ export function Dashboard({
                   onClick={() => openAgentFor({ code: activeCode, name: activeName, assetType: security.assetType }, "full", agentContext)}
                 >
                   <MessagesSquare size={15} />
-                  AI 问股深挖
+                  全屏 AI 研报
                 </button>
               )}
             </section>
-            <AiStockReviewPanel security={{ code: activeCode, name: activeName, assetType: security.assetType }} agentContext={agentContext} />
 
             {agentDrawerOpen && canOpenAgent() && (
               <aside id="mw-agent-drawer" ref={agentDrawerRef} tabIndex={-1} className="panel mw-agent-drawer" role="dialog" aria-label="个股侧边 AI 问股">
@@ -1084,6 +1076,35 @@ export function Dashboard({
       {/* 涨停（或炸板、跌停）时显示实时封单与五档盘口；未涨停的股票不占位置。 */}
       {/* 只有今天摸到涨/跌停价的股票才订阅实时封单；看普通股票不为它下载整张涨停池。实时总开关关掉也不订阅。 */}
       {!assetLabel ? <LimitSealPanel code={String(quote.code || security.code || "")} enabled={live && sealWatchRelevant} /> : null}
+
+      {!assetLabel && (() => {
+        const activeCode = quote.code || security.code;
+        const activeName = quote.name || security.name;
+        const matchedHoldingItem = Array.isArray(holdings) ? (holdings.find((item) => item?.code === activeCode) || null) : null;
+        const liveLatestNum = Number(quote.latest);
+        const hasLivePrice = Number.isFinite(liveLatestNum) && liveLatestNum > 0;
+        const topHighlight = Array.isArray(a.highlights) && a.highlights.length ? String(a.highlights[0]) : String(a.trendLabel || "结构观察中");
+        const topRisk = Array.isArray(a.risks) && a.risks.length ? String(a.risks[0]) : (!hasTradePlan && killReasonsText ? killReasonsText : "暂未发现显著风控风险");
+        const reviewAgentContext = {
+          origin: "market_workspace",
+          grade: a.grade,
+          mrs: a.mrs,
+          signal,
+          watched: Boolean(isWatched),
+          holding: Boolean(matchedHoldingItem),
+          ...(hasLivePrice ? { latestPrice: liveLatestNum } : {}),
+          ...(matchedHoldingItem ? { costPrice: matchedHoldingItem.costPrice, holdingShares: matchedHoldingItem.shares } : {}),
+          topHighlight,
+          topRisk
+        };
+        return <AiStockReviewPanel security={{ code: activeCode, name: activeName, assetType: security.assetType }} agentContext={reviewAgentContext} />;
+      })()}
+
+      <MarketDataStatusPanel
+        federation={payload.dataFederation}
+        actualProvider={payload.actualProvider}
+        updatedAt={payload.updatedAt}
+      />
 
       <section className="signal-grid">
         {assetLabel ? (
@@ -1569,37 +1590,45 @@ function MarketDataStatusPanel({
     : "--";
   const activeProvider = sourceDisplayName({ id: actualProvider });
   return (
-    <section className={`panel market-data-status ${needsReview ? "review" : isConsistent ? "consistent" : "limited"}`}>
-      <div className="market-data-status-head">
-        <div>
-          <span><Database size={16} /> 行情来源与一致性</span>
-          <b>行情可信度</b>
-          <small>主源、接力和交叉校验均按实际返回状态展示，不把降级行情标成同花顺实时。</small>
+    <details
+      className={`panel mw-secondary-details mw-federation-details market-data-status ${needsReview ? "review" : isConsistent ? "consistent" : "limited"}`}
+      open={needsReview || undefined}
+    >
+      <summary className="mw-federation-summary">
+        <span className="mw-federation-summary-main">
+          <Database size={14} />
+          <b>行情源校验</b>
+          <span>
+            {activeProvider} · {Number.isFinite(realtimeCount) ? `${realtimeCount} 路实时` : "主源报价"}
+            {Number.isFinite(spreadPct) ? ` · 价差 ${spreadPct.toFixed(3)}%` : ""} · {updateTime} 更新
+          </span>
+        </span>
+        <em className="mw-federation-badge">{needsReview ? "需人工复核" : isConsistent ? "多源一致" : status}</em>
+      </summary>
+      <div className="mw-federation-body">
+        <div className="market-data-metrics">
+          <div><span>当前报价</span><b>{activeProvider}</b><small>{updateTime} 更新</small></div>
+          <div><span>实时可用</span><b>{Number.isFinite(realtimeCount) ? `${realtimeCount} 路` : "--"}</b><small>三线并行校验</small></div>
+          <div><span>多源价差</span><b>{Number.isFinite(spreadPct) ? `${spreadPct.toFixed(3)}%` : "--"}</b><small>{needsReview ? "超过阈值，已禁止纸面执行" : "不以均价替换主报价"}</small></div>
+          <div><span>一致性价格</span><b>{Number(federation?.consensusPrice) > 0 ? fmt(federation?.consensusPrice) : "--"}</b><small>仅用于交叉核验</small></div>
         </div>
-        <em>{needsReview ? "需人工复核" : isConsistent ? "多源一致" : status}</em>
+        <div className="market-data-sources">
+          {lines.map((source) => {
+            const ok = source?.ok === true;
+            const disabled = source?.enabled === false;
+            const label = ok ? "已校验" : disabled ? "未配置" : "不可用";
+            return (
+              <div className={`market-data-source ${ok ? "ok" : disabled ? "disabled" : "fail"}`} key={source.id}>
+                <span>{sourceDisplayName(source)}</span>
+                <b>{ok && Number(source.latest) > 0 ? fmt(source.latest) : "--"}</b>
+                <small>{source?.role || label} · {label}{Number.isFinite(Number(source?.latencyMs)) ? ` · ${Math.round(Number(source.latencyMs))}ms` : ""}</small>
+              </div>
+            );
+          })}
+        </div>
+        {federation?.note && <p className="market-data-note"><CircleAlert size={15} />{federation.note}</p>}
       </div>
-      <div className="market-data-metrics">
-        <div><span>当前报价</span><b>{activeProvider}</b><small>{updateTime} 更新</small></div>
-        <div><span>实时可用</span><b>{Number.isFinite(realtimeCount) ? `${realtimeCount} 路` : "--"}</b><small>三线并行校验</small></div>
-        <div><span>多源价差</span><b>{Number.isFinite(spreadPct) ? `${spreadPct.toFixed(3)}%` : "--"}</b><small>{needsReview ? "超过阈值，已禁止纸面执行" : "不以均价替换主报价"}</small></div>
-        <div><span>一致性价格</span><b>{Number(federation?.consensusPrice) > 0 ? fmt(federation?.consensusPrice) : "--"}</b><small>仅用于交叉核验</small></div>
-      </div>
-      <div className="market-data-sources">
-        {lines.map((source) => {
-          const ok = source?.ok === true;
-          const disabled = source?.enabled === false;
-          const label = ok ? "已校验" : disabled ? "未配置" : "不可用";
-          return (
-            <div className={`market-data-source ${ok ? "ok" : disabled ? "disabled" : "fail"}`} key={source.id}>
-              <span>{sourceDisplayName(source)}</span>
-              <b>{ok && Number(source.latest) > 0 ? fmt(source.latest) : "--"}</b>
-              <small>{source?.role || label} · {label}{Number.isFinite(Number(source?.latencyMs)) ? ` · ${Math.round(Number(source.latencyMs))}ms` : ""}</small>
-            </div>
-          );
-        })}
-      </div>
-      {federation?.note && <p className="market-data-note"><CircleAlert size={15} />{federation.note}</p>}
-    </section>
+    </details>
   );
 }
 

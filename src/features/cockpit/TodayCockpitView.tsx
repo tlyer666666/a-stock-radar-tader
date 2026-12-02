@@ -13,8 +13,10 @@ import {
   MessagesSquare,
   Newspaper,
   NotebookPen,
+  Plus,
   Radar,
   RefreshCw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -237,8 +239,79 @@ export default function TodayCockpitView({
   const activePlans = useMemo(() => plans.filter(item => !item.archivedAt), [plans]);
   const planByCode = useMemo(() => new Map(activePlans.map(plan => [plan.candidate.security.code, plan])), [activePlans]);
   const [adjustTarget, setAdjustTarget] = useState<QuickPlanTarget | null>(null);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickAddQuery, setQuickAddQuery] = useState("");
+  const [quickAddResults, setQuickAddResults] = useState<Security[]>([]);
+  const [quickAddSearching, setQuickAddSearching] = useState(false);
+  const quickAddSeqRef = useRef(0);
+  const lastAutoCockpitAtRef = useRef(0);
   const [reconcileSyncingCode, setReconcileSyncingCode] = useState<string>("");
   const mergedQuotesRef = useRef<Record<string, CockpitQuote>>({});
+  useEffect(() => {
+    if (!quickAddOpen) return undefined;
+    const q = quickAddQuery.trim();
+    if (!q) {
+      setQuickAddResults([]);
+      setQuickAddSearching(false);
+      return undefined;
+    }
+    const seq = ++quickAddSeqRef.current;
+    const searchFn = typeof window !== "undefined" ? window.stockApi?.search : undefined;
+    if (typeof searchFn !== "function") return undefined;
+    setQuickAddSearching(true);
+    const timer = window.setTimeout(() => {
+      void Promise.resolve(searchFn(q))
+        .then(rows => {
+          if (quickAddSeqRef.current !== seq) return;
+          setQuickAddResults(Array.isArray(rows) ? rows.slice(0, 8) : []);
+        })
+        .catch(() => {
+          if (quickAddSeqRef.current === seq) setQuickAddResults([]);
+        })
+        .finally(() => {
+          if (quickAddSeqRef.current === seq) setQuickAddSearching(false);
+        });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [quickAddOpen, quickAddQuery]);
+
+  const quickAddCandidates = useMemo(() => {
+    const q = quickAddQuery.trim().toLowerCase();
+    const pool = [...favorites, ...holdings, ...watchlist];
+    const seen = new Set<string>();
+    const out: Security[] = [];
+    const push = (item: { code?: string; name?: string; secid?: string; assetType?: Security["assetType"] }) => {
+      const code = String(item?.code || "").trim();
+      if (!/^\d{6}$/.test(code) || seen.has(code)) return;
+      const name = String(item?.name || code);
+      if (q && !code.includes(q) && !name.toLowerCase().includes(q)) return;
+      seen.add(code);
+      out.push({ code, name, secid: item.secid || inferSecid(code), assetType: item.assetType || inferAssetType(code) });
+    };
+    quickAddResults.forEach(push);
+    pool.forEach(push);
+    if (/^\d{6}$/.test(q) && !seen.has(q)) {
+      out.push({ code: q, name: q, secid: inferSecid(q), assetType: inferAssetType(q) });
+    }
+    return out.slice(0, 8);
+  }, [quickAddQuery, quickAddResults, favorites, holdings, watchlist]);
+
+  const selectQuickAddSecurity = (sec: Security) => {
+    const liveQ = mergedQuotesRef.current[sec.code];
+    const refPrice = liveQ?.latest ?? liveQ?.price ?? null;
+    setQuickAddOpen(false);
+    setQuickAddQuery("");
+    setQuickAddResults([]);
+    setAdjustTarget({
+      code: sec.code,
+      name: sec.name,
+      secid: sec.secid || inferSecid(sec.code),
+      assetType: sec.assetType || inferAssetType(sec.code),
+      referencePrice: refPrice,
+      source: "驾驶舱添加"
+    });
+  };
+
   const adjustPlan = (plan: SavedTrendPlan) => {
     const sec = plan.candidate.security;
     const liveQ = mergedQuotesRef.current[sec.code];
@@ -373,10 +446,13 @@ export default function TodayCockpitView({
   const refreshCockpit = useCallback(async (withQuotes = true, manual = false) => {
     if (!manual && manualRefreshInFlight.current) return;
     const requestId = ++generation.current;
-    if (manual) manualRefreshInFlight.current = true;
+    if (manual) {
+      manualRefreshInFlight.current = true;
+      setRefreshing(true);
+    }
+    lastAutoCockpitAtRef.current = Date.now();
     const ctx = refreshContextRef.current;
     const currentCodes = new Set<string>(ctx.sentinelCodes);
-    setRefreshing(true);
     try {
       try {
         if (typeof window !== "undefined") {
@@ -557,7 +633,11 @@ export default function TodayCockpitView({
       setIndexTickAt(indexTickRef.current);
       setIndexBoard(prev => applyIndexTick(prev, tick));
     }) : () => {};
-    const renew = () => { if (canStream) void api!.subscribeIndexStream!({ active: true }).catch(() => undefined); };
+    const renew = () => {
+      if (canStream && inMarketStreamWindow(Date.now())) {
+        void api!.subscribeIndexStream!({ active: true }).catch(() => undefined);
+      }
+    };
     renew();
     const stopRenew = startVisibleInterval(renew, 10_000, { resumeOnVisible: true });
     const stopFallback = startVisibleInterval(() => {
@@ -614,6 +694,8 @@ export default function TodayCockpitView({
   useEffect(() => {
     if (!live) return;
     return startVisibleInterval(() => {
+      const now = Date.now();
+      if (!inMarketStreamWindow(now) && now - lastAutoCockpitAtRef.current < 180_000) return;
       void refreshCockpit(true, false);
     }, 15_000);
   }, [live, refreshCockpit]);
@@ -804,7 +886,35 @@ export default function TodayCockpitView({
     }
   };
 
+  const realHoldingsSummary = useMemo(() => {
+    if (!holdings.length) return null;
+    let totalValue = 0;
+    let totalPnl = 0;
+    let pricedCount = 0;
+    for (const h of holdings) {
+      const shares = Number(h.shares) || 0;
+      const cost = Number(h.costPrice) || 0;
+      const q = mergedQuotes[h.code];
+      const latest = Number(q?.latest ?? q?.price);
+      const effectivePrice = Number.isFinite(latest) && latest > 0 ? latest : cost;
+      if (shares > 0 && effectivePrice > 0) {
+        totalValue += effectivePrice * shares;
+        if (Number.isFinite(latest) && latest > 0 && cost > 0) {
+          totalPnl += (latest - cost) * shares;
+          pricedCount += 1;
+        }
+      }
+    }
+    return { count: holdings.length, totalValue, totalPnl, pricedCount };
+  }, [holdings, mergedQuotes]);
+
   const meta = MODE_META[mode];
+  const phaseLabel = String(phase?.label || "").trim();
+  const heroBadge = !phaseLabel
+    ? meta.badge
+    : phaseLabel === meta.badge || phaseLabel.includes(meta.badge)
+      ? phaseLabel
+      : `${phaseLabel} · ${meta.badge}`;
 
   return (
     <div className="cockpit-view" data-cockpit-mode={mode}>
@@ -864,7 +974,7 @@ export default function TodayCockpitView({
       <section className="panel cockpit-hero">
         <div className="cockpit-hero-head">
           <div className="cockpit-hero-title">
-            <span className="cockpit-pill-badge"><Radar size={14} />{phase.label} · {meta.badge}</span>
+            <span className="cockpit-pill-badge"><Radar size={14} />{heroBadge}</span>
             <h1>今日驾驶舱</h1>
             <p>{meta.focus}</p>
           </div>
@@ -883,6 +993,16 @@ export default function TodayCockpitView({
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              className={`primary-btn cockpit-quick-add-toggle${quickAddOpen ? " active" : ""}`}
+              aria-expanded={quickAddOpen}
+              onClick={() => setQuickAddOpen(v => !v)}
+              title="直接搜索股票并设定买点区间与止损位加入今日驾驶舱"
+            >
+              <Plus size={14} />
+              添加观察股
+            </button>
             <label className="cockpit-default-toggle" title="下次打开软件直接进入今日驾驶舱">
               <input
                 type="checkbox"
@@ -903,16 +1023,69 @@ export default function TodayCockpitView({
           </div>
         </div>
 
+        {quickAddOpen && (
+          <div className="cockpit-quick-add-bar" role="region" aria-label="快速添加观察股到驾驶舱">
+            <label className="cockpit-quick-add-input">
+              <Search size={14} />
+              <input
+                type="search"
+                autoFocus
+                value={quickAddQuery}
+                onChange={e => setQuickAddQuery(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === "Escape") {
+                    setQuickAddOpen(false);
+                  } else if (e.key === "Enter" && quickAddCandidates[0]) {
+                    e.preventDefault();
+                    selectQuickAddSecurity(quickAddCandidates[0]);
+                  }
+                }}
+                placeholder="输入代码 / 名称 / 拼音，回车直接设定买点与止损加入驾驶舱…"
+                aria-label="搜索要加入驾驶舱的股票"
+              />
+              {quickAddSearching && <small>搜索中…</small>}
+            </label>
+            <div className="cockpit-quick-add-chips">
+              {quickAddCandidates.map(sec => (
+                <button
+                  key={sec.code}
+                  type="button"
+                  className="table-action"
+                  onClick={() => selectQuickAddSecurity(sec)}
+                >
+                  <Plus size={11} />
+                  <b>{sec.name}</b>
+                  <small>{sec.code}</small>
+                </button>
+              ))}
+              {!quickAddCandidates.length && quickAddQuery.trim() && !quickAddSearching && (
+                <small className="cockpit-muted">未找到匹配标的，请输入 6 位证券代码或简称</small>
+              )}
+            </div>
+            <button type="button" className="table-action" onClick={() => setQuickAddOpen(false)} aria-label="收起添加观察股"><X size={12} />收起</button>
+          </div>
+        )}
+
         <div className="cockpit-kpi-strip">
-          <div className="cockpit-kpi">
-            <span>风控与预警</span>
+          <button
+            type="button"
+            className="cockpit-kpi is-interactive"
+            onClick={() => (copilotAlerts.length > 0 ? setManualMode("intraday") : onNavigate("review"))}
+            title={copilotAlerts.length > 0 ? "切换到盘中哨兵查看预警明细" : "查看专业市场复盘与环境评估"}
+          >
+            <span>风控与预警 <ArrowUpRight size={12} /></span>
             <strong className={copilotAlerts.length > 0 || marketPulse?.tone === "defense" || marketPulse?.tone === "warning" ? "tone-warn" : "tone-ok"}>
               {copilotAlerts.length > 0 ? `${copilotAlerts.length} 项待看` : marketPulse?.tone === "defense" ? (marketPulse.stale ? "上个交易日偏弱" : "大盘偏弱") : marketPulse?.tone === "warning" ? (marketPulse.stale ? "上个交易日有分歧" : "大盘有分歧") : "状态平稳"}
             </strong>
-            <small>{paperSummary?.portfolioKill ? "组合硬风控已触发" : live ? "正在盯盘" : "实时轮询已暂停"}</small>
-          </div>
-          <div className="cockpit-kpi">
-            <span>驾驶舱观察</span>
+            <small>{paperSummary?.portfolioKill ? "组合硬风控已触发" : live ? "正在盯盘 · 点击看复盘" : "实时轮询已暂停"}</small>
+          </button>
+          <button
+            type="button"
+            className="cockpit-kpi is-interactive"
+            onClick={() => (activePlans.length > 0 ? setManualMode("afterclose") : setQuickAddOpen(true))}
+            title={activePlans.length > 0 ? "查看观察股买点与止损对账" : "点击添加第一只观察股"}
+          >
+            <span>驾驶舱观察 <ArrowUpRight size={12} /></span>
             <strong>{activePlans.length} 只待跟踪</strong>
             <small>
               {planReconciliation.filter(r => r.status === "stop-hit").length > 0
@@ -921,27 +1094,60 @@ export default function TodayCockpitView({
                   ? `${planReconciliation.filter(r => r.status === "target-hit").length} 只达成目标位`
                   : planReconciliation.filter(r => r.status === "in-band").length > 0
                     ? `${planReconciliation.filter(r => r.status === "in-band").length} 只处于买点区`
-                    : `${PLAN_COCKPIT_TRADING_DAYS} 个交易日后自动移出`}
+                    : activePlans.length === 0
+                      ? "点击直接添加观察股"
+                      : `${PLAN_COCKPIT_TRADING_DAYS} 个交易日后自动移出`}
             </small>
-          </div>
-          <div className="cockpit-kpi">
-            <span>T+1 与做T队列</span>
+          </button>
+          <button
+            type="button"
+            className="cockpit-kpi is-interactive"
+            onClick={() => onNavigate("t-assistant")}
+            title="进入做T助手查看分时偏离与可卖底仓"
+          >
+            <span>T+1 与做T队列 <ArrowUpRight size={12} /></span>
             <strong>{tAssistant.store.items.length} 只跟踪</strong>
             <small>
               {todayTradeSummary.count > 0
                 ? `今日成交 ${todayTradeSummary.count} 笔 · 净盈亏 ${maskSensitiveText(`${todayTradeSummary.realized >= 0 ? "+" : ""}${todayTradeSummary.realized.toFixed(0)}`, privacyMask)}`
                 : tAssistant.store.lastRolloverDay === todayDate
                   ? "今日已自动完成 T+1 仓位结转"
-                  : "第二天自动变为可卖"}
+                  : "点击进入做T助手"}
             </small>
-          </div>
-          <div className="cockpit-kpi">
-            <span>模拟盘净值 / 浮盈亏</span>
-            <strong>{maskSensitiveText(Number(paperSummary?.equity || 0).toLocaleString("zh-CN", { maximumFractionDigits: 0 }), privacyMask)}</strong>
-            <small className={Number(paperSummary?.openPnl || 0) > 0 ? "tone-up" : Number(paperSummary?.openPnl || 0) < 0 ? "tone-down" : ""}>
-              持仓 {openPaperPositions.length} 只 · 浮盈亏 {maskSensitiveText(`${Number(paperSummary?.openPnl || 0) >= 0 ? "+" : ""}${Number(paperSummary?.openPnl || 0).toFixed(0)} 元`, privacyMask)}
-            </small>
-          </div>
+          </button>
+          {realHoldingsSummary ? (
+            <button
+              type="button"
+              className="cockpit-kpi is-interactive"
+              onClick={() => onNavigate("holdings")}
+              title="进入持仓股查看实盘成本、止损盯盘与模拟账户"
+            >
+              <span>实盘持仓 / 浮盈亏 <ArrowUpRight size={12} /></span>
+              <strong>
+                {realHoldingsSummary.totalValue > 0
+                  ? maskSensitiveText(`${realHoldingsSummary.totalValue.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元`, privacyMask)
+                  : `${realHoldingsSummary.count} 只持仓`}
+              </strong>
+              <small className={realHoldingsSummary.totalPnl > 0 ? "tone-up" : realHoldingsSummary.totalPnl < 0 ? "tone-down" : ""}>
+                持仓 {realHoldingsSummary.count} 只 · {realHoldingsSummary.pricedCount > 0
+                  ? `浮盈亏 ${maskSensitiveText(`${realHoldingsSummary.totalPnl >= 0 ? "+" : ""}${realHoldingsSummary.totalPnl.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元`, privacyMask)}`
+                  : `模拟净值 ${maskSensitiveText(Number(paperSummary?.equity || 0).toLocaleString("zh-CN", { maximumFractionDigits: 0 }), privacyMask)}`}
+              </small>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="cockpit-kpi is-interactive"
+              onClick={() => onNavigate("holdings")}
+              title="进入持仓管理录入实盘持仓或查看模拟盘"
+            >
+              <span>模拟盘净值 / 浮盈亏 <ArrowUpRight size={12} /></span>
+              <strong>{maskSensitiveText(Number(paperSummary?.equity || 0).toLocaleString("zh-CN", { maximumFractionDigits: 0 }), privacyMask)}</strong>
+              <small className={Number(paperSummary?.openPnl || 0) > 0 ? "tone-up" : Number(paperSummary?.openPnl || 0) < 0 ? "tone-down" : ""}>
+                模拟仓 {openPaperPositions.length} 只 · 浮盈亏 {maskSensitiveText(`${Number(paperSummary?.openPnl || 0) >= 0 ? "+" : ""}${Number(paperSummary?.openPnl || 0).toFixed(0)} 元`, privacyMask)}
+              </small>
+            </button>
+          )}
         </div>
       </section>
 
@@ -957,9 +1163,10 @@ export default function TodayCockpitView({
         />
       </section>
 
-      <section className="panel cockpit-pulse" aria-label="今日大盘">
+      <section className={`panel cockpit-pulse${indexBoard ? " is-compact" : ""}`} aria-label="今日大盘">
         <MarketPulseCard
           showIndices={!indexBoard}
+          compact={Boolean(indexBoard)}
           pulse={marketPulse}
           state={pulseState}
           onRetry={() => void loadMarketPulse(true)}
