@@ -124,6 +124,21 @@ const indexBoard = createIndexBoard({
 async function getIndexBoard(options = {}) {
   return indexBoard.load({ forceRefresh: options?.forceRefresh === true, withTrends: options?.withTrends !== false, signal: options?.signal || serviceSignal() });
 }
+// 同花顺风格盯盘数据：个股五档 + 逐笔、同花顺热股榜、全市场涨跌分布。
+const { createMarketPulseFeeds } = require("./market-pulse-feeds.cjs");
+const marketPulseFeeds = createMarketPulseFeeds({
+  fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs),
+  fetchText: fetchFallbackText
+});
+async function getStockTape(options = {}) {
+  return marketPulseFeeds.stockTape({ code: options?.code, forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
+}
+async function getHotStocks(options = {}) {
+  return marketPulseFeeds.hotList({ period: options?.period, forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
+}
+async function getMarketBreadth(options = {}) {
+  return marketPulseFeeds.marketBreadth({ forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
+}
 // 盘口异动雷达（短线精灵：极速拉升、大笔买入/卖出、急速跳水、封涨跌停板）。
 const { createMarketAnomalies } = require("./market-anomalies.cjs");
 const marketAnomalies = createMarketAnomalies({ fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs) });
@@ -316,6 +331,9 @@ module.exports = {
   getGlobalNews,
   getIndexBoard,
   getMarketAnomalies,
+  getStockTape,
+  getHotStocks,
+  getMarketBreadth,
   getFundamentals,
   pollIndexQuotes,
   getBatchQuotes,

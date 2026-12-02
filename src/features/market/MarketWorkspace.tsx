@@ -50,6 +50,7 @@ import TimeShareChart from "./TimeShareChart";
 import QuickNote from "../notes/QuickNote";
 import { userErrorText } from "../../userErrorText";
 import LimitSealPanel from "../dashboard/LimitSealPanel";
+import StockTapePanel from "./StockTapePanel";
 
 function MiniBar({ label, value }: { label: string; value: number }) {
   return <div className="mini-bar"><span>{label}<b>{value}</b></span><i><em style={{ width: `${value}%` }} /></i></div>;
@@ -1076,6 +1077,10 @@ export function Dashboard({
       {/* 涨停（或炸板、跌停）时显示实时封单与五档盘口；未涨停的股票不占位置。 */}
       {/* 只有今天摸到涨/跌停价的股票才订阅实时封单；看普通股票不为它下载整张涨停池。实时总开关关掉也不订阅。 */}
       {!assetLabel ? <LimitSealPanel code={String(quote.code || security.code || "")} enabled={live && sealWatchRelevant} /> : null}
+
+      {security.assetType !== "convertibleBond" ? (
+        <StockTapePanel code={String(quote.code || security.code || "")} live={live} digits={security.assetType === "etf" ? 3 : 2} />
+      ) : null}
 
       {!assetLabel && (() => {
         const activeCode = quote.code || security.code;

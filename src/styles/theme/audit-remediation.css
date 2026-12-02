@@ -677,3 +677,75 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* —— 同花顺风格：个股五档盘口 + 逐笔成交 —— */
+:root .terminal-shell .stock-tape-panel { display: flex; flex-direction: column; gap: var(--space-sm); }
+:root .terminal-shell .stock-tape-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+:root .terminal-shell .stock-tape-title { display: inline-flex; align-items: center; gap: 6px; }
+:root .terminal-shell .stock-tape-title h3 { margin: 0; font-size: var(--fs-md); color: var(--ink-1); }
+:root .terminal-shell .stock-tape-tools { display: inline-flex; align-items: center; gap: 6px; }
+:root .terminal-shell .stock-tape-body { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: var(--space-md); align-items: start; }
+:root .terminal-shell .stock-tape-book { display: flex; flex-direction: column; gap: 1px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+:root .terminal-shell .stock-tape-level { position: relative; display: grid; grid-template-columns: 36px 1fr 1fr; align-items: center; padding: 2px 6px; }
+:root .terminal-shell .stock-tape-level .lvl { color: var(--ink-3); }
+:root .terminal-shell .stock-tape-level .px { text-align: right; }
+:root .terminal-shell .stock-tape-level .vol { text-align: right; color: var(--ink-2); z-index: 1; }
+:root .terminal-shell .stock-tape-level .bar { position: absolute; right: 0; top: 2px; bottom: 2px; opacity: 0.16; border-radius: 2px; pointer-events: none; }
+:root .terminal-shell .stock-tape-level.ask .bar { background: var(--down); }
+:root .terminal-shell .stock-tape-level.bid .bar { background: var(--up); }
+:root .terminal-shell .stock-tape-mid { display: flex; align-items: baseline; gap: 8px; padding: 5px 6px; margin: 3px 0; border-top: 1px solid var(--line-1); border-bottom: 1px solid var(--line-1); }
+:root .terminal-shell .stock-tape-mid b { font-size: var(--fs-md); }
+:root .terminal-shell .stock-tape-io { display: grid; grid-template-columns: auto minmax(40px, 1fr) auto; align-items: center; gap: 6px; margin-top: 6px; padding: 0 6px; font-size: var(--fs-2xs); }
+:root .terminal-shell .stock-tape-io .bar { display: flex; height: 6px; border-radius: var(--radius-full); overflow: hidden; background: var(--surface-3); }
+:root .terminal-shell .stock-tape-io .bar .up { background: var(--up); }
+:root .terminal-shell .stock-tape-io .bar .down { background: var(--down); }
+:root .terminal-shell .stock-tape-ticks { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+:root .terminal-shell .stock-tape-summary { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 5px 10px; border: 1px solid var(--line-1); border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+:root .terminal-shell .stock-tape-tick-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; max-height: 268px; overflow: auto; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+:root .terminal-shell .stock-tape-tick { display: grid; grid-template-columns: 62px 1fr 1fr 16px; align-items: center; gap: 4px; padding: 1px 4px; border-radius: 2px; }
+:root .terminal-shell .stock-tape-tick .t { color: var(--ink-3); }
+:root .terminal-shell .stock-tape-tick .px, :root .terminal-shell .stock-tape-tick .vol { text-align: right; }
+:root .terminal-shell .stock-tape-tick .side.buy { color: var(--up); font-weight: var(--fw-semibold); }
+:root .terminal-shell .stock-tape-tick .side.sell { color: var(--down); font-weight: var(--fw-semibold); }
+:root .terminal-shell .stock-tape-tick.big { background: var(--warn-soft); }
+:root .terminal-shell .stock-tape-tick.big .vol { font-weight: var(--fw-semibold); color: var(--ink-1); }
+:root .terminal-shell .stock-tape-panel .rise { color: var(--up); }
+:root .terminal-shell .stock-tape-panel .fall { color: var(--down); }
+@media (max-width: 1100px) { :root .terminal-shell .stock-tape-body { grid-template-columns: minmax(0, 1fr); } }
+
+/* —— 同花顺风格：市场温度 + 热股榜 —— */
+:root .terminal-shell .cockpit-heat-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: var(--space-md); align-items: start; }
+:root .terminal-shell .cockpit-breadth, :root .terminal-shell .cockpit-hot { display: flex; flex-direction: column; gap: var(--space-sm); min-width: 0; }
+:root .terminal-shell .cockpit-breadth-head, :root .terminal-shell .cockpit-hot-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+:root .terminal-shell .cockpit-breadth-title, :root .terminal-shell .cockpit-hot-title { display: inline-flex; align-items: center; gap: 6px; }
+:root .terminal-shell .cockpit-breadth-title h3, :root .terminal-shell .cockpit-hot-title h3 { margin: 0; font-size: var(--fs-md); color: var(--ink-1); }
+:root .terminal-shell .cockpit-breadth-temp { padding: 2px 8px; border-radius: var(--radius-full); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+:root .terminal-shell .cockpit-breadth-temp.tone-up { background: var(--up-soft); color: var(--up); }
+:root .terminal-shell .cockpit-breadth-temp.tone-down { background: var(--down-soft); color: var(--down); }
+:root .terminal-shell .cockpit-breadth-temp.tone-flat { background: var(--surface-2); color: var(--ink-2); }
+:root .terminal-shell .cockpit-breadth-stats { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+:root .terminal-shell .cockpit-breadth-stats .rise { color: var(--up); }
+:root .terminal-shell .cockpit-breadth-stats .fall { color: var(--down); }
+:root .terminal-shell .cockpit-breadth-stats .flat { color: var(--ink-2); }
+:root .terminal-shell .cockpit-breadth-bars { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 4px; height: 168px; align-items: end; }
+:root .terminal-shell .cockpit-breadth-col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+:root .terminal-shell .cockpit-breadth-col i { display: block; width: 72%; border-radius: 3px 3px 0 0; transition: height 0.3s ease; }
+:root .terminal-shell .cockpit-breadth-col.tone-up i { background: var(--up); }
+:root .terminal-shell .cockpit-breadth-col.tone-down i { background: var(--down); }
+:root .terminal-shell .cockpit-breadth-col.tone-flat i { background: var(--ink-3); }
+:root .terminal-shell .cockpit-breadth-col .n { font-size: var(--fs-2xs); color: var(--ink-2); font-variant-numeric: tabular-nums; margin-bottom: 2px; }
+:root .terminal-shell .cockpit-breadth-col .l { font-size: var(--fs-2xs); color: var(--ink-3); margin-top: 4px; white-space: nowrap; }
+:root .terminal-shell .cockpit-hot-tools { display: inline-flex; align-items: center; gap: 6px; }
+:root .terminal-shell .cockpit-hot-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; max-height: 420px; overflow: auto; }
+:root .terminal-shell .cockpit-hot-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--line-1); }
+:root .terminal-shell .cockpit-hot-rank { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: var(--radius-xs); background: var(--surface-2); color: var(--ink-2); font-size: var(--fs-2xs); font-weight: var(--fw-semibold); }
+:root .terminal-shell .cockpit-hot-rank.top { background: var(--up); color: #fff; }
+:root .terminal-shell .cockpit-hot-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+:root .terminal-shell .cockpit-hot-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+:root .terminal-shell .cockpit-hot-line .link-btn { padding: 0; }
+:root .terminal-shell .cockpit-hot-pct { margin-left: auto; font-size: var(--fs-xs); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+:root .terminal-shell .cockpit-hot-pct.rise { color: var(--up); }
+:root .terminal-shell .cockpit-hot-pct.fall { color: var(--down); }
+:root .terminal-shell .cockpit-hot-reason { color: var(--ink-3); font-size: var(--fs-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root .terminal-shell .cockpit-hot-more { align-self: center; }
+@media (max-width: 1180px) { :root .terminal-shell .cockpit-heat-grid { grid-template-columns: minmax(0, 1fr); } }

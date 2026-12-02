@@ -1,0 +1,118 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createMarketPulseFeeds, parseOrderBook, parseTicks, summarizeTicks, normalizeBreadth, normalizeHotList, tencentSymbol } = require("./market-pulse-feeds.cjs");
+
+const quoteLine = () => {
+  const f = Array(50).fill("");
+  f[1] = "贵州茅台"; f[2] = "600519"; f[3] = "1488.99"; f[4] = "1481.06"; f[7] = "20083"; f[8] = "14438";
+  [[9, "1488.98", "3"], [11, "1488.97", "10"], [13, "1488.96", "17"], [15, "1488.95", "24"], [17, "1488.94", "31"]].forEach(([i, p, v]) => { f[i] = p; f[i + 1] = v; });
+  [[19, "1488.99", "2"], [21, "1489.00", "13"], [23, "1489.01", "24"], [25, "1489.02", "35"], [27, "1489.03", "46"]].forEach(([i, p, v]) => { f[i] = p; f[i + 1] = v; });
+  f[30] = "20261202142245"; f[32] = "0.54";
+  return `v_sh600519="${f.join("~")}";`;
+};
+
+test("tencent symbols route Shanghai, Shenzhen and Beijing codes", () => {
+  assert.equal(tencentSymbol("600519"), "sh600519");
+  assert.equal(tencentSymbol("688981"), "sh688981");
+  assert.equal(tencentSymbol("510300"), "sh510300");
+  assert.equal(tencentSymbol("159915"), "sz159915");
+  assert.equal(tencentSymbol("300750"), "sz300750");
+  assert.equal(tencentSymbol("920087"), "bj920087");
+});
+
+test("order book parses five levels, inner/outer volume and commission ratio; mismatched code is rejected", () => {
+  const book = parseOrderBook(quoteLine(), "600519");
+  assert.equal(book.latest, 1488.99);
+  assert.equal(book.bids.length, 5);
+  assert.equal(book.asks.length, 5);
+  assert.deepEqual(book.bids[0], { price: 1488.98, volume: 3 });
+  assert.deepEqual(book.asks[4], { price: 1489.03, volume: 46 });
+  assert.equal(book.outerVolume, 20083);
+  assert.equal(book.innerVolume, 14438);
+  assert.equal(book.commissionRatio, Math.round(((85 - 120) / 205) * 10000) / 100);
+  assert.equal(book.time, "14:22:45");
+  assert.equal(parseOrderBook(quoteLine(), "000001"), null);
+  assert.equal(parseOrderBook("garbage", "600519"), null);
+});
+
+test("ticks parse side and big-order flag, and summary nets big buys against big sells", () => {
+  const ticks = parseTicks('v_detail_data_sh600519=[3,"1/14:22:40/1488.99/0.01/10/1488990/B|2/14:22:43/1488.98/-0.01/900/134008200/S|3/14:22:45/1489.00/0.02/700/104230000/B|bad/row"]');
+  assert.equal(ticks.length, 3);
+  assert.equal(ticks[0].side, "buy");
+  assert.equal(ticks[0].big, true, "1,488,990 >= 1,000,000");
+  assert.equal(ticks[1].side, "sell");
+  const s = summarizeTicks(ticks);
+  assert.equal(s.bigBuyCount, 2);
+  assert.equal(s.bigSellCount, 1);
+  assert.equal(s.netBigAmount, 1488990 + 104230000 - 134008200);
+  assert.equal(s.from, "14:22:40");
+  assert.equal(s.to, "14:22:45");
+});
+
+test("breadth folds Eastmoney buckets into 11 THS-style bands and computes temperature", () => {
+  const b = normalizeBreadth({ data: { qdate: 20261202, fenbu: [{ "-11": 2 }, { "-1": 957 }, { "-2": 395 }, { "0": 161 }, { "1": 1110 }, { "2": 947 }, { "9": 22 }, { "11": 82 }] } });
+  assert.equal(b.date, "2026-12-02");
+  assert.equal(b.limitUp, 82);
+  assert.equal(b.limitDown, 2);
+  assert.equal(b.up, 1110 + 947 + 22 + 82);
+  assert.equal(b.down, 2 + 957 + 395);
+  assert.equal(b.flat, 161);
+  assert.equal(b.buckets.length, 11);
+  assert.equal(b.buckets.find(x => x.id === "gt7").count, 22);
+  assert.equal(b.temperature, Math.round((b.up / b.total) * 100));
+  assert.equal(normalizeBreadth({ data: {} }), null);
+  assert.equal(normalizeBreadth({ data: { fenbu: [] } }), null, "zero total is not a fake 0° market");
+});
+
+test("hot list keeps rank order, reason and tags, and drops malformed rows", () => {
+  const items = normalizeHotList({ data: { stock_list: [
+    { order: 2, code: "000158", name: "常山北明", rise_and_fall: 10.01, rate: "1153842.0", analyse_title: "华为昇腾+算力", tag: { concept_tag: ["算力租赁"], popularity_tag: "5天5板" } },
+    { order: 1, code: "002242", name: "九阳股份", rise_and_fall: -1.53, rate: "1647028", tag: { popularity_tag: "持续上榜" } },
+    { order: 3, code: "bad" }
+  ] } });
+  assert.deepEqual(items.map(i => i.code), ["002242", "000158"]);
+  assert.equal(items[1].popularity, "5天5板");
+  assert.equal(items[1].reason, "华为昇腾+算力");
+  assert.deepEqual(items[1].concepts, ["算力租赁"]);
+});
+
+test("feeds cache within TTL, forceRefresh refetches, and stock tape merges the last two tick pages", async () => {
+  let clock = 1_700_000_000_000;
+  const calls = [];
+  const feeds = createMarketPulseFeeds({
+    now: () => clock,
+    fetchJson: async url => {
+      calls.push(url);
+      if (url.includes("getTopicZDFenBu")) return { data: { qdate: 20261202, fenbu: [{ "1": 10 }, { "-1": 5 }] } };
+      return { data: { stock_list: [{ order: 1, code: "600519", name: "贵州茅台", rise_and_fall: 0.5 }] } };
+    },
+    fetchText: async url => {
+      calls.push(url);
+      if (url.includes("qt.gtimg.cn")) return quoteLine();
+      if (url.includes("action=timeline")) return 'v_detail_time_sh600519=[20261202,"09:25:00~09:33:24|09:33:27~09:36:54|09:36:57~09:40:30"]';
+      if (url.includes("&p=1")) return '[1,"5/09:36:57/1488.90/0/1/148890/S"]';
+      if (url.includes("&p=2")) return '[2,"6/09:40:30/1488.99/0.09/2/297798/B"]';
+      return '[0,""]';
+    }
+  });
+  const tape = await feeds.stockTape({ code: "600519" });
+  assert.equal(tape.ticks.length, 2);
+  assert.equal(tape.ticks[0].time, "09:40:30", "newest tick first");
+  assert.ok(calls.some(u => u.includes("&p=1")) && calls.some(u => u.includes("&p=2")));
+  const before = calls.length;
+  await feeds.stockTape({ code: "600519" });
+  assert.equal(calls.length, before, "2s cache");
+  await feeds.stockTape({ code: "600519", forceRefresh: true });
+  assert.ok(calls.length > before);
+  const b1 = await feeds.marketBreadth();
+  const b2 = await feeds.marketBreadth();
+  assert.equal(b1, b2);
+  clock += 11_000;
+  await feeds.marketBreadth();
+  assert.equal(calls.filter(u => u.includes("getTopicZDFenBu")).length, 2);
+  const hot = await feeds.hotList({ period: "day" });
+  assert.equal(hot.period, "day");
+  assert.match(calls.at(-1), /type=day/);
+  await assert.rejects(feeds.stockTape({ code: "abc" }), /六位/);
+});
