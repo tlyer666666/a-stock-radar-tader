@@ -449,18 +449,25 @@ test("MarketAnomalyRadar renders live surges, big buy/sell tape, hot repeats, an
     setInterval: () => 1,
     clearInterval() {},
     stockApi: {
+      getStockIndustries: async () => ({
+        "300750": "电池",
+        "000151": "专业工程",
+        "301042": "安防设备"
+      }),
       getMarketAnomalies: async (opts) => {
         requested.push(opts);
         return {
           fetchedAt: "2026-12-02T03:30:00.000Z",
           category: opts?.category || "all",
-          counts: { total: 3, marketTotal: 6791, surge: 1, bigBuy: 1, bigSell: 1, dive: 0, limit: 0 },
+          counts: { total: 4, marketTotal: 6791, surge: 1, bigBuy: 1, bigSell: 1, dive: 0, limit: 0, breakout: 0 },
+          power: { bullCount: 3, bearCount: 1, bigBuyAmount: 59412500, bigSellAmount: 3312540, netBigAmount: 56099960 },
           hotStocks: [{ code: "603881", secid: "1.603881", name: "数据港", count: 3, latestTime: "11:29:52", latestLabel: "封涨停板", changePct: 10.02, totalAmount: 53214381 }],
           source: "东方财富盘口异动",
           items: [
             { id: "1", time: "11:29:54", timeNum: 112954, code: "300750", secid: "0.300750", name: "宁德时代", typeCode: 8193, typeLabel: "大笔买入", category: "big-buy", tone: "up", price: 242.5, changePct: 4.82, shares: 245000, hands: 2450, amount: 59412500, detail: "5,941万 · 2,450手" },
             { id: "2", time: "11:29:51", timeNum: 112951, code: "000151", secid: "0.000151", name: "中成股份", typeCode: 8201, typeLabel: "火箭发射", category: "surge", tone: "up", price: 9.1, changePct: 2.94, shares: null, hands: null, amount: null, detail: "急速拉升至 +2.94%" },
-            { id: "3", time: "11:29:40", timeNum: 112940, code: "301042", secid: "0.301042", name: "安联锐视", typeCode: 8194, typeLabel: "大笔卖出", category: "big-sell", tone: "down", price: 23.1, changePct: 4.71, shares: 143400, hands: 1434, amount: 3312540, detail: "331.3万 · 1,434手" }
+            { id: "3", time: "11:29:40", timeNum: 112940, code: "301042", secid: "0.301042", name: "安联锐视", typeCode: 8194, typeLabel: "大笔卖出", category: "big-sell", tone: "down", price: 23.1, changePct: 4.71, shares: 143400, hands: 1434, amount: 3312540, detail: "331.3万 · 1,434手" },
+            { id: "4", time: "11:29:30", timeNum: 112930, code: "000826", secid: "0.000826", name: "*ST启环", typeCode: 8202, typeLabel: "快速反弹", category: "surge", tone: "up", price: 0.87, changePct: 1.16, shares: null, hands: null, amount: null, detail: "急速拉升至 +1.16%" }
           ]
         };
       }
@@ -494,9 +501,23 @@ test("MarketAnomalyRadar renders live surges, big buy/sell tape, hot repeats, an
     harness.render();
     assert.equal(bodyRows().length, 1);
 
-    // Toggle off "只看我的股" and toggle on "大单 ≥1000万" -> only 5941万 order remains
+    // Toggle off "只看我的股" and toggle on "≥1000万" -> only 5941万 order remains
     walk(harness.tree).find(n => n.type === "button" && String(n.props?.title || "").includes("只看持仓")).props.onClick();
-    walk(harness.tree).find(n => n.type === "button" && String(n.props?.title || "").includes("1,000 万元")).props.onClick();
+    walk(harness.tree).find(n => n.type === "button" && String(n.props?.children || "") === "≥1000万").props.onClick();
+    harness.render();
+    assert.equal(bodyRows().length, 1);
+
+    // Reset amount tier to 全部金额, verify 仅主板 filters to 000151 (since *ST is excluded by default)
+    walk(harness.tree).find(n => n.type === "button" && String(n.props?.children || "") === "全部金额").props.onClick();
+    walk(harness.tree).find(n => n.type === "button" && String(n.props?.title || "").includes("仅显示沪深主板")).props.onClick();
+    harness.render();
+    assert.equal(bodyRows().length, 1);
+    // Toggle off 仅主板, click sector pill "电池" -> only 300750 remains
+    walk(harness.tree).find(n => n.type === "button" && String(n.props?.title || "").includes("仅显示沪深主板")).props.onClick();
+    harness.render();
+    const sectorBtn = walk(harness.tree).find(n => n.type === "button" && String(n.props?.title || "").includes("点击只看「电池」"));
+    assert.ok(sectorBtn);
+    sectorBtn.props.onClick();
     harness.render();
     assert.equal(bodyRows().length, 1);
 

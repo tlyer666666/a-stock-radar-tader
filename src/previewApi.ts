@@ -12,7 +12,11 @@ const PREVIEW_INDUSTRIES: Record<string, string> = {
   "300750": "电池",
   "000001": "银行",
   "601318": "保险",
-  "002594": "汽车整车"
+  "002594": "汽车整车",
+  "603881": "通信服务",
+  "688629": "通信设备",
+  "300059": "证券",
+  "000151": "专业工程"
 };
 
 const summarizePreviewHorizon = (signals: DecisionSignal[], day: "1" | "3" | "5" | "10"): SignalSummary => {

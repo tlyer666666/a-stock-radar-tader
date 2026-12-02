@@ -539,3 +539,141 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
 :root .terminal-shell .cockpit-anomaly-mine td {
   background: var(--selected-bg);
 }
+:root .terminal-shell .cockpit-anomaly-table tr.is-fresh td {
+  animation: cockpit-anomaly-flash 2.1s ease-out;
+}
+@keyframes cockpit-anomaly-flash {
+  0% { background: var(--warn-soft); }
+  100% { background: transparent; }
+}
+:root .terminal-shell .cockpit-anomaly-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--ink-3);
+}
+:root .terminal-shell .cockpit-anomaly-search input {
+  width: 112px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink-1);
+  font-size: var(--fs-2xs);
+}
+:root .terminal-shell .cockpit-anomaly-power {
+  display: grid;
+  grid-template-columns: auto minmax(160px, 1fr) auto;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--surface-2);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+:root .terminal-shell .cockpit-anomaly-power-side {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+:root .terminal-shell .cockpit-anomaly-power-side.up b { color: var(--up); }
+:root .terminal-shell .cockpit-anomaly-power-side.down b { color: var(--down); }
+:root .terminal-shell .cockpit-anomaly-power-side small { color: var(--ink-2); font-size: var(--fs-2xs); }
+:root .terminal-shell .cockpit-anomaly-power-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+:root .terminal-shell .cockpit-anomaly-power-bar {
+  display: flex;
+  width: 100%;
+  height: 7px;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  background: var(--surface-3);
+}
+:root .terminal-shell .cockpit-anomaly-power-bar .up {
+  display: block;
+  height: 100%;
+  background: var(--up);
+  transition: width 0.25s ease;
+}
+:root .terminal-shell .cockpit-anomaly-power-bar .down {
+  display: block;
+  height: 100%;
+  background: var(--down);
+  transition: width 0.25s ease;
+}
+:root .terminal-shell .cockpit-anomaly-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+:root .terminal-shell .cockpit-anomaly-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+:root .terminal-shell .cockpit-tier-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+:root .terminal-shell .cockpit-anomaly-ribbons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 8px;
+}
+:root .terminal-shell .cockpit-anomaly-hot-label.is-sector {
+  color: var(--accent);
+}
+:root .terminal-shell .cockpit-limitup-chip.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+:root .terminal-shell .cockpit-anomaly-repeat {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  margin-right: 4px;
+  border-radius: var(--radius-full);
+  background: var(--up-soft);
+  color: var(--up);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+:root .terminal-shell .cockpit-anomaly-sector-btn {
+  padding: 2px 7px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+:root .terminal-shell .cockpit-anomaly-sector-btn:hover,
+:root .terminal-shell .cockpit-anomaly-sector-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+@media (max-width: 780px) {
+  :root .terminal-shell .cockpit-anomaly-power {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

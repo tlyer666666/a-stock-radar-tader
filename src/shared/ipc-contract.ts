@@ -317,7 +317,7 @@ export type StrategySignalScanResult = Record<string, unknown> & {
   } | null;
 };
 
-export type MarketAnomalyCategory = "all" | "surge" | "big-buy" | "big-sell" | "dive" | "limit";
+export type MarketAnomalyCategory = "all" | "surge" | "big-buy" | "big-sell" | "dive" | "limit" | "breakout";
 
 export type MarketAnomalyItem = {
   id: string;
@@ -361,6 +361,14 @@ export type MarketAnomalySnapshot = {
     bigSell: number;
     dive: number;
     limit: number;
+    breakout?: number;
+  };
+  power?: {
+    bullCount: number;
+    bearCount: number;
+    bigBuyAmount: number;
+    bigSellAmount: number;
+    netBigAmount: number;
   };
   hotStocks: MarketAnomalyHotStock[];
   source: string;
