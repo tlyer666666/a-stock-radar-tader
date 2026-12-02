@@ -156,6 +156,33 @@ test("fund pagination stops when the parent is cancelled during its first body",
   assert.equal(requests, 1);
 });
 
+test("fund pagination keeps earlier full pages when THS answers 401 for a page beyond the last one", async () => {
+  const row = i => `<tr><td>${i}</td><td>行业${i}</td><td>100</td><td>1</td><td>2</td><td>1</td><td>1</td><td>10</td></tr>`;
+  const page1 = Array.from({ length: 50 }, (_, i) => row(i + 1)).join("");
+  const page2 = Array.from({ length: 50 }, (_, i) => row(i + 51)).join("");
+  const page3short = Array.from({ length: 12 }, (_, i) => row(i + 101)).join("");
+  // 1) full + full, then the next page is a 401 → keep 100 rows instead of throwing them away
+  let urls = [];
+  const rows = await ths.fetchThsFundFlow(async url => {
+    urls.push(url);
+    if (urls.length === 1) return new Response(page1);
+    if (urls.length === 2) return new Response(page2);
+    return new Response("unauthorized", { status: 401 });
+  }, "industry", { maxPages: 3 });
+  assert.equal(rows.length, 100);
+  assert.equal(urls.length, 3);
+  // 2) a short page is the last page: no extra request that would 401
+  urls = [];
+  const short = await ths.fetchThsFundFlow(async url => {
+    urls.push(url);
+    return new Response(urls.length === 1 ? page1 : page3short);
+  }, "industry", { maxPages: 3 });
+  assert.equal(short.length, 62);
+  assert.equal(urls.length, 2);
+  // 3) a first-page failure still surfaces
+  await assert.rejects(ths.fetchThsFundFlow(async () => new Response("x", { status: 401 }), "industry", { maxPages: 3 }));
+});
+
 test("member pagination and multi-year fallback do not swallow parent cancellation", async () => {
   for (const invoke of [
     (fetch, signal) => ths.fetchThsSectorMembers(fetch, "881121", { signal }),

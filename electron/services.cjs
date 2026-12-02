@@ -82,9 +82,26 @@ const etfMarket = createEtfMarket({ fetchJson: (url, options, timeoutMs) => _run
 async function getEtfMarket(options = {}) {
   return etfMarket.load({ forceRefresh: options?.forceRefresh === true, signal: serviceSignal() });
 }
+// 腾讯 / 新浪等 GBK 文本行情的通用读取（东方财富 push2 断连时的备用通道共用）。
+const { fetchArrayBufferWithPolicy } = require("./http-client.cjs");
+async function fetchFallbackText(url, options = {}, timeoutMs = 6000, encoding = "gb18030") {
+  const { headers: extraHeaders, ...rest } = options || {};
+  const buffer = await fetchArrayBufferWithPolicy(url, rest, {
+    timeoutMs,
+    retries: 1,
+    headers: {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/138.0.0.0 Safari/537.36",
+      ...(extraHeaders && typeof extraHeaders === "object" ? extraHeaders : {})
+    }
+  });
+  return new TextDecoder(encoding).decode(buffer);
+}
 // 全球市场与外围资讯（AI 问股的 global_markets / global_news）。
 const { createGlobalMarket } = require("./global-market.cjs");
-const globalMarket = createGlobalMarket({ fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs) });
+const globalMarket = createGlobalMarket({
+  fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs),
+  fetchText: fetchFallbackText
+});
 async function getGlobalMarkets(options = {}) {
   return globalMarket.loadMarkets({ forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
 }
@@ -99,18 +116,10 @@ async function getFundamentals(code, options = {}) {
   return fundamentals.load(code, { signal: options?.signal || serviceSignal() });
 }
 // 驾驶舱指数条（同花顺手机版首页的指数区：上证、深证、创业板、科创50、北证50、沪深300 等）。
-const { fetchArrayBufferWithPolicy } = require("./http-client.cjs");
 const { createIndexBoard } = require("./index-board.cjs");
 const indexBoard = createIndexBoard({
   fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs),
-  fetchText: async (url, options = {}, timeoutMs = 6000, encoding = "gb18030") => {
-    const buffer = await fetchArrayBufferWithPolicy(url, options, {
-      timeoutMs,
-      retries: 1,
-      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/138.0.0.0 Safari/537.36" }
-    });
-    return new TextDecoder(encoding).decode(buffer);
-  }
+  fetchText: fetchFallbackText
 });
 async function getIndexBoard(options = {}) {
   return indexBoard.load({ forceRefresh: options?.forceRefresh === true, withTrends: options?.withTrends !== false, signal: options?.signal || serviceSignal() });

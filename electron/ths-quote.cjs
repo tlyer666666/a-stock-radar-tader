@@ -502,6 +502,7 @@ function parseThsFundFlowTable(html) {
  * 抓取板块资金流（自动翻页）。
  * @param {"industry"|"concept"} kind
  */
+const THS_FUND_PAGE_SIZE = 50;
 async function fetchThsFundFlow(fetchImpl, kind = "industry", { maxPages = 3, timeoutMs = 8000, signal, track } = {}) {
   signal?.throwIfAborted();
   const slug = THS_FUND_KIND[kind] || THS_FUND_KIND.industry;
@@ -532,6 +533,12 @@ async function fetchThsFundFlow(fetchImpl, kind = "industry", { maxPages = 3, ti
         requestSignal.throwIfAborted();
         return text;
       })());
+    } catch (error) {
+      // 同花顺对超出末页的页码直接回 401（行业只有 2 页、共 90 个）：
+      // 第 2 页以后的翻页失败不能把前面已拿到的整页数据一并丢掉。
+      signal?.throwIfAborted();
+      if (page > 1 && all.length) break;
+      throw error;
     } finally {
       clearTimeout(timer);
     }
@@ -545,6 +552,8 @@ async function fetchThsFundFlow(fetchImpl, kind = "industry", { maxPages = 3, ti
       added += 1;
     }
     if (added === 0) break;
+    // 不满一页说明已经是最后一页，不再请求下一页（避免多打一次必然 401 的请求）。
+    if (rows.length < THS_FUND_PAGE_SIZE) break;
   }
   return all;
 }
