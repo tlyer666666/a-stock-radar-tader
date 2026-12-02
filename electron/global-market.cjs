@@ -18,31 +18,31 @@ const CLS_TELEGRAPH_URL = "https://www.cls.cn/api/cache";
 const QUOTE_CACHE_MS = 60_000;
 const NEWS_CACHE_MS = 120_000;
 
-/** 分组与证券代码（secid）。顺序就是展示与喂给模型的顺序。 */
+/** 分组与证券代码（secid）。顺序就是展示与喂给模型的顺序。fallback 为东方财富断连时的腾讯/新浪备用代码。 */
 const GLOBAL_INSTRUMENTS = Object.freeze([
-  { group: "美股", secid: "100.DJIA", name: "道琼斯" },
-  { group: "美股", secid: "100.SPX", name: "标普500" },
-  { group: "美股", secid: "100.NDX", name: "纳斯达克" },
-  { group: "美股", secid: "107.KWEB", name: "中概互联网ETF(KWEB)" },
-  { group: "美股期货", secid: "103.ES00Y", name: "标普期货" },
-  { group: "美股期货", secid: "103.NQ00Y", name: "纳指期货" },
-  { group: "亚太", secid: "100.N225", name: "日经225" },
-  { group: "亚太", secid: "100.KS11", name: "韩国KOSPI" },
-  { group: "亚太", secid: "100.HSI", name: "恒生指数" },
-  { group: "亚太", secid: "124.HSTECH", name: "恒生科技" },
+  { group: "美股", secid: "100.DJIA", name: "道琼斯", fallback: { src: "tencent", sym: "usDJI" } },
+  { group: "美股", secid: "100.SPX", name: "标普500", fallback: { src: "tencent", sym: "usINX" } },
+  { group: "美股", secid: "100.NDX", name: "纳斯达克", fallback: { src: "tencent", sym: "usIXIC" } },
+  { group: "美股", secid: "107.KWEB", name: "中概互联网ETF(KWEB)", fallback: { src: "tencent", sym: "usKWEB" } },
+  { group: "美股期货", secid: "103.ES00Y", name: "标普期货", fallback: { src: "sina", sym: "hf_ES", kind: "hf" } },
+  { group: "美股期货", secid: "103.NQ00Y", name: "纳指期货", fallback: { src: "sina", sym: "hf_NQ", kind: "hf" } },
+  { group: "亚太", secid: "100.N225", name: "日经225", fallback: { src: "sina", sym: "b_NKY", kind: "b" } },
+  { group: "亚太", secid: "100.KS11", name: "韩国KOSPI", fallback: { src: "sina", sym: "b_KOSPI", kind: "b" } },
+  { group: "亚太", secid: "100.HSI", name: "恒生指数", fallback: { src: "tencent", sym: "hkHSI" } },
+  { group: "亚太", secid: "124.HSTECH", name: "恒生科技", fallback: { src: "tencent", sym: "hkHSTECH" } },
   { group: "亚太", secid: "100.TWII", name: "台湾加权" },
-  { group: "亚太", secid: "100.STI", name: "新加坡海峡时报" },
-  { group: "亚太", secid: "100.SENSEX", name: "印度SENSEX" },
-  { group: "欧洲", secid: "100.GDAXI", name: "德国DAX" },
-  { group: "欧洲", secid: "100.FTSE", name: "英国富时100" },
-  { group: "欧洲", secid: "100.FCHI", name: "法国CAC40" },
-  { group: "A50", secid: "104.CN00Y", name: "富时A50期指" },
-  { group: "汇率利率", secid: "133.USDCNH", name: "美元兑离岸人民币" },
-  { group: "汇率利率", secid: "100.UDI", name: "美元指数" },
+  { group: "亚太", secid: "100.STI", name: "新加坡海峡时报", fallback: { src: "sina", sym: "b_FSSTI", kind: "b" } },
+  { group: "亚太", secid: "100.SENSEX", name: "印度SENSEX", fallback: { src: "sina", sym: "b_SENSEX", kind: "b" } },
+  { group: "欧洲", secid: "100.GDAXI", name: "德国DAX", fallback: { src: "sina", sym: "b_DAX", kind: "b" } },
+  { group: "欧洲", secid: "100.FTSE", name: "英国富时100", fallback: { src: "sina", sym: "b_UKX", kind: "b" } },
+  { group: "欧洲", secid: "100.FCHI", name: "法国CAC40", fallback: { src: "sina", sym: "b_CAC", kind: "b" } },
+  { group: "A50", secid: "104.CN00Y", name: "富时A50期指", fallback: { src: "sina", sym: "hf_CHA50CFD", kind: "hf" } },
+  { group: "汇率利率", secid: "133.USDCNH", name: "美元兑离岸人民币", fallback: { src: "sina", sym: "fx_susdcnh", kind: "fx" } },
+  { group: "汇率利率", secid: "100.UDI", name: "美元指数", fallback: { src: "sina", sym: "DINIW", kind: "fx" } },
   { group: "汇率利率", secid: "171.US10Y", name: "美国10年期国债收益率" },
-  { group: "商品", secid: "101.GC00Y", name: "COMEX黄金" },
-  { group: "商品", secid: "101.SI00Y", name: "COMEX白银" },
-  { group: "商品", secid: "102.CL00Y", name: "NYMEX原油" }
+  { group: "商品", secid: "101.GC00Y", name: "COMEX黄金", fallback: { src: "sina", sym: "hf_GC", kind: "hf" } },
+  { group: "商品", secid: "101.SI00Y", name: "COMEX白银", fallback: { src: "sina", sym: "hf_SI", kind: "hf" } },
+  { group: "商品", secid: "102.CL00Y", name: "NYMEX原油", fallback: { src: "sina", sym: "hf_CL", kind: "hf" } }
 ]);
 
 const { num } = require("./num-utils.cjs");
@@ -72,6 +72,78 @@ function normalizeQuote(raw, instrument) {
 }
 
 const signedPct = value => value === null ? "--" : `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+
+const emptyQuote = instrument => ({ group: instrument.group, name: instrument.name, code: instrument.secid.split(".")[1], latest: null, changePct: null, change: null, open: null, preClose: null, time: "" });
+
+/** "2026-12-01 16:50:31" / "2026/12/02 11:59:59" / ("2026-12-02","12:50:45") → "MM-DD HH:mm"。 */
+function stampFromParts(date, time = "") {
+  const d = String(date || "").replace(/\//g, "-").trim();
+  const m = `${d} ${String(time || "").trim()}`.match(/(\d{4})-(\d{2})-(\d{2})[ T]+(\d{1,2}):(\d{2})/);
+  return m ? `${m[2]}-${m[3]} ${m[4].padStart(2, "0")}:${m[5]}` : "";
+}
+
+/** 由最新价与昨收补出涨跌与涨跌幅；任一缺失保持 null。 */
+function withChange(base, latest, preClose) {
+  const valid = latest !== null && latest > 0;
+  const pre = preClose !== null && preClose > 0 ? preClose : null;
+  return {
+    ...base,
+    latest: valid ? latest : null,
+    preClose: pre,
+    change: valid && pre ? Math.round((latest - pre) * 10000) / 10000 : null,
+    changePct: valid && pre ? Math.round(((latest - pre) / pre) * 10000) / 100 : null
+  };
+}
+
+/** 腾讯 qt.gtimg.cn 文本 → { sym: fields[] }。 */
+function parseTencentText(text) {
+  const out = new Map();
+  for (const line of String(text || "").split(";")) {
+    const match = line.trim().match(/^v_([A-Za-z0-9_$.]+)="([^"]*)"/);
+    if (match && match[2]) out.set(match[1], match[2].split("~"));
+  }
+  return out;
+}
+
+/** 新浪 hq.sinajs.cn 文本 → { sym: fields[] }。 */
+function parseSinaText(text) {
+  const out = new Map();
+  for (const line of String(text || "").split("\n")) {
+    const match = line.trim().match(/^var hq_str_([A-Za-z0-9_$.]+)="([^"]*)"/);
+    if (match && match[2]) out.set(match[1], match[2].split(","));
+  }
+  return out;
+}
+
+function fallbackQuote(instrument, tencent, sina) {
+  const base = emptyQuote(instrument);
+  const spec = instrument.fallback;
+  if (!spec) return base;
+  if (spec.src === "tencent") {
+    const p = tencent.get(spec.sym);
+    if (!p) return base;
+    const q = withChange(base, num(p[3]), num(p[4]));
+    const pct = num(p[32]);
+    return { ...q, open: num(p[5]), changePct: q.latest !== null && pct !== null ? pct : q.changePct, time: stampFromParts(p[30]) };
+  }
+  const p = sina.get(spec.sym);
+  if (!p) return base;
+  if (spec.kind === "b") {
+    const latest = num(p[1]);
+    const change = num(p[2]);
+    const pct = num(p[3]);
+    if (latest === null || latest <= 0) return base;
+    return { ...base, latest, change, changePct: pct, preClose: change !== null ? Math.round((latest - change) * 10000) / 10000 : null, time: stampFromParts(p[6], p[7]) };
+  }
+  if (spec.kind === "hf") {
+    return { ...withChange(base, num(p[0]), num(p[7])), open: num(p[8]), time: stampFromParts(p[12], p[6]) };
+  }
+  if (spec.kind === "fx") {
+    const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+    return { ...withChange(base, num(p[1]), num(p[3])), open: num(p[5]), time: stampFromParts(/^\d{4}-\d{2}-\d{2}$/.test(String(p[10] || "")) ? p[10] : today, p[0]) };
+  }
+  return base;
+}
 
 /** 一句话概括外围：美股、亚太、A50、人民币各给一个方向。 */
 function summarizeGlobal(quotes) {
@@ -167,7 +239,7 @@ function waitWithSignal(promise, signal) {
   });
 }
 
-function createGlobalMarket({ fetchJson, now = () => Date.now() } = {}) {
+function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now() } = {}) {
   if (typeof fetchJson !== "function") throw new TypeError("fetchJson is required");
   let quoteCache = null;
   let quotePending = null;
@@ -176,20 +248,50 @@ function createGlobalMarket({ fetchJson, now = () => Date.now() } = {}) {
   let newsPending = null;
   let newsGeneration = 0;
 
+  async function fetchFallbackQuotes(signal) {
+    if (typeof fetchText !== "function") return null;
+    const withFallback = GLOBAL_INSTRUMENTS.filter(item => item.fallback);
+    const tencentSyms = withFallback.filter(item => item.fallback.src === "tencent").map(item => item.fallback.sym);
+    const sinaSyms = withFallback.filter(item => item.fallback.src === "sina").map(item => item.fallback.sym);
+    const [tencentText, sinaText] = await Promise.all([
+      tencentSyms.length ? fetchText(`https://qt.gtimg.cn/q=${tencentSyms.join(",")}`, { signal }, 6000, "gb18030").catch(() => "") : "",
+      sinaSyms.length ? fetchText(`https://hq.sinajs.cn/list=${sinaSyms.join(",")}`, { signal, headers: { Referer: "https://finance.sina.com.cn/" } }, 6000, "gb18030").catch(() => "") : ""
+    ]);
+    const tencent = parseTencentText(tencentText);
+    const sina = parseSinaText(sinaText);
+    const quotes = GLOBAL_INSTRUMENTS.map(instrument => fallbackQuote(instrument, tencent, sina));
+    return quotes.some(item => item.latest !== null) ? quotes : null;
+  }
+
   async function fetchQuotes(signal) {
     const url = `${EAST_ULIST}?fltt=2&invt=2&fields=f2,f3,f4,f12,f13,f14,f17,f18,f124&secids=${GLOBAL_INSTRUMENTS.map(item => item.secid).join(",")}`;
-    const json = await fetchJson(url, { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 10000);
-    const rows = Array.isArray(json?.data?.diff) ? json.data.diff : [];
-    const bySecid = new Map(rows.map(row => [`${row?.f13}.${row?.f12}`, row]));
-    const quotes = GLOBAL_INSTRUMENTS.map(instrument => {
-      const row = bySecid.get(instrument.secid);
-      return row ? normalizeQuote(row, instrument) : { group: instrument.group, name: instrument.name, code: instrument.secid.split(".")[1], latest: null, changePct: null, change: null, open: null, preClose: null, time: "" };
-    });
+    let quotes = null;
+    let source = "东方财富全球指数";
+    try {
+      const json = await fetchJson(url, { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 10000);
+      const rows = Array.isArray(json?.data?.diff) ? json.data.diff : [];
+      const bySecid = new Map(rows.map(row => [`${row?.f13}.${row?.f12}`, row]));
+      quotes = GLOBAL_INSTRUMENTS.map(instrument => {
+        const row = bySecid.get(instrument.secid);
+        return row ? normalizeQuote(row, instrument) : emptyQuote(instrument);
+      });
+    } catch (error) {
+      signal?.throwIfAborted?.();
+      const fallback = await fetchFallbackQuotes(signal);
+      if (!fallback) throw error;
+      quotes = fallback;
+      source = "腾讯/新浪全球行情（备用通道）";
+    }
+    if (!quotes.some(item => item.latest !== null)) {
+      const fallback = await fetchFallbackQuotes(signal).catch(() => null);
+      if (fallback) { quotes = fallback; source = "腾讯/新浪全球行情（备用通道）"; }
+    }
     const missing = quotes.filter(item => item.latest === null).map(item => item.name);
     return {
       fetchedAt: new Date(now()).toISOString(),
       summary: summarizeGlobal(quotes),
       quotes,
+      source,
       ...(missing.length ? { missing } : {}),
       note: "美股、欧股为最近一个交易日收盘或盘中价；亚太在北京时间上午为当日盘中。time 是接口给出的最近成交时间（北京时间）。"
     };

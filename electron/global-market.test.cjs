@@ -159,3 +159,45 @@ test("news loader merges Eastmoney fast and CLS roll_data and summarizes global 
   const summary = summarizeGlobal([{ id: "ixic", name: "纳斯达克", changePct: -1.2, market: "美股" }], news);
   assert.match(summary, /纳斯达克/);
 });
+
+test("global quotes fall back to Tencent/Sina text feeds when the Eastmoney batch endpoint resets the socket", async () => {
+  const urls = [];
+  const market = createGlobalMarket({
+    now: () => Date.parse("2026-12-02T04:50:00.000Z"),
+    fetchJson: async () => { throw new Error("fetch failed"); },
+    fetchText: async (url, options) => {
+      urls.push(url);
+      if (url.includes("qt.gtimg.cn")) {
+        const f = Array(40).fill("");
+        f[1] = "道琼斯"; f[3] = "50935.33"; f[4] = "50823.73"; f[5] = "50771.17"; f[30] = "2026-12-01 16:50:31"; f[32] = "0.22";
+        return `v_usDJI="${f.join("~")}";`;
+      }
+      assert.equal(options?.headers?.Referer, "https://finance.sina.com.cn/", "Sina requires its own referer");
+      return [
+        'var hq_str_b_NKY="日经225指数,60725.7300,369.88,0.61,2:12 AM,14:12:00,2026-12-02,12:50:50,60683.65,60355.85,61764.47,60577.28,0";',
+        'var hq_str_hf_GC="3629.510,,3628.800,3629.200,3635.000,3594.800,12:50:46,3627.700,3633.000,0,2,6,2026-12-02,纽约黄金,0";',
+        'var hq_str_fx_susdcnh="12:50:41,6.663600,6.664200,6.664300,76,6.664300,6.669200,6.661600,6.663600,离岸人民币（香港）,-0.010000";'
+      ].join("\n");
+    }
+  });
+  const value = await market.loadMarkets();
+  assert.match(value.source, /备用通道/);
+  const pick = name => value.quotes.find(item => item.name === name);
+  assert.equal(pick("道琼斯").latest, 50935.33);
+  assert.equal(pick("道琼斯").changePct, 0.22);
+  assert.equal(pick("道琼斯").time, "12-01 16:50");
+  assert.equal(pick("日经225").latest, 60725.73);
+  assert.equal(pick("日经225").changePct, 0.61);
+  assert.equal(pick("COMEX黄金").latest, 3629.51);
+  assert.equal(pick("COMEX黄金").changePct, 0.05, "derived from latest vs previous settle");
+  assert.equal(pick("美元兑离岸人民币").latest, 6.6636);
+  assert.equal(pick("台湾加权").latest, null, "instruments without a reliable fallback stay missing, never invented");
+  assert.ok(value.missing.includes("台湾加权"));
+  assert.match(value.summary, /道琼斯\+0\.22%/);
+  assert.ok(urls.some(url => url.includes("hq.sinajs.cn")) && urls.some(url => url.includes("qt.gtimg.cn")));
+});
+
+test("without any fallback feed the Eastmoney failure still surfaces instead of an empty snapshot", async () => {
+  const market = createGlobalMarket({ fetchJson: async () => { throw new Error("fetch failed"); } });
+  await assert.rejects(market.loadMarkets(), /fetch failed/);
+});

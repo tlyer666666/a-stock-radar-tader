@@ -117,6 +117,7 @@ test('negative cache results expire even when their completed value is null', ()
 function searchFixture() {
   const s = load('services.cjs');
   rebindAll(s, 'thsSearchSuggestions', async () => []);
+  rebindAll(s, 'tencentSearchSuggestions', async () => []);
   return {
     searchSecurities: (...args) => s.searchSecurities(...args),
     setLoader(fn) { rebindAll(s, 'fetchJson', fn); },
@@ -179,4 +180,34 @@ test('security search skips malformed individual rows while retaining valid sugg
     assert.equal(rows.length, 1);
     assert.equal(rows[0].code, '600000');
   } finally { await s.shutdownServiceResources(); }
+});
+
+test('fast Tencent suggestions return within the THS grace window and are not cached until THS completes', async () => {
+  const s = load('services.cjs');
+  const gate = deferred();
+  let thsCalls = 0;
+  let tencentCalls = 0;
+  rebindAll(s, 'tencentSearchSuggestions', async () => {
+    tencentCalls++;
+    return [{ code: '300750', name: '宁德时代', secid: '0.300750', thscode: '300750.SZ', marketName: 'A股', assetType: 'stock', defaultVisible: true, source: 'tencent' }];
+  });
+  rebindAll(s, 'thsSearchSuggestions', async () => {
+    thsCalls++;
+    if (thsCalls === 1) { await gate.promise; return []; }
+    return [{ code: '123288', name: '宁德转债', secid: '0.123288', thscode: '123288.SZ', marketName: '可转债', assetType: 'convertibleBond', defaultVisible: false, source: 'ths' }];
+  });
+  rebindAll(s, 'fetchJson', async () => { throw new Error('eastmoney must not be called when Tencent already answered'); });
+  try {
+    const started = Date.now();
+    const first = await s.searchSecurities('宁德');
+    assert.ok(Date.now() - started < 2000, 'slow THS must not block the fast Tencent answer');
+    assert.equal(first.map(item => item.code).join(','), '300750');
+    // partial result is not cached: the next search asks both sources again and merges the bond
+    const second = await s.searchSecurities('宁德');
+    assert.equal(second.map(item => item.code).join(','), '300750,123288');
+    assert.equal(tencentCalls, 2);
+    // complete result is cached
+    await s.searchSecurities('宁德');
+    assert.equal(tencentCalls, 2);
+  } finally { gate.resolve(); await s.shutdownServiceResources(); }
 });

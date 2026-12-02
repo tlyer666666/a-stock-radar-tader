@@ -159,7 +159,7 @@ async function searchSecurities(query) {
   const text = String(query || "").trim();
   if (!text) return [];
   return serviceRuntime.cached(securitySearchCache, text.toLowerCase(), 5 * 60 * 1000,
-    () => loadSecuritySuggestions(text), { shouldCache: rows => rows.length > 0 });
+    () => loadSecuritySuggestions(text), { shouldCache: rows => rows.length > 0 && !rows.partial });
 }
 
 /**
@@ -169,9 +169,11 @@ async function searchSecurities(query) {
  */
 async function thsSearchSuggestions(text) {
   const url = `https://news.10jqka.com.cn/public/index_keyboard_${encodeURIComponent(text)}_stock,fund,bond_20_jsonp.html`;
+  // 实测该接口稳定需要 3.2~3.9 秒：原来 3.5 秒超时 + 重试一次，经常两次都卡在超时边缘，
+  // 7 秒后返回空，导致可转债 / 北交所搜不到。改为单次 6 秒（常用 A 股与 ETF 由腾讯联想秒出）。
   const bytes = await Promise.resolve().then(() => serviceRuntime.track(() => trackServiceRequest(fetchArrayBufferWithPolicy(url, {
     signal: serviceSignal(), headers: { ...thsOfficial.thsHeaders("https://www.10jqka.com.cn/"), Accept: "*/*" }
-  }, { timeoutMs: 3500, retries: 1, minimumGapMs: 80, maxResponseBytes: 256 * 1024 }))));
+  }, { timeoutMs: 6000, retries: 0, minimumGapMs: 80, maxResponseBytes: 256 * 1024 }))));
   const groups = thsOfficial.unwrapJsonp(new TextDecoder("utf-8").decode(bytes));
   if (!Array.isArray(groups)) throw new Error("同花顺搜索响应格式异常");
   const out = [];
@@ -191,15 +193,83 @@ async function thsSearchSuggestions(text) {
   return out;
 }
 
+/**
+ * 腾讯证券键盘精灵（smartbox.gtimg.cn）：实测 50~300ms 返回，覆盖沪深 A 股（含科创/创业）与 ETF，
+ * 但不含北交所和可转债 —— 这两类仍由同花顺联想补齐。响应形如
+ * v_hint="sz~300750~\u5b81\u5fb7\u65f6\u4ee3~ndsd~GP-A^sh~510300~...~ETF"。
+ */
+async function tencentSearchSuggestions(text) {
+  const url = `https://smartbox.gtimg.cn/s3/?v=2&q=${encodeURIComponent(text)}&t=all&c=1`;
+  const bytes = await Promise.resolve().then(() => serviceRuntime.track(() => trackServiceRequest(fetchArrayBufferWithPolicy(url, {
+    signal: serviceSignal(), headers: { "User-Agent": "Mozilla/5.0", Accept: "*/*" }
+  }, { timeoutMs: 2500, retries: 0, maxResponseBytes: 128 * 1024 }))));
+  const match = new TextDecoder("utf-8").decode(bytes).match(/v_hint="([^"]*)"/);
+  if (!match) throw new Error("腾讯搜索响应格式异常");
+  const out = [];
+  const seen = new Set();
+  for (const entry of match[1].split("^")) {
+    const [market, code, rawName, , type] = entry.split("~");
+    if (!/^(sh|sz)$/.test(String(market)) || !/^\d{6}$/.test(String(code)) || seen.has(code)) continue;
+    const assetType = /^GP-A/.test(String(type)) ? (isAStockCode(code) ? "stock" : "") : type === "ETF" ? "etf" : "";
+    if (!assetType) continue;
+    let name = String(rawName || code);
+    try { name = JSON.parse(`"${name.replace(/"/g, "")}"`); } catch { /* 保留原始名称 */ }
+    let identifiers;
+    try { identifiers = canonicalSecurityIdentifiers(code, assetType); } catch { continue; }
+    if ((identifiers.exchange === "SH") !== (market === "sh")) continue;
+    seen.add(code);
+    out.push({ code, name, secid: identifiers.secid, thscode: identifiers.thscode,
+      marketName: assetType === "etf" ? "ETF" : "A股", assetType, defaultVisible: assetType === "stock", source: "tencent" });
+  }
+  return out;
+}
+
+const SEARCH_THS_GRACE_MS = 450;
+
+function rankSuggestions(rows, text) {
+  const order = { stock: 0, etf: 1, convertibleBond: 2 };
+  return rows
+    .sort((left, right) => {
+      const exactLeft = left.code === text ? 1 : 0;
+      const exactRight = right.code === text ? 1 : 0;
+      if (exactLeft !== exactRight) return exactRight - exactLeft;
+      return (order[left.assetType] ?? 9) - (order[right.assetType] ?? 9);
+    })
+    .slice(0, 12);
+}
+
 async function loadSecuritySuggestions(text) {
-  // 同花顺为主；同花顺无结果（如 ETF）或失败时，才用东方财富搜索应急。
-  try {
-    const thsRows = (await thsSearchSuggestions(text)).filter((item) => item.assetType !== "stock" || !isRiskStockName(item.name));
-    if (thsRows.length) {
-      return thsRows.sort((left, right) => (right.code === text ? 1 : 0) - (left.code === text ? 1 : 0)).slice(0, 12);
-    }
-  } catch {
-    serviceRuntime.checkpoint();
+  // 腾讯（快，A 股 + ETF）与同花顺（慢 3s 左右，A 股 + 可转债 + 北交所）并发查询：
+  // 腾讯先有结果时只再给同花顺一个很短的宽限期合并可转债，避免全局搜索每次卡 3 秒以上；
+  // 两者都没有结果才走东方财富应急。
+  const notRisk = item => item.assetType !== "stock" || !isRiskStockName(item.name);
+  const thsTask = thsSearchSuggestions(text).then(rows => rows.filter(notRisk), () => null);
+  const tencentRows = await tencentSearchSuggestions(text).then(rows => rows.filter(notRisk), () => []);
+  let thsRows = null;
+  let thsPending = false;
+  if (tencentRows.length) {
+    const graceTimer = { id: null };
+    thsRows = await Promise.race([
+      thsTask,
+      new Promise(resolve => { graceTimer.id = setTimeout(() => { thsPending = true; resolve(null); }, SEARCH_THS_GRACE_MS); })
+    ]);
+    clearTimeout(graceTimer.id);
+  } else {
+    thsRows = await thsTask;
+  }
+  serviceRuntime.checkpoint();
+  const merged = [];
+  const seen = new Set();
+  for (const row of [...(thsRows || []), ...tencentRows]) {
+    if (seen.has(row.code)) continue;
+    seen.add(row.code);
+    merged.push(row);
+  }
+  if (merged.length) {
+    const ranked = rankSuggestions(merged, text);
+    // 同花顺还没回来时结果可能缺可转债：照常返回，但不进 5 分钟缓存，下次搜索再补齐。
+    if (thsPending) Object.defineProperty(ranked, "partial", { value: true, enumerable: false });
+    return ranked;
   }
   const url = `${SEARCH_API}?input=${encodeURIComponent(text)}&count=40&type=14`;
   let rows = [];
@@ -211,18 +281,10 @@ async function loadSecuritySuggestions(text) {
     serviceRuntime.checkpoint();
     rows = [];
   }
-  const result = rows
+  const result = rankSuggestions(rows
     .map(normalizeSearchSecurity)
     .filter(Boolean)
-    .filter((item) => item.assetType !== "stock" || !isRiskStockName(item.name))
-    .sort((left, right) => {
-      const exactLeft = left.code === text ? 1 : 0;
-      const exactRight = right.code === text ? 1 : 0;
-      if (exactLeft !== exactRight) return exactRight - exactLeft;
-      const order = { stock: 0, etf: 1, convertibleBond: 2 };
-      return (order[left.assetType] ?? 9) - (order[right.assetType] ?? 9);
-    })
-    .slice(0, 12);
+    .filter(notRisk), text);
   if (!result.length && /^\d{6}$/.test(text)) {
     const direct = await directSearchAsset(text).catch(() => null);
     if (direct) result.push(direct);
