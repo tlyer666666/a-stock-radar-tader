@@ -145,7 +145,7 @@ export default function FuyaoReviewSection({ data, onOpenStock, actions, extra, 
             <td className={tone(row.orgNet)}>{fmtMoney(row.orgNet)}</td>
             <td className={tone(row.hotMoneyNet)}>{fmtMoney(row.hotMoneyNet)}</td>
           </tr>)}</tbody></table>
-        {!!data.dragonTiger.desks.length && <p className="fy-note">活跃游资：{data.dragonTiger.desks.map((desk) => `${desk.name}（${desk.stocks.map((row) => row.name).join("、") || "--"}）`).join("；")}</p>}
+        {!!data.dragonTiger.desks.length && <p className="fy-note">活跃游资：{data.dragonTiger.desks.map((desk) => `${desk.name}（${desk.stocks.map((row) => `${row.name}${row.net === null ? "" : ` ${row.net >= 0 ? "+" : "-"}${Math.abs(row.net) >= 1e8 ? `${(Math.abs(row.net) / 1e8).toFixed(2)}亿` : `${Math.round(Math.abs(row.net) / 1e4)}万`}`}`).join("、") || "--"}）`).join("；")}</p>}
       </Card> });
   if (data.anomalies?.length) sections.push({ id: "anomalies", label: "异动解读", badge: `${data.anomalies.length} 条`, node: <Card icon={ScrollText} title="异动解读" subtitle="同花顺当日异动原因（涨停、急涨、跌停等）" wide>
         <ul className="fy-anomalies">{data.anomalies.map((row, index) => <li key={`${row.thscode}-${index}`}>

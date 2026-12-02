@@ -441,7 +441,8 @@ function buildPreviewLimitEcology() {
           [1, 2, 3, 4, 5, 6].map((rank) => ({ ...demo(`60000${rank}`, `${period === "hour" ? "1小时" : "24小时"}${kind === "hot" ? "热股" : "飙升"}${rank}`), rank,
             heat: (100 - rank) * 1e4, heatText: `${100 - rank}.0万`, rankChange: rank % 2 ? 3 : -2, latest: 10 + rank, changePct: rank % 2 ? 3.2 : -1.1 }))]))])),
         skyrocket: [{ ...demo("000007", "飙升一"), rank: 1, heat: 90, rankChange: 120 }],
-        dragonTiger: { date: "2026-10-22", count: 58, topNet: [{ ...demo("600008", "龙虎一"), changePct: 10.01, net: 2.3e8, orgNet: 1.1e8, hotMoneyNet: 0.6e8, reason: "日涨幅偏离值达7%" }], desks: [{ name: "演示营业部", buying: 1e8, stocks: [{ ...demo("600008", "龙虎一"), net: 0.5e8 }] }] },
+        dragonTiger: { date: "2026-10-22", count: 58, topNet: [{ ...demo("600008", "龙虎一"), changePct: 10.01, net: 2.3e8, orgNet: 1.1e8, hotMoneyNet: 0.6e8, reason: "日涨幅偏离值达7%" }], desks: [{ name: "演示营业部", buying: 1e8, stocks: [{ ...demo("600008", "龙虎一"), net: 0.5e8 }] }],
+          byCode: { "600519": { name: "贵州茅台", changePct: 0.54, net: 1.86e8, buy: 9.2e8, sell: 7.34e8, orgNet: 1.21e8, hotMoneyNet: 0.32e8, reason: "日涨幅偏离值达7%", concepts: ["白酒", "MSCI中国"], days: 1, orgBuyCount: 3, orgSellCount: 1, netRate: 0.031, desks: ["章盟主", "赵老哥"], deskDetails: [{ name: "章盟主", net: 2.1e7 }, { name: "赵老哥", net: -6.8e6 }] } } },
         anomalies: [{ ...demo("600003", "演示三"), tag: "涨停", content: "演示：公司公告与题材共振，早盘快速封板。", keywords: ["演示题材A", "公告"] }],
         warnings: []
       };

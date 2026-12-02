@@ -300,19 +300,45 @@ function createFuyaoClient({ getApiKey, fetchJson = fetchJsonWithPolicy, now = (
   /** 龙虎榜（不传日期 = 最近一个有数据的交易日）。 */
   const ratioPct = (value) => { const number = toNumber(value); return number === null ? null : Math.round(number * 10000) / 100; };
 
+  const conceptNames = (list) => (Array.isArray(list) ? list.map((c) => (c && typeof c === "object" ? String(c.name || "") : String(c || ""))).filter(Boolean).slice(0, 6) : []);
+
+  /**
+   * 龙虎榜：board_type=all 只有个股汇总、从不带游资席位（hot_money_items 恒为空），
+   * 游资席位只在 hot_money 榜返回，机构买卖席位数只在 org 榜返回——三张榜并发读取后按股票合并。
+   */
   async function dragonTiger({ date, signal } = {}) {
-    const data = await request("/api/a-share/special-data/dragon-tiger-list", { board_type: "all", ...(date ? { date } : {}) }, { signal });
-    const stocks = (Array.isArray(data?.stock_items) ? data.stock_items : []).map((item) => ({ ...stock(item),
-      concepts: Array.isArray(item?.concept_list) ? item.concept_list.map(String).slice(0, 6) : [],
-      // 龙虎榜的 change 是小数比例（0.1 = 10%），和各涨停池的 price_change_ratio_pct（已是百分数）不同；
-      // 2026-11-06 实际数据：主板涨停股为 0.1、创业板 0.2。统一换成百分数。
-      changePct: ratioPct(item?.change), buy: toNumber(item?.buy_value), sell: toNumber(item?.sell_value), net: toNumber(item?.net_value),
-      netRate: toNumber(item?.net_rate), orgNet: toNumber(item?.org_net_value), hotMoneyNet: toNumber(item?.hot_money_net_value),
-      days: toNumber(item?.range_days), reason: String(item?.limit_reason || "") }));
-    const desks = (Array.isArray(data?.hot_money_items) ? data.hot_money_items : []).map((item) => ({ name: String(item?.name || ""), buying: toNumber(item?.buying),
-      stocks: (Array.isArray(item?.rows) ? item.rows : []).map((row) => ({ ...stock(row), net: toNumber(row?.hot_money_item_net_value) })).slice(0, 6) }))
+    const base = date ? { date } : {};
+    const [allData, hotData, orgData] = await Promise.all([
+      request("/api/a-share/special-data/dragon-tiger-list", { board_type: "all", ...base }, { signal }),
+      request("/api/a-share/special-data/dragon-tiger-list", { board_type: "hot_money", ...base }, { signal }).catch(() => null),
+      request("/api/a-share/special-data/dragon-tiger-list", { board_type: "org", ...base }, { signal }).catch(() => null)
+    ]);
+    const orgByCode = new Map((Array.isArray(orgData?.stock_items) ? orgData.stock_items : []).map((item) => [stock(item).code, item]));
+    const desks = (Array.isArray(hotData?.hot_money_items) ? hotData.hot_money_items : []).map((item) => ({ name: String(item?.name || ""), buying: toNumber(item?.buying),
+      stocks: (Array.isArray(item?.rows) ? item.rows : []).map((row) => ({ ...stock(row), net: toNumber(row?.hot_money_item_net_value),
+        changePct: ratioPct(row?.change), reason: String(row?.limit_reason || "") })).filter((row) => row.code) }))
       .filter((desk) => desk.name);
-    return { date: String(data?.trade_date || ""), count: toNumber(data?.count), stocks, desks };
+    const desksByCode = new Map();
+    for (const desk of desks) for (const row of desk.stocks) {
+      const list = desksByCode.get(row.code) || [];
+      list.push({ name: desk.name, net: row.net });
+      desksByCode.set(row.code, list);
+    }
+    const stocks = (Array.isArray(allData?.stock_items) ? allData.stock_items : []).map((item) => {
+      const base = stock(item);
+      const org = orgByCode.get(base.code);
+      return { ...base,
+        concepts: conceptNames(item?.concept_list),
+        // 龙虎榜的 change 是小数比例（0.1 = 10%），和各涨停池的 price_change_ratio_pct（已是百分数）不同；
+        // 2026-11-06 实际数据：主板涨停股为 0.1、创业板 0.2。统一换成百分数。
+        changePct: ratioPct(item?.change), buy: toNumber(item?.buy_value), sell: toNumber(item?.sell_value), net: toNumber(item?.net_value),
+        netRate: toNumber(item?.net_rate), orgNet: toNumber(item?.org_net_value), hotMoneyNet: toNumber(item?.hot_money_net_value),
+        orgBuyCount: toNumber(org?.org_buy_num), orgSellCount: toNumber(org?.org_sell_num),
+        hotRank: toNumber(item?.hot_rank), days: toNumber(item?.range_days), reason: String(item?.limit_reason || ""),
+        desks: (desksByCode.get(base.code) || []).sort((a, b) => Math.abs(b.net ?? 0) - Math.abs(a.net ?? 0)).slice(0, 6) };
+    });
+    return { date: String(allData?.trade_date || ""), count: toNumber(allData?.count), stocks,
+      desks: desks.map((desk) => ({ ...desk, stocks: desk.stocks.slice(0, 6) })) };
   }
 
   /** 当日异动原因（涨停/跌停/急涨/急跌等）。 */

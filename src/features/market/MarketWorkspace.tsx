@@ -53,6 +53,7 @@ import LimitSealPanel from "../dashboard/LimitSealPanel";
 import StockTapePanel from "./StockTapePanel";
 import { inMarketStreamWindow } from "../cockpit/indexBoardModel";
 import StockPeersPanel from "./StockPeersPanel";
+import StockDragonTigerPanel from "./StockDragonTigerPanel";
 
 function MiniBar({ label, value }: { label: string; value: number }) {
   return <div className="mini-bar"><span>{label}<b>{value}</b></span><i><em style={{ width: `${value}%` }} /></i></div>;
@@ -1083,6 +1084,8 @@ export function Dashboard({
       {security.assetType !== "convertibleBond" ? (
         <StockTapePanel code={String(quote.code || security.code || "")} live={live} digits={security.assetType === "etf" ? 3 : 2} />
       ) : null}
+
+      {!assetLabel ? <StockDragonTigerPanel code={String(quote.code || security.code || "")} /> : null}
 
       {!assetLabel && payload.sector && /^\d{6}$/.test(String(payload.sector.code || "")) ? (
         <StockPeersPanel code={String(quote.code || security.code || "")} sectorCode={String(payload.sector.code)} sectorName={payload.sector.name} live={live} onOpen={onOpen} />
