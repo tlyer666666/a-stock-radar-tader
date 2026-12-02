@@ -12,21 +12,22 @@
 
 const ULIST_URL = "https://push2.eastmoney.com/api/qt/ulist.np/get";
 const TRENDS_URL = "https://push2his.eastmoney.com/api/qt/stock/trends2/get";
+const TENCENT_QUOTE_URL = "https://qt.gtimg.cn/q=";
 const QUOTE_CACHE_MS = 1_000;
 const TREND_CACHE_MS = 60_000;
 const MAX_TREND_POINTS = 121;
 
 const INDEX_BOARD = Object.freeze([
-  { secid: "1.000001", code: "000001", name: "上证指数", major: true },
-  { secid: "0.399001", code: "399001", name: "深证成指", major: true },
-  { secid: "0.399006", code: "399006", name: "创业板指", major: true },
-  { secid: "1.000688", code: "000688", name: "科创50", major: true },
-  { secid: "0.899050", code: "899050", name: "北证50", major: false },
-  { secid: "1.000300", code: "000300", name: "沪深300", major: false },
-  { secid: "1.000016", code: "000016", name: "上证50", major: false },
-  { secid: "1.000905", code: "000905", name: "中证500", major: false },
-  { secid: "1.000852", code: "000852", name: "中证1000", major: false },
-  { secid: "2.932000", code: "932000", name: "中证2000", major: false }
+  { secid: "1.000001", code: "000001", name: "上证指数", major: true, tencent: "sh000001" },
+  { secid: "0.399001", code: "399001", name: "深证成指", major: true, tencent: "sz399001" },
+  { secid: "0.399006", code: "399006", name: "创业板指", major: true, tencent: "sz399006" },
+  { secid: "1.000688", code: "000688", name: "科创50", major: true, tencent: "sh000688" },
+  { secid: "0.899050", code: "899050", name: "北证50", major: false, tencent: "bj899050" },
+  { secid: "1.000300", code: "000300", name: "沪深300", major: false, tencent: "sh000300" },
+  { secid: "1.000016", code: "000016", name: "上证50", major: false, tencent: "sh000016" },
+  { secid: "1.000905", code: "000905", name: "中证500", major: false, tencent: "sh000905" },
+  { secid: "1.000852", code: "000852", name: "中证1000", major: false, tencent: "sh000852" },
+  { secid: "2.932000", code: "932000", name: "中证2000", major: false, tencent: "sh932000" }
 ]);
 
 const { num } = require("./num-utils.cjs");
@@ -104,19 +105,97 @@ function waitWithSignal(promise, signal) {
   });
 }
 
-function createIndexBoard({ fetchJson, now = () => Date.now() } = {}) {
+function parseTencentIndexText(text) {
+  const bySymbol = new Map();
+  for (const line of String(text || "").split(";")) {
+    const match = line.trim().match(/^v_([a-z0-9_]+)="([^"]*)"/i);
+    if (!match || !match[2]) continue;
+    const parts = match[2].split("~");
+    if (parts.length < 38) continue;
+    const latest = num(parts[3]);
+    if (latest === null || latest <= 0) continue;
+    const rawTime = String(parts[30] || "").replace(/\D/g, "");
+    const date = rawTime.length >= 8 ? `${rawTime.slice(0, 4)}-${rawTime.slice(4, 6)}-${rawTime.slice(6, 8)}` : "";
+    const time = rawTime.length >= 12 ? `${rawTime.slice(8, 10)}:${rawTime.slice(10, 12)}` : "";
+    const stampSec = rawTime.length >= 14
+      ? Math.floor(Date.parse(`${date}T${rawTime.slice(8, 10)}:${rawTime.slice(10, 12)}:${rawTime.slice(12, 14)}+08:00`) / 1000)
+      : null;
+    const amtWan = num(parts[37]);
+    bySymbol.set(match[1].toLowerCase(), {
+      latest,
+      preClose: num(parts[4]),
+      open: num(parts[5]),
+      change: num(parts[31]),
+      changePct: num(parts[32]),
+      high: num(parts[33]),
+      low: num(parts[34]),
+      amount: amtWan !== null && amtWan >= 0 ? Math.round(amtWan * 10_000) : null,
+      date,
+      time,
+      stampSec: Number.isFinite(stampSec) ? stampSec : null
+    });
+  }
+  return INDEX_BOARD.map(meta => {
+    const hit = bySymbol.get(meta.tencent);
+    if (!hit) {
+      return {
+        code: meta.code, secid: meta.secid, name: meta.name, major: meta.major,
+        latest: null, change: null, changePct: null, open: null, high: null, low: null, preClose: null,
+        amount: null, up: null, down: null, flat: null, date: "", time: "", stampSec: null
+      };
+    }
+    return {
+      code: meta.code, secid: meta.secid, name: meta.name, major: meta.major,
+      latest: hit.latest, change: hit.change, changePct: hit.changePct,
+      open: hit.open, high: hit.high, low: hit.low, preClose: hit.preClose,
+      amount: hit.amount, up: null, down: null, flat: null,
+      date: hit.date, time: hit.time, stampSec: hit.stampSec
+    };
+  });
+}
+
+function createIndexBoard({ fetchJson, fetchText = null, now = () => Date.now() } = {}) {
   if (typeof fetchJson !== "function") throw new TypeError("fetchJson is required");
   let quoteCache = null;
   let quotePending = null;
+  let lastSource = "东方财富指数行情";
   const trendCache = new Map();
+
+  async function fetchTencentQuotes(signal) {
+    if (typeof fetchText !== "function") return null;
+    const syms = INDEX_BOARD.map(item => item.tencent).join(",");
+    const text = await fetchText(`${TENCENT_QUOTE_URL}${syms}`, { signal }, 6000, "gb18030");
+    const list = parseTencentIndexText(text);
+    return list.some(item => item.latest !== null) ? list : null;
+  }
 
   async function fetchQuotes(signal) {
     const fields = "f2,f3,f4,f6,f12,f13,f14,f15,f16,f17,f18,f104,f105,f106,f124";
     const url = `${ULIST_URL}?fltt=2&invt=2&fields=${fields}&secids=${INDEX_BOARD.map(item => item.secid).join(",")}`;
-    const json = await fetchJson(url, { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 8000);
-    const rows = Array.isArray(json?.data?.diff) ? json.data.diff : [];
-    const bySecid = new Map(rows.map(row => [`${row?.f13}.${row?.f12}`, row]));
-    return INDEX_BOARD.map(meta => normalizeIndexQuote(bySecid.get(meta.secid) || {}, meta));
+    try {
+      const json = await fetchJson(url, { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 8000);
+      const rows = Array.isArray(json?.data?.diff) ? json.data.diff : [];
+      const bySecid = new Map(rows.map(row => [`${row?.f13}.${row?.f12}`, row]));
+      const list = INDEX_BOARD.map(meta => normalizeIndexQuote(bySecid.get(meta.secid) || {}, meta));
+      if (list.some(item => item.latest !== null)) {
+        lastSource = "东方财富指数行情";
+        return list;
+      }
+      const fallback = await fetchTencentQuotes(signal).catch(() => null);
+      if (fallback) {
+        lastSource = "腾讯证券指数行情（备用通道）";
+        return fallback;
+      }
+      return list;
+    } catch (error) {
+      signal?.throwIfAborted?.();
+      const fallback = await fetchTencentQuotes(signal).catch(() => null);
+      if (fallback) {
+        lastSource = "腾讯证券指数行情（备用通道）";
+        return fallback;
+      }
+      throw error;
+    }
   }
 
   async function quotes(forceRefresh, signal) {
@@ -181,7 +260,7 @@ function createIndexBoard({ fetchJson, now = () => Date.now() } = {}) {
       indices: merged,
       totals: marketTotals(merged),
       ...(missing.length ? { missing } : {}),
-      source: "东方财富指数行情"
+      source: lastSource
     };
   }
 
@@ -192,10 +271,35 @@ function createIndexBoard({ fetchJson, now = () => Date.now() } = {}) {
   async function pollRaw({ signal } = {}) {
     const fields = "f2,f3,f4,f6,f12,f13,f15,f16,f17,f18,f104,f105,f106,f124";
     const url = `${ULIST_URL}?fltt=2&invt=2&fields=${fields}&secids=${INDEX_BOARD.map(item => item.secid).join(",")}`;
-    const json = await fetchJson(url, { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 3000);
-    const rows = Array.isArray(json?.data?.diff) ? json.data.diff : [];
-    return rows.map(row => ({ secid: `${row?.f13}.${row?.f12}`, data: ulistToStockFields(row) }))
-      .filter(item => INDEX_BOARD.some(meta => meta.secid === item.secid));
+    try {
+      const json = await fetchJson(url, { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 3000);
+      const rows = Array.isArray(json?.data?.diff) ? json.data.diff : [];
+      if (rows.length > 0) {
+        return rows.map(row => ({ secid: `${row?.f13}.${row?.f12}`, data: ulistToStockFields(row) }))
+          .filter(item => INDEX_BOARD.some(meta => meta.secid === item.secid));
+      }
+    } catch (error) {
+      signal?.throwIfAborted?.();
+      if (typeof fetchText !== "function") throw error;
+    }
+    const fallback = await fetchTencentQuotes(signal);
+    if (!fallback) return [];
+    return fallback
+      .filter(item => item.latest !== null)
+      .map(item => ({
+        secid: item.secid,
+        data: {
+          f43: item.latest,
+          ...(item.changePct !== null ? { f170: item.changePct } : {}),
+          ...(item.change !== null ? { f169: item.change } : {}),
+          ...(item.high !== null ? { f44: item.high } : {}),
+          ...(item.low !== null ? { f45: item.low } : {}),
+          ...(item.open !== null ? { f46: item.open } : {}),
+          ...(item.preClose !== null ? { f60: item.preClose } : {}),
+          ...(item.amount !== null ? { f48: item.amount } : {}),
+          ...(item.stampSec ? { f86: item.stampSec } : {})
+        }
+      }));
   }
 
   return { load, pollRaw };

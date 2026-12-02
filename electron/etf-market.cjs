@@ -1,9 +1,12 @@
 "use strict";
 
 const EAST_LIST = "https://push2.eastmoney.com/api/qt/clist/get";
+const SINA_ETF_LIST = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData";
 const FIELDS = "f2,f3,f5,f6,f7,f8,f10,f12,f13,f14,f17,f18,f20,f441";
 const PAGE_SIZE = 100;
+const SINA_MAX_PAGES = 18;
 const CACHE_MS = 30_000;
+const EAST_COOLDOWN_MS = 5 * 60_000;
 const HIGH_PREMIUM_PERCENT = 3;
 const THEME_MIN_AMOUNT = 1e8;
 
@@ -21,8 +24,11 @@ const BROAD_INDEX = /沪深300|中证500|中证1000|中证2000|中证800|中证�
 const STRATEGY = /红利|低波|现金流|增强|价值|成长|质量|动量|等权|ESG|央企|国企|民企/;
 // 东财「A股」分组偶尔混入投资港股/海外的 ETF（如港股低波红利），按名称兜底归入跨境；
 // 沪港深、A+H 等同时投 A 股和港股的跨市场 ETF 不属于跨境，仍按 A 股处理。
-const CROSS_BORDER_NAME = /港股|恒生|香港|H股|中概|纳指|纳斯达克|标普|道琼斯|美国|日经|日本|东证|德国|法国|英国|欧洲|亚太|东南亚|沙特|巴西|越南|印度|新兴市场|全球|海外|中韩/;
+const CROSS_BORDER_NAME = /港股|恒生|香港|H股|中概|纳指|纳斯达克|标普|道琼斯|美国|日经|日本|东证|德国|法国|英国|欧洲|亚太|东南亚|沙特|巴西|越南|印度|新兴市场|全球|海外|中韩|QDII/;
 const DOMESTIC_MIX_NAME = /沪港深|A\+H|AH|两岸|中华/;
+const MONEY_NAME = /货币|日利|添益|快线|快钱|保证金|日增利|理财金|活期|添富快线|现金添富|交易货币/;
+const BOND_NAME = /债|短融|政金|国开|信用|城投|存单|利率|久期|可转债/;
+const COMMODITY_NAME = /黄金(?!股)|金ETF|上海金|豆粕|有色期货|能源化工|白银|原油|商品期货|黄金9999/;
 // 交易所规定可当日回转（T+0）交易的 ETF：跨境、商品（黄金/商品期货）、债券、货币；A 股股票型 ETF 为 T+1。
 const T0_CATEGORIES = new Set(["跨境", "商品", "债券", "货币"]);
 const isT0Category = category => T0_CATEGORIES.has(category);
@@ -60,6 +66,65 @@ function normalizeRow(raw, bucket) {
     code, name, secid: `${market}.${code}`, category, t0: isT0Category(category),
     latest, changePct: num(raw?.f3), amplitude: num(raw?.f7), volume: num(raw?.f5), amount: num(raw?.f6), turnover: num(raw?.f8), volumeRatio: num(raw?.f10),
     open: num(raw?.f17), preClose: num(raw?.f18), scale: num(raw?.f20), iopv, premiumPct: premiumPercent(latest, iopv)
+  };
+}
+
+function classifySinaEtf(code, name) {
+  const cleanName = String(name || "").trim();
+  const cleanCode = String(code || "").trim();
+  if (BOND_NAME.test(cleanName)) return "债券";
+  if (MONEY_NAME.test(cleanName)) return "货币";
+  if (/^511(?:6\d\d|7\d\d|8\d\d|9\d\d)$/.test(cleanCode)) return "货币";
+  if (/^511(?:0\d\d|1\d\d|2\d\d|3\d\d|5\d\d)$/.test(cleanCode)) return "债券";
+  if (COMMODITY_NAME.test(cleanName)) return "商品";
+  if (CROSS_BORDER_NAME.test(cleanName) && !DOMESTIC_MIX_NAME.test(cleanName)) return "跨境";
+  if (/^(?:513\d{3}|15950\d|15951\d|15952\d|159605|159612|159632|159655|159660|159696|159740|159742|159792|159920|159941)$/.test(cleanCode) && !DOMESTIC_MIX_NAME.test(cleanName)) {
+    return "跨境";
+  }
+  const normalized = cleanName
+    .replace(/^创50/, "创业板50")
+    .replace(/^双创50/, "科创创业50");
+  return classifyEtf("MK0021", normalized);
+}
+
+function normalizeSinaRow(raw) {
+  const code = String(raw?.code || "").trim();
+  if (!/^\d{6}$/.test(code)) return null;
+  const name = String(raw?.name || code).trim();
+  const sym = String(raw?.symbol || "").toLowerCase();
+  const market = sym.startsWith("sh") || (!sym.startsWith("sz") && code.startsWith("5")) ? 1 : 0;
+  const rawTrade = num(raw?.trade);
+  const latest = rawTrade !== null && rawTrade > 0 ? rawTrade : null;
+  const rawPreClose = num(raw?.settlement);
+  const preClose = rawPreClose !== null && rawPreClose > 0 ? rawPreClose : null;
+  const rawOpen = num(raw?.open);
+  const open = rawOpen !== null && rawOpen > 0 ? rawOpen : null;
+  const rawHigh = num(raw?.high);
+  const rawLow = num(raw?.low);
+  const amplitude = rawHigh !== null && rawLow !== null && rawHigh > 0 && rawLow > 0 && preClose !== null
+    ? Math.round(((rawHigh - rawLow) / preClose) * 10000) / 100
+    : null;
+  const rawVol = num(raw?.volume);
+  const volume = rawVol !== null && rawVol >= 0 ? Math.round(rawVol / 100) : null;
+  const rawAmount = num(raw?.amount);
+  const amount = rawAmount !== null && rawAmount >= 0 ? rawAmount : null;
+  const rawMktCap = num(raw?.mktcap);
+  const scale = rawMktCap !== null && rawMktCap > 0 ? Math.round(rawMktCap * 10_000) : null;
+  const category = classifySinaEtf(code, name);
+  return {
+    code, name, secid: `${market}.${code}`, category, t0: isT0Category(category),
+    latest,
+    changePct: latest !== null ? num(raw?.changepercent) : null,
+    amplitude,
+    volume,
+    amount,
+    turnover: num(raw?.turnoverratio),
+    volumeRatio: null,
+    open,
+    preClose,
+    scale,
+    iopv: null,
+    premiumPct: null
   };
 }
 
@@ -104,9 +169,11 @@ function createEtfMarket({ fetchJson, now = () => Date.now(), concurrency = 3 } 
   let cached = null;
   let pending = null;
   let generation = 0;
+  let eastmoneyDownUntil = 0;
 
   const MAX_PAGES = 50;
   const pageUrl = (bucket, page) => `${EAST_LIST}?pn=${page}&pz=${PAGE_SIZE}&po=1&np=1&fltt=2&invt=2&fid=f6&fs=b:${bucket}&fields=${FIELDS}`;
+  const sinaPageUrl = (page) => `${SINA_ETF_LIST}?page=${page}&num=${PAGE_SIZE}&sort=amount&asc=0&node=etf_hq_fund`;
 
   async function readGroup(group, signal) {
     const first = await fetchJson(pageUrl(group.bucket, 1), { signal }, 15000);
@@ -123,26 +190,102 @@ function createEtfMarket({ fetchJson, now = () => Date.now(), concurrency = 3 } 
     return rows.map(raw => normalizeRow(raw, group.bucket)).filter(Boolean);
   }
 
-  async function build(signal) {
-    const results = new Array(GROUPS.length);
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < GROUPS.length) {
-        const index = cursor++;
-        try { results[index] = { ok: true, items: await readGroup(GROUPS[index], signal) }; }
-        catch (error) { signal?.throwIfAborted?.(); results[index] = { ok: false, error }; }
+  async function readSinaFallback(signal) {
+    const byCode = new Map();
+    const headers = { Referer: "https://vip.stock.finance.sina.com.cn/mkt/" };
+    const first = await fetchJson(sinaPageUrl(1), { signal, headers }, 12000);
+    if (!Array.isArray(first) || !first.length) return [];
+    for (const raw of first) {
+      const item = normalizeSinaRow(raw);
+      if (item && !byCode.has(item.code)) byCode.set(item.code, item);
+    }
+    if (first.length < PAGE_SIZE) {
+      return [...byCode.values()].sort((a, b) => (b.amount ?? -1) - (a.amount ?? -1));
+    }
+
+    // 按批并发读取剩余页（按成交额降序），遇到不足一页或空页立即停，兼顾全量覆盖与低延迟。
+    const batchSize = Math.max(2, Math.min(4, concurrency + 1));
+    let nextPage = 2;
+    while (nextPage <= SINA_MAX_PAGES) {
+      signal?.throwIfAborted?.();
+      const batchPages = [];
+      for (let i = 0; i < batchSize && nextPage <= SINA_MAX_PAGES; i += 1, nextPage += 1) {
+        batchPages.push(nextPage);
       }
-    };
-    await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, GROUPS.length)) }, worker));
+      const settled = await Promise.allSettled(
+        batchPages.map(page => fetchJson(sinaPageUrl(page), { signal, headers }, 12000))
+      );
+      let reachedEnd = false;
+      for (const res of settled) {
+        if (res.status !== "fulfilled" || !Array.isArray(res.value) || res.value.length === 0) {
+          reachedEnd = true;
+          continue;
+        }
+        for (const raw of res.value) {
+          const item = normalizeSinaRow(raw);
+          if (item && !byCode.has(item.code)) byCode.set(item.code, item);
+        }
+        if (res.value.length < PAGE_SIZE) reachedEnd = true;
+      }
+      if (reachedEnd) break;
+    }
+    return [...byCode.values()].sort((a, b) => (b.amount ?? -1) - (a.amount ?? -1));
+  }
+
+  async function build(signal, { skipEastmoney = false } = {}) {
     const byCode = new Map();
     const warnings = [];
-    results.forEach((result, index) => {
-      if (!result.ok) { warnings.push(`${GROUPS[index].label} ETF 本轮没读到（${String(result.error?.message || result.error).slice(0, 40)}），稍后自动重试`); return; }
-      for (const item of result.items) if (!byCode.has(item.code)) byCode.set(item.code, item);
-    });
+    if (!skipEastmoney) {
+      const results = new Array(GROUPS.length);
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < GROUPS.length) {
+          const index = cursor++;
+          try { results[index] = { ok: true, items: await readGroup(GROUPS[index], signal) }; }
+          catch (error) { signal?.throwIfAborted?.(); results[index] = { ok: false, error }; }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, GROUPS.length)) }, worker));
+      results.forEach((result, index) => {
+        if (!result.ok) { warnings.push(`${GROUPS[index].label} ETF 本轮没读到（${String(result.error?.message || result.error).slice(0, 40)}），稍后自动重试`); return; }
+        for (const item of result.items) if (!byCode.has(item.code)) byCode.set(item.code, item);
+      });
+    }
+
+    if (byCode.size === 0) {
+      if (!skipEastmoney) eastmoneyDownUntil = now() + EAST_COOLDOWN_MS;
+      try {
+        const sinaItems = await readSinaFallback(signal);
+        if (sinaItems.length > 0) {
+          return {
+            fetchedAt: new Date(now()).toISOString(),
+            items: sinaItems,
+            summary: summarize(sinaItems),
+            topThemes: topThemes(sinaItems),
+            highPremiumPercent: HIGH_PREMIUM_PERCENT,
+            complete: true,
+            source: "新浪财经 ETF 实时行情（备用通道）",
+            warnings: ["东方财富列表通道暂不可用，已自动切换新浪财经 ETF 实时行情（暂不含盘中 IOPV 溢价率与量比）"]
+          };
+        }
+      } catch {
+        signal?.throwIfAborted?.();
+      }
+    } else {
+      eastmoneyDownUntil = 0;
+    }
+
     const items = [...byCode.values()].sort((a, b) => (b.amount ?? -1) - (a.amount ?? -1));
-    return { fetchedAt: new Date(now()).toISOString(), items, summary: summarize(items), topThemes: topThemes(items),
-      highPremiumPercent: HIGH_PREMIUM_PERCENT, complete: warnings.length === 0, warnings: [...new Set(warnings)] };
+    return {
+      fetchedAt: new Date(now()).toISOString(),
+      items,
+      summary: summarize(items),
+      topThemes: topThemes(items),
+      highPremiumPercent: HIGH_PREMIUM_PERCENT,
+      complete: warnings.length === 0,
+      source: "东方财富 ETF 行情",
+      warnings: [...new Set(warnings)]
+    };
   }
 
   return {
@@ -151,7 +294,8 @@ function createEtfMarket({ fetchJson, now = () => Date.now(), concurrency = 3 } 
       if (!forceRefresh && cached && cached.expiresAt > now()) return cached.value;
       if (!forceRefresh && pending) return waitWithSignal(pending, signal);
       const currentGen = ++generation;
-      const flight = build().then(value => {
+      const skipEastmoney = !forceRefresh && eastmoneyDownUntil > now();
+      const flight = build(undefined, { skipEastmoney }).then(value => {
         if (currentGen === generation && value.items.length) cached = { value, expiresAt: now() + (value.complete ? CACHE_MS : 10_000) };
         return value;
       }).finally(() => {
@@ -163,4 +307,4 @@ function createEtfMarket({ fetchJson, now = () => Date.now(), concurrency = 3 } 
   };
 }
 
-module.exports = { createEtfMarket, classifyEtf, premiumPercent, normalizeRow, isT0Category, CATEGORY_ORDER, HIGH_PREMIUM_PERCENT };
+module.exports = { createEtfMarket, classifyEtf, classifySinaEtf, premiumPercent, normalizeRow, normalizeSinaRow, isT0Category, CATEGORY_ORDER, HIGH_PREMIUM_PERCENT };

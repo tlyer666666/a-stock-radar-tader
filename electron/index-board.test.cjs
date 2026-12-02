@@ -136,3 +136,32 @@ test("M3 & L3: caller 1 aborting load() never poisons caller 2's quotes or trend
   assert.equal(result2.indices[1].latest, null, "zero latest is treated as missing");
   assert.ok(result2.missing.includes("深证成指"));
 });
+
+test("falls back to Tencent qt.gtimg.cn quotes when Eastmoney ulist resets sockets", async () => {
+  const tencentLine = (sym, name, code, price, pre, open, chg, pct, hi, lo, amtWan) => {
+    const f = Array(40).fill("");
+    f[0] = "1"; f[1] = name; f[2] = code; f[3] = String(price); f[4] = String(pre); f[5] = String(open);
+    f[30] = "20261202120500"; f[31] = String(chg); f[32] = String(pct); f[33] = String(hi); f[34] = String(lo); f[37] = String(amtWan);
+    return `v_${sym}="${f.join("~")}";`;
+  };
+  const board = createIndexBoard({
+    now: () => NOW,
+    fetchJson: async () => { throw new Error("fetch failed"); },
+    fetchText: async (url) => {
+      assert.match(url, /qt\.gtimg\.cn/);
+      return [
+        tencentLine("sh000001", "上证指数", "000001", 3662.45, 3653.22, 3655.25, 9.23, 0.25, 3671.31, 3649.23, 49217629),
+        tencentLine("sz399001", "深证成指", "399001", 11046.94, 11001.46, 11046.89, 45.48, 0.41, 11136.2, 10946.99, 60695570)
+      ].join("\n");
+    }
+  });
+  const snap = await board.load({ withTrends: false });
+  assert.match(snap.source, /腾讯证券/);
+  assert.equal(snap.tradingDate, "2026-12-02");
+  assert.equal(snap.indices[0].latest, 3662.45);
+  assert.equal(snap.indices[1].latest, 11046.94);
+  assert.equal(snap.totals.amount, (49217629 + 60695570) * 10_000);
+  const ticks = await board.pollRaw();
+  assert.equal(ticks.length, 2);
+  assert.equal(ticks[0].data.f43, 3662.45);
+});
