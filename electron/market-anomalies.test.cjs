@@ -63,6 +63,16 @@ test("parseAnomalyRow accurately decodes rocket surge, big buy/sell, dive, and l
   assert.equal(dive.tone, "down");
   assert.equal(dive.changePct, -12.53);
 
+  const high60 = parseAnomalyRow({
+    tm: 112913, c: "688629", m: 1, n: "华丰科技", t: 8213,
+    i: "145.180000,145.18000,0.107399"
+  }, 4);
+  assert.equal(high60.typeLabel, "60日新高");
+  assert.equal(high60.category, "breakout");
+  assert.equal(high60.tone, "up");
+  assert.equal(high60.price, 145.18);
+  assert.equal(high60.changePct, 10.74);
+
   assert.equal(parseAnomalyRow({ tm: 100000, c: "BAD", m: 0, n: "坏代码", t: 8201, i: "" }), null);
   assert.equal(parseAnomalyRow({ tm: 100000, c: "600519", m: 1, n: "未知类型", t: 99999, i: "" }), null);
 });
@@ -98,6 +108,11 @@ test("createMarketAnomalies caches within 3s, counts categories, and detects rep
   assert.equal(first.counts.bigBuy, 1);
   assert.equal(first.counts.bigSell, 1);
   assert.equal(first.counts.limit, 1);
+  assert.equal(first.power.bullCount, 3);
+  assert.equal(first.power.bearCount, 1);
+  assert.equal(first.power.bigBuyAmount, 53214382);
+  assert.equal(first.power.bigSellAmount, 3312540);
+  assert.equal(first.power.netBigAmount, 53214382 - 3312540);
   assert.equal(first.hotStocks.length, 1);
   assert.equal(first.hotStocks[0].code, "603881");
   assert.equal(first.hotStocks[0].count, 2);

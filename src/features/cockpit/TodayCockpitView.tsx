@@ -1292,6 +1292,7 @@ export default function TodayCockpitView({
           today={todayDate}
           trendByName={indexTrendByName}
           tickAt={live ? indexTickAt : 0}
+          defaultCompact
           onRetry={() => void loadIndexBoard(true)}
           onAskAi={canOpenAgent() ? () => { void openAgentForMarket(); } : undefined}
         />

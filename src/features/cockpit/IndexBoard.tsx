@@ -93,10 +93,11 @@ function updatedText(fetchedAt: string): string {
  * 驾驶舱指数条：对照同花顺手机版首页的指数区，一屏看全上证、深证、创业板、科创50、北证50 等主要指数。
  * 红涨绿跌；迷你分时以昨收为中线；上证、深证卡片上的涨跌家数是沪市、深市全市场口径。
  */
-export default function IndexBoard({ snapshot, state, today, trendByName, tickAt = 0, onRetry, onAskAi }: {
+export default function IndexBoard({ snapshot, state, today, trendByName, tickAt = 0, defaultCompact = false, onRetry, onAskAi }: {
   snapshot: IndexBoardSnapshot | null;
   /** 最近一次收到实时推送的时间（毫秒）；0 表示没有推送（休市或推送不可用）。 */
   tickAt?: number;
+  defaultCompact?: boolean | undefined;
   state: "loading" | "ready" | "error";
   today: string;
   trendByName?: Record<string, string> | undefined;
@@ -104,6 +105,7 @@ export default function IndexBoard({ snapshot, state, today, trendByName, tickAt
   onAskAi?: (() => void) | undefined;
 }) {
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
+  const [expandedAll, setExpandedAll] = useState(!defaultCompact);
   // 收到推送后只排一次 60 秒到期定时器，让「实时推送」的圆点在推送静默满 60 秒时自动熄灭，之后不再空转。
   const [, setLiveExpired] = useState(0);
   useEffect(() => {
@@ -128,7 +130,10 @@ export default function IndexBoard({ snapshot, state, today, trendByName, tickAt
   const stale = indexBoardStale(snapshot, today);
   const totals = snapshot.totals;
   const headline = indexBoardHeadline(snapshot);
-  const selected = snapshot.indices.find(item => item.code === selectedCode) || null;
+  const compactCount = 5;
+  const canToggleCompact = snapshot.indices.length > compactCount;
+  const visibleIndices = !expandedAll && canToggleCompact ? snapshot.indices.slice(0, compactCount) : snapshot.indices;
+  const selected = visibleIndices.find(item => item.code === selectedCode) || null;
   const breadthTotal = totals && totals.up !== null && totals.down !== null ? totals.up + totals.down + (totals.flat ?? 0) : 0;
   const lastTime = snapshot.indices
     .map(item => item.time)
@@ -152,25 +157,38 @@ export default function IndexBoard({ snapshot, state, today, trendByName, tickAt
             {state === "error" ? " · 刷新失败，显示上次数据" : ""}
           </small>
         </div>
-        {totals ? (
-          <div className="index-board-totals" aria-label="沪深两市成交与涨跌家数">
-            <span title={totals.scope}>两市成交 <b>{formatAmount(totals.amount)}</b></span>
-            {breadthTotal > 0 ? (
-              <span className="index-board-breadth">
-                <b className="up">涨 {totals.up}</b>
-                <i className="bar" role="img" aria-label={`上涨 ${totals.up} 家，下跌 ${totals.down} 家`}>
-                  <i className="up" style={{ width: `${((totals.up ?? 0) / breadthTotal) * 100}%` }} />
-                  <i className="down" style={{ width: `${((totals.down ?? 0) / breadthTotal) * 100}%` }} />
-                </i>
-                <b className="down">跌 {totals.down}</b>
-              </span>
-            ) : null}
-          </div>
-        ) : null}
+        <div className="index-board-totals" aria-label="沪深两市成交与涨跌家数">
+          {totals ? (
+            <>
+              <span title={totals.scope}>两市成交 <b>{formatAmount(totals.amount)}</b></span>
+              {breadthTotal > 0 ? (
+                <span className="index-board-breadth">
+                  <b className="up">涨 {totals.up}</b>
+                  <i className="bar" role="img" aria-label={`上涨 ${totals.up} 家，下跌 ${totals.down} 家`}>
+                    <i className="up" style={{ width: `${((totals.up ?? 0) / breadthTotal) * 100}%` }} />
+                    <i className="down" style={{ width: `${((totals.down ?? 0) / breadthTotal) * 100}%` }} />
+                  </i>
+                  <b className="down">跌 {totals.down}</b>
+                </span>
+              ) : null}
+            </>
+          ) : null}
+          {canToggleCompact && (
+            <button
+              type="button"
+              className="table-action"
+              aria-expanded={expandedAll}
+              onClick={() => setExpandedAll(v => !v)}
+              title={expandedAll ? "收起宽基指数，只留五大核心指数腾出首屏看盘空间" : "展开沪深300、上证50、中证500/1000/2000 全部指数"}
+            >
+              {expandedAll ? "精简 5 指数" : `展开全部 ${snapshot.indices.length} 指数`}
+            </button>
+          )}
+        </div>
       </header>
       {headline ? <p className="index-board-headline">{headline}</p> : null}
       <div className="index-board-grid" role="list" aria-label="主要指数">
-        {snapshot.indices.map(quote => (
+        {visibleIndices.map(quote => (
           <div role="listitem" key={quote.code}>
             <IndexCard quote={quote} trendText={trendByName?.[quote.name]} selected={quote.code === selectedCode}
               onSelect={() => setSelectedCode(current => current === quote.code ? null : quote.code)} />

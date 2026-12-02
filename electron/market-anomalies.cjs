@@ -30,16 +30,21 @@ const ANOMALY_META = Object.freeze({
   4: { label: "封涨停板", category: "limit", tone: "up", kind: "seal" },
   16: { label: "打开涨停", category: "limit", tone: "warn", kind: "break" },
   8: { label: "封跌停板", category: "limit", tone: "down", kind: "seal" },
-  32: { label: "打开跌停", category: "limit", tone: "up", kind: "break" }
+  32: { label: "打开跌停", category: "limit", tone: "up", kind: "break" },
+  8213: { label: "60日新高", category: "breakout", tone: "up", kind: "highlow" },
+  8215: { label: "60日大涨", category: "breakout", tone: "up", kind: "speed" },
+  8214: { label: "60日新低", category: "dive", tone: "down", kind: "highlow" },
+  8216: { label: "60日大跌", category: "dive", tone: "down", kind: "speed" }
 });
 
 const CATEGORY_TYPES = Object.freeze({
-  all: [8201, 8202, 8193, 64, 8194, 128, 8204, 8203, 4, 16, 8, 32, 8207, 8208],
+  all: [8201, 8202, 8193, 64, 8194, 128, 8204, 8203, 4, 16, 8, 32, 8207, 8208, 8213],
   surge: [8201, 8202, 8207],
   "big-buy": [8193, 64],
   "big-sell": [8194, 128],
-  dive: [8204, 8203, 8208],
-  limit: [4, 16, 8, 32]
+  dive: [8204, 8203, 8208, 8214, 8216],
+  limit: [4, 16, 8, 32],
+  breakout: [8213, 8215]
 });
 
 function formatTime(rawTm) {
@@ -114,6 +119,15 @@ function parseAnomalyRow(raw, idx = 0) {
     detail = changePct !== null
       ? `${meta.tone === "up" ? "急速拉升" : "急速下挫"}至 ${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}%`
       : meta.label;
+  } else if (meta.kind === "highlow") {
+    // 8213 / 8214: "extremePrice,price,changeRatio"
+    const p = num(parts[1]) ?? num(parts[0]);
+    const pct = ratioToPct(parts[2]);
+    price = p !== null && p > 0 ? p : null;
+    changePct = pct;
+    detail = typeCode === 8213
+      ? `创60日新高${price ? ` ${price.toFixed(2)}` : ""}`
+      : `创60日新低${price ? ` ${price.toFixed(2)}` : ""}`;
   } else if (meta.kind === "seal") {
     // 4 / 8: "limitPrice,sealShares,price,changeRatio"
     const s = num(parts[1]);
@@ -163,8 +177,13 @@ function summarizeAnomalies(items, marketTotal = 0) {
     bigBuy: 0,
     bigSell: 0,
     dive: 0,
-    limit: 0
+    limit: 0,
+    breakout: 0
   };
+  let bullCount = 0;
+  let bearCount = 0;
+  let bigBuyAmount = 0;
+  let bigSellAmount = 0;
   const stockHits = new Map();
   for (const item of items) {
     if (item.category === "surge") counts.surge += 1;
@@ -172,6 +191,16 @@ function summarizeAnomalies(items, marketTotal = 0) {
     else if (item.category === "big-sell") counts.bigSell += 1;
     else if (item.category === "dive") counts.dive += 1;
     else if (item.category === "limit") counts.limit += 1;
+    else if (item.category === "breakout") counts.breakout += 1;
+
+    if (item.tone === "up") bullCount += 1;
+    else bearCount += 1;
+
+    if (item.category === "big-buy" && typeof item.amount === "number" && item.amount > 0) {
+      bigBuyAmount += item.amount;
+    } else if (item.category === "big-sell" && typeof item.amount === "number" && item.amount > 0) {
+      bigSellAmount += item.amount;
+    }
 
     if (item.tone === "up") {
       const prev = stockHits.get(item.code) || {
@@ -193,7 +222,14 @@ function summarizeAnomalies(items, marketTotal = 0) {
     .filter(s => s.count >= 2)
     .sort((a, b) => b.count - a.count || b.totalAmount - a.totalAmount || (b.changePct ?? -99) - (a.changePct ?? -99))
     .slice(0, 8);
-  return { counts, hotStocks };
+  const power = {
+    bullCount,
+    bearCount,
+    bigBuyAmount: Math.round(bigBuyAmount),
+    bigSellAmount: Math.round(bigSellAmount),
+    netBigAmount: Math.round(bigBuyAmount - bigSellAmount)
+  };
+  return { counts, hotStocks, power };
 }
 
 function normalizeCategory(raw) {
@@ -227,12 +263,13 @@ function createMarketAnomalies({ fetchJson, now = () => Date.now() } = {}) {
       .map((row, idx) => parseAnomalyRow(row, idx))
       .filter(Boolean)
       .slice(0, limit);
-    const { counts, hotStocks } = summarizeAnomalies(items, json?.data?.tc);
+    const { counts, hotStocks, power } = summarizeAnomalies(items, json?.data?.tc);
     return {
       fetchedAt: new Date(now()).toISOString(),
       category,
       items,
       counts,
+      power,
       hotStocks,
       source: "东方财富盘口异动"
     };
