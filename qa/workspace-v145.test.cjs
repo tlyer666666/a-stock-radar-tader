@@ -338,7 +338,7 @@ describe('v1.4.6 compact watch workspace and quick combinations in the actual re
       ['firstBoardQuality', 'lowFirstBoard', 'exactNode', 'avwap', 'support', 'riskVeto']);
 
     // 选股页只使用既定信号策略目录；分析因子组合仍在设置页保存。
-    await page.getByRole('button', { name: '策略选股', exact: true }).click();
+    await page.getByRole('button', { name: '选股', exact: true }).click();
     await page.locator('.strategy-signal-tab-list > button').first().waitFor();
     assert.equal(await page.locator('.strategy-quick-trigger').count(), 0);
     // 默认隐藏本轮无结果的策略；取消隐藏后按钮数等于在用策略数。

@@ -17,6 +17,7 @@ export const WORKSPACE_VIEWS = [
   "review",
   "signals",
   "ai-picks",
+  "factors",
   "ai-agent",
   "t-assistant",
   "notes",

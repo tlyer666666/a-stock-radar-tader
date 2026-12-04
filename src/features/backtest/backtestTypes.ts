@@ -181,7 +181,7 @@ export type BacktestViewProps = {
     profile: BacktestStrategyProfile
   ) => BacktestExecutionPlan;
   onOpenPortfolio: () => void;
-  /** 打开「策略实测榜」（全市场回放，主进程长任务）。 */
-  onOpenLeaderboard: () => void;
+  /** 打开「策略实测榜」（全市场回放，主进程长任务）。页签已在「回测验证」页头提供，这里保留给调用方按需使用。 */
+  onOpenLeaderboard?: (() => void) | undefined;
 };
 

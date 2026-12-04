@@ -98,7 +98,7 @@ export function buildMultiStockComparePrompt(
       : "无硬否决";
     return `${index + 1}. ${security.name}（${security.code}）：现价 ${latest && latest > 0 ? fmt(latest) : "--"}（${latest && latest > 0 ? pct(changePct) : "--"}），MRS ${fmt(mrs, 0)}/${grade}，趋势「${trend}」，量比 ${unit(volRatio, 2, "x")}，板块「${sectorName}」（相对板块 ${pct(rsSector, 1)}），风险「${risks}」`;
   });
-  return `我正在「多股同列」横向对比以下 ${selected.length} 只候选标的：\n${lines.join("\n")}\n请按买方投研标准做横向PK：对比趋势结构、板块领涨地位、量价筹码赔率（R:R）与硬伤风险，给出明确的优劣排序、首选标的（或不值得出手的理由）以及首选股的买点区间与止损纪律。`;
+  return `我正在「多股对比」横向对比以下 ${selected.length} 只候选标的：\n${lines.join("\n")}\n请按买方投研标准做横向PK：对比趋势结构、板块领涨地位、量价筹码赔率（R:R）与硬伤风险，给出明确的优劣排序、首选标的（或不值得出手的理由）以及首选股的买点区间与止损纪律。`;
 }
 
 const periodReturn = (history: Array<CompareRecord>, days: number) => {
@@ -588,8 +588,7 @@ export default function MultiStockCompareView({
     <div className="multi-compare-view">
       <header className="page-heading compare-workspace-toolbar">
         <div className="compare-workspace-title">
-          <span className="eyebrow">MULTI-STOCK MATRIX</span>
-          <h1>多股同列</h1>
+          <h1>多股对比</h1>
         </div>
         <label className="compare-toolbar-search">
           <Search size={16} />
@@ -606,7 +605,7 @@ export default function MultiStockCompareView({
             <button
               type="button"
               className="secondary-btn"
-              title="将当前同列标的及核心指标一键送入 AI 问股横向PK排序"
+              title="将当前对比标的及核心指标一键送入 AI 问股横向PK排序"
               onClick={() => {
                 const anchor = selected[0]!;
                 openAgentWithPrompt(
@@ -670,7 +669,7 @@ export default function MultiStockCompareView({
                 >
                   <Plus size={14} />
                   <span><b>{security.name}</b><small>{security.code} · {security.industry || security.marketName || "A股"}</small></span>
-                  <em>{active ? "已添加" : "加入同列"}</em>
+                  <em>{active ? "已添加" : "加入对比"}</em>
                 </button>
               );
             })}

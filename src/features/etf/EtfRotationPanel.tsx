@@ -131,7 +131,7 @@ export function EtfRotationView({
   </div>;
 }
 
-/** 决策中心的 ETF 轮动面板：点开才计算（要读 7 只 ETF 的多年日线）；参数与报告一起留在模块里，切走再回来保持一致且不用重算。 */
+/** 跟踪核对页的 ETF 轮动面板：点开才计算（要读 7 只 ETF 的多年日线）；参数与报告一起留在模块里，切走再回来保持一致且不用重算。 */
 const rotationCache: {
   lookback: string;
   topN: string;

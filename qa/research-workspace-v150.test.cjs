@@ -346,7 +346,9 @@ describe('v1.5 research workspace in an isolated real renderer', () => {
         return { overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           rootOverflow: root.scrollWidth - root.clientWidth, tableTop: table?.getBoundingClientRect().top,
           logicBottom: root.querySelector('.trend-logic-overview')?.getBoundingClientRect().bottom ?? 0,
-          heading: getComputedStyle(root.querySelector('h1')).fontSize,
+          // 策略选股的页标题「选股」由路由层的 SelectionHubHeader 提供（frontend-v150 在完整 App 里量 18px）；
+          // 这里单独挂载的选股视图没有 h1，只量趋势页自己的标题。
+          heading: root.querySelector('h1') ? getComputedStyle(root.querySelector('h1')).fontSize : null,
           rowHeight: root.querySelector('.trend-result-row')?.getBoundingClientRect().height,
           // 结果工具条（结果策略 / 形态筛选 / 搜索）在窄视口会折行，高度直接决定
           // 「逻辑速读」与结果表之间那段必然留白的高度，供下面按实际折行数放宽阈值。
@@ -355,7 +357,8 @@ describe('v1.5 research workspace in an isolated real renderer', () => {
       }, view);
       const context = `${view} ${theme} ${width}: ${JSON.stringify(measure)}`;
       assert.ok(measure.overflow <= 2 && measure.rootOverflow <= 2, context);
-      assert.equal(measure.heading, '18px', context);
+      if (view === 'trend') assert.equal(measure.heading, '18px', context);
+      else assert.equal(measure.heading, null, `signals view no longer renders its own page h1: ${context}`);
       if (view === 'trend') {
         // D2-07b：原阈值写死 400px，在 760px 视口实测 411.64px 判红（超出 11.65px）。
         // 逐项测过：1480/1180/1024 三种宽度都稳定在 373.64px，760 只多出 38px，

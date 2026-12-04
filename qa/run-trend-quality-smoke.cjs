@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {launchHeadlessChromium} = require('./chromium-launcher.cjs');
 async function openTrendWorkspace(page) {
- await page.getByRole('button',{name:'策略选股',exact:true}).click();
+ await page.getByRole('button',{name:'选股',exact:true}).click();
  await page.waitForFunction(() => document.querySelector('.app-shell')?.getAttribute('data-workspace') === 'signals', undefined, {timeout: 20_000});
  await page.locator('.strategy-library-item.trend').first().click({timeout: 20_000});
  await page.locator('.trend-screener').waitFor({timeout: 20_000});

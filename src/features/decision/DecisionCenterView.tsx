@@ -5,13 +5,12 @@ import DecisionSignalsPanel from "../ai-agent/DecisionSignalsPanel";
 import FeedsPanel from "../ai-agent/FeedsPanel";
 import AlertRulesPanel from "../collections/AlertRulesPanel";
 import EtfRotationPanel from "../etf/EtfRotationPanel";
-import FactorScreenPanel from "../strategy-selection/FactorScreenPanel";
 import { DECISION_TABS, rememberedDecisionTab, rememberDecisionTab, type DecisionTab } from "./decisionTabs";
 
 /**
- * 决策中心：把「给结论、盯条件、选标的」的规则化工具收在一处——
- * AI 建议（可追踪、可事后验证）、指标预警、多因子选股、ETF 轮动，以及给 AI 用的自订资讯源。
- * 看过的页签保持挂载，切换页签不丢正在看的结果。
+ * 跟踪核对（原「决策中心」）：把「记下来、到期核对、条件提醒」的工具收在一处——
+ * AI 建议（可追踪、可事后验证）、指标预警、ETF 轮动，以及给 AI 用的自订资讯源。
+ * 多因子选股属于找股票，已挪到「选股」页。看过的页签保持挂载，切换页签不丢正在看的结果。
  */
 export default function DecisionCenterView({ onOpenStock }: { onOpenStock?: ((security: Security) => void) | undefined }) {
   const [tab, setTabState] = useState<DecisionTab>(rememberedDecisionTab);
@@ -37,15 +36,14 @@ export default function DecisionCenterView({ onOpenStock }: { onOpenStock?: ((se
     switch (id) {
       case "signals": return <DecisionSignalsPanel onOpenStock={onOpenStock} />;
       case "alerts": return <AlertRulesPanel active={tab === "alerts"} />;
-      case "factors": return <FactorScreenPanel onOpen={onOpenStock} />;
       case "rotation": return <EtfRotationPanel onOpen={onOpenStock} />;
       case "feeds": return <FeedsPanel />;
     }
   };
   return <div className="decision-center">
-    <PageHeading eyebrow="DECISION CENTER" title="决策中心" description="AI 给过的买卖建议都记在这里，到期自动核对对没对；其余页签是按固定规则出信号的工具。只给信号，不下单。" />
+    <PageHeading title="跟踪核对" description="AI 给过的买卖建议都记在这里，到期自动核对对没对；指标预警和 ETF 轮动按固定规则出信号。只给信号，不下单。" />
     <div className="decision-tabs-bar">
-      <div className="decision-tabs" role="tablist" aria-label="决策中心功能" onKeyDown={handleTabKeyDown}>
+      <div className="decision-tabs" role="tablist" aria-label="跟踪核对功能" onKeyDown={handleTabKeyDown}>
         {DECISION_TABS.map((item, index) => <button key={item.id} ref={node => { tabRefs.current[index] = node; }} type="button" role="tab" id={`decision-tab-${item.id}`} aria-selected={tab === item.id} aria-controls={`decision-panel-${item.id}`} tabIndex={tab === item.id ? 0 : -1}
           className={tab === item.id ? "active" : ""} onClick={() => setTab(item.id)}><item.icon size={15} />{item.label}</button>)}
       </div>
@@ -53,7 +51,7 @@ export default function DecisionCenterView({ onOpenStock }: { onOpenStock?: ((se
     </div>
     {DECISION_TABS.map(item => <div key={item.id} id={`decision-panel-${item.id}`} role="tabpanel" aria-labelledby={`decision-tab-${item.id}`} hidden={tab !== item.id}>
       {visited.has(item.id)
-        ? <WorkspaceErrorBoundary key={item.id} compact label={`决策中心·${item.label}`}>{panelContent(item.id)}</WorkspaceErrorBoundary>
+        ? <WorkspaceErrorBoundary key={item.id} compact label={`跟踪核对·${item.label}`}>{panelContent(item.id)}</WorkspaceErrorBoundary>
         : null}
     </div>)}
   </div>;

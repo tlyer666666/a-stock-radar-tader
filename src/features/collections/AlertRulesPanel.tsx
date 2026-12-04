@@ -118,7 +118,7 @@ function RuleRow({ rule, busy, onRequest }: { rule: AlertRule; busy: boolean; on
   </li>;
 }
 
-/** 指标预警面板：放在「决策中心」页，按已收盘日线自动或手动评估技术指标条件。 */
+/** 指标预警面板：放在「跟踪核对」页，按已收盘日线自动或手动评估技术指标条件。 */
 export default function AlertRulesPanel({ active = true }: { active?: boolean } = {}) {
   const api = typeof window === "undefined" ? undefined : window.stockApi?.alertRules;
   const [state, setState] = useState<AlertRulesState>(EMPTY);

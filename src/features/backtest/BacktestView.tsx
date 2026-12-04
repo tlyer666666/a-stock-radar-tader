@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
-  BarChart3, CheckCircle2, ChevronLeft, CircleDot, Database, Download, LineChart,
+  CheckCircle2, ChevronLeft, CircleDot, Database, Download, LineChart,
   LoaderCircle, Search, Target
 } from "lucide-react";
-import { ErrorState, PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";
+import { ErrorState, PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import { fmt } from "../../domain/formatters";
 import { clampNumber, riskProfileLabel, strategyOptions } from "../../domain/settings";
 import { executionStatusLabel, tradeSignalLabel } from "../../domain/executionLabels";
@@ -62,8 +62,7 @@ export function BacktestView({
   profileDiff,
   evaluateBacktestExecutionReadiness,
   buildBacktestExecutionPlan,
-  onOpenPortfolio,
-  onOpenLeaderboard
+  onOpenPortfolio
 }: BacktestViewProps & { runRecord?: BacktestHistoryRecord | null }) {
   const resultDraft = runRecord?.draft || draft;
   const latestDraft = useRef(draft);
@@ -308,7 +307,7 @@ export function BacktestView({
     };
   }, [securityInput, selectedSecurity?.code, selectedSecurity?.name, securitySearchAttempt]);
 
-  const chooseSecurity = (security: Security, sourceLabel = "回测中心搜索") => {
+  const chooseSecurity = (security: Security, sourceLabel = "回测验证搜索") => {
     securityResolutionId.current += 1;
     securitySearchId.current += 1;
     setResolvingSecurity(false);
@@ -537,23 +536,12 @@ export function BacktestView({
 
   return (
     <>
-      <PageHeading
-        eyebrow="HISTORY BACKTEST"
-        title="策略单股回测"
-        description="挑一只股票和起始日期，看各个策略在它身上历史买卖的真实盈亏。想看「哪个策略整体最有效」，点右上「策略实测榜」。"
-        actions={
-          <>
+      <div className="hub-toolbar">
+        <p>挑一只股票和起始日期，看各个策略在它身上历史买卖的真实盈亏。</p>
+        <div className="hub-toolbar-actions">
             <button className="secondary-btn" onClick={onBack}>
               <ChevronLeft size={17} />
               {backLabel}
-            </button>
-            <button className="secondary-btn" data-backtest-leaderboard-entry onClick={onOpenLeaderboard}>
-              <BarChart3 size={17} />
-              策略实测榜
-            </button>
-            <button className="secondary-btn" onClick={onOpenPortfolio}>
-              <BarChart3 size={17} />
-              多股组合回测
             </button>
             <button
               className="primary-btn"
@@ -593,16 +581,15 @@ export function BacktestView({
                   ? "应用到执行（需确认）"
                   : "应用到执行策略"}
             </button>
-          </>
-        }
-      />
+        </div>
+      </div>
       <details className="backtest-context-disclosure"><summary>本次回放上下文与口径</summary><section className="panel backtest-context-panel">
         <div className="backtest-context-head">
           <div>
             <Target size={18} />
             <span><b>本次回放上下文</b><small>先确认股票和策略口径，再解释回测结果</small></span>
           </div>
-          <em>{entryContext?.sourceLabel || "回测中心手工选择"}</em>
+          <em>{entryContext?.sourceLabel || "回测验证手工选择"}</em>
         </div>
         <div className="backtest-context-grid">
           <div>

@@ -193,7 +193,9 @@ test("renderer initial shell exposes navigation, window controls and risk notice
   assert.match(html, /专业复盘/);
   assert.match(html, /仅供研究，不构成投资建议/);
   assert.ok((html.match(/class="nav-item/g) || []).length >= 10);
-  assert.match(html, /aria-label="AI 选股"/);
+  // 「选股」一个侧栏入口含策略选股 / AI 选股 / 多因子选股三个页签；AI 选股不再单列侧栏。
+  assert.match(html, /aria-label="选股"/);
+  assert.doesNotMatch(html, /class="nav-item[^"]*"[^>]*aria-label="AI 选股"/);
 
   const prevLs = global.window.localStorage;
   try {

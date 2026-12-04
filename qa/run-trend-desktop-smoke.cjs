@@ -15,8 +15,8 @@ async function run() {
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.locator(".workspace-navigation").waitFor();
-    await page.getByRole("button", { name: "策略选股", exact: true }).click();
-    await page.getByRole("heading", { name: "策略选股", exact: true }).waitFor();
+    await page.getByRole("button", { name: "选股", exact: true }).click();
+    await page.getByRole("heading", { name: "选股", exact: true }).waitFor();
     await page.locator(".strategy-library-item.trend").first().click();
     await page.getByRole("heading", { name: /^趋势模型/ }).waitFor();
     await page.getByRole("button", {name:"黑夜",exact:true}).click();
@@ -90,7 +90,7 @@ async function run() {
     assert.equal(await page.getByRole('tab', { name: '全部', exact: true }).getAttribute('aria-selected'), 'true');
     await page.getByRole('tab', { name: '公司公告', exact: true }).click();
     assert.equal(await page.getByRole('tab', { name: '公司公告', exact: true }).getAttribute('aria-selected'), 'true');
-    await page.getByRole('button', { name: '策略选股', exact: true }).click();
+    await page.getByRole('button', { name: '选股', exact: true }).click();
     await page.locator('.strategy-library-item.trend').first().click();
     await page.getByRole("heading", { name: /^趋势模型/ }).waitFor();
     assert.equal(result.cancelled.phase, "cancelled");

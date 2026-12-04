@@ -2,7 +2,6 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { Award, Bookmark, BookmarkCheck, Bot, ChevronRight, CircleAlert, History, ListChecks, LoaderCircle, MessagesSquare, RefreshCw, Settings, Sparkles, Target, Wand2 } from "lucide-react";
 import { AiCustomBoard } from "./AiCustomBoard";
 import { buildAiAgentContext, buildAiQuickPlanTarget, profileFacts } from "./aiCustomModel";
-import { PageHeading } from "../../components/terminal/TerminalPrimitives";
 import { AiDimChips, AiFrameworkPicker, AiScoreCell, useAiFrameworks } from "./AiFrameworkParts";
 import { AiScoringCoverage, AiSelectAllHeader, AiSelectCell, AiSelectionBar, scoreAction, scoringCoverage, useRowSelection } from "./AiRowSelection";
 import { AiCommentRow } from "./AiCommentRow";
@@ -378,22 +377,23 @@ export default function AiPicksView({
     onShowToast?.(message);
   };
 
-  if (!api) return <div className="ai-picks-view"><div className="page-heading"><div><h1>AI 选股</h1><p>AI 打分、每日复盘和大白话建策略需要在桌面版使用。</p></div></div>
+  if (!api) return <div className="ai-picks-view"><div className="hub-toolbar"><p>AI 打分、每日复盘和大白话建策略需要在桌面版使用。</p></div>
     <div className="panel strategy-stock-empty"><Bot size={28} /><b>浏览器预览不调用 AI</b><p>请在桌面版「设置 → AI 助手」添加模型配置后使用。</p></div></div>;
 
   return <div className="ai-picks-view">
-    <PageHeading title="AI 选股" description="让 AI 给「策略选股」选出的股票、或你自己挑的任意股票逐只打分点评，写每日复盘；也可以用大白话让 AI 帮你配选股条件。打分时软件先按分析框架算基础分，AI 只在基础分上下 15 分内调整。" actions={<>
+    <div className="hub-toolbar">
+      <div className="ai-picks-tabs" role="tablist" aria-label="AI 打分范围" title="软件先按分析框架算基础分，AI 只在基础分上下 15 分内调整。">
+        <button type="button" role="tab" aria-selected={!custom} className={!custom ? "active" : ""} onClick={() => switchTab("strategy")}><Target size={15} />策略候选<small>规则选出的前 {AI_MAX_PICKS} 只</small></button>
+        <button type="button" role="tab" aria-selected={custom} className={custom ? "active" : ""} onClick={() => switchTab("custom")}><ListChecks size={15} />我的股票<small>任意股票都能打分</small></button>
+      </div>
+      <div className="hub-toolbar-actions">
         <label className="ai-history-select"><History size={15} /><span>查看</span>
           <select aria-label="查看哪一天的 AI 结果" value={isHistory ? viewing.asOfDate : "current"} onChange={event => setViewing(event.target.value === "current" ? { kind: "current" } : { kind: "history", asOfDate: event.target.value })}>
             <option value="current">{custom ? "最新" : asOfDate ? `本轮（数据日 ${asOfDate}）` : "本轮"}</option>
             {pastDays.map(day => <option key={day.asOfDate} value={day.asOfDate}>{day.asOfDate} · {[day.rankModels.length ? `策略候选：${day.rankModels.join("+")}` : "", day.customModels?.length ? `我的股票：${day.customModels.join("+")}` : "", day.hasSummary ? "有总结" : ""].filter(Boolean).join(" · ")}</option>)}
           </select></label>
         {onOpenStrategies && <button type="button" className="secondary-btn" onClick={onOpenStrategies}><Target size={15} />去策略选股</button>}
-      </>} />
-
-    <div className="ai-picks-tabs" role="tablist" aria-label="AI 打分范围">
-      <button type="button" role="tab" aria-selected={!custom} className={!custom ? "active" : ""} onClick={() => switchTab("strategy")}><Target size={15} />策略候选<small>规则选出的前 {AI_MAX_PICKS} 只</small></button>
-      <button type="button" role="tab" aria-selected={custom} className={custom ? "active" : ""} onClick={() => switchTab("custom")}><ListChecks size={15} />我的股票<small>任意股票都能打分</small></button>
+      </div>
     </div>
 
     {!custom && scanning && <div className="signal-test-status" role="status">{report ? "正在刷新策略候选…" : "正在读取最新一轮策略选股结果…"} 已耗时 {elapsed} 秒。没有可用缓存时会全市场计算，可能需要数分钟。

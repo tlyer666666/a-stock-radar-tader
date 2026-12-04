@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, RefreshCw, Trophy } from "lucide-react";
-import { PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";
+import { RefreshCw, Trophy } from "lucide-react";
+import { PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import { userErrorText } from "../../userErrorText";
 import { startVisibleInterval } from "../../visiblePolling";
 import type { StrategyLeaderboardReport } from "../../shared/ipc-contract";
@@ -10,7 +10,8 @@ const signed = (value: number | null, digits = 1) => value === null || !Number.i
 const pct = (value: number | null) => value === null || !Number.isFinite(value) ? "--" : `${value.toFixed(1)}%`;
 const edgeTone = (value: number | null) => value === null || Math.abs(value) < 0.3 ? "" : value > 0 ? "tone-up" : "tone-down";
 
-export default function StrategyLeaderboardView({ onBack, backLabel }: { onBack: () => void; backLabel: string }) {
+/** 策略实测榜：在「回测验证」页签下显示，页头和页签切换由 BacktestCenterHeader 提供。 */
+export default function StrategyLeaderboardView() {
   const [report, setReport] = useState<StrategyLeaderboardReport | null>(null);
   const [progress, setProgress] = useState<{ active?: boolean; processed?: number; total?: number; etaSeconds?: number | null } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -71,7 +72,7 @@ export default function StrategyLeaderboardView({ onBack, backLabel }: { onBack:
   const scopeText = useMemo(() => leaderboardScopeText(report), [report]);
 
   if (typeof api?.getStrategyLeaderboard !== "function") {
-    return <div className="bond-workspace"><PageHeading eyebrow="STRATEGY VALIDATION" title="策略实测榜" description="当前连接未提供策略实测接口，请使用桌面版。" /></div>;
+    return <div className="bond-workspace"><div className="hub-toolbar"><p>当前连接未提供策略实测接口，请使用桌面版。</p></div></div>;
   }
 
   const running = loading || progress?.active === true;
@@ -84,12 +85,12 @@ export default function StrategyLeaderboardView({ onBack, backLabel }: { onBack:
   };
 
   return <div className="bond-workspace lb-workspace">
-    <PageHeading eyebrow="STRATEGY VALIDATION" title="策略实测榜"
-      description="用本机日线库里的全市场股票回放每条策略：近一年按同一买卖规则，统计胜率和与「同期涨停股基线」的优劣。它回答的是「这条策略历史上灵不灵」，和单股、组合回测互为补充。"
-      actions={<>
-        <button className="secondary-btn" onClick={onBack}><ChevronLeft size={16} />{backLabel}</button>
+    <div className="hub-toolbar">
+      <p>用本机日线库回放全市场每条策略，看近一年的胜率，以及是否跑赢「同期随便买涨停股」。</p>
+      <div className="hub-toolbar-actions">
         <button className="primary-btn" onClick={() => void load(true)} disabled={running}><RefreshCw size={16} className={running ? "spin" : ""} />{running ? "回放中…" : "重新实测"}</button>
-      </>} />
+      </div>
+    </div>
     {error && <div className="test-result fail" role="alert"><span />{error}</div>}
     {(running || (!report && !error)) && <div className="panel lb-progress" role="status">
       <b>{running ? "正在回放全市场策略信号…" : "正在读取策略实测结果…"}</b>

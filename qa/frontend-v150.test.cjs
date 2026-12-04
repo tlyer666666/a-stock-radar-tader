@@ -143,13 +143,13 @@ describe('v1.5.0 actual App navigation and responsive workspace layout',()=>{
     assert.ok(monitorAction.unobscured,JSON.stringify(monitorAction));
     await page.locator('.main > .page').evaluate(el=>{el.scrollTop=0;});
     await page.screenshot({path:path.join(output,'13-monitor-editor-light-1280.png'),animations:'disabled'});
-    await openView(page,'backtest','回测中心');
-    await page.getByRole('button',{name:'多股组合回测',exact:true}).click();
+    await openView(page,'backtest','回测验证');
+    await page.getByRole('tablist',{name:'回测方式'}).getByRole('tab',{name:/^组合回测/}).click();
     await page.locator('.portfolio-backtest-view').waitFor();
     await page.screenshot({path:path.join(output,'14-portfolio-backtest-light-1280.png'),animations:'disabled'});
     let measured=await geometry(page);
     assert.ok(measured.roots.every(root=>root.scrollWidth<=root.width+2),JSON.stringify(measured));
-    await page.getByRole('button',{name:'单股明细回放',exact:true}).click();
+    await page.getByRole('tablist',{name:'回测方式'}).getByRole('tab',{name:/^单股回测/}).click();
     await page.locator('[data-single-stock-backtest]').waitFor();
     assert.equal(await page.getByRole('button',{name:'从所选日期开始回测',exact:true}).isVisible(),true);
     await openView(page,'news','资讯中心');

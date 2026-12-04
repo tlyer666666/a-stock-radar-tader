@@ -76,7 +76,8 @@ test('ordinary workspace navigation has an honest failed-board name and no hidde
   try {
     const nav = find(h.tree, node => node.props?.onNavigate && node.props?.items);
     assert.equal(nav.props.items.find(item => item.id === 'previous-limit-up-failed').label, '炸板观察');
-    assert.equal(nav.props.items.find(item => item.id === 'signals').label, '策略选股');
+    assert.equal(nav.props.items.find(item => item.id === 'signals').label, '选股');
+    assert.equal(nav.props.items.find(item => item.id === 'factors').label, '多因子选股', '多因子选股 is a 选股 tab route');
     assert.equal(nav.props.items.some(item => item.id === 'trend-screener'), false, '涨停趋势 is merged into 策略选股');
     nav.props.onNavigate('signals'); h.render();
     assert.ok(!walk(h.tree).some(node => node.props?.['aria-label'] === '刷新当前股票'));

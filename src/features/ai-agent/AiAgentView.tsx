@@ -41,7 +41,7 @@ const toSecurity = (focus: AgentFocus): Security => ({ code: focus.code, name: f
 export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals, embeddedFocus, embeddedMode = "t-analysis", userContext, holdings }: {
   onOpenStock?: ((security: Security) => void) | undefined;
   onOpenSettings?: (() => void) | undefined;
-  /** 打开「决策中心 → AI 建议」。 */
+  /** 打开「跟踪核对 → AI 建议」。 */
   onOpenSignals?: (() => void) | undefined;
   embeddedFocus?: AgentFocus;
   embeddedMode?: "t-analysis" | "stock-drawer";
