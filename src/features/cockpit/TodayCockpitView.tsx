@@ -57,6 +57,9 @@ import {
 } from "./cockpitModel";
 import MarketPulseCard from "./MarketPulseCard";
 import IndexBoard from "./IndexBoard";
+import HotSectorBoardCard from "./HotSectorBoardCard";
+import StockLeaderboardCard from "./StockLeaderboardCard";
+import MarketFundFlowCard from "./MarketFundFlowCard";
 import MarketAnomalyRadar from "./MarketAnomalyRadar";
 import { HotStocksCard, MarketBreadthCard } from "./MarketHeatCards";
 import { applyIndexTick, inMarketStreamWindow, mergeIndexSnapshot, type IndexBoardSnapshot } from "./indexBoardModel";
@@ -226,6 +229,7 @@ export default function TodayCockpitView({
   const pulseLastTryRef = useRef(0);
   const [indexBoard, setIndexBoard] = useState<IndexBoardSnapshot | null>(null);
   const [indexBoardState, setIndexBoardState] = useState<"loading" | "ready" | "error">("loading");
+  const [marketSyncNonce, setMarketSyncNonce] = useState(0);
   const indexSeqRef = useRef(0);
   const [indexTickAt, setIndexTickAt] = useState(0);
   const indexTickRef = useRef(0);
@@ -926,6 +930,7 @@ export default function TodayCockpitView({
   const realHoldingsSummary = useMemo(() => {
     if (!holdings.length) return null;
     let totalValue = 0;
+    let costBasisTotal = 0;
     let totalPnl = 0;
     let pricedCount = 0;
     for (const h of holdings) {
@@ -933,16 +938,18 @@ export default function TodayCockpitView({
       const cost = Number(h.costPrice) || 0;
       const q = mergedQuotes[h.code];
       const latest = Number(q?.latest ?? q?.price);
-      const effectivePrice = Number.isFinite(latest) && latest > 0 ? latest : cost;
-      if (shares > 0 && effectivePrice > 0) {
-        totalValue += effectivePrice * shares;
-        if (Number.isFinite(latest) && latest > 0 && cost > 0) {
+      if (shares > 0 && cost > 0) {
+        costBasisTotal += cost * shares;
+      }
+      if (shares > 0 && Number.isFinite(latest) && latest > 0) {
+        totalValue += latest * shares;
+        pricedCount += 1;
+        if (cost > 0) {
           totalPnl += (latest - cost) * shares;
-          pricedCount += 1;
         }
       }
     }
-    return { count: holdings.length, totalValue, totalPnl, pricedCount };
+    return { count: holdings.length, totalValue, costBasisTotal, totalPnl, pricedCount };
   }, [holdings, mergedQuotes]);
 
   const askAiForStock = useCallback((code: string, name: string) => {
@@ -1145,7 +1152,12 @@ export default function TodayCockpitView({
             <button
               type="button"
               className="secondary-btn"
-              onClick={() => { void refreshCockpit(true, true); void loadMarketPulse(true); void loadIndexBoard(true); }}
+              onClick={() => {
+                void refreshCockpit(true, true);
+                void loadMarketPulse(true);
+                void loadIndexBoard(true);
+                setMarketSyncNonce(n => n + 1);
+              }}
               disabled={refreshing || pulseLoading}
             >
               <RefreshCw size={14} className={refreshing || pulseLoading ? "spin" : ""} />
@@ -1255,9 +1267,11 @@ export default function TodayCockpitView({
             >
               <span>实盘持仓 / 浮盈亏 <ArrowUpRight size={12} /></span>
               <strong>
-                {realHoldingsSummary.totalValue > 0
-                  ? maskSensitiveText(`${realHoldingsSummary.totalValue.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元`, privacyMask)
-                  : `${maskSensitiveText(String(realHoldingsSummary.count), privacyMask)} 只持仓`}
+                {realHoldingsSummary.pricedCount > 0 && realHoldingsSummary.totalValue > 0
+                  ? maskSensitiveText(`${realHoldingsSummary.totalValue.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元${realHoldingsSummary.pricedCount < realHoldingsSummary.count ? `（${realHoldingsSummary.pricedCount}/${realHoldingsSummary.count}只已报价）` : ""}`, privacyMask)
+                  : realHoldingsSummary.costBasisTotal > 0
+                    ? `成本 ${maskSensitiveText(`${realHoldingsSummary.costBasisTotal.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元`, privacyMask)}`
+                    : `${maskSensitiveText(String(realHoldingsSummary.count), privacyMask)} 只持仓`}
               </strong>
               <small className={realHoldingsSummary.totalPnl > 0 ? "tone-up" : realHoldingsSummary.totalPnl < 0 ? "tone-down" : ""}>
                 {realHoldingsSummary.pricedCount > 0
@@ -1298,6 +1312,32 @@ export default function TodayCockpitView({
           onAskAi={canOpenAgent() ? () => { void openAgentForMarket(); } : undefined}
         />
       </section>
+
+      <div className="cockpit-market-split">
+        <HotSectorBoardCard
+          live={live}
+          syncNonce={marketSyncNonce}
+          onOpenStock={onOpenStock}
+          onNavigate={onNavigate}
+        />
+        <StockLeaderboardCard
+          live={live}
+          syncNonce={marketSyncNonce}
+          holdingCodes={holdingCodeSet}
+          onOpenStock={onOpenStock}
+          onAddToPlan={target => setAdjustTarget(target)}
+          onNavigate={onNavigate}
+        />
+      </div>
+
+      <MarketFundFlowCard
+        live={live}
+        syncNonce={marketSyncNonce}
+        holdingCodes={holdingCodeSet}
+        onOpenStock={onOpenStock}
+        onAddToPlan={target => setAdjustTarget(target)}
+        onNavigate={onNavigate}
+      />
 
       <section className={`panel cockpit-pulse${indexBoard ? " is-compact" : ""}`} aria-label="今日大盘">
         <MarketPulseCard

@@ -82,6 +82,18 @@ export function summarizeStockMonitor(config: StockMonitorConfig): string {
 
 const signature = (config: StockMonitorConfig) => JSON.stringify([config.enabled, config.mode, config.cooldownMinutes, config.conditions.map(({ field, operator, value }) => [field, operator, value])]);
 
+function shanghaiDayOf(ms: number | null): string {
+  if (ms === null || !Number.isFinite(ms)) return "";
+  return new Date(ms + 8 * 3600_000).toISOString().slice(0, 10);
+}
+
+function isCallAuctionWindow(ms: number): boolean {
+  if (!Number.isFinite(ms)) return false;
+  const cn = new Date(ms + 8 * 3600_000);
+  const minutes = cn.getUTCHours() * 60 + cn.getUTCMinutes();
+  return minutes >= 9 * 60 + 15 && minutes < 9 * 60 + 25;
+}
+
 export function evaluateStockMonitor(
   config: StockMonitorConfig,
   snapshot: StockMonitorSnapshot | null | undefined,
@@ -101,16 +113,33 @@ export function evaluateStockMonitor(
   // Fetch time is a transport observation; quote time identifies the market sample.
   // Keep legacy adapters compatible while respecting the quoteAt field of public feeds.
   const fetchedAt = Date.parse(String(snapshot.fetchedAt || snapshot.updatedAt || ""));
-  const sourceTimeText = [quote.updatedAt, quote.quoteAt].map(value => String(value || "").trim()).find(Boolean) || "";
+  const tradeQuoteAt = (quote as { quoteAtIsTradeTime?: boolean }).quoteAtIsTradeTime === false ? "" : quote.quoteAt;
+  const sourceTimeText = [quote.updatedAt, tradeQuoteAt].map(value => String(value || "").trim()).find(Boolean) || "";
   const sourceTime = sourceTimeText ? Date.parse(sourceTimeText) : null;
   const maxAgeMs = Math.max(1, maxAgeSeconds) * 1000;
   const fresh = (time: number) => Number.isFinite(time) && now - time <= maxAgeMs && time - now <= 30000;
   if (!fresh(fetchedAt) || (sourceTime !== null && !fresh(sourceTime))) return result("stale", "行情已过期或时间无效，等待新报价");
   const sampleTime = sourceTime ?? fetchedAt;
+  // Cross-day boundary: reset baseline on a new Beijing trading day so yesterday's persistent match never blocks today's alert.
+  const prevDay = shanghaiDayOf(runtime.lastSampleAt);
+  const currDay = shanghaiDayOf(sampleTime);
+  if (prevDay && currDay && prevDay !== currDay) {
+    runtime.initialized = false;
+    runtime.matched = null;
+    runtime.lastSampleAt = null;
+  }
   // Legacy quote adapters keep numeric zero fallbacks for other screens; their
   // missingFields metadata prevents those placeholders from satisfying rules.
   const missingFields = new Set(Array.isArray(quote.missingFields) ? quote.missingFields : []);
-  const missing = config.conditions.filter(condition => missingFields.has(condition.field) || !finiteNumber(quote[condition.field]) || (condition.field !== "changePct" && Number(quote[condition.field]) < 0));
+  const inPreMatchAuction = isCallAuctionWindow(sampleTime);
+  const missing = config.conditions.filter(condition => {
+    if (missingFields.has(condition.field) || !finiteNumber(quote[condition.field])) return true;
+    const val = Number(quote[condition.field]);
+    if (condition.field !== "changePct" && val < 0) return true;
+    // 09:15–09:25 集合竞价未撮合前成交额/换手为 0，不能把未撮合占位 0 误判成满足「换手/成交额 ≤ 阈值」。
+    if (inPreMatchAuction && (condition.field === "turnover" || condition.field === "amount") && val === 0) return true;
+    return false;
+  });
   if (missingFields.has("latest") || !finiteNumber(quote.latest) || quote.latest <= 0 || missing.length) {
     const labels = missing.map(condition => stockMonitorFields.find(field => field.value === condition.field)!.label);
     return result("unavailable", labels.length ? `缺少有效${[...new Set(labels)].join("、")}，暂不判断` : "缺少有效最新价，暂不判断");

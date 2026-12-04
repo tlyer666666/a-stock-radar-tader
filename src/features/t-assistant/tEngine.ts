@@ -182,7 +182,7 @@ export function settleTrades(trades: TTrade[], config: Pick<TConfig, "baseShares
   for (const trade of sorted) {
     const value = trade.price * trade.shares;
     const fee = trade.side === "sell" ? sellFeeOf(value, config.commissionPercent, code) : buyFeeOf(value, config.commissionPercent, code);
-    fees += fee; realized -= fee; tradedShares += trade.shares;
+    fees += fee; tradedShares += trade.shares;
     if (trade.side === "sell") soldShares += trade.shares;
     else boughtShares += trade.shares;
     const kind = trade.side === "sell" ? "reverse" : "forward";
@@ -193,10 +193,10 @@ export function settleTrades(trades: TTrade[], config: Pick<TConfig, "baseShares
     }
     const closed = Math.min(open.shares, trade.shares);
     const profit = open.kind === "reverse" ? (open.price - trade.price) * closed : (trade.price - open.price) * closed;
-    realized += profit;
     const openingFee = (open.fees ?? 0) * closed / open.shares;
     const closingFee = fee * closed / trade.shares;
     const legNet = profit - openingFee - closingFee;
+    realized += legNet;
     const rest: number = open.shares - closed;
     const extra = trade.shares - closed;
     const cumulativeNet = (open.closedNet ?? 0) + legNet;

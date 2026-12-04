@@ -27,7 +27,7 @@ before(async () => {
     });
   } }], server: { host: '127.0.0.1', port: 0, strictPort: false }, logLevel: 'error' });
   await server.listen(); base = `http://127.0.0.1:${server.httpServer.address().port}/__research_tools__`;
-  browser = await require('playwright-core').chromium.launch({ executablePath: process.env.QA_CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
+  browser = await require('./chromium-launcher.cjs').launchHeadlessChromium();
 });
 after(async () => { await browser?.close(); await server?.close(); });
 async function run(mode, body) {

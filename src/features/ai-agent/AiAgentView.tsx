@@ -148,7 +148,7 @@ export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals
   const useTask = (task: QuickTask) => {
     const costPrice = matchedHolding?.costPrice ?? (typeof effectiveContext?.costPrice === "number" ? effectiveContext.costPrice : null);
     const text = task.prompt(focus, { costPrice });
-    if (task.send) { void send(text, { title: task.label, ...(effectiveContext ? { userContext: effectiveContext } : {}) }); return; }
+    if (task.send) { void send(text, { title: task.label, ...(task.mode ? { analysisMode: task.mode } : {}), ...(effectiveContext ? { userContext: effectiveContext } : {}) }); return; }
     setDraft(text);
     window.requestAnimationFrame(() => {
       const node = composerRef.current;
@@ -166,9 +166,15 @@ export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals
   const messages = thread?.messages || [];
   const lastAnswer = [...messages].reverse().find(item => item.role === "assistant");
 
+  const modeSwitch = <div className="ai-mode-switch" role="group" aria-label="分析深度">
+    <button type="button" aria-pressed={analysisMode === "roundtable"} className={analysisMode === "roundtable" ? "active" : ""} disabled={running || sending} title="专家圆桌：全面分析时启用四视角并行深研再由 CIO 综合；问短线、做T、单点问题时仍会直接对症快答" onClick={() => void chooseAnalysisMode("roundtable")}>专家圆桌</button>
+    <button type="button" aria-pressed={analysisMode === "deep"} className={analysisMode === "deep" ? "active" : ""} disabled={running || sending} title="深度投研：按提问意图自动拉取对应实盘与 F10 数据，由 AI 模型自主组织结构深度分析" onClick={() => void chooseAnalysisMode("deep")}>深度投研</button>
+    <button type="button" aria-pressed={analysisMode === "quick"} className={analysisMode === "quick" ? "active" : ""} disabled={running || sending} title="简洁快评：更快给出核心判断、关键依据与观察价位" onClick={() => void chooseAnalysisMode("quick")}>简洁快评</button>
+  </div>;
+
   return <div className={`ai-agent-view${embeddedFocus ? " ai-agent-embedded" : ""}`}>
-    {embeddedFocus ? <div className="ai-agent-chat-head"><b>{embeddedFocus.name} · {embeddedMode === "stock-drawer" ? "AI问股" : "AI做T分析"}</b>{allowPersonalContext && contextLabel && <span className="ai-agent-ctx-badge">{contextLabel}</span>}<div className="ai-mode-switch" role="group" aria-label="分析深度"><button type="button" aria-pressed={analysisMode === "deep"} className={analysisMode === "deep" ? "active" : ""} disabled={running || sending} title="机构级深度研报：自动预取多周期周线、筹码与赔率、财报排雷与大盘位置，输出六维评分卡与多空对抗" onClick={() => void chooseAnalysisMode("deep")}>深度投研</button><button type="button" aria-pressed={analysisMode === "quick"} className={analysisMode === "quick" ? "active" : ""} disabled={running || sending} title="简洁快评：更快给出核心结论与关键价位" onClick={() => void chooseAnalysisMode("quick")}>简洁快评</button></div><label className="ai-agent-ctx-toggle" title="关闭后仅传公开行情与你的提问，不读取持仓、做T、计划与随心记工具"><input type="checkbox" checked={allowPersonalContext} disabled={running || sending} onChange={event => togglePersonalContext(event.target.checked)} />读取持仓/计划/随心记</label>{state && <ModelPicker state={state} onChoose={chooseProfile} onOpenSettings={openAiSettings} />}</div> : <PageHeading title="AI 问股" description="机构级买方投研工作台：自动拉取多周期周线、筹码与盈亏比(R:R)、同业横向对标、财报排雷与估值、龙虎榜、公告和大盘周期，输出六维评分卡、多空对抗与情景推演；对话只保存在本机。"
-      actions={<div className="ai-agent-head-actions"><div className="ai-mode-switch" role="group" aria-label="分析深度"><button type="button" aria-pressed={analysisMode === "deep"} className={analysisMode === "deep" ? "active" : ""} disabled={running || sending} title="机构级深度研报：自动预取多周期周线、筹码与赔率、财报排雷与大盘位置，输出六维评分卡与多空对抗" onClick={() => void chooseAnalysisMode("deep")}>深度投研</button><button type="button" aria-pressed={analysisMode === "quick"} className={analysisMode === "quick" ? "active" : ""} disabled={running || sending} title="简洁快评：更快给出核心结论与关键价位" onClick={() => void chooseAnalysisMode("quick")}>简洁快评</button></div>{state && <ModelPicker state={state} onChoose={chooseProfile} onOpenSettings={openAiSettings} />}</div>} />}
+    {embeddedFocus ? <div className="ai-agent-chat-head"><b>{embeddedFocus.name} · {embeddedMode === "stock-drawer" ? "AI问股" : "AI做T分析"}</b>{allowPersonalContext && contextLabel && <span className="ai-agent-ctx-badge">{contextLabel}</span>}{modeSwitch}<label className="ai-agent-ctx-toggle" title="关闭后仅传公开行情与你的提问，不读取持仓、做T、计划与随心记工具"><input type="checkbox" checked={allowPersonalContext} disabled={running || sending} onChange={event => togglePersonalContext(event.target.checked)} />读取持仓/计划/随心记</label>{state && <ModelPicker state={state} onChoose={chooseProfile} onOpenSettings={openAiSettings} />}</div> : <PageHeading title="AI 问股" description="按提问按需取数的 AI 投研对话：支持「专家圆桌 / 深度投研 / 简洁快评」三档深度，自动按问题拉取实盘行情、分时、筹码、同业、F10 财务与市场情绪，由 AI 模型自主思考并自由组织针对性回答。"
+      actions={<div className="ai-agent-head-actions">{modeSwitch}{state && <ModelPicker state={state} onChoose={chooseProfile} onOpenSettings={openAiSettings} />}</div>} />}
     {loadError && <div className="warning-banner" role="alert"><CircleAlert size={17} />{loadError}<button type="button" className="secondary-btn" onClick={() => void refreshState()}>重试</button></div>}
     {persistenceError && <div className="warning-banner" role="alert"><CircleAlert size={17} /><span>{persistenceError}。回答仍在本次运行中，关闭软件前请重试保存。</span>
       <button type="button" className="secondary-btn" disabled={saving} onClick={() => void retryPersistence()}>{saving ? "保存中…" : "重试保存"}</button></div>}
@@ -211,7 +217,7 @@ export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals
                   key={note.id}
                   className="ai-agent-note-match"
                   onClick={() => {
-                    if (note.stock) setFocus({ code: note.stock.code, name: note.stock.name });
+                    if (note.stock) setFocus(focusFromSecurity({ code: note.stock.code, name: note.stock.name }) || { code: note.stock.code, name: note.stock.name });
                     setDraft(note.stock ? `结合我的随心记分析 ${note.stock.name}(${note.stock.code})：${note.text}` : `结合我的随心记帮我分析：${note.text}`);
                     composerRef.current?.focus();
                   }}
@@ -321,13 +327,18 @@ const StepList = memo(function StepList({ steps, live }: { steps: AgentStep[]; l
 
 function RunCard({ run, onStop }: { run: AgentRun; onStop: () => void }) {
   const calls = run.steps.flatMap(step => step.calls);
+  const runningExperts = calls.filter(call => call.status === "running" && String(call.tool || "").startsWith("expert:"));
+  const isRoundtableRun = calls.some(call => String(call.tool || "").startsWith("expert:"));
+  const intentTag = run.intentLabel ? `「${run.intentLabel}」` : "";
   const phase = run.streamText
-    ? "正在实时生成回答…"
+    ? (isRoundtableRun ? "首席投资官正在实时输出综合分析…" : "正在实时生成分析…")
     : !run.steps.length
-      ? "正在准备数据…"
-      : calls.some(call => call.status === "running")
-        ? "正在查数据…"
-        : "AI 正在看数据，决定再查什么或直接写回答…";
+      ? `正在准备${intentTag || "所需"}数据…`
+      : runningExperts.length > 0
+        ? `四席专家并行深研中（剩余 ${runningExperts.length} 席）…`
+        : calls.some(call => call.status === "running")
+          ? `正在并行采集${intentTag || "所需"}实盘数据…`
+          : (isRoundtableRun ? "首席投资官正在综合四席分析…" : "AI 正在结合数据思考回答…");
   return <article className="ai-agent-msg assistant running" aria-busy="true">
     <header><span className="ai-agent-running"><LoaderCircle size={15} className="spin" />{phase}</span><small>{[run.model, formatDuration(run.elapsedMs)].filter(Boolean).join(" · ")}</small>
       <button type="button" className="secondary-btn" onClick={onStop}><CircleStop size={14} />停止</button></header>
@@ -374,13 +385,36 @@ function AnswerCard({ message, latest, disabled, savedMemory, onSaveMemory, onOp
     <header>
       {message.stance && message.stance !== "不适用" && <span className={`agent-stance ${tone}`}>{message.stance}</span>}
       {message.confidence && message.stance !== "不适用" && <span className="agent-confidence">把握{message.confidence}</span>}
-      {message.analysisMode === "deep" && <span className="ai-role-tag">深度投研</span>}
+      {message.intentLabel && <span className="ai-role-tag">{message.intentLabel}</span>}
+      {message.analysisMode === "roundtable" && message.expertReports?.length ? <span className="ai-role-tag">专家圆桌</span> : !message.intentLabel && message.analysisMode === "roundtable" ? <span className="ai-role-tag">专家圆桌</span> : !message.intentLabel && message.analysisMode === "deep" ? <span className="ai-role-tag">深度投研</span> : null}
       <small>{[message.focus ? focusLabel(message.focus) : "", message.model, formatDuration(message.durationMs) ? `用时 ${formatDuration(message.durationMs)}` : "", shortTime(message.at)].filter(Boolean).join(" · ")}</small>
       <button type="button" className="link-btn ai-agent-copy" onClick={() => void copy()} aria-label="复制回答">{copied ? <Check size={14} /> : <Copy size={14} />}{copied ? "已复制" : "复制"}</button>
     </header>
     {summary && <details className="ai-agent-steps-box"><summary><Wrench size={13} />{summary}<ChevronDown size={13} /></summary><StepList steps={steps} live={false} /></details>}
     {message.skillVerdicts?.length ? <SkillVerdicts verdicts={message.skillVerdicts} /> : message.skills?.length ? <SkillTags skills={message.skills} /> : null}
     <AgentMarkdown text={message.content} />
+    {!!message.expertReports?.length && (
+      <details className="ai-expert-drawer">
+        <summary>
+          <Wrench size={13} />
+          <span>查看 {message.expertReports.filter(item => item.ok).length}/{message.expertReports.length} 席专家原始分析笔记（展开深查）</span>
+          <ChevronDown size={13} />
+        </summary>
+        <div className="ai-expert-drawer-list">
+          {message.expertReports.map(expert => (
+            <details key={expert.id} className={`ai-expert-drawer-item${expert.ok ? "" : " failed"}`}>
+              <summary>
+                <b>{expert.title || expert.name}</b>
+                <span>{expert.ok ? `${[...(expert.content || "")].length} 字笔记` : `未返回：${expert.error || "接口超时"}`}</span>
+              </summary>
+              {expert.ok && expert.content
+                ? <div className="ai-expert-drawer-body"><AgentMarkdown text={expert.content} /></div>
+                : <p className="ai-agent-muted">本席位本次未能返回（{expert.error || "接口超时"}），综合研判已基于其余席位数据完成。</p>}
+            </details>
+          ))}
+        </div>
+      </details>
+    )}
     {message.riskReview && message.riskReview.verdict !== "pass" && <p className={`agent-risk-review ${message.riskReview.verdict}`} role="note">
       <b>{message.riskReview.independent ? "独立风控复核" : "风险复核"}：{message.riskReview.verdict === "veto" ? "否决" : "降级"}</b>{message.riskReview.reasons.join("；") || "风险大于收益"}</p>}
     {message.decision && <DecisionCard decision={message.decision} onOpen={onOpenSignals} onAddToCockpit={onAddDecisionToCockpit} planned={decisionPlanned} />}

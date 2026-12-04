@@ -258,17 +258,19 @@ export function useMarketWorkspaceFeed({
       const nextPayload = enrichAnalysisWithExecution(next, settingsRef.current);
       // analyze 管道耗时数秒：完成时它开头的报价可能比轮询到的旧——
       // 现有 payload 的报价更新就保留现价字段，不让界面价格倒退。
+      let effectivePayload = nextPayload;
       setPayload(previous => {
         if (!previous?.quote?.updatedAt || !nextPayload.quote?.updatedAt) return nextPayload;
         const prevMs = Date.parse(String(previous.quote.updatedAt));
         const nextMs = Date.parse(String(nextPayload.quote.updatedAt));
         if (Number.isFinite(prevMs) && Number.isFinite(nextMs) && prevMs > nextMs && previous.security?.code === nextPayload.security?.code) {
-          return { ...nextPayload, quote: { ...nextPayload.quote, latest: previous.quote.latest, price: previous.quote.price, changePct: previous.quote.changePct, high: previous.quote.high, low: previous.quote.low, updatedAt: previous.quote.updatedAt } };
+          effectivePayload = { ...nextPayload, quote: { ...nextPayload.quote, latest: previous.quote.latest, price: previous.quote.price, changePct: previous.quote.changePct, high: previous.quote.high, low: previous.quote.low, updatedAt: previous.quote.updatedAt } };
+          return effectivePayload;
         }
         return nextPayload;
       });
-      setAnalysisTarget(nextPayload.security);
-      paperSyncRef.current(nextPayload);
+      setAnalysisTarget(effectivePayload.security);
+      paperSyncRef.current(effectivePayload);
       if (!silent && searchEditVersion.current === submittedSearchVersion) setQuery("");
       if (next.warning) showToast(next.warning);
     } catch (e) {

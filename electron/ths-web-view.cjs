@@ -94,6 +94,7 @@ function createThsWebViewManager({
   let desiredOpen = false;
   let zoomFactor = null;
   let lastExternalOpenAt = -Infinity;
+  let stableTimer = null;
 
   const windowReady = () => {
     const win = getWindow();
@@ -186,7 +187,8 @@ function createThsWebViewManager({
       if (view !== createdView) return;
       lastError = "";
       // 加载成功并稳定运行 60 秒后清零崩溃计数：计数只该拦「连续崩溃」，不该把隔了几天的偶发崩溃累加到锁死。
-      const stableTimer = setTimeout(() => { if (view === createdView && !contents.isDestroyed()) crashCount = 0; }, 60_000);
+      if (stableTimer) clearTimeout(stableTimer);
+      stableTimer = setTimeout(() => { stableTimer = null; if (view === createdView && !contents.isDestroyed()) crashCount = 0; }, 60_000);
       if (typeof stableTimer.unref === "function") stableTimer.unref();
     });
     contents.on("render-process-gone", (_, details) => {
@@ -219,6 +221,7 @@ function createThsWebViewManager({
   }
 
   function destroyView({ preserveError = "" } = {}) {
+    if (stableTimer) { clearTimeout(stableTimer); stableTimer = null; }
     const previous = view;
     detach();
     view = null;

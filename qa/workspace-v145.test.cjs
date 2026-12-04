@@ -103,10 +103,7 @@ describe('v1.4.6 compact watch workspace and quick combinations in the actual re
     });
     await server.listen();
     base = `http://127.0.0.1:${server.httpServer.address().port}/__workspace_v145__`;
-    browser = await require('playwright-core').chromium.launch({
-      executablePath: process.env.QA_CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      headless: true
-    });
+    browser = await require('./chromium-launcher.cjs').launchHeadlessChromium();
     await fs.mkdir(screenshotDir, { recursive: true });
   });
 

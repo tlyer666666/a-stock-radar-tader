@@ -153,7 +153,7 @@ export default function DailyPlanCard({ plan, journal, onOpenStock, onAddPlan }:
         <ol>{plan.rule.steps.map(step => <li key={step}>{step}</li>)}</ol>
         <p className="daily-plan-evidence">
           <ShieldAlert size={12} aria-hidden="true" />
-          历史回放（{plan.evidence.window}，全A）：{plan.evidence.trades} 笔，胜率 {plan.evidence.winRate}%，平均每笔 +{plan.evidence.averageReturn}%，最大回撤 {plan.evidence.maxDrawdown}%。
+          历史回放（{plan.evidence.window}，全A）：{plan.evidence.trades} 笔，胜率 {plan.evidence.winRate}%，平均每笔 {plan.evidence.averageReturn > 0 ? `+${plan.evidence.averageReturn}` : plan.evidence.averageReturn}%，最大回撤 {plan.evidence.maxDrawdown}%。
           样本不多，一年只有几十次机会；回撤 20% 以上会发生，只用愿意承受这个波动的资金。
         </p>
       </div>

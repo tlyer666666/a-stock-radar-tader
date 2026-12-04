@@ -1403,16 +1403,16 @@ export function Dashboard({
           </small>
         </div>
         <div className="fact-grid paper-summary-grid">
-          <Fact label="账户总资金" value={fmtMoney(paperSummary.equity)} />
-          <Fact label="可用资金" value={fmtMoney(paperSummary.normalized.cash)} />
-          <Fact label="持仓市值" value={fmtMoney(paperSummary.openValue)} />
+          <Fact label="账户总资金" value={maskSensitiveText(fmtMoney(paperSummary.equity), privacyMask)} />
+          <Fact label="可用资金" value={maskSensitiveText(fmtMoney(paperSummary.normalized.cash), privacyMask)} />
+          <Fact label="持仓市值" value={maskSensitiveText(fmtMoney(paperSummary.openValue), privacyMask)} />
           <Fact label="组合占用" value={`${fmt(paperSummary.portfolioRiskPercent)}% / ${paperSummary.maxPortfolioRiskPercent}%`} />
           <Fact label="行业集中度（当前）" value={paperSummary.currentSectorName ? `${paperSummary.currentSectorName} ${paperSummary.currentSectorExposurePercent.toFixed(1)}% / ${paperSummary.maxSectorExposurePercent}%` : "--"} />
-          <Fact label="日内风险占用" value={`${(paperSummary.lossPressureRatio * 100).toFixed(2)}% / ${paperSummary.dailyLossLimit > 0 ? "阈值 " + fmt(paperSummary.dailyLossLimit) : "未启用"}`} />
-          <Fact label="已实现盈亏" value={fmt(paperSummary.cumulativeRealizedPnl)} />
-          <Fact label="累计回报" value={`${fmt(paperSummary.cumulativeReturnPercent)}%（${fmt(paperSummary.cumulativeNetPnl)}）`} />
-          <Fact label="持仓未实现盈亏" value={`${fmt(paperSummary.openPnl)}（${fmt(paperSummary.openPnlPercent)}%）`} />
-          <Fact label="今日已实现盈亏" value={fmt(paperSummary.normalized.dailyRealizedPnl)} />
+          <Fact label="日内风险占用" value={`${(paperSummary.lossPressureRatio * 100).toFixed(2)}% / ${paperSummary.dailyLossLimit > 0 ? "阈值 " + maskSensitiveText(fmt(paperSummary.dailyLossLimit), privacyMask) : "未启用"}`} />
+          <Fact label="已实现盈亏" value={maskSensitiveText(fmt(paperSummary.cumulativeRealizedPnl), privacyMask)} />
+          <Fact label="累计回报" value={`${fmt(paperSummary.cumulativeReturnPercent)}%（${maskSensitiveText(fmt(paperSummary.cumulativeNetPnl), privacyMask)}）`} />
+          <Fact label="持仓未实现盈亏" value={`${maskSensitiveText(fmt(paperSummary.openPnl), privacyMask)}（${fmt(paperSummary.openPnlPercent)}%）`} />
+          <Fact label="今日已实现盈亏" value={maskSensitiveText(fmt(paperSummary.normalized.dailyRealizedPnl), privacyMask)} />
           <Fact label="日内交易" value={`${paperSummary.dailyTradeSignal.todayTradeCount}/${paperSummary.dailyTradeSignal.maxDailyTrades}`} />
           <Fact label="今日胜率" value={paperSummary.dailyTradeSignal.todayClosedCount > 0 ? `${fmt(paperSummary.dailyTradeSignal.todayWinRate)}%` : "--"} />
           <Fact label="交易质量阈值" value={`胜率 ${fmt(paperSummary.dailyTradeSignal.todayClosedCount > 0 ? paperSummary.dailyTradeSignal.todayWinRate : 0)}% / RR ${fmt(settings.minPaperRiskRewardRatio ?? 1.15)}`} />
@@ -1449,7 +1449,7 @@ export function Dashboard({
                     <button className="table-action" onClick={() => onOpen({ code: position.code, name: position.name, secid: "", assetType: inferAssetType(position.code) } as Security)}> {position.code}</button>
                     <small>{position.name}</small>{position.settlementBlockedReason && <small className="paper-settlement-warning">{position.settlementBlockedReason}</small>}
                   </span>
-                  <span>{`${position.shares} 股 · 入场 ${fmt(position.entryPrice)}元`}</span>
+                  <span>{`${maskSensitiveText(`${position.shares} 股`, privacyMask)} · 入场 ${fmt(position.entryPrice)}元`}</span>
                   <span>
                     {`持仓 ${position.holdingBars} 根`}
                     <br />
@@ -1458,7 +1458,7 @@ export function Dashboard({
                   <span>
                     {`最新 ${fmtMoney(position.latestPrice)}`}
                     <br />
-                    {`未实 ${fmt(position.latestPrice * position.shares - position.entryPrice * position.shares - (Number(position.entryFee) || 0))}元`}
+                    {`未实 ${maskSensitiveText(`${fmt(position.latestPrice * position.shares - position.entryPrice * position.shares - (Number(position.entryFee) || 0))}元`, privacyMask)}`}
                   </span>
                   <span>
                     <button className="table-action" onClick={() => closePaperTradeForCode?.(position.code, "MANUAL")}>平仓</button>
@@ -1481,7 +1481,7 @@ export function Dashboard({
                   <span>{formatShanghaiDateTime(position.closeTime).slice(0, 16).replace(/\//g, "-")}</span>
                   <span>{position.code}</span>
                   <span>{paperCloseReasonLabel(position.closeReason)}</span>
-                  <span>{`${fmt(position.realizedPnl)}（${fmt(position.realizedPnlPercent)}%）`}</span>
+                  <span>{`${maskSensitiveText(fmt(position.realizedPnl), privacyMask)}（${fmt(position.realizedPnlPercent)}%）`}</span>
                   <span>{fmtMoney(position.closePrice)}</span>
                 </div>
               ))}

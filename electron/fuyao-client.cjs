@@ -310,8 +310,8 @@ function createFuyaoClient({ getApiKey, fetchJson = fetchJsonWithPolicy, now = (
     const base = date ? { date } : {};
     const [allData, hotData, orgData] = await Promise.all([
       request("/api/a-share/special-data/dragon-tiger-list", { board_type: "all", ...base }, { signal }),
-      request("/api/a-share/special-data/dragon-tiger-list", { board_type: "hot_money", ...base }, { signal }).catch(() => null),
-      request("/api/a-share/special-data/dragon-tiger-list", { board_type: "org", ...base }, { signal }).catch(() => null)
+      request("/api/a-share/special-data/dragon-tiger-list", { board_type: "hot_money", ...base }, { signal }).catch(() => { signal?.throwIfAborted?.(); return null; }),
+      request("/api/a-share/special-data/dragon-tiger-list", { board_type: "org", ...base }, { signal }).catch(() => { signal?.throwIfAborted?.(); return null; })
     ]);
     const orgByCode = new Map((Array.isArray(orgData?.stock_items) ? orgData.stock_items : []).map((item) => [stock(item).code, item]));
     const desks = (Array.isArray(hotData?.hot_money_items) ? hotData.hot_money_items : []).map((item) => ({ name: String(item?.name || ""), buying: toNumber(item?.buying),

@@ -361,12 +361,9 @@ export default function TrendScreenerView({ onOpen, embedded = false, focusStrat
       let toWrite = pending;
       if (!current.error && dirtyIds.size > 0) {
         const draftById = new Map(pending.filter(item => dirtyIds.has(item.id)).map(item => [item.id, item.reviewDraft]));
-        const seen = new Set(current.plans.map(item => item.id));
-        const extra = pending.filter(item => !seen.has(item.id));
-        toWrite = capTrendPlans([
-          ...extra,
-          ...current.plans.map(item => (draftById.has(item.id) ? { ...item, reviewDraft: draftById.get(item.id)! } : item))
-        ]);
+        toWrite = capTrendPlans(
+          current.plans.map(item => (draftById.has(item.id) ? { ...item, reviewDraft: draftById.get(item.id)! } : item))
+        );
       }
       if (!writePlansSafely(toWrite)) {
         setSaveNotice("复核输入未保存：本地存储不可写或空间不足。请导出并检查存储权限。");
@@ -561,6 +558,7 @@ export default function TrendScreenerView({ onOpen, embedded = false, focusStrat
       draftTimerRef.current = null;
     }
     pendingDraftPlansRef.current = null;
+    dirtyDraftIdsRef.current.clear();
     const bounded = capTrendPlans(plans);
     try {
       if (!writePlansSafely(bounded)) { setSaveNotice("计划保存失败：本地存储不可写或空间不足，当前记录未更改。"); return; }

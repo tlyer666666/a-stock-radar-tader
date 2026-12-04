@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, History, LoaderCircle, RefreshCw, Sparkles, Wrench } from "lucide-react";
+import { Bot, Check, Copy, History, LoaderCircle, MessagesSquare, RefreshCw, Sparkles, Wrench } from "lucide-react";
+import { AgentMarkdown } from "../ai-agent/AnswerMarkdown";
+import { markdownToPlainText } from "../ai-agent/agentMarkdown";
+import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
 import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
 
 const stamp = (value: AiStamp) => `${value.model} · ${new Date(value.generatedAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}${value.cached ? " · 本机已保存" : ""}`;
 const VERDICT_TONE: Record<string, string> = { 兑现: "strong", 部分兑现: "good", 未兑现: "weak", 无法判断: "" };
+const STANCE_TONE: Record<string, string> = { 偏多: "strong", 均衡: "good", 谨慎: "warn", 防守: "weak", 看空: "weak" };
+const PRIMARY_VERDICT_TONE: Record<string, string> = { 进攻主线: "strong", 只做前排低吸: "good", 控仓观望: "warn", 全面防守: "weak" };
 
 /**
  * 专业复盘 → 市场复盘的「AI 复盘」：用复盘页同一份数据写盘后复盘，并能回看上一次 AI 复盘的判断是否兑现。
@@ -23,7 +28,17 @@ function SkillSteps({ steps, live = false }: { steps: AiSkillStep[]; live?: bool
   </details>;
 }
 
-export function AiMarketReviewPanel({ asOfDate, onReview }: { asOfDate: string; onReview?: ((review: AiMarketReview | null) => void) | undefined }) {
+export function AiMarketReviewPanel({
+  asOfDate,
+  onReview,
+  archivedAiReview,
+  readOnly = false
+}: {
+  asOfDate: string;
+  onReview?: ((review: AiMarketReview | null) => void) | undefined;
+  archivedAiReview?: AiMarketReview | null | undefined;
+  readOnly?: boolean | undefined;
+}) {
   const api = typeof window === "undefined" ? undefined : window.stockApi?.ai;
   const [review, setReview] = useState<AiMarketReview | null>(null);
   const [lookback, setLookback] = useState<AiLookback | null>(null);
@@ -33,15 +48,40 @@ export function AiMarketReviewPanel({ asOfDate, onReview }: { asOfDate: string; 
   const [configured, setConfigured] = useState(true);
   const [liveSteps, setLiveSteps] = useState<AiSkillStep[]>([]);
   const [liveText, setLiveText] = useState("");
+  const [copiedDeep, setCopiedDeep] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
   const generation = useRef(0);
   const cacheRevision = useRef({ review: 0, lookback: 0 });
   const report = useRef(onReview);
   report.current = onReview;
 
   useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    const onUnlocked = () => setReloadTick(value => value + 1);
+    window.addEventListener("a-stock-radar:master-unlocked", onUnlocked);
+    return () => {
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener("a-stock-radar:master-unlocked", onUnlocked);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     const current = ++generation.current;
     const cachedAt = { ...cacheRevision.current };
     const stop = () => { generation.current += 1; };
+    if (readOnly) {
+      const snap = archivedAiReview ?? null;
+      setReview(snap);
+      setLookback(null);
+      setPreviousDate("");
+      setBusy("");
+      setError("");
+      setLiveSteps([]);
+      setLiveText("");
+      report.current?.(snap);
+      return stop;
+    }
     setReview(null); setLookback(null); setPreviousDate(""); setBusy(""); setError(""); setLiveSteps([]); setLiveText(""); report.current?.(null);
     if (!api?.cachedMarketReview) return stop;
     void api.status().then(value => { if (generation.current === current) setConfigured(value.configured); }).catch(() => undefined /* optional AI status */);
@@ -52,12 +92,13 @@ export function AiMarketReviewPanel({ asOfDate, onReview }: { asOfDate: string; 
       if (cacheRevision.current.lookback === cachedAt.lookback) setLookback(value.lookback);
     }).catch(() => undefined /* optional AI review cache */);
     return stop;
-  }, [api, asOfDate]);
+  }, [api, asOfDate, readOnly, archivedAiReview, reloadTick]);
 
   useEffect(() => {
-    if (busy !== "review" || !api?.onStream) return;
+    if (readOnly || busy !== "review" || !api?.onStream) return;
     return api.onStream(event => {
       if (event.channel !== "market-review") return;
+      if (event.asOfDate && asOfDate && event.asOfDate !== asOfDate) return;
       if (event.phase === "step") {
         const merged = [...(event.steps || []), ...(event.pendingStep ? [event.pendingStep] : [])];
         setLiveSteps(merged);
@@ -65,7 +106,7 @@ export function AiMarketReviewPanel({ asOfDate, onReview }: { asOfDate: string; 
         setLiveText(event.text);
       }
     });
-  }, [api, busy]);
+  }, [api, asOfDate, busy, readOnly]);
 
   if (!api?.marketReview || !api.lookback) return null;
   const run = async (kind: "review" | "lookback") => {
@@ -82,36 +123,147 @@ export function AiMarketReviewPanel({ asOfDate, onReview }: { asOfDate: string; 
   };
 
   const canJumpAi = typeof window !== "undefined" && typeof window.__aStockOpenSettings === "function";
+  const openDeepFollowUp = () => {
+    if (!review) return;
+    const lines = [
+      `基于 ${review.asOfDate} 盘后复盘结论继续深度推演：`,
+      `当前定性：${review.headline}（情绪周期：${review.cycle.phase}）`,
+      review.mainlines.length ? `主线方向：${review.mainlines.map(item => `${item.name}${item.stage ? `[${item.stage}]` : ""}`).join("、")}` : "",
+      review.nextDay.posture ? `次日姿态：${review.nextDay.posture}` : "",
+      "请以首席投资官（CIO）视角继续深挖：不要平铺多种情景，只押注明日最高概率的 1 条主路径，拆解明早 9:15–9:25 竞价唯一验证锚、最确定的主攻龙头/中军与唯一认错切换线。"
+    ].filter(Boolean).join("\n");
+    openAgentWithPrompt({ kind: "market", name: "大盘" }, lines, { title: `${review.asOfDate} 复盘深挖`, analysisMode: "roundtable" });
+  };
   return <section className="panel ai-market-review" aria-label="AI 市场复盘">
     <header className="ai-stock-review-head">
-      <div><Bot size={18} /><span><b>AI 复盘</b><small>{configured ? `AI 先看本页概况，再自主调用复盘技能（板块强度、涨停原因、连板梯队、炸板跌停、热股、龙虎榜、异动、板块成分、个股体检、历次复盘）补数据，最后写复盘${previousDate ? `；可回看 ${previousDate} 的判断` : "；次日可回看兑现情况"}` : "未配置模型：到「设置 → AI 助手」添加模型配置"}</small></span></div>
+      <div><Bot size={18} /><span><b>AI 复盘</b><small>{configured ? `CIO 高确定性深度复盘：AI 自主调用板块强度、涨停原因、连板梯队、炸板跌停、热股、龙虎榜、外围联动、政策要闻与历次复盘技能，拒绝骑墙平铺，直接给出明日最高确定性主裁决、唯一主攻口、最确定亏钱坑与深度复盘长文${previousDate ? `；可回看 ${previousDate} 的判断` : "；次日可回看兑现情况"}` : "未配置模型：到「设置 → AI 助手」添加模型配置"}</small></span></div>
       <div className="ai-selection-actions">
-        {!configured && canJumpAi && <button type="button" className="secondary-btn" onClick={() => window.__aStockOpenSettings?.("ai")}>去配置 AI</button>}
-        <button type="button" className="secondary-btn" onClick={() => void run("lookback")} disabled={!configured || Boolean(busy) || !previousDate} title={previousDate ? "" : "还没有更早的 AI 复盘"}>
-          {busy === "lookback" ? <LoaderCircle size={15} className="spin" /> : <History size={15} />}{busy === "lookback" ? "回看中…" : lookback ? "重新回看" : "回看上次判断"}</button>
-        <button type="button" className="primary-btn" onClick={() => void run("review")} disabled={!configured || Boolean(busy)}>
-          {busy === "review" ? <LoaderCircle size={15} className="spin" /> : review ? <RefreshCw size={15} /> : <Sparkles size={15} />}{busy === "review" ? "AI 调用技能分析中…" : review ? "重新复盘" : "AI 复盘"}</button>
+        {!readOnly && !configured && canJumpAi && <button type="button" className="secondary-btn" onClick={() => window.__aStockOpenSettings?.("ai")}>去配置 AI</button>}
+        {review && canOpenAgent() && <button type="button" className="secondary-btn" disabled={!configured || Boolean(busy)} onClick={openDeepFollowUp} title="带着复盘结论跳转到 AI 问股专家圆桌继续追问"><MessagesSquare size={15} />转问股深挖</button>}
+        {!readOnly && <button type="button" className="secondary-btn" onClick={() => void run("lookback")} disabled={!configured || Boolean(busy) || !previousDate} title={previousDate ? "" : "还没有更早的 AI 复盘"}>
+          {busy === "lookback" ? <LoaderCircle size={15} className="spin" /> : <History size={15} />}{busy === "lookback" ? "回看中…" : lookback ? "重新回看" : "回看上次判断"}</button>}
+        {!readOnly && <button type="button" className="primary-btn" onClick={() => void run("review")} disabled={!configured || Boolean(busy)}>
+          {busy === "review" ? <LoaderCircle size={15} className="spin" /> : review ? <RefreshCw size={15} /> : <Sparkles size={15} />}{busy === "review" ? "AI 调用技能分析中…" : review ? "重新复盘" : "AI 复盘"}</button>}
       </div>
     </header>
     {error && <div className="test-result fail" role="alert"><span />{error}{canJumpAi && /Key|密钥|鉴权|401|402|403|404|余额|模型|配置/i.test(error) && <button type="button" className="link-btn" onClick={() => window.__aStockOpenSettings?.("ai")}>前往 AI 设置</button>}</div>}
     {busy === "review" && (liveSteps.length > 0 || liveText) && (
       <div className="ai-stream-preview" aria-live="polite">
         {liveSteps.length > 0 && <SkillSteps steps={liveSteps} live />}
-        {liveText && <p className="ai-stream-text">{liveText}</p>}
+        {liveText && (liveText.includes("###") ? <div className="ai-review-deep-markdown"><AgentMarkdown text={liveText} /></div> : <p className="ai-stream-text">{liveText}</p>)}
       </div>
     )}
     {review && <article className="ai-summary ai-market-review-body">
       <h3>{review.headline || "盘后复盘"}<small>数据日 {review.asOfDate} · {stamp(review)} · 把握：{review.confidence}</small></h3>
+      {!review.deepReport && !review.primaryCall && !review.expertViews?.length && (
+        <p className="ai-upgrade-hint">当前展示的是旧版简版复盘存档；点击右上角「重新复盘」即可拉取外围/政策/龙虎榜并生成新版 CIO 高确定性裁决卡与深度复盘长文。</p>
+      )}
+      {review.primaryCall && (
+        <section className="ai-primary-call-card" aria-label="明日最高确定性裁决">
+          <header className="ai-primary-call-head">
+            <span className="ai-primary-call-label">明日最高确定性裁决</span>
+            <em className={`ai-primary-verdict ${PRIMARY_VERDICT_TONE[review.primaryCall.verdict] || ""}`}>{review.primaryCall.verdict}</em>
+            {review.primaryCall.probabilityPct !== null && (
+              <span className="ai-primary-prob">主剧本概率 ~{review.primaryCall.probabilityPct}%</span>
+            )}
+          </header>
+          {review.primaryCall.mainPath && <p className="ai-primary-mainpath">{review.primaryCall.mainPath}</p>}
+          <div className="ai-primary-call-grid">
+            {review.primaryCall.soleFocus && <div className="ai-primary-cell focus"><b>最确定主攻口</b><span>{review.primaryCall.soleFocus}</span></div>}
+            {review.primaryCall.soleTrap && <div className="ai-primary-cell trap"><b>最确定亏钱坑</b><span>{review.primaryCall.soleTrap}</span></div>}
+            {review.primaryCall.invalidation && <div className="ai-primary-cell invalid"><b>唯一认错切换线</b><span>{review.primaryCall.invalidation}</span></div>}
+          </div>
+        </section>
+      )}
       <div className="ai-cycle"><em>{review.cycle.phase}</em><span>{review.cycle.reason}{review.softwareRegime ? `（软件判断：${review.softwareRegime}）` : ""}</span></div>
       {review.market && <p>{review.market}</p>}
-      {!!review.mainlines.length && <div className="ai-summary-row"><b>主线方向</b><ul>{review.mainlines.map(item => <li key={item.name}><em>{item.name}</em>：{item.comment}</li>)}</ul></div>}
-      {review.ladder && <div className="ai-summary-row"><b>连板梯队</b><p>{review.ladder}</p></div>}
-      {review.indices && <div className="ai-summary-row"><b>指数结构</b><p>{review.indices}</p></div>}
+      {review.globalAndMacro && <div className="ai-summary-row"><b>外围与政策催化</b><p>{review.globalAndMacro}</p></div>}
+      {!!review.expertViews?.length && (
+        <div className="ai-summary-row">
+          <b>专家团多视角会诊</b>
+          <div className="ai-expert-grid">
+            {review.expertViews.map((expert, index) => (
+              <div key={`${expert.role}:${index}`} className="ai-expert-card">
+                <header>
+                  <strong>{expert.role}</strong>
+                  <em className={`ai-expert-stance ${STANCE_TONE[expert.stance] || ""}`}>{expert.stance}</em>
+                </header>
+                <p>{expert.view}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {!!review.mainlines.length && <div className="ai-summary-row"><b>主线方向与周期</b><ul>{review.mainlines.map(item => <li key={item.name}><em>{item.name}</em>{item.stage && <span className="ai-stage-tag">{item.stage}</span>}{item.leaders && <span className="ai-leaders-tag">核心：{item.leaders}</span>}：{item.comment}</li>)}</ul></div>}
+      {review.ladder && <div className="ai-summary-row"><b>连板梯队与负反馈</b><p>{review.ladder}</p></div>}
+      {review.indices && <div className="ai-summary-row"><b>指数与风格结构</b><p>{review.indices}</p></div>}
+      {!!review.watchTargets?.length && (
+        <div className="ai-summary-row">
+          <b>核心标的分层观察</b>
+          <div className="ai-review-table-wrap">
+            <table className="ai-review-table">
+              <thead><tr><th>标的</th><th>生态位角色</th><th>次日竞价与盘中锚点</th></tr></thead>
+              <tbody>
+                {review.watchTargets.map((target, index) => (
+                  <tr key={`${target.name}:${index}`}><td><strong>{target.name}</strong></td><td><span className="ai-stage-tag">{target.role || "核心观察"}</span></td><td>{target.note}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      {!!review.scenarios?.length && (
+        <div className="ai-summary-row">
+          <b>{review.scenarios.length <= 2 ? "明日主剧本与失效切换" : "次日情景推演"}</b>
+          <div className="ai-scenario-grid">
+            {review.scenarios.map((sc, index) => (
+              <div key={`${sc.name}:${index}`} className={`ai-scenario-card${index === 0 && (review.scenarios!.length <= 2 || sc.name.includes("主剧本")) ? " primary" : ""}`}>
+                <strong>{sc.name}</strong>
+                {sc.trigger && <p><small>触发：</small>{sc.trigger}</p>}
+                {sc.action && <p><small>应对：</small>{sc.action}</p>}
+                {sc.invalidation && <p><small>失效：</small>{sc.invalidation}</p>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {!!review.keyVariables?.length && (
+        <div className="ai-summary-row">
+          <b>关键变量观察台</b>
+          <div className="ai-review-table-wrap">
+            <table className="ai-review-table">
+              <thead><tr><th>监控变量（含当前值）</th><th>转折触发线与盘面含义</th></tr></thead>
+              <tbody>
+                {review.keyVariables.map((kv, index) => (
+                  <tr key={`${kv.variable}:${index}`}><td><strong>{kv.variable}</strong></td><td>{kv.threshold}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
       <div className="ai-summary-row"><b>次日策略</b><ul>
         {review.nextDay.posture && <li><em>{review.nextDay.posture}</em></li>}
         {review.nextDay.focus.map((item, index) => <li key={`f${index}`}>关注：{item}</li>)}
         {review.nextDay.avoid.map((item, index) => <li key={`a${index}`}>回避：{item}</li>)}</ul></div>
       {!!review.risks.length && <div className="ai-summary-row"><b>风险提示</b><ul>{review.risks.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
+      {review.deepReport && (
+        <section className="ai-review-deep-report" aria-label="机构级盘后深度复盘长文">
+          <header className="ai-review-deep-head">
+            <b>机构级盘后深度复盘长文（{[...review.deepReport].length} 字）</b>
+            <button type="button" className="link-btn" onClick={() => {
+              const text = markdownToPlainText(review.deepReport || "");
+              if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+                void navigator.clipboard.writeText(text).then(() => {
+                  setCopiedDeep(true);
+                  window.setTimeout(() => setCopiedDeep(false), 1800);
+                }).catch(() => undefined);
+              }
+            }}>{copiedDeep ? <><Check size={13} />已复制</> : <><Copy size={13} />复制全文</>}</button>
+          </header>
+          <div className="ai-review-deep-markdown"><AgentMarkdown text={review.deepReport} /></div>
+        </section>
+      )}
       {!!review.steps?.length && <SkillSteps steps={review.steps} />}
     </article>}
     {lookback && <article className="ai-lookback" aria-label="回看上次判断">

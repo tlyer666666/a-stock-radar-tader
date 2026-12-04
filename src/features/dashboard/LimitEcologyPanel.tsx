@@ -55,7 +55,7 @@ export default function LimitEcologyPanel({ onOpen, live = true }: { onOpen: (se
   const api = typeof window === "undefined" ? null : window.stockApi;
 
   const gate = useMemo(() => createRefreshGate(async (forceRefresh) => {
-    if (typeof api?.getLimitEcology !== "function") return;
+    if (!alive.current || typeof api?.getLimitEcology !== "function") return;
     setLoading(true);
     try {
       const value = (await api.getLimitEcology({ forceRefresh })) as unknown as LimitEcologyState;

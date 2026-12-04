@@ -11,6 +11,7 @@ import { safeNumber } from "../../domain/settings";
 import { formatShanghaiDateTime } from "../../dateUtils";
 import { startVisibleInterval } from "../../visiblePolling";
 import { ariaSortOf, sortButtonLabel, sortGlyph, sortRowsBy, toggleColumnSort, type ColumnSort } from "../../domain/columnSort";
+import { consumePendingSector, OPEN_SECTOR_EVENT, type OpenSectorDetail } from "./sectorNavigation";
 import "./sector-workflow.css";
 
 /** 市场平均收益的基准名：同花顺全A为主，应急时为中证全指；没有就写“全A基准”。 */
@@ -238,8 +239,8 @@ export function ConceptChainPanel({
                   <span><b>{segment.name}</b><em>{segment.role}</em></span>
                   <small>{segment.description}</small>
                   <i>
-                    重合 {segment.stockCount ?? segment.thsStockCount} / {data.stockCount} 只
-                    {Number.isFinite(segment.overlapRatio) && segment.overlapRatio !== undefined
+                    重合 {segment.stockCount ?? segment.thsStockCount ?? "--"} / {data.stockCount ?? "--"} 只
+                    {typeof segment.overlapRatio === "number" && Number.isFinite(segment.overlapRatio)
                       ? ` · ${(segment.overlapRatio * 100).toFixed(1)}%`
                       : ""}
                   </i>
@@ -506,10 +507,10 @@ export function SectorMemberTable({
                 <td style={MEMBER_CELL}><span>{fmt(item.latest)}</span></td>
                 <td style={MEMBER_CELL}>
                   <span className={item.changePct == null ? "" : item.changePct > 0 ? "red" : item.changePct < 0 ? "green" : ""}>
-                    {item.changePct != null && item.changePct > 0 ? "+" : ""}{fmt(item.changePct)}%
+                    {item.changePct == null ? "--" : `${item.changePct > 0 ? "+" : ""}${fmt(item.changePct)}%`}
                   </span>
                 </td>
-                <td style={MEMBER_CELL}><span>{fmt(item.turnover)}%</span></td>
+                <td style={MEMBER_CELL}><span>{item.turnover == null ? "--" : `${fmt(item.turnover)}%`}</span></td>
                 <td style={MEMBER_CELL}><span>{fmtMoney(item.amount)}</span></td>
                 {showFunds && <td style={MEMBER_CELL}>
                   <span
@@ -1006,6 +1007,39 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
     if (dedicatedSector) void openSector({ name: dedicatedSector, code: "THS:BJ" });
   }, [dedicatedSector, openSector]);
 
+  // 驾驶舱「热门板块」点击行业/概念卡片跳转至此，自动切到对应榜单并展开该板块成分股。
+  useEffect(() => {
+    if (dedicatedSector) return undefined;
+    const apply = (detail: OpenSectorDetail | null) => {
+      if (!detail || !detail.name) return;
+      setBoardKind(detail.boardType === "concept" ? "concept" : "industry");
+      void openSector({
+        code: detail.code,
+        name: detail.name,
+        boardType: detail.boardType,
+        ...(detail.conceptCid ? { conceptCid: detail.conceptCid } : {}),
+        ...(detail.changePct !== undefined ? { changePct: detail.changePct } : {}),
+        ...(detail.netInflow !== undefined ? { netInflow: detail.netInflow } : {}),
+        ...(detail.memberCount !== undefined ? { memberCount: detail.memberCount } : {})
+      }, "search");
+    };
+    apply(consumePendingSector());
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<OpenSectorDetail>).detail;
+      if (detail) {
+        consumePendingSector();
+        apply(detail);
+      }
+    };
+    window.addEventListener(OPEN_SECTOR_EVENT, handler);
+    return () => {
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener(OPEN_SECTOR_EVENT, handler);
+      }
+    };
+  }, [dedicatedSector, openSector]);
+
   useEffect(() => {
     if (!dedicatedSector || !customSector?.quoteCoverage?.pending) return;
     let stopped = false;
@@ -1028,7 +1062,7 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
     return () => { stopped = true; stopTimer(); };
   }, [dedicatedSector, customSector?.quoteCoverage?.pending]);
 
-  const selectedSector = customSector || normalizedRows.find((item) => item.name === selectedName) || normalizedRows[0];
+  const selectedSector = customSector || boardRows.find((item) => item.name === selectedName) || normalizedRows.find((item) => item.name === selectedName) || boardRows[0] || normalizedRows[0];
   // B-10：缓存归一化结果，成员列表的 useMemo 才能保持引用稳定（否则每次渲染都换新数组 → 全量重排）。
   const sector = useMemo(() => (selectedSector ? normalizeSectorViewRow(selectedSector) : null), [selectedSector]);
 
@@ -1041,6 +1075,8 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
     sectorAnalysisRequest.current += 1;
     setSectorAnalyzing(false);
     setCustomSector(null);
+    setSelectedName("");
+    setDetailOrigin("board");
     setExpandedName("");
     changeSectorQuery("");
     setSectorError("");
@@ -1268,8 +1304,13 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
           <button type="submit" disabled={sectorAnalyzing}>{sectorAnalyzing ? <LoaderCircle size={17} className="spin" /> : "查询板块"}</button>
           {sectorSearchFocused && sectorSuggestions.length > 0 && (
             <div className="sector-suggestions">
-              {sectorSuggestions.map((item) => (
-                <button type="button" key={item.secid} onClick={() => openSector(item)}>
+              {sectorSuggestions.map((item, idx) => (
+                <button
+                  type="button"
+                  key={`${item.secid || item.code || item.name}-${idx}`}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => openSector(item)}
+                >
                   <span><b>{item.name}</b><small>{item.code}</small></span><em>{item.type}</em>
                 </button>
               ))}
@@ -1338,9 +1379,9 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
               />
               <div className="ladder-metric-grid">
                 <Metric label="板块高度" value={sector.ladder.maxHeight ? `${sector.ladder.maxHeight} 板` : "无连板"} />
-                <Metric label="首板家数" value={String(sector.ladder.firstBoards)} tone="red" />
-                <Metric label="连板家数" value={String(sector.ladder.continuationBoards)} tone="red" />
-                <Metric label="昨日晋级率" value={`${fmt((sector.ladder.promotionRate ?? 0) * 100, 1)}%`} />
+                <Metric label="首板家数" value={sector.ladder.firstBoards == null ? "--" : String(sector.ladder.firstBoards)} tone="red" />
+                <Metric label="连板家数" value={sector.ladder.continuationBoards == null ? "--" : String(sector.ladder.continuationBoards)} tone="red" />
+                <Metric label="昨日晋级率" value={sector.ladder.promotionRate == null ? "--" : `${fmt(sector.ladder.promotionRate * 100, 1)}%`} />
                 <Metric
                   label="当前炸板数"
                   value={sector.ladder.failedBoards == null ? "--" : String(sector.ladder.failedBoards)}

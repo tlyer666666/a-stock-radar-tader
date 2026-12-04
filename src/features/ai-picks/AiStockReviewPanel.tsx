@@ -39,6 +39,17 @@ export function AiStockReviewPanel({ security, context, agentContext }: {
     return stop;
   }, [api, security.code, reload]);
 
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    const onUnlocked = () => setReload(value => value + 1);
+    window.addEventListener("a-stock-radar:master-unlocked", onUnlocked);
+    return () => {
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener("a-stock-radar:master-unlocked", onUnlocked);
+      }
+    };
+  }, []);
+
   if (!api?.review) return null;
   const run = async () => {
     if (busy || !api.review) return;
@@ -84,7 +95,9 @@ export function AiStockReviewPanel({ security, context, agentContext }: {
         {!configured && canJumpAi && <button type="button" className="secondary-btn" onClick={() => window.__aStockOpenSettings?.("ai")}>去配置 AI</button>}
         {frameworks.available && <AiFrameworkPicker inline catalog={frameworks.catalog} onChoose={id => void frameworks.choose(id)} disabled={busy} />}
         {(api.mutateCustomList || (api.customList && api.saveCustomList)) && <button type="button" className="secondary-btn" onClick={() => void addToList()}><ListPlus size={15} />加入我的股票</button>}
-        {api.agent && canOpenAgent() && <button type="button" className="secondary-btn" disabled={!configured} title="打开 AI 问股，让 AI 自己查数据做全面分析，可以继续追问"
+        {api.agent && canOpenAgent() && <button type="button" className="secondary-btn" disabled={!configured} title="打开 AI 问股「专家圆桌会诊」，由五席专家从产业、财报估值、量价筹码、短线情绪、逆向排雷深度拆解"
+          onClick={() => openAgentFor({ code: security.code, name: security.name, assetType: security.assetType }, "roundtable", agentContext)}><MessagesSquare size={15} />专家圆桌会诊</button>}
+        {api.agent && canOpenAgent() && <button type="button" className="secondary-btn" disabled={!configured} title="打开 AI 问股，让 AI 自己查数据做九维深度一页纸分析，可以继续追问"
           onClick={() => openAgentFor({ code: security.code, name: security.name, assetType: security.assetType }, "full", agentContext)}><MessagesSquare size={15} />AI 问股深入分析</button>}
         <button type="button" className="primary-btn" onClick={() => void run()} disabled={busy || !configured}>
           {busy ? <LoaderCircle size={15} className="spin" /> : review ? <RefreshCw size={15} /> : <Sparkles size={15} />}{busy ? "AI 点评中…" : review ? "重新点评" : "AI 点评"}</button>
@@ -97,6 +110,7 @@ export function AiStockReviewPanel({ security, context, agentContext }: {
       <div className="ai-stock-review-score">
         <span className={`ai-score-badge large ${item.fallback ? "" : ratingTone(item.rating)}`}>{item.score}</span>
         <b>{item.fallback ? "仅基础分 · AI 待补" : item.rating}</b>
+        {item.hardAction && <em className={`ai-primary-verdict ${item.hardAction === "现在可买" ? "strong" : item.hardAction === "只等低吸" ? "good" : item.hardAction === "只持不加" ? "warn" : "weak"}`}>{item.hardAction}</em>}
         {item.role && <span className="ai-role-tag">{item.role}</span>}
         {item.tradePlan?.rrText && <span className="ai-rr-tag">赔率 {item.tradePlan.rrText}</span>}
         {multi && <span className="ai-model-scores">{(item.scores || []).map(score => <span key={score.id} className={ratingTone(score.rating)}>{score.name} <b>{score.score}</b></span>)}</span>}
@@ -104,6 +118,25 @@ export function AiStockReviewPanel({ security, context, agentContext }: {
         <small>{stamp(review)}</small>
       </div>
       <AiDimBreakdown item={item} />
+      {(item.essence || item.expectationGap) && (
+        <div className="ai-essence-box" role="region" aria-label="核心本质与预期差">
+          {item.essence && <p><b>一句话本质：</b>{item.essence}</p>}
+          {item.expectationGap && <p><b>共识与预期差：</b>{item.expectationGap}</p>}
+        </div>
+      )}
+      {!!item.expertVotes?.length && (
+        <div className="ai-expert-grid compact" role="region" aria-label="四席专家简评">
+          {item.expertVotes.map((vote, index) => (
+            <div key={`${vote.dimension}:${index}`} className="ai-expert-card">
+              <header>
+                <strong>{vote.dimension}</strong>
+                <em className={`ai-expert-stance ${vote.stance === "偏多" ? "strong" : vote.stance === "中性" ? "good" : vote.stance === "谨慎" ? "warn" : "weak"}`}>{vote.stance}</em>
+              </header>
+              <p>{vote.summary}</p>
+            </div>
+          ))}
+        </div>
+      )}
       {(item.bullCase || item.bearCase || item.falsification) && (
         <div className="ai-debate-panel standalone" role="region" aria-label="多空对抗与证伪">
           <div className="ai-debate-head">多空对抗与逻辑证伪</div>

@@ -4,24 +4,13 @@
 // 页面使用内置演示数据（?preview=1）；AI 问股接入演示接口，回答是演示文字，不调用模型。
 const fs = require("node:fs");
 const path = require("node:path");
-const { chromium } = require("playwright-core");
+const { launchHeadlessChromium, resolveChromiumExecutablePath } = require("./chromium-launcher.cjs");
 
 const BASE_URL = process.env.README_PREVIEW_URL || "http://127.0.0.1:4173/?preview=1";
 
 function resolveBrowserExecutable() {
-  const candidates = [
-    process.env.CHROME_PATH,
-    process.env.QA_CHROMIUM_PATH,
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium"
-  ].filter(Boolean);
-  const executablePath = candidates.find((candidate) => fs.existsSync(candidate));
-  if (!executablePath) {
+  const executablePath = resolveChromiumExecutablePath();
+  if (!executablePath || !fs.existsSync(executablePath)) {
     throw new Error("Chrome or Edge was not found. Set CHROME_PATH to a Chromium-compatible browser.");
   }
   return executablePath;
@@ -91,9 +80,8 @@ async function run() {
   const outputRoot = path.resolve("docs", "images");
   fs.mkdirSync(outputRoot, { recursive: true });
 
-  const browser = await chromium.launch({
+  const browser = await launchHeadlessChromium({
     executablePath: resolveBrowserExecutable(),
-    headless: true,
     args: ["--disable-gpu"]
   });
 

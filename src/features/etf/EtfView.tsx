@@ -103,7 +103,7 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
   const api = typeof window === "undefined" ? null : window.stockApi;
 
   const gate = useMemo(() => createRefreshGate(async forceRefresh => {
-    if (typeof api?.getEtfMarket !== "function") return;
+    if (!alive.current || typeof api?.getEtfMarket !== "function") return;
     setLoading(true);
     try {
       const value = await api.getEtfMarket({ forceRefresh });

@@ -209,3 +209,30 @@ test("without any fallback feed the Eastmoney failure still surfaces instead of 
   const market = createGlobalMarket({ fetchJson: async () => { throw new Error("fetch failed"); } });
   await assert.rejects(market.loadMarkets(), /fetch failed/);
 });
+
+test("global quotes skip dead Eastmoney during 5m cooldown and probe again on forceRefresh", async () => {
+  let clock = Date.parse("2026-12-02T04:50:00.000Z");
+  let eastCalls = 0;
+  const market = createGlobalMarket({
+    now: () => clock,
+    fetchJson: async (url) => {
+      if (url.includes("eastmoney.com")) { eastCalls += 1; throw new Error("fetch failed"); }
+      return {};
+    },
+    fetchText: async (url) => {
+      if (url.includes("qt.gtimg.cn")) {
+        const f = Array(40).fill("");
+        f[1] = "道琼斯"; f[3] = "50935.33"; f[4] = "50823.73"; f[30] = "2026-12-01 16:50:31"; f[32] = "0.22";
+        return `v_usDJI="${f.join("~")}";`;
+      }
+      return "";
+    }
+  });
+  await market.loadMarkets();
+  assert.equal(eastCalls, 1);
+  clock += 65_000; // past 60s quote cache, inside 5m cooldown
+  await market.loadMarkets();
+  assert.equal(eastCalls, 1, "skips Eastmoney during 5m outage cooldown");
+  await market.loadMarkets({ forceRefresh: true });
+  assert.equal(eastCalls, 2, "forceRefresh probes Eastmoney again");
+});

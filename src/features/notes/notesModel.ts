@@ -335,7 +335,10 @@ function firstAt(repeat: NoteRepeat, date: string, minutes: number, now: number)
 }
 
 export function detectStockCodes(text: string): string[] {
-  return [...new Set(Array.from(text.normalize("NFKC").matchAll(/(?<![\d.])([03689]\d{5})(?!\d)/g), match => match[1]!))];
+  return [...new Set(Array.from(
+    text.normalize("NFKC").matchAll(/(?<![\d.])((?:00[0123]\d{3}|30[012]\d{3}|60[0135]\d{3}|68[89]\d{3}|(?:43|83|87|88)\d{4}|920\d{3}|5[01268]\d{4}|159\d{3}|16\d{4}|184\d{3}|11[0138]\d{3}|12[35678]\d{3}))(?!\d)/g),
+    match => match[1]!
+  ))];
 }
 
 /** 只在已有持仓、观察池或笔记中匹配全名，避免把简称猜成其他股票。 */
@@ -393,7 +396,9 @@ export function normalizeCondition(value: unknown): NoteCondition | null {
   if (!isRecord(value)) return null;
   const field = value.field === "changePct" ? "changePct" : value.field === "latest" ? "latest" : null;
   const op = value.op === "lte" || value.op === "gte" ? value.op : null;
-  const number = Number(value.value);
+  const rawVal = value.value;
+  if (typeof rawVal !== "number" && (typeof rawVal !== "string" || !rawVal.trim())) return null;
+  const number = Number(rawVal);
   if (!field || !op || !Number.isFinite(number)) return null;
   if (field === "latest" && (number <= 0 || number > 100000)) return null;
   if (field === "changePct" && Math.abs(number) > 30) return null;

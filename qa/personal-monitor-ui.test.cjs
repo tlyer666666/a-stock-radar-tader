@@ -25,7 +25,7 @@ before(async () => {
   server = await createServer({ plugins: [{ name: "personal-monitor-preview-fixture", configureServer(vite) { vite.middlewares.use(async (request, response, next) => { if (request.url !== "/__personal_monitor_preview__") return next(); try { response.setHeader("Content-Type", "text/html"); response.end(await vite.transformIndexHtml(request.url, html)); } catch (error) { next(error); } }); } }], server: { host: "127.0.0.1", port: 0, strictPort: false }, logLevel: "error" });
   await server.listen();
   url = `http://127.0.0.1:${server.httpServer.address().port}/__personal_monitor_preview__`;
-  browser = await require("playwright-core").chromium.launch({ executablePath: process.env.QA_CHROMIUM_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true });
+  browser = await require("./chromium-launcher.cjs").launchHeadlessChromium();
   await fs.mkdir(output, { recursive: true });
 });
 after(async () => { await browser?.close(); await server?.close(); });

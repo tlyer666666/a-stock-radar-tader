@@ -53,6 +53,12 @@ function prepareCombinationTimeline(history, code, name, benchmark = [], options
   const dualCci = indicators.cci(history, cfg("cci_roc").cciPeriod), dualRoc = indicators.roc(closes, cfg("cci_roc").rocPeriod);
   const strength = (series, index, threshold, maximum = Infinity) => finite(series[index]) && finite(series[index - 1]) && series[index] > threshold && series[index] <= maximum && series[index] > series[index - 1];
   const calendar = [...new Set(benchmark.map(row => row.date).filter(iso))].sort();
+  const benchmarkByDate = new Map();
+  for (const row of benchmark) {
+    const d = row?.date ? String(row.date).slice(0, 10) : "";
+    if (iso(d)) benchmarkByDate.set(d, row);
+  }
+  const relativePrecomputed = { benchmarkByDate, closes };
   let calendarEnd = -1, invalidPricePrefix = 0;
   const limitEvents = [];
   return history.map((row, index) => {
@@ -92,7 +98,7 @@ function prepareCombinationTimeline(history, code, name, benchmark = [], options
     const mfiStrength = strength(mfi, index, cfg("mfi_pullback").mfiThreshold, cfg("mfi_pullback").maxMfi);
     const rocStrength = strength(roc, index, 0);
     return { eligible, dataValid, calendarComplete, trend, limit, relativeLimit,
-      relativeStrength: selectionRules.relativeStrengthAt(history, index, benchmark),
+      relativeStrength: selectionRules.relativeStrengthAt(history, index, benchmark, relativePrecomputed),
       indicators: Object.fromEntries(Object.entries(values).filter(([, value]) => finite(value))),
       confirmations: {
         limit_macd_pullback_resonance: [macd.dif[index], macd.dea[index], macd.histogram[index], macd.histogram[index - 1]].every(finite) && macd.dif[index] > macd.dea[index] && macd.dea[index] > 0 && macd.histogram[index] > macd.histogram[index - 1],

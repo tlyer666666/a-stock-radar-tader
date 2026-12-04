@@ -40,7 +40,7 @@ describe('sector stock lookup with actual React and offline provider boundaries'
     });
     await server.listen();
     base = `http://127.0.0.1:${server.httpServer.address().port}/__sector_component__`;
-    browser = await require('playwright-core').chromium.launch({ executablePath: process.env.QA_CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
+    browser = await require('./chromium-launcher.cjs').launchHeadlessChromium();
   });
   after(async () => { await browser?.close(); await server?.close(); });
   async function pageTest(run) {

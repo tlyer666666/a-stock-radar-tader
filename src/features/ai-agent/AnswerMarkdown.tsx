@@ -1,9 +1,20 @@
 import { Fragment, memo, useMemo, type ReactNode } from "react";
 import { parseAgentMarkdown, type InlineNode, type ListItem } from "./agentMarkdown";
 
+const BOLD_SIGNED_PERCENT = /((?<![\d.%])[+＋\-－−]\d+(?:\.\d+)?%)/;
+
+function renderStrongText(text: string): ReactNode {
+  if (!BOLD_SIGNED_PERCENT.test(text)) return text;
+  return text.split(BOLD_SIGNED_PERCENT).map((part, idx) => (
+    idx % 2
+      ? <span key={idx} className={`agent-num ${/^[+＋]/.test(part) ? "up" : "down"}`}>{part}</span>
+      : <Fragment key={idx}>{part}</Fragment>
+  ));
+}
+
 function Inline({ nodes }: { nodes: InlineNode[] }) {
   return <>{nodes.map((node, index) => {
-    if (node.type === "strong") return <strong key={index}>{node.text}</strong>;
+    if (node.type === "strong") return <strong key={index}>{renderStrongText(node.text)}</strong>;
     if (node.type === "code") return <code key={index}>{node.text}</code>;
     if (node.type === "up") return <span key={index} className="agent-num up">{node.text}</span>;
     if (node.type === "down") return <span key={index} className="agent-num down">{node.text}</span>;

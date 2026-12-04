@@ -343,9 +343,11 @@ type AiOutcomesLeaderboard = {
   recentLessons: string[];
   lookbackStats: { count: number; avgHitRatePct: number | null; recentLessons: string[] };
 };
+type AiExpertVote = { dimension: string; stance: "偏多" | "中性" | "谨慎" | "回避"; summary: string };
 type AiTradePlan = { entryZone?: string | undefined; stopPrice?: number | null | undefined; targetPrice?: number | null | undefined; rrText?: string | undefined };
 type AiRankItem = { fallback?: boolean | undefined; code: string; name: string; score: number; rating: "重点关注" | "关注" | "观望" | "回避"; highlights: string; risks: string; nextDay: string;
-  role?: string | undefined; bullCase?: string | undefined; bearCase?: string | undefined; falsification?: string | undefined; tradePlan?: AiTradePlan | undefined;
+  role?: string | undefined; hardAction?: string | undefined; essence?: string | undefined; expectationGap?: string | undefined; expertVotes?: AiExpertVote[] | undefined;
+  bullCase?: string | undefined; bearCase?: string | undefined; falsification?: string | undefined; tradePlan?: AiTradePlan | undefined;
   trend?: string | undefined; volume?: string | undefined; keyLevels?: string | undefined;
   base?: number | undefined; adjust?: number | undefined; reason?: string | undefined; framework?: string | undefined; dims?: AiDimScore[] | undefined; caps?: string[] | undefined;
   plays?: AiPlayPick[] | undefined; situation?: string[] | undefined; orchestration?: string | undefined;
@@ -378,14 +380,32 @@ type AiStockProfile = { code: string; name: string; industry?: string; asOfDate:
   ecologicalRole?: string | undefined;
   announcements?: AiNotice[]; announcementsAvailable?: boolean; noticeCount?: number | null; noticeNegative?: number | null; noticeRisk?: boolean };
 type AiStamp = { asOfDate: string; model: string; generatedAt: string; cached?: boolean };
-type AiMarketReview = AiStamp & { headline: string; market: string; cycle: { phase: string; reason: string }; mainlines: { name: string; comment: string }[];
-  ladder: string; indices: string; nextDay: { posture: string; focus: string[]; avoid: string[] }; risks: string[]; confidence: "高" | "中" | "低"; softwareRegime: string;
+type AiMarketPrimaryCall = {
+  verdict: string;
+  probabilityPct: number | null;
+  mainPath: string;
+  soleFocus: string;
+  soleTrap: string;
+  invalidation: string;
+};
+type AiMarketExpertView = { role: string; stance: "偏多" | "均衡" | "谨慎" | "防守" | "看空"; view: string };
+type AiMarketWatchTarget = { name: string; role: string; note: string };
+type AiMarketScenario = { name: string; trigger: string; action: string; invalidation: string };
+type AiMarketKeyVariable = { variable: string; threshold: string };
+type AiMarketReview = AiStamp & { headline: string; market: string; primaryCall?: AiMarketPrimaryCall | undefined; cycle: { phase: string; reason: string };
+  mainlines: { name: string; comment: string; stage?: string | undefined; leaders?: string | undefined }[];
+  ladder: string; indices: string; globalAndMacro?: string | undefined;
+  expertViews?: AiMarketExpertView[] | undefined; watchTargets?: AiMarketWatchTarget[] | undefined;
+  scenarios?: AiMarketScenario[] | undefined; keyVariables?: AiMarketKeyVariable[] | undefined;
+  deepReport?: string | undefined;
+  nextDay: { posture: string; focus: string[]; avoid: string[] }; risks: string[]; confidence: "高" | "中" | "低"; softwareRegime: string;
   /** 1.6.44：AI 自主调用复盘技能时的分析过程（每一轮的思路和调用的技能）。 */
   mode?: "skills" | undefined; steps?: AiSkillStep[] | undefined };
 type AiSkillStep = { thought: string; calls: { skill: string; name: string; ok: boolean; summary: string; args: string }[] };
 type AiLookback = AiStamp & { previousDate: string; previousHeadline: string; summary: string; verdicts: { claim: string; result: "兑现" | "部分兑现" | "未兑现" | "无法判断"; evidence: string }[];
   lessons: string[]; hitRatePct: number | null; judged: number };
 type AiInterpretKind = "ecology" | "failed-boards" | "sectors";
+type AgentAnalysisMode = "roundtable" | "deep" | "quick";
 type AgentFocus = { code: string; name: string; kind?: "etf" | "sector" | "market" };
 type AgentStepCall = { tool: string; name: string; args: string; status: "running" | "ok" | "failed"; summary: string };
 type AgentStep = { kind: "prefetch" | "tools" | "answer" | "risk"; thought: string; calls: AgentStepCall[] };
@@ -394,29 +414,31 @@ type AgentSkillTag = { id: string; name: string };
 type AgentSkillVerdict = { skill: string; id: string; verdict: "符合" | "接近" | "不符合" | "不适用"; reason: string };
 type AgentSkill = { id: string; name: string; group: string; summary: string; custom: boolean; tools: string[]; method?: string | undefined; toolIds?: string[] | undefined };
 type AgentSkillCatalog = { groups: string[]; skills: AgentSkill[]; maxSelected: number; maxCustom: number };
+type AgentExpertReport = { id: string; name: string; title: string; ok: boolean; content?: string | undefined; error?: string | undefined };
 type AgentMessage = {
   id: string; role: "user" | "assistant"; content: string; at: string; focus?: AgentFocus | undefined;
   stance?: AgentStance | undefined; confidence?: "高" | "中" | "低" | undefined; followUps?: string[] | undefined; steps?: AgentStep[] | undefined;
+  expertReports?: AgentExpertReport[] | undefined;
   model?: string | undefined; durationMs?: number | undefined; error?: boolean | undefined; cancelled?: boolean | undefined; fallback?: boolean | undefined;
   memoryCandidates?: string[] | undefined;
   decision?: import("./features/ai-agent/decisionSignalModel").MessageDecision | undefined;
   riskReview?: { verdict: "pass" | "downgrade" | "veto"; reasons: string[]; independent?: boolean } | undefined;
-  skills?: AgentSkillTag[] | undefined; skillVerdicts?: AgentSkillVerdict[] | undefined; analysisMode?: "deep" | "quick" | undefined; persistenceError?: string | undefined;
+  skills?: AgentSkillTag[] | undefined; skillVerdicts?: AgentSkillVerdict[] | undefined; analysisMode?: AgentAnalysisMode | undefined; intent?: string | undefined; intentLabel?: string | undefined; persistenceError?: string | undefined;
 };
 type AgentConversationSummary = { id: string; title: string; focus: AgentFocus | null; createdAt: string; updatedAt: string; turns: number; stance?: AgentStance | undefined; preview?: string | undefined; running?: boolean | undefined };
 type AgentConversation = { id: string; title: string; focus: AgentFocus | null; createdAt: string; updatedAt: string; messages: AgentMessage[]; runningRunId?: string | undefined; persistenceError?: string | undefined };
 type AgentState = {
   configured: boolean; model: string; profileName: string; profileId: string; activeProfileId: string;
-  profiles: { id: string; name: string; model: string }[]; memory: string; analysisMode?: "deep" | "quick" | undefined; conversations: AgentConversationSummary[]; tools: { id: string; name: string }[];
+  profiles: { id: string; name: string; model: string }[]; memory: string; analysisMode?: AgentAnalysisMode | undefined; conversations: AgentConversationSummary[]; tools: { id: string; name: string }[];
   skills?: AgentSkillCatalog | undefined; skillIds?: string[] | undefined; savedSkillId?: string | undefined; persistenceError?: string | undefined;
 };
 type AgentRun = { runId: string; conversationId: string; status: "running" | "done" | "error" | "cancelled"; steps: AgentStep[]; startedAt: string; elapsedMs: number; model: string;
-  streamText?: string | undefined; message?: AgentMessage | undefined; error?: string | undefined; persistenceError?: string | undefined };
+  intentLabel?: string | undefined; streamText?: string | undefined; message?: AgentMessage | undefined; error?: string | undefined; persistenceError?: string | undefined };
 type AiStreamEvent =
   | { channel: "agent"; runId: string; conversationId: string; phase: "token" | "step" | "status"; text?: string; steps?: AgentStep[]; elapsedMs?: number }
-  | { channel: "market-review"; phase: "token" | "step"; round?: number; thought?: string; text?: string; steps?: AiSkillStep[]; pendingStep?: AiSkillStep }
+  | { channel: "market-review"; asOfDate?: string; phase: "token" | "step"; round?: number; thought?: string; text?: string; steps?: AiSkillStep[]; pendingStep?: AiSkillStep }
   | { channel: "interpret"; kind: AiInterpretKind; asOfDate?: string; phase: "token"; text?: string };
-type AiInterpretation = AiStamp & { kind: AiInterpretKind; title: string; headline: string; points: string[]; risks: string[]; watch: string[] };
+type AiInterpretation = AiStamp & { kind: AiInterpretKind; title: string; headline: string; verdict?: string | undefined; soleFocus?: string | undefined; soleTrap?: string | undefined; summary?: string | undefined; points: string[]; risks: string[]; watch: string[] };
 type AiNotice = { date: string; title: string; direction: "利好" | "利空" | "多空交织" | "中性"; risk: number };
 type AiRankModel = { id: string; name: string; model: string; ok: boolean; cached?: boolean; generatedAt?: string; evaluated?: number; error?: string; missed?: number };
 type AiRanking = { asOfDate: string; model: string; generatedAt: string; items: AiRankItem[]; evaluated: number; cached?: boolean; models?: AiRankModel[]; failed?: string[] | undefined;

@@ -58,9 +58,18 @@ export default function HoldingsRiskBoard({ holdings, quotes }: { holdings: Risk
     void api(codeKey.split(",")).then(result => { if (alive && result && typeof result === "object") setIndustries(result); }).catch(() => undefined);
     return () => { alive = false; };
   }, [codeKey]);
-  // ETF 和可转债没有行业分类：单独归为「ETF」「可转债」，不让它们把整个行业集中度变成不可用。
-  const fallbackIndustry = (code: string) => /^(?:5\d{5}|159\d{3})$/.test(code) ? "ETF" : /^(?:11\d{4}|12[3-8]\d{3})$/.test(code) ? "可转债" : "";
-  const merged = useMemo(() => Object.fromEntries(Object.entries(quotes).map(([code, quote]) => [code, quote ? { ...quote, industry: industries[code] || quote.industry || fallbackIndustry(code) } : quote])), [quotes, industries]);
+  // ETF 和可转债没有行业分类：单独归为「ETF」「可转债」，且跳过行情兜底的「未分类」占位，避免把行业集中度变成不可用。
+  const validIndustry = (value?: string) => {
+    const trimmed = String(value || "").trim();
+    return trimmed && trimmed !== "未分类" ? trimmed : "";
+  };
+  const fallbackIndustry = (code: string) =>
+    /^(?:5\d{5}|159\d{3}|16\d{4}|184\d{3})$/.test(code) ? "ETF"
+      : /^(?:11\d{4}|12[3-8]\d{3})$/.test(code) ? "可转债" : "";
+  const merged = useMemo(() => Object.fromEntries(Object.entries(quotes).map(([code, quote]) => [
+    code,
+    quote ? { ...quote, industry: validIndustry(industries[code]) || validIndustry(quote.industry) || fallbackIndustry(code) } : quote
+  ])), [quotes, industries]);
   const report = useMemo(() => buildRiskReport(holdings, merged, history, aiSignals), [holdings, merged, history, aiSignals]);
   // 若交易日 15:05 前打开页面并一直停留跨过收盘，在 15:05:05 补触发一次重算，避免 15:00 后行情静止漏记当日收盘净值。
   useEffect(() => {

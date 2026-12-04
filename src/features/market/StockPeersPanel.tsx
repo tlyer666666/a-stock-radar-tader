@@ -31,7 +31,7 @@ export default function StockPeersPanel({ code, sectorCode, sectorName, live = t
       if (seq === seqRef.current) setError("同行业成分暂时没取到");
     }
   }, [code, sectorCode, sectorName]);
-  useEffect(() => { setData(null); setExpanded(false); void load(false); return () => { seqRef.current += 1; }; }, [load]);
+  useEffect(() => { setData(null); setError(""); setExpanded(false); void load(false); return () => { seqRef.current += 1; }; }, [load]);
   useEffect(() => {
     if (!live) return undefined;
     return startVisibleInterval(() => { if (inMarketStreamWindow(Date.now())) void load(false); }, 60_000, { resumeOnVisible: true });
@@ -42,8 +42,9 @@ export default function StockPeersPanel({ code, sectorCode, sectorName, live = t
 
   const members = data?.members || [];
   const selfIndex = members.findIndex(m => m.code === code);
-  const head = members.slice(0, expanded ? 40 : 10);
-  const showSelfRow = !expanded && selfIndex >= 10;
+  const visibleLimit = expanded ? 40 : 10;
+  const head = members.slice(0, visibleLimit);
+  const showSelfRow = selfIndex >= visibleLimit;
   const self = selfIndex >= 0 ? members[selfIndex] : null;
   const beat = data && self ? Math.round((data.members.filter(m => m.changePct < self.changePct).length / Math.max(1, data.total - 1)) * 100) : null;
 

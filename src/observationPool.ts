@@ -27,8 +27,11 @@ export function mergeObservationPool(current: WatchItem[], recentLimitUps: Watch
   for (const item of favoriteItems) {
     const observation = merged.get(item.code);
     if (observation) {
+      const userNote = typeof item.note === "string" ? item.note.trim() : "";
+      const keepUserNote = Boolean(userNote && !/^涨停后第\s*\d+\s*个交易日/.test(userNote));
       merged.set(item.code, {
         ...observation,
+        ...(keepUserNote ? { note: item.note } : {}),
         favorite: true,
         favoriteAddedAt: item.favoriteAddedAt || item.createdAt
       });

@@ -29,7 +29,7 @@ export function timeShareSlot(time: string): number | null {
   const minute = Number(match[1]) * 60 + Number(match[2]);
   if (minute >= 9 * 60 + 15 && minute <= 9 * 60 + 30) return 0; // 集合竞价并入开盘点
   if (minute > 9 * 60 + 30 && minute <= 11 * 60 + 30) return minute - (9 * 60 + 30);
-  if (minute > 13 * 60 && minute <= 15 * 60) return 120 + minute - 13 * 60;
+  if (minute >= 13 * 60 && minute <= 15 * 60) return 120 + minute - 13 * 60;
   return null;
 }
 

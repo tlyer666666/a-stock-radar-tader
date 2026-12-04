@@ -31,6 +31,8 @@ const SKILLS = [
   { id: "anomalies", name: "异动解读", description: "当日涨停、急涨、跌停、急跌个股的异动原因", args: '{"top":12}' },
   { id: "sector_members", name: "板块成分", description: "指定板块的成分股涨跌、涨停家数和广度（每次复盘最多查 2 个板块）", args: '{"name":"板块名称"}' },
   { id: "stock_check", name: "个股体检", description: "用日线给指定个股做体检：涨幅、均线排列、量比、连板、炸板、RSI、乖离、情境标签（最多 3 只）", args: '{"codes":["600000"]}' },
+  { id: "global_context", name: "外围与全球联动", description: "隔夜美股与中概、A50 期指、恒生/日韩、离岸人民币、美债/美元/黄金原油，判断外围映射与开盘环境", args: "{}" },
+  { id: "market_news", name: "政策与盘面要闻", description: "当日国内政策、监管动态与核心财经快讯，把消息面催化和盘面强弱板块对应起来", args: '{"top":12}' },
   { id: "history_reviews", name: "历次复盘", description: "本机保存的前几次 AI 市场复盘结论（情绪周期、主线、次日姿态），用于对比延续性", args: '{"count":3}' }
 ];
 const SKILL_BY_ID = new Map(SKILLS.map(skill => [skill.id, skill]));
@@ -191,12 +193,46 @@ function createReviewSkills(sources, { cacheTtlMs = 60_000, now = () => Date.now
       if (!rows.length) throw new Error("这些股票的日线没读到");
       return { summary: rows.map(row => `${row.name}：${row.situation.slice(0, 3).join("、") || row.alignment || "--"}`).join("；"), data: { stocks: rows } };
     },
+    async global_context(_args, signal) {
+      if (typeof sources.loadGlobalMarkets !== "function") unavailable("外围与全球联动");
+      const value = await sources.loadGlobalMarkets({ signal });
+      const items = take(value?.items || value?.quotes || value?.markets || [], 20)
+        .map(item => ({
+          name: clip(item?.name || item?.label || item?.symbol, 16),
+          group: clip(item?.group || item?.category || "", 12),
+          price: round(finite(item?.latest ?? item?.price ?? item?.close)),
+          changePct: round(finite(item?.changePct ?? item?.pct)),
+          time: clip(item?.time || item?.updatedAt || "", 16)
+        }))
+        .filter(item => item.name && item.changePct !== null);
+      if (!items.length) unavailable("外围与全球联动");
+      const topSummary = items.slice(0, 5).map(item => `${item.name}${item.changePct >= 0 ? "+" : ""}${item.changePct}%`).join("、");
+      return { summary: `外围行情：${topSummary}`, data: { asOf: clip(value?.updatedAt || value?.asOf || "", 20), items } };
+    },
+    async market_news(args, signal) {
+      if (typeof sources.loadMarketNews !== "function") unavailable("政策与盘面要闻");
+      const top = intArg(args?.top, 4, 16, 12);
+      const value = await sources.loadMarketNews({ signal });
+      const rawItems = Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : Array.isArray(value?.news) ? value.news : [];
+      const items = take(rawItems, top * 2)
+        .map(item => ({
+          title: clip(item?.title || item?.headline || item?.text || "", 70),
+          source: clip(item?.source || item?.channel || "", 14),
+          time: clip(item?.time || item?.publishedAt || item?.date || "", 16),
+          tag: clip(item?.category || item?.impact || "", 12)
+        }))
+        .filter(item => item.title)
+        .slice(0, top);
+      if (!items.length) unavailable("政策与盘面要闻");
+      return { summary: `盘面要闻 ${items.length} 条：${items.slice(0, 2).map(item => clip(item.title, 24)).join("；")}`, data: { items } };
+    },
     async history_reviews(args) {
       const count = intArg(args?.count, 1, 5, 3);
       const reviews = take(sources.previousReviews(count), count).map(review => ({
         date: review.asOfDate,
         headline: clip(review.headline, 40),
         cycle: review.cycle?.phase || "",
+        ...(review.primaryCall?.verdict ? { primaryVerdict: clip(review.primaryCall.verdict, 12) } : {}),
         mainlines: take(review.mainlines, 4).map(item => clip(item.name, 16)),
         posture: clip(review.nextDay?.posture, 30),
         confidence: review.confidence || "",

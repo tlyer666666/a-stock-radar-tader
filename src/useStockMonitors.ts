@@ -216,7 +216,9 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
   if (!pollerRef.current) pollerRef.current = createStockMonitorPolling({
     getSnapshot: item => window.stockApi.getQuoteSnapshot(item),
     onRefreshing: setRefreshing,
-    onSnapshot: (item, snapshot, config) => {
+    onSnapshot: (item, snapshot, fallbackConfig) => {
+      const config = savedRef.current.configs[item.code] ?? fallbackConfig;
+      if (!config) return;
       const previousAlert = savedRef.current.alerts.find(alert => alert.code === item.code);
       const previous = runtimeRef.current[item.code]?.runtime;
       const lastAlertAt = previous?.lastAlertAt ?? (previousAlert ? Date.parse(previousAlert.triggeredAt) : null);

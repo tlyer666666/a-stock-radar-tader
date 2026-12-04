@@ -164,7 +164,7 @@ export function toolboxHistoryNote(data: Pick<TChartData, 'rows'> | null, frame:
 }
 
 export type TDrawingReference = { date: string; close: number };
-export const drawingReferences = (rows: TCandle[]): TDrawingReference[] => rows.slice(-4, -1).map(row => ({ date: row.date, close: row.close }));
+export const drawingReferences = (rows: TCandle[]): TDrawingReference[] => (rows.length > 1 ? rows.slice(-4, -1) : rows).map(row => ({ date: row.date, close: row.close }));
 export function drawingReferenceStatus(refs: TDrawingReference[], rows: TCandle[]): 'valid' | 'missing' | 'changed' {
   const byDate = new Map(rows.map(row => [row.date, row.close]));
   const shared = refs.filter(ref => byDate.has(ref.date));

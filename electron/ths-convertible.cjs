@@ -286,8 +286,9 @@ function createConvertibleSource({
     }).filter((member) => member.quoteStatus !== "inactive");
     const ready = members.filter((member) => member.quoteStatus === "ready");
     const asOf = ready.map((member) => member.quoteAt.slice(0, 10)).sort().at(-1) || "";
-    const rising = ready.filter((member) => member.changePct > 0).length;
-    const falling = ready.filter((member) => member.changePct < 0).length;
+    const rising = ready.filter((member) => Number.isFinite(member.changePct) && member.changePct > 0).length;
+    const falling = ready.filter((member) => Number.isFinite(member.changePct) && member.changePct < 0).length;
+    const flat = ready.filter((member) => Number.isFinite(member.changePct) && member.changePct === 0).length;
     const changes = ready.map((member) => member.changePct).filter(Number.isFinite).sort((a, b) => a - b);
     const median = changes.length ? (changes.length % 2 ? changes[(changes.length - 1) / 2] : (changes[changes.length / 2 - 1] + changes[changes.length / 2]) / 2) : null;
     const readySources = [...new Set(ready.map((member) => quotes.get(member.code)?.source || "同花顺"))]
@@ -308,7 +309,7 @@ function createConvertibleSource({
         quoted: ready.length,
         rising,
         falling,
-        flat: ready.length - rising - falling,
+        flat,
         medianChangePct: median === null ? null : Number(median.toFixed(2)),
         amount: ready.reduce((sum, member) => sum + (Number.isFinite(member.amount) ? member.amount : 0), 0)
       },
@@ -369,8 +370,9 @@ function createConvertibleSource({
     const needsDiscovery = !feedIsCompleteHistory && (!discoveredAt || now() - Date.parse(discoveredAt) > DISCOVERY_TTL_MS);
     const loadQuotes = async (bonds, discovery, note = "") => {
       const activeCount = () => bonds.filter((bond) => !delisted.has(bond.code)).length;
+      const quotedActiveCount = () => bonds.filter((bond) => !delisted.has(bond.code) && quotes.has(bond.code)).length;
       const progress = () => publish(snapshot({ bonds, quotes, upcoming: feed.upcoming, discovery, delisted, pending: true,
-        warnings: [...warnings, `正在读取可转债行情：${quotes.size}/${activeCount()}${note}`] }));
+        warnings: [...warnings, `正在读取可转债行情：${quotedActiveCount()}/${activeCount()}${note}`] }));
       if (readBatch) {
         const targets = bonds.filter((bond) => !quotes.has(bond.code));
         if (targets.length) {
@@ -443,33 +445,33 @@ function createConvertibleSource({
     await loadQuotes(bonds, { discoveredAt });
     signal.throwIfAborted();
     if (rosterChanged()) saveNow();
-    const missing = bonds.filter((bond) => !delisted.has(bond.code)).length - quotes.size;
+    const missing = bonds.filter((bond) => !delisted.has(bond.code) && !quotes.has(bond.code)).length;
     if (missing > 0) warnings.push(`${missing} 只可转债本轮未取到行情，仍保留在列表中`);
     if (!bonds.length) warnings.push("暂无可显示的可转债：同花顺名单与代码核对都没有结果");
     return snapshot({ bonds, quotes, upcoming: feed.upcoming, discovery: { discoveredAt }, delisted, pending: false, warnings });
   }
 
-  let runController = null;
-  let activeWaiters = new Set();
+  let activeRun = null;
 
-  function attachCallerSignal(promise, signal) {
+  function attachCallerSignal(promise, signal, run) {
+    const targetRun = run;
     if (!signal) {
       const token = {};
-      activeWaiters.add(token);
-      return promise.finally(() => activeWaiters.delete(token));
+      targetRun?.waiters.add(token);
+      return promise.finally(() => targetRun?.waiters.delete(token));
     }
     signal.throwIfAborted();
     return new Promise((resolve, reject) => {
-      const token = signal;
-      activeWaiters.add(token);
+      const token = {};
+      targetRun?.waiters.add(token);
       const cleanup = () => {
-        activeWaiters.delete(token);
+        targetRun?.waiters.delete(token);
         signal.removeEventListener("abort", onAbort);
       };
       const onAbort = () => {
         cleanup();
-        if (activeWaiters.size === 0 && runController) {
-          runController.abort(signal.reason);
+        if (targetRun && targetRun.waiters.size === 0) {
+          targetRun.controller.abort(signal.reason);
         }
         reject(signal.reason || new DOMException("Aborted", "AbortError"));
       };
@@ -481,41 +483,41 @@ function createConvertibleSource({
     });
   }
 
-  return {
-    async load({ forceRefresh = false, signal, waitForQuotes = true } = {}) {
-      signal?.throwIfAborted();
-      if (pending) {
-        if (forceRefresh && !pendingForced) {
-          try { await attachCallerSignal(pending, signal); } catch { signal?.throwIfAborted(); }
-          cached = null;
-          return this.load({ forceRefresh: true, signal, waitForQuotes });
-        }
-        return attachCallerSignal(waitForQuotes ? pending : progress ? Promise.resolve(progress) : (pendingFirst || pending), signal);
+  async function load({ forceRefresh = false, signal, waitForQuotes = true } = {}) {
+    signal?.throwIfAborted();
+    if (pending) {
+      if (forceRefresh && !pendingForced) {
+        try { await attachCallerSignal(pending, signal, activeRun); } catch { signal?.throwIfAborted(); }
+        cached = null;
+        return load({ forceRefresh: true, signal, waitForQuotes });
       }
-      if (!forceRefresh && cached && cached.expiresAt > now()) return cached.value;
-      runController = new AbortController();
-      activeWaiters = new Set();
-      const bounded = AbortSignal.any([runController.signal, AbortSignal.timeout(timeoutMs)]);
-      progress = null;
-      let resolveFirst;
-      const first = new Promise((resolve) => { resolveFirst = resolve; });
-      const request = build(bounded, (value) => { progress = value; resolveFirst(value); }, forceRefresh).then((value) => {
-        cached = { value, expiresAt: now() + (value.quoteCoverage.complete ? 60000 : 20000) };
-        progress = value;
-        return value;
-      });
-      pending = request;
-      pendingForced = Boolean(forceRefresh);
-      pendingFirst = Promise.race([first, request]);
-      pendingFirst.catch(() => {});
-      request.then(
-        () => { if (pending === request) { pending = null; pendingForced = false; runController = null; } },
-        () => { if (pending === request) { pending = null; pendingForced = false; runController = null; } }
-      );
-      request.then(resolveFirst, () => {});
-      return attachCallerSignal(waitForQuotes ? request : pendingFirst, signal);
+      return attachCallerSignal(waitForQuotes ? pending : progress ? Promise.resolve(progress) : (pendingFirst || pending), signal, activeRun);
     }
-  };
+    if (!forceRefresh && cached && cached.expiresAt > now()) return cached.value;
+    const run = { controller: new AbortController(), waiters: new Set() };
+    activeRun = run;
+    const bounded = AbortSignal.any([run.controller.signal, AbortSignal.timeout(timeoutMs)]);
+    progress = null;
+    let resolveFirst;
+    const first = new Promise((resolve) => { resolveFirst = resolve; });
+    const request = build(bounded, (value) => { progress = value; resolveFirst(value); }, forceRefresh).then((value) => {
+      cached = { value, expiresAt: now() + (value.quoteCoverage.complete ? 60000 : 20000) };
+      progress = value;
+      return value;
+    });
+    pending = request;
+    pendingForced = Boolean(forceRefresh);
+    pendingFirst = Promise.race([first, request]);
+    pendingFirst.catch(() => {});
+    request.then(
+      () => { if (pending === request) { pending = null; pendingForced = false; activeRun = null; } },
+      () => { if (pending === request) { pending = null; pendingForced = false; activeRun = null; } }
+    );
+    request.then(resolveFirst, () => {});
+    return attachCallerSignal(waitForQuotes ? request : pendingFirst, signal, run);
+  }
+
+  return { load };
 }
 
 module.exports = {

@@ -64,6 +64,7 @@ function isFatalAiError(error) {
     || ["AI_NOT_CONFIGURED", "AI_QUOTA_EXHAUSTED", "AI_AUTH_FAILED", "AI_MODEL_UNAVAILABLE"].includes(error?.code);
 }
 const RATINGS = ["重点关注", "关注", "观望", "回避"];
+const HARD_ACTIONS = ["现在可买", "只等低吸", "只持不加", "坚决回避"];
 const clip = (value, max) => {
   const text = String(value ?? "").replace(/\s+/g, " ").trim();
   return [...text].length > max ? `${[...text].slice(0, max - 1).join("")}…` : text;
@@ -272,36 +273,40 @@ const PROFILE_RANK_SYSTEM = `你是机构级 A 股投研总监与风控官。下
 - 不构成投资建议，不给具体仓位比例，不承诺收益。
 只输出 JSON：{"items":[{"code":"600000","score":72,"rating":"关注","role":"趋势中军","highlights":"…","risks":"…","bullCase":"…","bearCase":"…","falsification":"…","nextDay":"…","tradePlan":{"entryZone":"…","stopPrice":10.2,"targetPrice":12.5,"rrText":"2.3:1"},"reason":"…"}]}，覆盖输入里的每一只股票。`;
 
-const REVIEW_SYSTEM = `你是机构级 A 股投研总监与独立风控官。请对用户指定的这只股票做深度专业点评，软件已算好它的六维客观体检数据（多周期周线、筹码与AVWAP套牢盘、ATR与盈亏比 R:R、相对强弱 RS、基本面与财务排雷、板块身位与市场周期）。
+const REVIEW_SYSTEM = `你是机构级 A 股投研总监，主持「技术筹码官 × 基本面估值师 × 短线情绪官 × 逆向风控官」四席专家对用户指定的个股做深度复盘点评。软件已算好它的六维客观体检数据（多周期周线、筹码与AVWAP套牢盘、ATR与盈亏比 R:R、相对强弱 RS、基本面与财务排雷、板块身位与市场周期）。
 要求：
-- 严格基于输入数据判断，绝不编造新闻、公告、业绩或资金数据；缺失字段不要提。
+- 严格基于输入数据判断，每段遵循「硬数字 → 逻辑推导 → 清晰结论」，绝不编造新闻、公告、业绩或资金数据；缺失字段不要提。
 - ${PROFILE_FIELDS}
 - score 0–100（越高越值得优先跟踪），rating 只能是“重点关注 / 关注 / 观望 / 回避”之一，与分数一致（≥75 重点关注，60–74 关注，40–59 观望，<40 回避）。
 - 输出字段（全部引用输入里的具体数字）：
-  - role：生态位定性（≤14字）；
-  - trend：周线+日线多周期趋势结构与位置分位（≤130字）；
-  - volume：量价行为、AVWAP 成本、筹码获利盘与上方套牢盘厚度（≤120字）；
-  - highlights：多维度核心看点（含相对强弱RS、基本面/估值或催化亮点，≤120字）；
-  - risks：财务排雷、套牢压制、赔率不足或情绪退潮等主要风险（≤120字）；
-  - bullCase：看多核心论据（≤120字）；
-  - bearCase：反方质疑/做空论据（≤120字）；
-  - falsification：逻辑证伪与退出触发条件（≤90字）；
-  - keyLevels：支撑/压力/AVWAP/筹码峰与盈亏比 R:R 解读（≤130字）；
-  - nextDay：次日分情景（突破/回踩/破位）具体应对思路（≤130字）；
+  - role：生态位定性（≤16字，如 主线龙头 / 趋势中军 / 深跌首板 / 弱势跟风）；
+  - hardAction：唯一硬裁决，只能四选一——"现在可买" | "只等低吸" | "只持不加" | "坚决回避"（严禁模棱两可）；
+  - essence：一句话投资本质（≤95字，如“买这只票本质上是在押注……”）；
+  - expectationGap：市场共识与预期差（≤170字，点出市场已定价什么、潜在超额收益或风险缺口在哪）；
+  - expertVotes：4 席专家简明投票数组，每项 {"dimension":"技术筹码|基本面估值|短线情绪|逆向风控","stance":"偏多|中性|谨慎|回避","summary":"≤60字带硬数字"}；
+  - trend：周线+日线多周期趋势结构、位置分位与相对强弱 RS（≤240字）；
+  - volume：量价行为、AVWAP 成本偏离、筹码获利盘与上方套牢盘厚度（≤220字）；
+  - highlights：多维度核心看点与基本面/估值/催化亮点（≤240字）；
+  - risks：财务排雷、公告红牌、套牢压制、赔率不足或情绪退潮等主要风险（≤240字）；
+  - bullCase：看多核心论据（≤200字，2–3点带数字）；
+  - bearCase：反方质疑/做空论据（≤200字，2–3点带数字）；
+  - falsification：逻辑证伪与硬止损退出触发条件（≤140字）；
+  - keyLevels：支撑/压力/AVWAP/筹码峰与盈亏比 R:R 计算解读（≤240字）；
+  - nextDay：禁止写“涨了追/跌了低吸/横盘做T”三情景骑墙！直接给出明日最高概率主走势（~XX%）、未持有唯一最优动作（现在买 / 只等某具体价位 / 不碰）、已持有唯一执行线与唯一认错退出价（≤260字）；
   - tradePlan：{"entryZone":"关注区间","stopPrice":止损价或null,"targetPrice":目标价或null,"rrText":"如 2.4:1"}；
-  - reason：相对基础分加减分的理由（≤70字）。
+  - reason：相对基础分加减分的理由（≤90字）。
 - 所有价位只能使用输入里的 support / resistance / ma / riskReward / chip，严禁自编价位。
 - 不构成投资建议，不给具体仓位比例，不承诺收益。
-只输出 JSON：{"score":65,"rating":"关注","role":"…","trend":"…","volume":"…","highlights":"…","risks":"…","bullCase":"…","bearCase":"…","falsification":"…","nextDay":"…","keyLevels":"…","tradePlan":{"entryZone":"…","stopPrice":10.2,"targetPrice":12.5,"rrText":"2.4:1"},"reason":"…"}`;
+只输出 JSON：{"score":65,"rating":"关注","hardAction":"只等低吸","role":"…","essence":"…","expectationGap":"…","expertVotes":[{"dimension":"技术筹码","stance":"偏多","summary":"…"}],"trend":"…","volume":"…","highlights":"…","risks":"…","bullCase":"…","bearCase":"…","falsification":"…","nextDay":"…","keyLevels":"…","tradePlan":{"entryZone":"…","stopPrice":10.2,"targetPrice":12.5,"rrText":"2.4:1"},"reason":"…"}`;
 
-const SUMMARY_SYSTEM = `你是A股短线复盘助手。用户的软件收盘后用固定规则从全市场（剔除ST）选出了一批股票，并附有当日涨停生态数据。请写一份简短的选股复盘。
+const SUMMARY_SYSTEM = `你是机构级 A 股选股首席复盘官。软件收盘后用量化规则从全市场（剔除ST）选出一批候选股，并附有当日涨停生态与大盘周期数据。请写一份果断、去骑墙的高确定性选股小结。
 要求：
-- 只根据输入数据，不要编造新闻、政策或个股消息。
-- headline：一句话结论（≤30字）。
-- market：市场情绪与赚钱效应判断（≤150字），引用输入里的涨停数、封板率、最高连板等数字。
-- themes：本轮选股集中的方向（最多5个），每个写名称和涉及的股票名称（来自输入）。
-- focus：最值得次日重点跟踪的股票（最多6只，代码必须来自输入），每只写理由（≤40字）。
-- risks：次日需要警惕的风险（最多4条，每条≤40字）。
+- 只根据输入数据，严禁编造新闻、政策或个股消息；严禁“涨了追跌了守”的套话。
+- headline：一句话硬裁决（≤30字，直接点明明日最值得做的单一风格/主线）。
+- market：情绪周期与赚钱效应定性（≤150字，引用涨停数、封板率、最高连板等硬数字，说明本轮选股更适合进攻前排还是分歧低吸）。
+- themes：本轮选股真正集中的核心主线（最多5个），每个写名称和涉及的股票名称（来自输入）。
+- focus：明日最高确定性的优先跟踪标的（最多6只，代码必须来自输入，按确定性从高到低排），每只直给硬理由与关键验证点（≤45字）。
+- risks：明日最容易亏钱的陷阱（最多4条，每条≤45字）。
 - 不构成投资建议。
 只输出 JSON：{"headline":"…","market":"…","themes":[{"name":"…","stocks":["…"]}],"focus":[{"code":"600000","name":"…","reason":"…"}],"risks":["…"]}`;
 
@@ -336,14 +341,24 @@ function sanitizeTradePlan(raw, fallbackRR = null, latestPrice = null) {
   return { entryZone, stopPrice: finalStop, targetPrice: finalTarget, rrText };
 }
 
-function professionalFields(raw, stock = null) {
+function reconcileHardAction(hardAction, score, capped = false) {
+  if (!hardAction) return "";
+  if (score < 40) return "坚决回避";
+  if ((score < 60 || capped) && hardAction === "现在可买") return "只持不加";
+  return hardAction;
+}
+
+function professionalFields(raw, stock = null, finalScore = null, capped = false) {
   const role = clip(raw?.role || stock?.ecologicalRole || "", 14);
+  const rawHardAction = HARD_ACTIONS.includes(raw?.hardAction) ? raw.hardAction : "";
+  const hardAction = Number.isFinite(finalScore) ? reconcileHardAction(rawHardAction, finalScore, capped) : rawHardAction;
   const bullCase = clip(raw?.bullCase, 120);
   const bearCase = clip(raw?.bearCase, 120);
   const falsification = clip(raw?.falsification, 90);
   const tradePlan = sanitizeTradePlan(raw?.tradePlan, stock?.riskReward || null, stock?.latest ?? null);
   return {
     ...(role ? { role } : {}),
+    ...(hardAction ? { hardAction } : {}),
     ...(bullCase ? { bullCase } : {}),
     ...(bearCase ? { bearCase } : {}),
     ...(falsification ? { falsification } : {}),
@@ -365,7 +380,7 @@ function validateRanking(result, picks) {
     const rating = RATINGS.includes(raw?.rating) ? raw.rating : score >= 75 ? "重点关注" : score >= 60 ? "关注" : score >= 40 ? "观望" : "回避";
     items.push({ code, name: stock.name, score, rating,
       highlights: clip(raw?.highlights, 120), risks: clip(raw?.risks, 120), nextDay: clip(raw?.nextDay, 120),
-      ...professionalFields(raw, stock) });
+      ...professionalFields(raw, stock, score, false) });
   }
   if (!items.length) throw Object.assign(new Error("AI 没有给出可用的评分，请重试或换一个模型"), { code: "AI_BAD_OUTPUT" });
   return items.sort((a, b) => b.score - a.score || a.code.localeCompare(b.code));
@@ -389,12 +404,13 @@ function validateFrameworkRanking(result, list, evaluations) {
     // 自动编排：按 AI 为这只股票选的策略和权重重新合成基础分；没选或选得无效时用软件默认组合。
     const evaluation = raw ? frameworks.applyOrchestration(evaluations.get(stock.code), raw.plays, clip(raw.orchestration, 50)) : evaluations.get(stock.code);
     const score = frameworks.settleScore(raw ? raw.score : evaluation.base, evaluation);
+    const capped = Array.isArray(evaluation?.caps) && evaluation.caps.length > 0;
     return {
       code: stock.code, name: stock.name, score, rating: ratingOf(score),
       highlights: clip(raw?.highlights, 120), risks: clip(raw?.risks, 120), nextDay: clip(raw?.nextDay, 120),
       ...(raw ? {} : { fallback: true }),
       reason: raw ? clip(raw?.reason, 80) : "AI 没有评估这只，按基础分",
-      ...professionalFields(raw, stock),
+      ...professionalFields(raw, stock, score, capped),
       ...frameworkFields(evaluation, score)
     };
   }).sort((a, b) => b.score - a.score || a.code.localeCompare(b.code));
@@ -596,11 +612,34 @@ function createAiSelection({ ai }) {
     const evaluation = framework ? frameworks.evaluateFramework(framework, stock, cleanMarket) : null;
     const system = framework ? `${REVIEW_SYSTEM}\n\n${frameworks.frameworkPrompt(framework).replace("每只股票的 framework.base", "输入里 stock.framework.base").replace("每只股票的 framework.situation", "输入里 stock.framework.situation")}` : REVIEW_SYSTEM;
     const user = JSON.stringify({ market: cleanMarket, stock: evaluation ? { ...stock, framework: frameworkInput(evaluation) } : stock });
-    const result = await ai.chat({ system: withInstructions(system, instructions), user, json: true, temperature: 0.3, maxTokens: 2600, signal });
+    const result = await ai.chat({ system: withInstructions(system, instructions), user, json: true, temperature: 0.3, maxTokens: 4200, signal });
     const [item] = evaluation ? validateFrameworkRanking({ items: [{ ...result, code: stock.code }] }, [stock], new Map([[stock.code, evaluation]]))
       : validateRanking({ items: [{ ...result, code: stock.code }] }, [stock]);
-    const text = { trend: clip(result?.trend, 160), volume: clip(result?.volume, 140), highlights: clip(result?.highlights, 150),
-      risks: clip(result?.risks, 150), nextDay: clip(result?.nextDay, 150), keyLevels: clip(result?.keyLevels, 160) };
+    const validStances = new Set(["偏多", "中性", "谨慎", "回避"]);
+    const expertVotes = (Array.isArray(result?.expertVotes) ? result.expertVotes : [])
+      .map(row => ({
+        dimension: clip(row?.dimension, 16),
+        stance: validStances.has(row?.stance) ? row.stance : "中性",
+        summary: clip(row?.summary, 80)
+      }))
+      .filter(row => row.dimension && row.summary)
+      .slice(0, 4);
+    const essence = clip(result?.essence, 120);
+    const expectationGap = clip(result?.expectationGap, 220);
+    const text = {
+      trend: clip(result?.trend, 280),
+      volume: clip(result?.volume, 260),
+      highlights: clip(result?.highlights, 280),
+      risks: clip(result?.risks, 280),
+      nextDay: clip(result?.nextDay, 300),
+      keyLevels: clip(result?.keyLevels, 280),
+      ...(result?.bullCase ? { bullCase: clip(result.bullCase, 240) } : {}),
+      ...(result?.bearCase ? { bearCase: clip(result.bearCase, 240) } : {}),
+      ...(result?.falsification ? { falsification: clip(result.falsification, 180) } : {}),
+      ...(essence ? { essence } : {}),
+      ...(expectationGap ? { expectationGap } : {}),
+      ...(expertVotes.length ? { expertVotes } : {})
+    };
     if (!text.trend && !text.highlights && !text.risks) throw Object.assign(new Error("AI 没有给出可用的点评，请重试或换一个模型"), { code: "AI_BAD_OUTPUT" });
     return { asOfDate: stock.asOfDate, model: ai.model(), generatedAt: new Date().toISOString(), evaluated: 1, items: [{ ...item, ...text }] };
   }

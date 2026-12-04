@@ -35,7 +35,7 @@ test('opening deeply damaged stock archive snapshots recovers a usable backup wi
   const failures = [];
   try {
     await server.listen();
-    browser = await require('playwright-core').chromium.launch({executablePath:process.env.QA_CHROMIUM_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
+    browser = await require('./chromium-launcher.cjs').launchHeadlessChromium();
     for (const variant of ['factor', 'checklist', 'security']) {
       const page = await browser.newPage();
       const errors = [];

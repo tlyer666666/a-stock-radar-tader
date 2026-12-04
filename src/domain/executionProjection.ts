@@ -144,7 +144,15 @@ export const computeExecutionProjection = (
     executionModel.executionSlipBps
   );
   const minExecutionRatePercent = clampNumber(safe.minExecutionRatePercent, 40, 100, 90);
-  const expectedReturnPercent = tpProbability / 100 * takeDistancePercent - slProbability / 100 * stopDistancePercent - ((safe.commissionBps + estimatedSlippageBps) / 100);
+  const isFundAsset = src.assetType === "etf" || /^(?:5(?:0|1|2|6|8)\d{4}|159\d{3}|16\d{4}|184\d{3})$/.test(String(quote?.code || ""));
+  const stampTaxBps = isFundAsset ? 0 : 5;
+  const roundTripCostPercent = clampNumber(
+    (safe.commissionBps * 2 + estimatedSlippageBps * 2 + stampTaxBps) / 100,
+    0,
+    5,
+    0.25
+  );
+  const expectedReturnPercent = tpProbability / 100 * takeDistancePercent - slProbability / 100 * stopDistancePercent - roundTripCostPercent;
   const kellyWinRate = tpProbability / 100;
   const kellyLoseRate = 1 - kellyWinRate;
   const kellyRaw = clampNumber((kellyWinRate * rrRatio - kellyLoseRate) / rrRatio, -0.5, 1, 0);
@@ -158,18 +166,13 @@ export const computeExecutionProjection = (
   );
   const kellyPositionPercent = clampNumber(safe.maxPositionPercent * halfKelly, 0, safe.maxPositionPercent, 0);
   const atRiskPercent = clampNumber(positionSizePercent * (stopDistancePercent / 100), 0, safe.maxRiskPerTradePercent, 0);
-  const projectedCommissionPercent = clampNumber(
-    (safe.commissionBps + estimatedSlippageBps) / 100,
-    0,
-    5,
-    0.09
-  );
+  const projectedCommissionPercent = roundTripCostPercent;
   const expectancyPoints = expectedReturnPercent * (positionSizePercent / Math.max(safe.maxPositionPercent, 1));
   const decay = clampNumber(safe.timeDecayPerBarPercent, 0, 1, 0.11);
   const estimatedHoldingBars = Math.max(1, Math.round(safe.maxHoldingBars * (1 - timeoutProbability / 100) * (1 - decay / 100) * (qualityIndex / 100)));
   const riskReward = Number((takeDistancePercent / Math.max(stopDistancePercent, 0.01)).toFixed(2));
   const projectedNetEdge = expectedReturnPercent;
-  const projectedNetEdgeAfterDecay = projectedNetEdge - qualityIndex * 0.002;
+  const projectedNetEdgeAfterDecay = projectedNetEdge - (100 - qualityIndex) * 0.002;
   const killSwitchReasons = (() => {
     const reasons: string[] = [];
     if (signal !== "BUY") reasons.push("未触发买入信号");

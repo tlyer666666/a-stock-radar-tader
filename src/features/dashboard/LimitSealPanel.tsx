@@ -12,7 +12,13 @@ import {
   type LimitSealRecord
 } from "./limitSealModel";
 
-const signedAmount = (value: number | null) => value === null ? "--" : `${value > 0 ? "+" : value < 0 ? "-" : ""}${formatSealAmount(Math.abs(value))}`;
+const signedAmount = (value: number | null) => {
+  if (value === null || !Number.isFinite(value)) return "--";
+  if (value === 0) return "0";
+  const abs = Math.abs(value);
+  const sign = value > 0 ? "+" : "-";
+  return abs < 1e4 ? `${sign}${Math.round(abs).toLocaleString("zh-CN")}元` : `${sign}${formatSealAmount(abs)}`;
+};
 const signedPct = (value: number | null) => value === null ? "" : `（${value > 0 ? "+" : ""}${value.toFixed(1)}%）`;
 
 function quoteClock(iso: string): string {
@@ -83,7 +89,7 @@ export function LimitSealView({ record, lastTickAt }: { record: LimitSealRecord;
           </div>
           <dl>
             <div><dt>封单/流通市值</dt><dd>{record.sealFloatRatio === null ? "--" : `${(record.sealFloatRatio * 100).toFixed(2)}%`}</dd></div>
-            <div><dt>1 分钟变化</dt><dd className={record.change1mAmount === null ? "" : record.change1mAmount >= 0 ? "up" : "down"}>{signedAmount(record.change1mAmount)}{signedPct(record.change1mPct)}</dd></div>
+            <div><dt>1 分钟变化</dt><dd className={record.change1mAmount === null || record.change1mAmount === 0 ? "" : record.change1mAmount > 0 ? "up" : "down"}>{signedAmount(record.change1mAmount)}{signedPct(record.change1mPct)}</dd></div>
             <div><dt>今日峰值</dt><dd>{formatSealAmount(record.peakAmount)}{record.fromPeakPct !== null && record.fromPeakPct < -0.5 ? <em className="down">{` 回落 ${Math.abs(record.fromPeakPct).toFixed(0)}%`}</em> : null}</dd></div>
             <div><dt>现价 / 涨幅</dt><dd>{fmt(record.latest)} <em className={record.changePct === null ? "" : record.changePct >= 0 ? "up" : "down"}>{record.changePct === null ? "" : `${record.changePct > 0 ? "+" : ""}${record.changePct.toFixed(2)}%`}</em></dd></div>
           </dl>

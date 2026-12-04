@@ -243,7 +243,9 @@ function createIntervalReminderScheduler({
       // 渲染进程可能在下一次通知后才确认前一次的排程。
       // 盘外顺延后，页面会把顺延后的时刻（shiftedTo）当作新的 at 回传，视为同一排程。
       const sameSchedule = existing && existing.intervalMs === intervalMs && existing.sessionOnly === sessionOnly && (
-        existing.at === at || (existing.shiftedTo !== undefined && at === existing.shiftedTo) || (at >= existing.at && at <= existing.nextAt && (at - existing.at) % intervalMs === 0)
+        existing.at === at
+        || (existing.shiftedTo !== undefined && at >= existing.shiftedTo && at <= existing.nextAt && (at - existing.shiftedTo) % intervalMs === 0)
+        || (at >= existing.at && at <= existing.nextAt && (at - existing.at) % intervalMs === 0)
       );
       next.set(id, sameSchedule
         ? { ...existing, text, at, lastFiredAt: existing.lastFiredAt >= at ? existing.lastFiredAt : null }

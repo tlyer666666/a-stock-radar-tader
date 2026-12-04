@@ -2,7 +2,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { ClipboardPlus } from "lucide-react";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "./QuickPlanModal";
 
-type CockpitSecurity = Pick<Security, "code" | "name" | "secid">;
+type CockpitSecurity = Pick<Security, "code" | "name" | "secid"> & { assetType?: Security["assetType"] | undefined };
 
 /** 纯展示的「+驾驶舱」按钮：已加入状态和打开弹窗都由外部提供，适合在长列表里大量渲染。 */
 export function CockpitAddTrigger({
@@ -47,6 +47,7 @@ export function CockpitAddTrigger({
         code: security.code,
         name: security.name,
         secid: security.secid,
+        ...(security.assetType !== undefined ? { assetType: security.assetType } : {}),
         referencePrice,
         ...(entryLow !== undefined ? { entryLow } : {}),
         ...(entryHigh !== undefined ? { entryHigh } : {}),

@@ -87,7 +87,13 @@ function createReviewWindowManager({ BrowserWindow, screen, root, packaged, devU
       : Math.min(880, workArea.height);
     const width = Math.round(Math.max(minWidth, Math.min(workArea.width, desiredWidth)));
     const height = Math.round(Math.max(minHeight, Math.min(workArea.height, desiredHeight)));
-    const hasPosition = candidate && Number.isFinite(Number(candidate.x)) && Number.isFinite(Number(candidate.y));
+    const hasPosition = Boolean(
+      candidate &&
+      candidate.x !== null && candidate.x !== undefined && candidate.x !== "" &&
+      candidate.y !== null && candidate.y !== undefined && candidate.y !== "" &&
+      Number.isFinite(Number(candidate.x)) &&
+      Number.isFinite(Number(candidate.y))
+    );
     if (!hasPosition) {
       return { width, height, minWidth, minHeight };
     }

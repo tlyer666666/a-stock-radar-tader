@@ -165,3 +165,54 @@ test("falls back to Tencent qt.gtimg.cn quotes when Eastmoney ulist resets socke
   assert.equal(ticks.length, 2);
   assert.equal(ticks[0].data.f43, 3662.45);
 });
+
+test("Eastmoney cooldown stops pollRaw hammering dead sockets and fetchBreadth enriches totals", async () => {
+  let clock = NOW;
+  let eastCalls = 0;
+  let tencentCalls = 0;
+  const tencentLine = (sym, name, code, price, pre, amtWan) => {
+    const f = Array(40).fill("");
+    f[0] = "1"; f[1] = name; f[2] = code; f[3] = String(price); f[4] = String(pre); f[5] = String(pre);
+    f[30] = "20261202120500"; f[31] = "1"; f[32] = "0.5"; f[33] = String(price); f[34] = String(pre); f[37] = String(amtWan);
+    return `v_${sym}="${f.join("~")}";`;
+  };
+  const board = createIndexBoard({
+    now: () => clock,
+    fetchJson: async () => { eastCalls += 1; throw new Error("fetch failed"); },
+    fetchText: async () => {
+      tencentCalls += 1;
+      return [
+        tencentLine("sh000001", "上证指数", "000001", 3662, 3650, 49000000),
+        tencentLine("sz399001", "深证成指", "399001", 11050, 11000, 60000000)
+      ].join("\n");
+    },
+    fetchBreadth: async () => ({ up: 3500, down: 1500, flat: 120 })
+  });
+  const snap = await board.load({ withTrends: false });
+  assert.equal(eastCalls, 1);
+  assert.equal(snap.totals.up, 3500);
+  assert.equal(snap.totals.down, 1500);
+  assert.equal(snap.totals.flat, 120);
+  // During 5-minute cooldown, pollRaw and cache-expired load skip Eastmoney
+  await board.pollRaw();
+  clock += 15_000;
+  await board.load({ withTrends: false });
+  assert.equal(eastCalls, 1, "cooldown prevents repeated Eastmoney TCP resets");
+  assert.equal(tencentCalls, 3);
+  // forceRefresh probes Eastmoney again to detect recovery
+  await board.load({ withTrends: false, forceRefresh: true });
+  assert.equal(eastCalls, 2, "forceRefresh probes Eastmoney for recovery");
+
+  // With trends enabled: failing push2his enters trendDownUntil cooldown so subsequent loads don't stall on 6 trend timeouts, and clearCache() resets cooldowns
+  eastCalls = 0;
+  clock += 400_000;
+  await board.load({ withTrends: true });
+  const firstWithTrendsCalls = eastCalls;
+  assert.ok(firstWithTrendsCalls >= 6, "first trend attempt probes push2his");
+  clock += 5_000;
+  await board.load({ withTrends: true });
+  assert.equal(eastCalls, firstWithTrendsCalls, "trendDownUntil + eastmoneyDownUntil prevent repeated push2his stalls");
+  board.clearCache();
+  await board.load({ withTrends: false });
+  assert.equal(eastCalls, firstWithTrendsCalls + 1, "clearCache() resets cooldowns immediately");
+});

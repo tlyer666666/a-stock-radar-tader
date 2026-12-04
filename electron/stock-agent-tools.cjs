@@ -21,9 +21,13 @@ const round = (value, digits = 2) => finite(value) === null ? null : Number(valu
 const yi = value => finite(value) === null ? null : round(value / 1e8, 2);
 const take = (value, max) => (Array.isArray(value) ? value : []).slice(0, max);
 const intArg = (value, low, high, fallback) => {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return fallback;
   const parsed = Math.round(Number(value));
   return Number.isFinite(parsed) ? Math.max(low, Math.min(high, parsed)) : fallback;
 };
+const strictNum = value => (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) && Number.isFinite(Number(value))
+  ? Number(value)
+  : null;
 /** 资讯时间统一成北京时间「MM-DD HH:mm」。 */
 const beijingTime = value => {
   const text = String(value || "").trim();
@@ -112,6 +116,8 @@ const TOOLS = [
   { id: "chip_and_rr", name: "筹码与盈亏比", description: "筹码分布与精确赔率测算：20/60日成交量加权成本(AVWAP)、主筹码峰、获利盘比例、上方套牢盘厚度与压力带、ATR(14)止损、第一/二目标位及精确盈亏比 R:R", args: '{"code":"600519"}' },
   { id: "peer_compare", name: "同业横向对标", description: "把目标股与所属行业核心标的（领涨/龙头/高成交中军）横向对比涨跌幅、成交额、涨停与行业排位，并算相对板块和沪深300超额收益，辨别真龙头/中军还是跟风杂毛", args: '{"code":"600519"}' },
   { id: "fundamental_audit", name: "财报排雷与估值", description: "机构级基本面体检与排雷：连续财报增速拐点(加速/放缓/亏损)、毛利率趋势、ROE、经营现金流/盈利含金量、PE(TTM)/PB/PEG 估值匹配度与财务/公告硬伤红牌清单", args: '{"code":"600519"}' },
+  { id: "f10_deep_profile", name: "F10深度基本面与一致预期", description: "机构级 F10 全景：公司主营业务分产品/分行业营收与毛利率、财报经营评述与核心题材、近6期完整财务指标(含扣非净利/单季同比环比/净利率/资产负债率/流动比率/存货与应收周转天数)、券商未来3年盈利一致预期与机构评级、行业估值(PE_TTM/PE_1Y/PB/PEG)与杜邦盈利(ROE/净利率)横向对标", args: '{"code":"600519"}' },
+  { id: "shareholder_and_margin", name: "股东筹码与融资大单", description: "筹码集中度与资金微观结构：近4期股东户数增减趋势(机构集中还是散户派发)、实际控制人与十大流通股东(社保/北向/公募/国家队)、未来限售解禁排雷表、融资余额与近1/3/5/10日融资净买入、当日大单买卖与盘口资金摘要", args: '{"code":"600519"}' },
   { id: "global_markets", name: "全球市场", description: "隔夜美股（道指/标普/纳指/中概 KWEB）、美股期货、日经225、韩国KOSPI、恒生/恒生科技、台股、欧洲三大指数、富时A50期指、离岸人民币、美元指数、美债10年收益率、黄金白银原油；每条带最近成交时间（北京时间），分清隔夜收盘还是今天盘中", args: "{}" },
   { id: "global_news", name: "外围与外媒研判", description: "最近 N 小时（默认 18，覆盖隔夜到早盘）快讯里的外围市场、海外央行与宏观、外媒与国际投行观点（彭博/路透/高盛/大摩等）、机构对 A 股的研判和大宗商品消息；外媒原文多付费，只能拿到国内快讯的转述", args: '{"hours":18,"category":"可选 aShareView|foreignView|overseasMarket|macroPolicy|commodity"}' },
   { id: "rss_news", name: "自订资讯源", description: "用户自己添加的 RSS / Atom 资讯源里的最新文章（标题、摘要、时间、来源），可按关键词筛选；用户没添加资讯源时不可用", args: '{"query":"可选关键词，空格分隔","hours":72}' },
@@ -122,6 +128,7 @@ const TOOLS = [
   { id: "hot_stocks", name: "热股榜", description: "同花顺热股榜和飙升榜（人气与资金关注）", args: '{"period":"day|hour"}' },
   { id: "dragon_tiger", name: "龙虎榜", description: "龙虎榜净买入前列个股与活跃游资、机构席位", args: "{}" },
   { id: "anomalies", name: "异动解读", description: "当日涨停、急涨、跌停、急跌个股的异动原因", args: '{"top":12}' },
+  { id: "market_fund_flow", name: "市场资金流向", description: "同花顺官方零和口径全A四档资金结构（超大单/大单/中单/小单净额、全A主力净流与成交额）以及行业、概念或个股主力净流入与净流出前列", args: '{"scope":"industry|concept|stock"}' },
   { id: "my_portfolio", name: "我的持仓与关注", description: "本机持仓（代码、名称、成本价、持仓权重、备注，不含股数）、自选池与 AI 选股池状态", args: '{"code":"6 位代码，可选；不填则汇总全部持仓与自选"}' },
   { id: "get_my_t_context", name: "我的做T状态", description: "读取做T助手参数（风格、成本价、今日可卖比例、目标价差、当日做T盈亏与未完成方向，不含绝对股数或资金）", args: '{"code":"6 位代码，可选"}' },
   { id: "get_my_plans_and_notes", name: "我的计划与随心记", description: "读取本机保存的趋势计划卡片、止损/目标位、模拟持仓风控价以及随心记盯盘条件", args: '{"code":"6 位代码，可选"}' },
@@ -691,6 +698,124 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
       };
     },
 
+    async f10_deep_profile(args) {
+      if (typeof sources.f10Research !== "function") throw toolError("F10 深度投研数据暂不可用");
+      const security = securityArg(args);
+      if (security.assetType === "etf") throw toolError("ETF 没有公司 F10 财报，请用 etf_quote 和 etf_rank");
+      const [f10, quoteVal] = await Promise.all([
+        cached(`f10:${security.code}`, () => source("f10Research", security.code)),
+        quoteOf(security).catch(() => null)
+      ]);
+      if (!f10 || (!f10.company && !f10.business && !f10.finance && !f10.forecast && !f10.industryCompare)) {
+        throw toolError("未取到该股的 F10 深度投研数据");
+      }
+      const latestPrice = finite(quoteVal?.quote?.latest);
+      const forecast = f10.forecast ? {
+        ...f10.forecast,
+        years: (f10.forecast.years || []).map(item => ({
+          ...item,
+          ...(latestPrice !== null && finite(item.eps) !== null && item.eps > 0 ? { forwardPe: round(latestPrice / item.eps, 1) } : {})
+        }))
+      } : null;
+      const name = clip(f10.company?.name || nameOf(security.code) || security.code, 12);
+      remember(security.code, name);
+      const parts = [];
+      if (f10.company?.industry) parts.push(f10.company.industry);
+      if (f10.business?.byProduct?.length) parts.push(`主营拆解 ${f10.business.byProduct.length} 项`);
+      if (f10.finance?.series?.length) parts.push(`财务 ${f10.finance.series.length} 期`);
+      const nextEst = forecast?.years?.find(item => item.mark === "E");
+      if (nextEst) parts.push(`${nextEst.year}E一致净利 ${nextEst.netProfitYi ?? "--"}亿${nextEst.forwardPe ? `/PE ${nextEst.forwardPe}x` : ""}`);
+      if (f10.industryCompare?.valuationBenchmark?.medianPeTtm) parts.push(`行业中值PE ${f10.industryCompare.valuationBenchmark.medianPeTtm}x`);
+      return {
+        summary: `${name} F10全景：${parts.join(" · ") || "已读取"}`,
+        data: {
+          code: security.code,
+          name,
+          latestPrice,
+          company: f10.company,
+          themes: f10.themes,
+          business: f10.business,
+          finance: f10.finance,
+          forecast,
+          industryCompare: f10.industryCompare,
+          source: f10.source || "东方财富F10"
+        }
+      };
+    },
+
+    async shareholder_and_margin(args) {
+      if (typeof sources.f10Research !== "function" && typeof sources.bigTrades !== "function" && typeof sources.tape !== "function") {
+        throw toolError("股东筹码与融资大单数据暂不可用");
+      }
+      const security = securityArg(args);
+      if (security.assetType === "etf") throw toolError("ETF 没有股东户数和限售解禁，请用 etf_quote");
+      const [f10, bigTrades, tape] = await Promise.all([
+        typeof sources.f10Research === "function" ? cached(`f10:${security.code}`, () => source("f10Research", security.code)).catch(() => null) : Promise.resolve(null),
+        typeof sources.bigTrades === "function" ? cached(`big-trades:${security.code}`, () => source("bigTrades", security)).catch(() => null) : Promise.resolve(null),
+        typeof sources.tape === "function" ? cached(`tape:${security.code}`, () => source("tape", security)).catch(() => null) : Promise.resolve(null)
+      ]);
+      const shareholders = f10?.shareholders || null;
+      const margin = f10?.margin || null;
+      const rawSummary = bigTrades?.summary && typeof bigTrades.summary === "object" ? bigTrades.summary : null;
+      const bigTradeSummary = rawSummary && finite(rawSummary.count) && rawSummary.count > 0
+        ? {
+            count: rawSummary.count,
+            buyCount: finite(rawSummary.bigBuyCount) ?? 0,
+            sellCount: finite(rawSummary.bigSellCount) ?? 0,
+            buyWan: round((finite(rawSummary.bigBuyAmount) ?? 0) / 1e4, 1),
+            sellWan: round((finite(rawSummary.bigSellAmount) ?? 0) / 1e4, 1),
+            netWan: round((finite(rawSummary.netBigAmount) ?? ((finite(rawSummary.bigBuyAmount) ?? 0) - (finite(rawSummary.bigSellAmount) ?? 0))) / 1e4, 1)
+          }
+        : (() => {
+            const tradeItems = Array.isArray(bigTrades?.items || bigTrades?.trades) ? (bigTrades.items || bigTrades.trades) : [];
+            if (!tradeItems.length) return null;
+            let buyAmount = 0, sellAmount = 0, buyCount = 0, sellCount = 0;
+            for (const item of tradeItems) {
+              const amt = finite(item?.amount) ?? (finite(item?.price) && finite(item?.volume) ? item.price * item.volume * 100 : 0);
+              const side = String(item?.side || item?.direction || item?.type || "");
+              if (/买|B|up|in/i.test(side)) { buyAmount += amt; buyCount += 1; }
+              else if (/卖|S|down|out/i.test(side)) { sellAmount += amt; sellCount += 1; }
+            }
+            return {
+              count: tradeItems.length,
+              buyCount,
+              sellCount,
+              buyWan: round(buyAmount / 1e4, 1),
+              sellWan: round(sellAmount / 1e4, 1),
+              netWan: round((buyAmount - sellAmount) / 1e4, 1)
+            };
+          })();
+      const tapeRaw = tape ? {
+        buyRatioPct: round(finite(tape.commissionRatio ?? tape.buyRatio ?? tape.bidRatio)),
+        outerVol: finite(tape.outerVolume ?? tape.outerVol),
+        innerVol: finite(tape.innerVolume ?? tape.innerVol)
+      } : null;
+      const tapeSummary = tapeRaw && (tapeRaw.buyRatioPct !== null || tapeRaw.outerVol !== null || tapeRaw.innerVol !== null) ? tapeRaw : null;
+      if (!shareholders && !margin && !bigTradeSummary && !tapeSummary) {
+        throw toolError("未取到股东户数、融资融券或盘口大单数据");
+      }
+      const name = clip(f10?.company?.name || nameOf(security.code) || security.code, 12);
+      const parts = [];
+      if (shareholders?.chipDispersionSummary) parts.push(clip(shareholders.chipDispersionSummary, 48));
+      if (margin?.balanceYi !== null && margin?.balanceYi !== undefined) {
+        const net3d = finite(margin.netBuy3dYi);
+        parts.push(`融资余额 ${margin.balanceYi}亿(3日净买 ${net3d !== null ? `${net3d >= 0 ? "+" : ""}${net3d}` : "--"}亿)`);
+      }
+      if (shareholders?.nearTermUnlockRisk) parts.push("近半年有较大限售解禁");
+      if (bigTradeSummary) parts.push(`大单${bigTradeSummary.count}笔(净${bigTradeSummary.netWan >= 0 ? "+" : ""}${bigTradeSummary.netWan}万)`);
+      return {
+        summary: `${name} 筹码与杠杆：${parts.join("；") || "已读取"}`,
+        data: {
+          code: security.code,
+          name,
+          shareholders,
+          margin,
+          bigTrades: bigTradeSummary,
+          tape: tapeSummary
+        }
+      };
+    },
+
     async global_markets() {
       if (typeof sources.globalMarkets !== "function") throw toolError("全球市场数据暂不可用");
       const value = await cached("global-markets", () => source("globalMarkets"));
@@ -756,6 +881,67 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
     dragon_tiger: () => reviewSkillTool("dragon_tiger", {}, "龙虎榜"),
     anomalies: args => reviewSkillTool("anomalies", { top: intArg(args?.top, 4, 20, 12) }, "异动解读"),
 
+    async market_fund_flow(args) {
+      if (typeof sources.marketFundFlow !== "function") throw toolError("市场资金流向暂不可用");
+      const rawScope = String(args?.scope || "industry").trim().toLowerCase();
+      const scope = ["industry", "concept", "stock"].includes(rawScope) ? rawScope : "industry";
+      const scopeLabel = scope === "concept" ? "概念" : scope === "stock" ? "个股" : "行业";
+      const snap = await cached(`market-fund-flow:${scope}`, () => source("marketFundFlow", { scope }));
+      if (!snap || (!snap.market && !(snap.inflows?.length) && !(snap.outflows?.length))) {
+        throw toolError("同花顺市场资金流向暂时没取到");
+      }
+      const m = snap.market;
+      const marketSummary = m ? {
+        name: clip(m.name || "同花顺全A", 12),
+        updateTime: clip(m.updateTime || "", 16),
+        totalAmountYi: yi(finite(m.totalAmount)),
+        mainInflowYi: yi(finite(m.mainInflow)),
+        mainOutflowYi: yi(finite(m.mainOutflow)),
+        mainNetYi: yi(finite(m.mainNet)),
+        mainInflowRatioPct: round(finite(m.mainInflowRatio), 1),
+        tiers: take(m.tiers, 4).map(t => ({
+          id: t.id,
+          label: clip(t.label, 8),
+          inflowYi: yi(finite(t.inflow)),
+          outflowYi: yi(finite(t.outflow)),
+          netYi: yi(finite(t.net))
+        }))
+      } : null;
+      const mapRow = row => ({
+        code: String(row.code || ""),
+        name: clip(row.name, 14),
+        changePct: round(finite(row.changePct)),
+        inflowYi: yi(finite(row.inflow)),
+        outflowYi: yi(finite(row.outflow)),
+        netInflowYi: yi(finite(row.netInflow)),
+        ...(row.leaderName && scope !== "stock" ? { leader: `${clip(row.leaderName, 10)}(${finite(row.leaderChangePct) !== null ? `${row.leaderChangePct > 0 ? "+" : ""}${round(row.leaderChangePct)}%` : "--"})` } : {}),
+        ...(scope === "stock" && finite(row.latest) !== null ? { latest: round(row.latest) } : {})
+      });
+      const inflows = take(snap.inflows, 8).map(mapRow);
+      const outflows = take(snap.outflows, 8).map(mapRow);
+      const parts = [];
+      if (marketSummary?.mainNetYi !== null && marketSummary?.mainNetYi !== undefined) {
+        parts.push(`全A主力净流 ${marketSummary.mainNetYi >= 0 ? "+" : ""}${marketSummary.mainNetYi}亿`);
+      }
+      if (inflows.length) {
+        parts.push(`${scopeLabel}净流入前3：${inflows.slice(0, 3).map(i => `${i.name}(${i.netInflowYi !== null ? `${i.netInflowYi >= 0 ? "+" : ""}${i.netInflowYi}亿` : "--"})`).join("、")}`);
+      }
+      if (outflows.length) {
+        parts.push(`净流出前3：${outflows.slice(0, 3).map(i => `${i.name}(${i.netInflowYi !== null ? `${i.netInflowYi}亿` : "--"})`).join("、")}`);
+      }
+      return {
+        summary: `同花顺资金流向：${parts.join("；") || "已读取"}`,
+        data: {
+          scope,
+          source: clip(snap.source || "同花顺资金流向", 20),
+          fetchedAt: snap.fetchedAt || "",
+          market: marketSummary,
+          inflows,
+          outflows
+        }
+      };
+    },
+
     async my_portfolio(args) {
       if (typeof sources.myPortfolio !== "function") throw toolError("本机持仓与自选上下文暂不可用");
       const code = String(args?.code || "").match(/\d{6}/)?.[0] || "";
@@ -763,15 +949,16 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
       if (!raw || raw.ok === false) throw toolError(raw?.summary || "本机持仓与自选上下文暂不可用");
       const rawHoldings = Array.isArray(raw.holdings) ? raw.holdings : [];
       const totalCost = rawHoldings.reduce((sum, item) => {
-        const shares = finite(Number(item?.shares));
-        const cost = finite(Number(item?.costPrice));
+        const shares = strictNum(item?.shares);
+        const cost = strictNum(item?.costPrice);
         return shares !== null && shares > 0 && cost !== null && cost > 0 ? sum + shares * cost : sum;
       }, 0);
       const allHoldings = take(rawHoldings, 40).filter(item => /^\d{6}$/.test(String(item?.code || ""))).map(item => {
-        const shares = finite(Number(item?.shares));
-        const costPrice = round(finite(Number(item?.costPrice)));
-        const explicitWeight = finite(Number(item?.weightPct));
-        const weightPct = explicitWeight !== null ? round(explicitWeight, 1)
+        const shares = strictNum(item?.shares);
+        const rawCost = strictNum(item?.costPrice);
+        const costPrice = rawCost !== null && rawCost > 0 ? round(rawCost) : null;
+        const explicitWeight = strictNum(item?.weightPct);
+        const weightPct = explicitWeight !== null && explicitWeight > 0 ? round(explicitWeight, 1)
           : totalCost > 0 && shares !== null && shares > 0 && costPrice !== null && costPrice > 0 ? round((shares * costPrice / totalCost) * 100, 1) : null;
         remember(item.code, item.name);
         return {

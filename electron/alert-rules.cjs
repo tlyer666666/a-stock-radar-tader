@@ -150,17 +150,21 @@ function evaluateIndicator(rule, rows) {
  * 任一项缺失就只用另一项并标注；两项都缺返回 null（不判断）。
  */
 function marketLight(board) {
-  const indices = (board?.indices || []).filter(item => ["000001", "399001", "399006", "000300"].includes(item.code) && finite(item.changePct) !== null);
+  const indices = (board?.indices || [])
+    .filter(item => ["000001", "399001", "399006", "000300"].includes(item?.code))
+    .map(item => ({ ...item, changePct: finite(item.changePct) }))
+    .filter(item => item.changePct !== null);
   const totals = board?.totals;
-  const indexScore = indices.length ? Math.max(0, Math.min(100, 50 + indices.reduce((sum, item) => sum + item.changePct, 0) / indices.length * 20)) : null;
+  const avgIndex = indices.length ? indices.reduce((sum, item) => sum + item.changePct, 0) / indices.length : null;
+  const indexScore = avgIndex !== null ? Math.max(0, Math.min(100, 50 + avgIndex * 20)) : null;
   const up = finite(totals?.up), down = finite(totals?.down);
   const breadthScore = up !== null && down !== null && up + down > 0 ? up / (up + down) * 100 : null;
-  const parts = [indexScore, breadthScore].filter(value => value !== null);
+  const parts = [indexScore, breadthScore].filter(value => value !== null && Number.isFinite(value));
   if (!parts.length) return null;
   const score = Math.round(parts.reduce((a, b) => a + b, 0) / parts.length);
   const status = score >= 60 ? "green" : score >= 40 ? "yellow" : "red";
   return { score, status, label: { green: "绿灯", yellow: "黄灯", red: "红灯" }[status], partial: parts.length < 2, tradingDate: String(board?.tradingDate || ""),
-    detail: `指数平均 ${indices.length ? `${(indices.reduce((sum, item) => sum + item.changePct, 0) / indices.length).toFixed(2)}%` : "未取到"}，上涨 ${up ?? "--"} / 下跌 ${down ?? "--"}` };
+    detail: `指数平均 ${avgIndex !== null ? `${avgIndex.toFixed(2)}%` : "未取到"}，上涨 ${up ?? "--"} / 下跌 ${down ?? "--"}` };
 }
 
 function normalizeRule(raw, { id } = {}) {
@@ -293,7 +297,14 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
     if (!existing && state.rules.length >= MAX_RULES) throw Object.assign(new Error(`最多 ${MAX_RULES} 条规则`), { code: "ALERT_INVALID" });
     const rule = normalizeRule(input, { id: existing?.id || id() });
     rule.createdAt = existing?.createdAt || new Date(now()).toISOString();
-    if (existing) state.rules[state.rules.indexOf(existing)] = rule; else state.rules.unshift(rule);
+    if (existing) {
+      const ruleChanged = existing.type !== rule.type || existing.scope !== rule.scope || existing.code !== rule.code
+        || existing.cooldownHours !== rule.cooldownHours || JSON.stringify(existing.params) !== JSON.stringify(rule.params);
+      if (ruleChanged) {
+        for (const key of Object.keys(state.cooldowns || {})) if (key.startsWith(`${existing.id}|`)) delete state.cooldowns[key];
+      }
+      state.rules[state.rules.indexOf(existing)] = rule;
+    } else state.rules.unshift(rule);
     save(state);
     return list();
   }

@@ -9,9 +9,14 @@ export function cleanSecurityCode(code: string): string {
   return String(code || "").trim();
 }
 
+export function isExchangeFundCode(code: string): boolean {
+  const clean = cleanSecurityCode(code);
+  return /^(?:5(?:0|1|2|6|8)\d{4}|159\d{3}|16\d{4}|184\d{3})$/.test(clean);
+}
+
 export function inferAssetType(code: string): NonNullable<Security["assetType"]> {
   const clean = cleanSecurityCode(code);
-  if (/^5\d{5}$/.test(clean) || /^159\d{3}$/.test(clean)) return "etf";
+  if (isExchangeFundCode(clean) || /^5\d{5}$/.test(clean)) return "etf";
   if (SH_CONVERTIBLE_RE.test(clean) || SZ_CONVERTIBLE_RE.test(clean)) return "convertibleBond";
   return "stock";
 }

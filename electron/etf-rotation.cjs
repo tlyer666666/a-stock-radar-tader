@@ -246,7 +246,7 @@ function buildReport(seriesInput, rawConfig = {}, { names = {}, failed = [], una
   };
   const strategy = metrics(result.equity, result.dates);
   const bench = metrics(result.benchmark, result.dates);
-  const short = !strategy || strategy.years < 1;
+  const short = !strategy || strategy.annualPct === null;
   if (short) warnings.push("可回测区间不足 1 年，年化类指标没有参考意义，只保留最新信号");
   // 参数平原：只改动量窗口，统一从最晚的起点算，区间不足 1 年的窗口不列。
   const sweep = [];
@@ -258,7 +258,7 @@ function buildReport(seriesInput, rawConfig = {}, { names = {}, failed = [], una
       const from = run.dates.findIndex(date => date >= start);
       if (from < 0) continue;
       const m = metrics(run.equity.slice(from), run.dates.slice(from));
-      if (m && m.years >= 1) sweep.push({ lookback, annualPct: m.annualPct, maxDrawdownPct: m.maxDrawdownPct, sharpe: m.sharpe, current: lookback === config.lookback });
+      if (m && m.annualPct !== null) sweep.push({ lookback, annualPct: m.annualPct, maxDrawdownPct: m.maxDrawdownPct, sharpe: m.sharpe, current: lookback === config.lookback });
     }
   }
   const step = Math.max(1, Math.ceil(result.dates.length / 240));

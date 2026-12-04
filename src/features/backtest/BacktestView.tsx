@@ -138,11 +138,14 @@ export function BacktestView({
           item.record.rawResult?.tradeExecutionReadiness || item.record.rawResult?.executionReadiness
         )
         : null;
-      const projectedNetEdge = Number(recordMetrics?.projectedNetEdge);
+      const rawEdge = recordMetrics?.projectedNetEdge;
+      const projectedNetEdge = rawEdge !== null && rawEdge !== undefined && rawEdge !== "" && Number.isFinite(Number(rawEdge))
+        ? Number(rawEdge)
+        : Number.NEGATIVE_INFINITY;
       return {
         ...item,
         readiness,
-        projectedNetEdge: Number.isFinite(projectedNetEdge) ? projectedNetEdge : Number.NEGATIVE_INFINITY
+        projectedNetEdge
       };
     })
     .sort((left, right) => {
@@ -505,6 +508,7 @@ export function BacktestView({
     securityInput.trim() !== formatSecurityInput(selectedSecurity, draft.securityCode)
   );
   const format = (value: unknown, digits = 2) => {
+    if (value === null || value === undefined || value === "" || typeof value === "boolean") return "--";
     const number = Number(value);
     return Number.isFinite(number) ? number.toFixed(digits) : "--";
   };
@@ -1252,7 +1256,7 @@ export function BacktestView({
                   <div className="backtest-kv"><span>止盈距离</span><b>{executionPlan.takeProfitPercent}%</b></div>
                   <div className="backtest-kv"><span>风险收益比</span><b>{executionPlan.riskRewardRatio.toFixed(1)}</b></div>
                   <div className="backtest-kv"><span>预计持仓期</span><b>{executionPlan.estimatedHoldingBars} 根</b></div>
-                  <div className="backtest-kv"><span>预期净收益</span><b>{fmt(executionPlan.expectedNetEdge)}%</b></div>
+                  <div className="backtest-kv"><span>预期净收益</span><b>{typeof executionPlan.expectedNetEdge === "number" && Number.isFinite(executionPlan.expectedNetEdge) ? `${fmt(executionPlan.expectedNetEdge)}%` : "--"}</b></div>
                   <div className="backtest-kv"><span>执行置信度</span><b>{executionPlan.confidence}</b></div>
                 </div>
                 <div className="execution-reasons">
@@ -1460,7 +1464,7 @@ export function BacktestView({
                           <p>{recordReadiness.recommendation}</p>
                           <p>
                             样本外：{record.metrics?.oosSampleCount ?? "--"} 条 |
-                            净边际：{fmt(typeof record.metrics?.oosProjectedNetEdge === "number" ? record.metrics.oosProjectedNetEdge : null)}% |
+                            净边际：{typeof record.metrics?.oosProjectedNetEdge === "number" && Number.isFinite(record.metrics.oosProjectedNetEdge) ? `${fmt(record.metrics.oosProjectedNetEdge)}%` : "--"} |
                             过拟合风险：{overfitRiskLabel(record.metrics?.overfitRisk)}
                           </p>
                           {(() => {

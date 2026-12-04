@@ -699,7 +699,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
       )}
       {researchView && workflowBar("signals")}
       {researchView && (
-        <WorkspaceErrorBoundary key={view} label="策略选股" onReturnHome={returnToSignals}>
+        <WorkspaceErrorBoundary key="research-signals" label="策略选股" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
             <StrategySignalsView
               live={live}
@@ -711,7 +711,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               onBatchAddFavorites={addFavoriteSecurities ? (secs) => { void addFavoriteSecurities(secs); } : undefined}
               onBatchCompare={onBatchCompare}
               onShowToast={showToast}
-              onOpen={(stock: Security, queue?: Security[]) => openAnalysis(stock, { view: "signals", label: "返回策略选股" }, queue)}
+              onOpen={(stock: Security, queue?: Security[]) => openAnalysis(stock, originForView(view), queue)}
               onOpenAiPicks={() => navigateTo("ai-picks")}
             />
           </Suspense>
@@ -776,7 +776,8 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               api={tAssistant}
               holdings={holdings}
               live={live}
-              onSyncCostToHolding={(code, shares, newCost, name) => {
+              privacyMask={privacyMask}
+              onSyncCostToHolding={(code, shares, newCost, name, remainingSellable) => {
                 const clampedCost = clampHoldingCostPrice(newCost);
                 const safeShares = Math.max(1, Math.round(shares));
                 return saveHoldings(items => {
@@ -787,9 +788,11 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
                         ? {
                             ...item,
                             shares: safeShares,
-                            ...(typeof item.sellableShares === "number" && Number.isFinite(item.sellableShares)
-                              ? { sellableShares: Math.max(0, Math.min(Math.floor(item.sellableShares), safeShares)) }
-                              : {}),
+                            ...(typeof remainingSellable === "number" && Number.isFinite(remainingSellable)
+                              ? { sellableShares: Math.max(0, Math.min(Math.floor(remainingSellable), safeShares)) }
+                              : typeof item.sellableShares === "number" && Number.isFinite(item.sellableShares)
+                                ? { sellableShares: Math.max(0, Math.min(Math.floor(item.sellableShares), safeShares)) }
+                                : {}),
                             costPrice: clampedCost,
                             updatedAt: nowIso
                           }
@@ -850,6 +853,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           </WorkspaceErrorBoundary>
         </div>
       )}
+      {view === "backtest" && workflowBar("backtest")}
       {(portfolioActive || portfolioMounted) && (
         <div hidden={!portfolioActive}>
           <WorkspaceErrorBoundary key="portfolio" label="组合回测" onReturnHome={() => navigateTo("signals")}>
@@ -867,7 +871,6 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           </WorkspaceErrorBoundary>
         </div>
       )}
-      {view === "backtest" && workflowBar("backtest")}
       {view === "backtest" && backtestCenterMode === "leaderboard" && (
         <WorkspaceErrorBoundary key="leaderboard" label="策略实测榜" onReturnHome={() => navigateTo("signals")}>
           <Suspense fallback={<LoadingState />}>

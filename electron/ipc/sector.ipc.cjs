@@ -29,8 +29,11 @@ function registerSectorIpc({
   );
   handleTrustedIpc("market:sector-strength", async (_, options = {}) => {
     const board = await getSectorStrengthBoard({ ...settingsForService(), forceRefresh: options?.forceRefresh === true });
-    if (Array.isArray(board) && board.length && typeof recordExternalFactorSnapshot === "function") {
-      recordExternalFactorSnapshot({ sectorBoard: board });
+    const rows = Array.isArray(board)
+      ? board
+      : (Array.isArray(board?.industries) ? board.industries : []);
+    if (rows.length && typeof recordExternalFactorSnapshot === "function") {
+      recordExternalFactorSnapshot({ sectorBoard: rows });
     }
     return board;
   });

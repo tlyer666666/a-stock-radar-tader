@@ -183,7 +183,7 @@ function normalizeThsLimitUpItem(item = {}, date = "", dataProvider = "ths_publi
 }
 
 function mergeThsAndEastmoneyLimitPool(thsPool, eastmoneyPool) {
-  const hasFiniteValue = (value) => value !== null && value !== undefined && Number.isFinite(Number(value));
+  const hasFiniteValue = (value) => (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) && Number.isFinite(Number(value));
   const thsRows = Array.isArray(thsPool?.pool) ? thsPool.pool : [];
   const eastRows = Array.isArray(eastmoneyPool?.pool) ? eastmoneyPool.pool : [];
   const eastByCode = new Map(eastRows.map((item) => [String(item.code || ""), item]));
@@ -245,8 +245,16 @@ function mergeThsAndEastmoneyLimitPool(thsPool, eastmoneyPool) {
     const code = String(eastItem.code || "");
     if (!code || mergedCodes.has(code)) continue;
     mergedCodes.add(code);
+    const eastSealed = hasFiniteValue(eastItem.sealedAmount) && Number(eastItem.sealedAmount) > 0
+      ? Number(eastItem.sealedAmount)
+      : null;
+    const eastFloat = hasFiniteValue(eastItem.floatMarketCap) && Number(eastItem.floatMarketCap) > 0
+      ? Number(eastItem.floatMarketCap)
+      : null;
     rows.push({
       ...eastItem,
+      sealedAmount: eastSealed,
+      sealFloatRatio: eastSealed !== null && eastFloat !== null ? eastSealed / eastFloat : null,
       dataProvider: "eastmoney_topic_pool",
       primaryProviderMissing: true
     });
@@ -257,6 +265,7 @@ function mergeThsAndEastmoneyLimitPool(thsPool, eastmoneyPool) {
   const providers = ["ths_public_limit_up", "eastmoney_topic_pool"];
   return {
     ...thsPool,
+    serverTradingDate: thsPool?.serverTradingDate || eastmoneyPool?.serverTradingDate || "",
     fetchedAt: [thsPool?.fetchedAt, eastmoneyPool?.fetchedAt]
       .filter(Boolean)
       .sort()
@@ -325,6 +334,7 @@ async function thsTopicPoolForDate(compactDate, type = "limit") {
         fetchedAt: new Date().toISOString(), total: 0, provider: endpoint.provider, pool: [] };
     }
     const items = Array.isArray(json.data.info) ? json.data.info : [];
+    if (!items.length) break;
     total = Number(json?.data?.page?.total || items.length || 0);
     rows.push(...items);
     page += 1;
@@ -400,7 +410,19 @@ async function topicPoolForDate(date, type = "limit", options = {}) {
       total: Number(json?.data?.tc || json?.data?.pool?.length || 0),
       provider: "eastmoney_topic_pool",
       pool: (json?.data?.pool || [])
-        .map((item) => decorateLimitPoolItem(item, actualDate))
+        .map((item) => {
+          const decorated = decorateLimitPoolItem(item, actualDate);
+          const validSeal = Number.isFinite(Number(decorated.sealedAmount)) && Number(decorated.sealedAmount) > 0
+            ? Number(decorated.sealedAmount)
+            : null;
+          return {
+            ...decorated,
+            sealedAmount: validSeal,
+            sealFloatRatio: validSeal !== null && Number(decorated.floatMarketCap) > 0
+              ? validSeal / Number(decorated.floatMarketCap)
+              : null
+          };
+        })
         .filter((item) => isAStockCode(item.code) && !isRiskStockName(item.name))
     };
   };
@@ -463,7 +485,7 @@ async function recentLimitUpPools(count = 1, options = {}) {
   const dates = selectLimitUpTradingDates(today, dateConfirmationPool, benchmarkDates, targetCount);
   if (!dates.length && currentError) throw currentError;
   const pools = await Promise.all(dates.map((date) => {
-    if (currentPool && displayDate(currentPool.date) === date) return currentPool;
+    if (currentPool && displayDate(currentPool.date) === date) return dateConfirmationPool || currentPool;
     return topicPoolForDate(date, "limit", {
       ...options,
       forceRefresh: false

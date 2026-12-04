@@ -4,9 +4,10 @@ import { formatRemind, mentionedStockCodes, type Note, type NoteCondition, type 
 import { AgentMarkdown } from "../ai-agent/AnswerMarkdown";
 import { stanceTone } from "../ai-agent/agentModel";
 import { openAgentConversation } from "../ai-agent/useAgentConversation";
+import { inferAssetType } from "../../domain/securityIdentifiers";
 import type { NotesApi } from "./useNotes";
 
-export const securityOf = (stock: NoteStock): Security => ({ code: stock.code, name: stock.name, secid: stock.secid, assetType: "stock" });
+export const securityOf = (stock: NoteStock): Security => ({ code: stock.code, name: stock.name, secid: stock.secid, assetType: inferAssetType(stock.code) });
 
 export function AiButton({ note, api, primary = false }: { note: Note; api: NotesApi; primary?: boolean }) {
   if (!window.stockApi?.ai?.agent) return null;

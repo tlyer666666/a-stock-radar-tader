@@ -11,12 +11,26 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { isOnePriceLimitUpEntry, isClosingLimitDownExit } = require("./price-limit-rules.cjs");
+const { intervalPriceBasisIssue } = require("./quant-history-safety.cjs");
 
 const COST_PERCENT = 0.25;
 const MAX_PLANS = 400;
 
 function limitRateFor(code) {
   return /^(30|68)/.test(String(code)) ? 0.2 : /^(8|4|92)/.test(String(code)) ? 0.3 : 0.1;
+}
+
+function hasVerifiedBasisIssue(rows, idx, code, name = "") {
+  const issue = intervalPriceBasisIssue(rows, idx, idx, code, name);
+  return Boolean(issue && issue.source !== "unexplained_price_discontinuity");
+}
+
+function isLockedLimitDownAtOpen(previousClose, bar, code, name = "") {
+  if (!bar) return false;
+  const open = Number(bar.open), high = Number(bar.high), low = Number(bar.low);
+  if (!(open > 0 && Number.isFinite(open) && Number.isFinite(high) && Number.isFinite(low))) return false;
+  return Math.abs(high - low) < 0.001 && isClosingLimitDownExit(previousClose, bar, code, name);
 }
 
 /** 按日线核对一只计划股票。rows 为该股完整日线（升序），signalDate 为计划生成日（收盘后）。 */
@@ -34,15 +48,22 @@ function settlePick(pick, rows, signalDate, holdDays) {
   if (!(signalClose > 0 && Number.isFinite(signalClose) && open > 0 && Number.isFinite(open))) {
     return { status: "pending", note: "次日行情数据不完整" };
   }
+  if (hasVerifiedBasisIssue(rows, index + 1, pick.code, pick.name || "")) {
+    return { status: "skipped", reason: "次日存在除权除息未复权跳变，跳过失真核对", entryDate: entry.date };
+  }
   const limitUp = signalClose * (1 + limitRateFor(pick.code)) * 0.998;
-  if (Number.isFinite(entryHigh) && Number.isFinite(entryLow) && open === entryHigh && entryLow === entryHigh && open >= limitUp) {
+  if (
+    isOnePriceLimitUpEntry(signalClose, entry, pick.code, pick.name || "") ||
+    (Number.isFinite(entryHigh) && Number.isFinite(entryLow) && open === entryHigh && entryLow === entryHigh && open >= limitUp)
+  ) {
     return { status: "skipped", reason: "次日一字涨停，买不到", entryDate: entry.date };
   }
   if (Number.isFinite(pick.maxBuyPrice) && pick.maxBuyPrice > 0 && open > pick.maxBuyPrice) {
     return { status: "skipped", reason: `次日高开到 ${open.toFixed(2)}，超过最高买入价 ${pick.maxBuyPrice.toFixed(2)}，按规则不追`, entryDate: entry.date };
   }
   for (let k = 0; k < days; k++) {
-    const row = rows[index + 1 + k];
+    const barIndex = index + 1 + k;
+    const row = rows[barIndex];
     if (!row) {
       const prevClose = Number(rows[index + k]?.close);
       return { status: "holding", entryDate: entry.date, entryPrice: open, heldDays: k, lastClose: prevClose > 0 && Number.isFinite(prevClose) ? prevClose : null };
@@ -51,18 +72,60 @@ function settlePick(pick, rows, signalDate, holdDays) {
     if (!(close > 0 && Number.isFinite(close))) {
       return { status: "holding", entryDate: entry.date, entryPrice: open, heldDays: k, lastClose: null, note: "等待补全日线" };
     }
+    if (k > 0 && hasVerifiedBasisIssue(rows, barIndex, pick.code, pick.name || "")) {
+      return { status: "skipped", reason: "持仓期内发生除权除息未复权跳变，不按失真原价结算", entryDate: entry.date };
+    }
     if (k < days - 1 && Number.isFinite(pick.stopPrice) && pick.stopPrice > 0 && close < pick.stopPrice) {
-      const next = rows[index + 2 + k];
+      let exitIdx = barIndex + 1;
+      while (rows[exitIdx] && isLockedLimitDownAtOpen(rows[exitIdx - 1]?.close, rows[exitIdx], pick.code, pick.name || "")) {
+        if (hasVerifiedBasisIssue(rows, exitIdx, pick.code, pick.name || "")) {
+          return { status: "skipped", reason: "止损离场前发生除权除息未复权跳变，不按失真原价结算", entryDate: entry.date };
+        }
+        exitIdx += 1;
+      }
+      const next = rows[exitIdx];
       const nextOpen = Number(next?.open);
       if (!next || !(nextOpen > 0 && Number.isFinite(nextOpen))) {
-        return { status: "holding", entryDate: entry.date, entryPrice: open, heldDays: k + 1, lastClose: close, note: "已跌破止损，次日开盘卖出" };
+        const lastRow = rows[exitIdx - 1] || row;
+        const lastPx = Number(lastRow?.close);
+        return {
+          status: "holding",
+          entryDate: entry.date,
+          entryPrice: open,
+          heldDays: exitIdx - (index + 1),
+          lastClose: lastPx > 0 && Number.isFinite(lastPx) ? lastPx : close,
+          note: exitIdx > barIndex + 1 ? "跌停封死暂无法卖出，等待开板交易日" : "已跌破止损，次日开盘卖出"
+        };
+      }
+      if (hasVerifiedBasisIssue(rows, exitIdx, pick.code, pick.name || "")) {
+        return { status: "skipped", reason: "止损离场日发生除权除息未复权跳变，不按失真原价结算", entryDate: entry.date };
       }
       const ret = (nextOpen / open - 1) * 100 - COST_PERCENT;
       return { status: "closed", how: "stop", entryDate: entry.date, entryPrice: open, exitDate: next.date, exitPrice: nextOpen, returnPercent: Math.round(ret * 100) / 100 };
     }
     if (k === days - 1) {
-      const ret = (close / open - 1) * 100 - COST_PERCENT;
-      return { status: "closed", how: "time", entryDate: entry.date, entryPrice: open, exitDate: row.date, exitPrice: close, returnPercent: Math.round(ret * 100) / 100 };
+      let exitIdx = barIndex;
+      while (rows[exitIdx] && isClosingLimitDownExit(rows[exitIdx - 1]?.close, rows[exitIdx], pick.code, pick.name || "")) {
+        exitIdx += 1;
+        if (!rows[exitIdx]) {
+          const lockedClose = Number(rows[exitIdx - 1]?.close);
+          return {
+            status: "holding",
+            entryDate: entry.date,
+            entryPrice: open,
+            heldDays: exitIdx - (index + 1),
+            lastClose: lockedClose > 0 && Number.isFinite(lockedClose) ? lockedClose : close,
+            note: "到期日收盘跌停无法卖出，顺延等待开板"
+          };
+        }
+        if (hasVerifiedBasisIssue(rows, exitIdx, pick.code, pick.name || "")) {
+          return { status: "skipped", reason: "到期顺延期间发生除权除息未复权跳变，不按失真原价结算", entryDate: entry.date };
+        }
+      }
+      const exitRow = rows[exitIdx];
+      const exitClose = Number(exitRow?.close);
+      const ret = (exitClose / open - 1) * 100 - COST_PERCENT;
+      return { status: "closed", how: "time", entryDate: entry.date, entryPrice: open, exitDate: exitRow.date, exitPrice: exitClose, returnPercent: Math.round(ret * 100) / 100 };
     }
   }
   return { status: "pending" };

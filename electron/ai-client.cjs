@@ -118,19 +118,166 @@ function* extractBalancedJsonCandidates(text) {
   }
 }
 
-/** 从模型回复里取出 JSON：容忍 ```json 代码块和前后多余文字。 */
+/**
+ * 修复大模型在长段中文 Markdown JSON 字符串里夹杂未转义半角引号（如 "反弹修复段"）或裸换行导致的语法错误。
+ * 仅在标准 JSON.parse 失败时作为 O(N) 兜底运行；修复后仍须通过标准 JSON.parse 严格校验。
+ */
+function repairJsonStringLiterals(text) {
+  if (!text || text.length > 120_000 || !text.includes("\"")) return null;
+  const firstBrace = text.indexOf("{");
+  const firstBracket = text.indexOf("[");
+  const start = firstBrace === -1 ? firstBracket : firstBracket === -1 ? firstBrace : Math.min(firstBrace, firstBracket);
+  if (start === -1) return null;
+  const end = Math.max(text.lastIndexOf("}"), text.lastIndexOf("]"));
+  if (end <= start) return null;
+  const body = text.slice(start, end + 1);
+
+  const skipWs = idx => {
+    let k = idx;
+    while (k < body.length) {
+      const c = body[k];
+      if (c === " " || c === "\t" || c === "\n" || c === "\r") k += 1;
+      else break;
+    }
+    return k;
+  };
+  const isValueTokenStart = ch => (
+    ch === "\"" || ch === "{" || ch === "[" || ch === "-" || ch === "t" || ch === "f" || ch === "n"
+    || (ch >= "0" && ch <= "9")
+  );
+
+  const isValidQuotedKeyAt = pos => {
+    if (body[pos] !== "\"") return false;
+    let p = pos + 1;
+    while (p < body.length) {
+      const c = body[p];
+      if (c === "\\") { p += 2; continue; }
+      if (c === "\n" || c === "\r") return false;
+      if (c === "\"") {
+        const afterKey = skipWs(p + 1);
+        return body[afterKey] === ":";
+      }
+      if (p - pos > 64) return false;
+      p += 1;
+    }
+    return false;
+  };
+
+  const stack = [];
+  let inString = false;
+  let stringKind = "val";
+  let escaped = false;
+  let out = "";
+
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        out += ch;
+        continue;
+      }
+      if (ch === "\\") {
+        const nextEsc = body[i + 1];
+        const validEsc = nextEsc === "\"" || nextEsc === "\\" || nextEsc === "/"
+          || nextEsc === "b" || nextEsc === "f" || nextEsc === "n" || nextEsc === "r" || nextEsc === "t"
+          || (nextEsc === "u" && /^[0-9a-fA-F]{4}$/.test(body.slice(i + 2, i + 6)));
+        if (validEsc) {
+          escaped = true;
+          out += ch;
+        } else {
+          out += "\\\\";
+        }
+        continue;
+      }
+      if (ch === "\n") { out += "\\n"; continue; }
+      if (ch === "\r") { out += "\\r"; continue; }
+      if (ch === "\t") { out += "\\t"; continue; }
+      if (ch === "\"") {
+        const k = skipWs(i + 1);
+        const next = body[k];
+        const top = stack[stack.length - 1];
+        let closesString = false;
+        if (stringKind === "key") {
+          closesString = next === ":";
+        } else if (!top) {
+          closesString = k >= body.length;
+        } else if (next === top.close || k >= body.length) {
+          closesString = true;
+        } else if (next === ",") {
+          const m = skipWs(k + 1);
+          const afterComma = body[m];
+          closesString = top.close === "}"
+            ? (afterComma === "}" || isValidQuotedKeyAt(m))
+            : (isValueTokenStart(afterComma) || afterComma === "]");
+        }
+        if (closesString) {
+          inString = false;
+          if (top) top.state = stringKind === "key" ? "expectColon" : "expectCommaOrEnd";
+          out += "\"";
+        } else {
+          out += "\\\"";
+        }
+        continue;
+      }
+      out += ch;
+      continue;
+    }
+
+    if (ch === "\"") {
+      const top = stack[stack.length - 1];
+      inString = true;
+      stringKind = top?.close === "}" && top.state === "expectKeyOrEnd" ? "key" : "val";
+      out += ch;
+      continue;
+    }
+    if (ch === "{") {
+      stack.push({ close: "}", state: "expectKeyOrEnd" });
+    } else if (ch === "[") {
+      stack.push({ close: "]", state: "expectVal" });
+    } else if (ch === "}" || ch === "]") {
+      if (stack.length && stack[stack.length - 1].close === ch) {
+        stack.pop();
+        const parent = stack[stack.length - 1];
+        if (parent && parent.state === "expectVal") parent.state = "expectCommaOrEnd";
+      }
+    } else if (ch === ":") {
+      const top = stack[stack.length - 1];
+      if (top && top.state === "expectColon") top.state = "expectVal";
+    } else if (ch === ",") {
+      const top = stack[stack.length - 1];
+      if (top) top.state = top.close === "}" ? "expectKeyOrEnd" : "expectVal";
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/** 从模型回复里取出 JSON：容忍 ```json 代码块、前后多余文字及中文正文内未转义引号。 */
 function parseModelJson(text) {
   const source = String(text || "").trim();
   const fencedMatches = [...source.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map(match => match[1]);
   const candidates = [...fencedMatches, source];
   for (const candidate of candidates) {
     if (!candidate) continue;
-    try { return JSON.parse(candidate); } catch { /* 再试平衡括号提取 */ }
+    try { return JSON.parse(candidate); } catch { /* 先尝试整段字符串的引号/换行修复，避免平衡扫描误切出内部子数组 */ }
+    const trimmed = candidate.trim();
+    const repairedWhole = (trimmed.startsWith("{") || trimmed.startsWith("[")) ? repairJsonStringLiterals(trimmed) : null;
+    if (repairedWhole) {
+      try { return JSON.parse(repairedWhole); } catch { /* 继续走平衡括号提取 */ }
+    }
     for (const slice of extractBalancedJsonCandidates(candidate)) {
       try { return JSON.parse(slice); } catch { /* 继续尝试下一个候选 */ }
     }
+    const repaired = repairedWhole || repairJsonStringLiterals(candidate);
+    if (repaired) {
+      try { return JSON.parse(repaired); } catch { /* 再试修复后的平衡片段 */ }
+      for (const slice of extractBalancedJsonCandidates(repaired)) {
+        try { return JSON.parse(slice); } catch { /* 继续尝试下一个候选 */ }
+      }
+    }
   }
-  throw aiError("AI 返回的内容不是有效的 JSON，请重试或换一个模型", "AI_BAD_JSON");
+  throw Object.assign(aiError("AI 返回的内容不是有效的 JSON，请重试或换一个模型", "AI_BAD_JSON"), { rawText: source });
 }
 
 function statusMessage(status) {
@@ -417,9 +564,9 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
           throw fail(failure, failure.cooldownMs);
         }
         if (status === 400 && index < attempts.length - 1) continue;
-        // 已带明确错误码/类型的（超时停滞、响应过大、内容非法）原样上抛，
-        // 只有真正的传输故障才包装成连接失败——否则按 code 分支的逻辑永远不会触发。
-        if (typeof error?.code === "string" && /^[A-Z][A-Z0-9_]{1,63}$/.test(error.code)) throw fail(error);
+        // 已带明确应用级错误码（超时停滞、响应过大、内容非法、公网限制、队列满等）原样上抛，
+        // 系统级底层网络异常码（ECONNREFUSED / ENOTFOUND / ECONNRESET 等）落入下方包装成 AI_HTTP。
+        if (typeof error?.code === "string" && /^(?:AI_[A-Z0-9_]+|RESPONSE_TOO_LARGE|QUEUE_(?:FULL|TIMEOUT)|PUBLIC_IP_REQUIRED|INVALID_CONTENT_ENCODING)$/.test(error.code)) throw fail(error);
         if (error?.name === "TimeoutError" || error?.code === "ETIMEDOUT") throw error;
         // 连上了但回来的不是 JSON（常见于地址填成了中转站的网页地址）：这不是「连接失败」。
         if (error?.name === "SyntaxError") {
@@ -450,4 +597,4 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
   return { configured, chat, model: () => config().model };
 }
 
-module.exports = { createAiClient, chatCompletionsUrl, parseModelJson, AI_TIMEOUT_MS, createFailureCooldown, sharedFailureCooldown };
+module.exports = { createAiClient, chatCompletionsUrl, parseModelJson, repairJsonStringLiterals, AI_TIMEOUT_MS, createFailureCooldown, sharedFailureCooldown };

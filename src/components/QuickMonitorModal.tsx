@@ -56,6 +56,7 @@ export function QuickMonitorModal({ stock, config, onSave, onClose }: QuickMonit
     >
       <div className="palette-dialog" style={{ maxWidth: 520, padding: 18 }}>
         <StockMonitorEditor
+          key={stock.code}
           stock={{ code: stock.code, name: stock.name }}
           config={config}
           onSave={async (next) => {

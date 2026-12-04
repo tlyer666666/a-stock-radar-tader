@@ -431,9 +431,9 @@ function createTrendMarketData({ sinaPageRetryDelays = [1500, 4000, 8000], fetch
       rows = validateRows(fetched.map(row => ({ date: row.date, open: row.open, close: row.close, high: row.high, low: row.low,
         volume: row.volume, amount: row.amount, amplitude: row.amplitude ?? null,
         change: row.change ?? null, turnover: row.turnover ?? null,
-        ...(row.changePct !== undefined && row.changePct !== null ? { changePct: row.changePct } : {}),
+        ...(row.changePct !== undefined && row.changePct !== null && row.changePct !== "" ? { changePct: row.changePct } : {}),
         ...Object.fromEntries(["preClose", "previousClose", "upperLimit", "lowerLimit", "adjustmentFactor", "adjFactor", "corporateActionUnresolved", "noPriceLimit", "isST"]
-          .filter(key => Object.hasOwn(row, key)).map(key => [key, row[key]])) })), "同花顺");
+          .filter(key => Object.hasOwn(row, key) && row[key] !== undefined && row[key] !== null && row[key] !== "").map(key => [key, row[key]])) })), "同花顺");
       ctx.ths.faults = 0;
       ctx.ths.pausedUntil = 0;
       ctx.ths.lastFaultAt = 0;

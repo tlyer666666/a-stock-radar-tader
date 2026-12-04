@@ -89,6 +89,7 @@ function createLimitSealStream({
   let controller = null;
   let wakeSleep = null;
   let lastChangeAt = 0;
+  let dirty = false;
   let stopped = false;
 
   const cnDate = ms => new Date(ms + 8 * 3600_000).toISOString().slice(0, 10);
@@ -141,6 +142,8 @@ function createLimitSealStream({
 
   function historyOf(code) { return histories.get(code) || []; }
 
+  const isBuySealStatus = status => status === "sealed" || status === "contested";
+
   function remember(code, record) {
     let history = histories.get(code);
     if (!history || (history.length && history.at(-1).date !== record.quoteDate)) {
@@ -148,7 +151,7 @@ function createLimitSealStream({
       histories.set(code, history);
       peaks.delete(code);
     }
-    if (finite(record.sealAmount)) {
+    if (isBuySealStatus(record.status) && finite(record.sealAmount)) {
       const currentPeak = peaks.get(code);
       if (!currentPeak || currentPeak.date !== record.quoteDate || record.sealAmount > currentPeak.amount) {
         peaks.set(code, { date: record.quoteDate, amount: record.sealAmount });
@@ -162,19 +165,22 @@ function createLimitSealStream({
 
   function enrich(code, record, referenceMs = null) {
     const history = historyOf(code);
-    const amounts = history.map(point => point.amount).filter(finite);
+    const sameSideBuy = isBuySealStatus(record.status);
+    const buyAmounts = history.filter(point => isBuySealStatus(point.status)).map(point => point.amount).filter(finite);
     const trackedPeak = peaks.get(code);
-    const historyPeak = amounts.length ? Math.max(...amounts) : null;
-    const peakAmount = trackedPeak && trackedPeak.date === record.quoteDate
-      ? (historyPeak === null ? trackedPeak.amount : Math.max(trackedPeak.amount, historyPeak))
-      : historyPeak;
+    const historyPeak = buyAmounts.length ? Math.max(...buyAmounts) : null;
+    const peakAmount = sameSideBuy
+      ? (trackedPeak && trackedPeak.date === record.quoteDate
+          ? (historyPeak === null ? trackedPeak.amount : Math.max(trackedPeak.amount, historyPeak))
+          : historyPeak)
+      : null;
     const t = finite(referenceMs) ? referenceMs : (Date.parse(record.quoteAt) || now());
-    const ago = [...history].reverse().find(point => point.t <= t - 60_000);
+    const ago = [...history].reverse().find(point => point.t <= t - 60_000 && (sameSideBuy ? isBuySealStatus(point.status) : point.status === record.status));
     const change1mAmount = finite(record.sealAmount) && ago && finite(ago.amount) ? record.sealAmount - ago.amount : null;
     return {
       ...record,
       peakAmount,
-      fromPeakPct: finite(record.sealAmount) && finite(peakAmount) && peakAmount > 0 ? ((record.sealAmount - peakAmount) / peakAmount) * 100 : null,
+      fromPeakPct: sameSideBuy && finite(record.sealAmount) && finite(peakAmount) && peakAmount > 0 ? ((record.sealAmount - peakAmount) / peakAmount) * 100 : null,
       change1mAmount,
       change1mPct: change1mAmount !== null && ago.amount > 0 ? (change1mAmount / ago.amount) * 100 : null
     };
@@ -203,6 +209,7 @@ function createLimitSealStream({
   const fingerprint = record => record ? `${record.quoteDate}|${record.source}|${record.latest}|${record.changePct}|${record.status}|${record.sealLots}|${JSON.stringify(record.bids)}|${JSON.stringify(record.asks)}` : "";
 
   async function pollOnce(signal) {
+    dirty = false;
     if (signal.aborted || controller?.signal !== signal) return false;
     const codes = activeCodes();
     if (!codes.length) return false;
@@ -298,6 +305,7 @@ function createLimitSealStream({
         catch (error) { if (signal.aborted || controller?.signal !== signal) break; log(`limit-seal ${error?.message || error}`); }
         if (signal.aborted || controller?.signal !== signal) break;
         if (!hadCodes && !owners.size) break; // 全部退订：停下，等下一次订阅
+        if (dirty) continue;
         const live = safeInSession();
         const interval = !live ? Math.max(idlePollMs, offSessionPollMs) : now() - lastChangeAt > IDLE_AFTER_MS ? idlePollMs : pollMs;
         const wait = Math.max(Math.max(0, Math.min(50, pollMs)), interval - (now() - started));
@@ -340,7 +348,8 @@ function createLimitSealStream({
       lastChangeAt = now();
       void loop(controller.signal).catch(error => log(`limit-seal loop ${error?.message || error}`));
     } else if (hasNewCode) {
-      // 新切个股或新增订阅代码时立即唤醒空闲休眠，避免等待 5 秒。
+      // 新切个股或新增订阅代码时立即唤醒空闲休眠，并标记 dirty 以防 pollOnce 正在执行时遗漏新股。
+      dirty = true;
       lastChangeAt = now();
       wakeSleep?.();
     }

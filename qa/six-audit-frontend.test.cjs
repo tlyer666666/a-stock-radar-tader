@@ -1,7 +1,7 @@
 'use strict';
 const {test,before,after}=require('node:test');const assert=require('node:assert/strict');
 let server,browser,base;
-before(async()=>{ const {createServer}=await import('vite');server=await createServer({server:{host:'127.0.0.1',port:0},logLevel:'error'}); await server.listen();base=`http://127.0.0.1:${server.httpServer.address().port}/qa/six-audit-frontend-harness.html`;browser=await require('playwright-core').chromium.launch({executablePath:process.env.QA_CHROMIUM_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
+before(async()=>{ const {createServer}=await import('vite');server=await createServer({server:{host:'127.0.0.1',port:0},logLevel:'error'}); await server.listen();base=`http://127.0.0.1:${server.httpServer.address().port}/qa/six-audit-frontend-harness.html`;browser=await require('./chromium-launcher.cjs').launchHeadlessChromium();
 // 冷启动护栏：Vite 首次按需编译依赖图时会整页 reload。首个用例（P1-21）在冷缓存
 // 且机器同时跑其它浏览器套件时，曾出现 5s 默认超时（随后连续两轮均通过）。
 // 这里先用一页把依赖图编译一遍并等 fixture 就绪，避免把冷启动时间算进用例超时。

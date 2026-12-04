@@ -1029,30 +1029,38 @@ function shanghaiTodayDate() {
 function compactExternalSnapshot({ review = null, sectorBoard = null } = {}) {
   const emotion = review?.emotion || null;
   const ladder = review?.ladder || null;
+  const ecology = review?.ecology || null;
   const breadth = review?.breadth || null;
+  const boardRows = Array.isArray(sectorBoard)
+    ? sectorBoard
+    : (Array.isArray(sectorBoard?.industries) ? sectorBoard.industries : []);
   const rawDate = String(review?.date || emotion?.date || ladder?.date || "").slice(0, 10);
-  const date = DATE_RE.test(rawDate) ? rawDate : (Array.isArray(sectorBoard) && sectorBoard.length ? shanghaiTodayDate() : "");
+  const date = DATE_RE.test(rawDate) ? rawDate : (boardRows.length ? shanghaiTodayDate() : "");
   if (!date) return null;
 
-  const sectorNames = Array.isArray(sectorBoard) && sectorBoard.length
-    ? sectorBoard.slice(0, 8).map(item => String(item?.name || "").trim()).filter(Boolean)
-    : Array.isArray(review?.sectors)
-      ? review.sectors.slice(0, 8).map(item => String(item?.name || "").trim()).filter(Boolean)
-      : [];
+  const reviewSectorList = Array.isArray(review?.focusSectors) && review.focusSectors.length
+    ? review.focusSectors
+    : (Array.isArray(review?.sectors) ? review.sectors : []);
+  const sectorNames = boardRows.length
+    ? boardRows.slice(0, 8).map(item => String(item?.name || "").trim()).filter(Boolean)
+    : reviewSectorList.slice(0, 8).map(item => String(item?.name || "").trim()).filter(Boolean);
 
-  const up = finiteOrNull(breadth?.up ?? review?.market?.up, 0);
-  const total = finiteOrNull(breadth?.total ?? review?.market?.total, 0);
-  const advanceRatio = up !== null && total && total > 0 ? Number((up / total).toFixed(3)) : finiteOrNull(breadth?.advanceRatio, 3);
+  const up = finiteOrNull(breadth?.up ?? review?.market?.upCount ?? review?.market?.up, 0);
+  const total = finiteOrNull(breadth?.total ?? review?.market?.stockCount ?? review?.market?.total, 0);
+  const directBreadth = finiteOrNull(breadth?.advanceRatio ?? review?.market?.breadth, 3);
+  const advanceRatio = directBreadth !== null
+    ? directBreadth
+    : (up !== null && total && total > 0 ? Number((up / total).toFixed(3)) : null);
 
   return {
     date,
-    emotionScore: finiteOrNull(emotion?.score, 1),
-    emotionState: String(emotion?.state || "").slice(0, 24),
-    promotionRate: finiteOrNull(ladder?.promotionRate, 3),
-    breakRate: finiteOrNull(ladder?.breakRate, 3),
-    maxHeight: finiteOrNull(ladder?.maxHeight, 0),
-    limitUpCount: finiteOrNull(emotion?.limitUpCount ?? ladder?.currentLimitUps, 0),
-    limitDownCount: finiteOrNull(emotion?.limitDownCount, 0),
+    emotionScore: finiteOrNull(emotion?.score ?? review?.score, 1),
+    emotionState: String(emotion?.state || review?.regime?.name || review?.regime?.label || "").slice(0, 24),
+    promotionRate: finiteOrNull(ladder?.promotionRate ?? ecology?.promotionRate, 3),
+    breakRate: finiteOrNull(ladder?.breakRate ?? ecology?.failedRate, 3),
+    maxHeight: finiteOrNull(ladder?.maxHeight ?? ecology?.maxHeight ?? ecology?.thsMaxBoards, 0),
+    limitUpCount: finiteOrNull(emotion?.limitUpCount ?? ecology?.limitUpCount ?? ladder?.currentLimitUps, 0),
+    limitDownCount: finiteOrNull(emotion?.limitDownCount ?? ecology?.limitDownCount, 0),
     advanceRatio,
     topSectors: sectorNames.slice(0, 8),
     updatedAt: new Date().toISOString()
@@ -1108,10 +1116,11 @@ function mergeExternalFactorSnapshot(store, incoming) {
 }
 
 function computeRegimeWeightProfile(snapshot = null) {
-  const score = Number.isFinite(Number(snapshot?.emotionScore)) ? Number(snapshot.emotionScore) : null;
-  const breakRate = Number.isFinite(Number(snapshot?.breakRate)) ? Number(snapshot.breakRate) : null;
-  const promoRate = Number.isFinite(Number(snapshot?.promotionRate)) ? Number(snapshot.promotionRate) : null;
-  const limitUps = Number.isFinite(Number(snapshot?.limitUpCount)) ? Number(snapshot.limitUpCount) : null;
+  const numOrNull = (val) => (val !== null && val !== undefined && val !== "" && Number.isFinite(Number(val)) ? Number(val) : null);
+  const score = numOrNull(snapshot?.emotionScore);
+  const breakRate = numOrNull(snapshot?.breakRate);
+  const promoRate = numOrNull(snapshot?.promotionRate);
+  const limitUps = numOrNull(snapshot?.limitUpCount);
 
   if ((score !== null && score < 42) || (breakRate !== null && breakRate > 0.38)) {
     return {

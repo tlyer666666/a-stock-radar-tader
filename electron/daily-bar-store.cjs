@@ -257,9 +257,11 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
     if (typeof quote.noPriceLimit === "boolean") bar.noPriceLimit = quote.noPriceLimit;
     if (!lotsConsistent(bar) || !lotsConsistent(lastRow)) return null;
     // 换手率：快照自带的直接用；没有时按上一根日线的“成交量 / 换手率”推出流通股本再换算（股本短期不变）。
-    const ownTurnover = Number(quote.turnover);
+    const ownTurnover = quote.turnover !== null && quote.turnover !== undefined && quote.turnover !== ""
+      ? Number(quote.turnover)
+      : NaN;
     const lastTurnover = Number(lastRow.turnover), lastVolume = Number(lastRow.volume);
-    if (Number.isFinite(ownTurnover) && ownTurnover >= 0) bar.turnover = ownTurnover;
+    if (Number.isFinite(ownTurnover) && ownTurnover > 0) bar.turnover = ownTurnover;
     else if (lastTurnover > 0 && lastVolume > 0) bar.turnover = Math.round(volume / (lastVolume / (lastTurnover / 100)) * 100 * 1e4) / 1e4;
     return bar;
   }

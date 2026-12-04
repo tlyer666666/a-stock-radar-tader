@@ -39,8 +39,10 @@ export type PreviewMarketApi = Pick<
   | "getStockTape"
   | "getStockPeers"
   | "getDayBigTrades"
+  | "getHotSectorBoards"
   | "getHotStocks"
   | "getMarketBreadth"
+  | "getMarketFundFlow"
   | "subscribeIndexStream"
   | "onIndexTick"
   | "subscribeLimitSeals"
@@ -813,6 +815,146 @@ export function createPreviewMarketMethods(): PreviewMarketApi {
       const trades = times.map((time, i) => ({ seq: i, time, price: 1475 + i * 1.5, change: 0, volume: 900, amount: 1.2e6 + i * 4e5, side: i % 3 === 1 ? "sell" as const : "buy" as const, big: true }));
       return { code: String(options?.code || ""), fetchedAt: new Date().toISOString(), pages: 60, trades, summary: { count: 10, buyAmount: 0, sellAmount: 0, bigBuyAmount: 2.38e7, bigSellAmount: 6.9e6, bigBuyCount: 7, bigSellCount: 3, netBigAmount: 1.69e7, from: "09:31:12", to: "14:22:45" }, threshold: 1_000_000, markerThreshold: 1_000_000 };
     },
+    async getHotSectorBoards(options?: {
+      category?: "industry" | "concept" | "style" | "region" | "index" | "stock";
+      sort?: "desc" | "speed" | "volumeRatio" | "limitUp" | "inflow" | "amount" | "turnoverRate" | "asc";
+      market?: "all" | "sh" | "sz" | "main" | "cyb" | "kcb" | "bj";
+      excludeSt?: boolean;
+    }) {
+      const validCats = ["industry", "concept", "style", "region", "index", "stock"] as const;
+      const validSorts = ["desc", "speed", "volumeRatio", "limitUp", "inflow", "amount", "turnoverRate", "asc"] as const;
+      const validMarkets = ["all", "sh", "sz", "main", "cyb", "kcb", "bj"] as const;
+      const category = options?.category && (validCats as readonly string[]).includes(options.category) ? options.category : "industry";
+      const sort = options?.sort && (validSorts as readonly string[]).includes(options.sort) ? options.sort : "desc";
+      const market = options?.market && (validMarkets as readonly string[]).includes(options.market) ? options.market : "all";
+      const excludeSt = options?.excludeSt === true;
+      type MockHotItem = {
+        code: string; name: string; changePct: number | null; speed: number | null; volumeRatio: number | null;
+        turnoverRate: number | null; limitUpCount: number | null; limitDownCount: number | null;
+        latest: number | null; change: number | null; amount: number | null; netInflow: number | null;
+        rising: number | null; falling: number | null; memberCount: number | null; subGroup: string; tag: string;
+        leaderCode: string; leaderName: string; leaderPrice: number | null; leaderChangePct: number | null;
+      };
+      const mk = (partial: Partial<MockHotItem> & { code: string; name: string }): MockHotItem => ({
+        changePct: null, speed: null, volumeRatio: null, turnoverRate: null, limitUpCount: null, limitDownCount: null,
+        latest: null, change: null, amount: null, netInflow: null, rising: null, falling: null, memberCount: null,
+        subGroup: "", tag: "", leaderCode: "", leaderName: "", leaderPrice: null, leaderChangePct: null, ...partial
+      });
+      const fixtures: Record<(typeof validCats)[number], MockHotItem[]> = {
+        industry: [
+          mk({ code: "881108", name: "化学原料", changePct: 3.51, speed: 0.24, volumeRatio: 1.56, turnoverRate: 2.57, limitUpCount: 8, limitDownCount: 0, amount: 145.77e8, netInflow: 6.42e8, rising: 53, falling: 6, memberCount: 59, leaderCode: "300641", leaderName: "正丹股份", leaderPrice: 24.8, leaderChangePct: 20.04 }),
+          mk({ code: "881272", name: "软件开发", changePct: 3.04, speed: 0.42, volumeRatio: 1.82, turnoverRate: 5.52, limitUpCount: 11, limitDownCount: 0, amount: 665.97e8, netInflow: 18.95e8, rising: 116, falling: 23, memberCount: 139, leaderCode: "688171", leaderName: "纬德信息", leaderPrice: 31.2, leaderChangePct: 20.02 }),
+          mk({ code: "881121", name: "半导体", changePct: 2.68, speed: 0.19, volumeRatio: 1.44, turnoverRate: 4.18, limitUpCount: 6, limitDownCount: 0, amount: 812.4e8, netInflow: 24.1e8, rising: 128, falling: 31, memberCount: 159, leaderCode: "688981", leaderName: "中芯国际", leaderPrice: 92.6, leaderChangePct: 11.35 }),
+          mk({ code: "881131", name: "军工电子", changePct: 2.34, speed: 0.35, volumeRatio: 1.94, turnoverRate: 4.65, limitUpCount: 5, limitDownCount: 0, amount: 241.5e8, netInflow: 5.18e8, rising: 48, falling: 12, memberCount: 60, leaderCode: "300722", leaderName: "新余国科", leaderPrice: 22.17, leaderChangePct: 12.77 }),
+          mk({ code: "881124", name: "通信设备", changePct: 1.92, speed: 0.12, volumeRatio: 1.38, turnoverRate: 3.92, limitUpCount: 4, limitDownCount: 0, amount: 428.3e8, netInflow: 9.85e8, rising: 62, falling: 19, memberCount: 81, leaderCode: "300308", leaderName: "中际旭创", leaderPrice: 136.5, leaderChangePct: 8.42 }),
+          mk({ code: "881118", name: "自动化设备", changePct: 1.65, speed: 0.08, volumeRatio: 1.21, turnoverRate: 3.12, limitUpCount: 3, limitDownCount: 0, amount: 318.0e8, netInflow: 3.45e8, rising: 69, falling: 21, memberCount: 90, leaderCode: "300124", leaderName: "汇川技术", leaderPrice: 68.4, leaderChangePct: 6.18 }),
+          mk({ code: "881128", name: "消费电子", changePct: 1.24, speed: -0.05, volumeRatio: 1.09, turnoverRate: 2.94, limitUpCount: 2, limitDownCount: 0, amount: 506.2e8, netInflow: -2.14e8, rising: 71, falling: 26, memberCount: 97, leaderCode: "002475", leaderName: "立讯精密", leaderPrice: 41.2, leaderChangePct: 5.31 }),
+          mk({ code: "881274", name: "影视院线", changePct: -2.2, speed: -0.41, volumeRatio: 0.86, turnoverRate: 2.15, limitUpCount: 0, limitDownCount: 1, amount: 91.0e8, netInflow: -7.33e8, rising: 4, falling: 16, memberCount: 20, leaderCode: "000802", leaderName: "北京文化", leaderPrice: 5.12, leaderChangePct: 2.19 })
+        ],
+        concept: [
+          mk({ code: "308834", name: "民爆概念", changePct: 5.79, speed: 0.46, volumeRatio: 2.14, turnoverRate: 3.08, limitUpCount: 5, latest: 1562.76, netInflow: 3.84e8, memberCount: 25, leaderCode: "300722", leaderName: "新余国科", leaderPrice: 22.17, leaderChangePct: 12.77 }),
+          mk({ code: "301713", name: "中船系", changePct: 5.06, speed: 0.28, volumeRatio: 1.79, turnoverRate: 2.62, limitUpCount: 3, latest: 1842.1, netInflow: 6.12e8, memberCount: 14, leaderCode: "301311", leaderName: "昆船智能", leaderPrice: 24.5, leaderChangePct: 20.0 }),
+          mk({ code: "308869", name: "电子身份证", changePct: 4.82, speed: 0.31, volumeRatio: 2.46, turnoverRate: 6.97, limitUpCount: 4, latest: 1412.6, netInflow: 5.76e8, memberCount: 28, leaderCode: "301153", leaderName: "中科江南", leaderPrice: 36.4, leaderChangePct: 19.99 }),
+          mk({ code: "300756", name: "网络安全", changePct: 3.94, speed: 0.52, volumeRatio: 1.92, turnoverRate: 5.67, limitUpCount: 8, latest: 2248.3, netInflow: 14.2e8, memberCount: 54, leaderCode: "688171", leaderName: "纬德信息", leaderPrice: 31.8, leaderChangePct: 20.02 }),
+          mk({ code: "309090", name: "华为昇腾", changePct: 3.21, speed: 0.18, volumeRatio: 1.63, turnoverRate: 7.89, limitUpCount: 6, latest: 1924.8, netInflow: 11.6e8, memberCount: 68, leaderCode: "000158", leaderName: "常山北明", leaderPrice: 24.6, leaderChangePct: 10.01 }),
+          mk({ code: "308612", name: "液冷服务器", changePct: 2.86, speed: 0.11, volumeRatio: 1.48, turnoverRate: 4.52, limitUpCount: 3, latest: 2110.5, netInflow: 8.34e8, memberCount: 41, leaderCode: "002837", leaderName: "英维克", leaderPrice: 39.2, leaderChangePct: 10.01 }),
+          mk({ code: "309118", name: "AI视频", changePct: -1.05, speed: -0.22, volumeRatio: 0.91, turnoverRate: 3.14, limitUpCount: 0, latest: 2043.8, netInflow: -4.18e8, memberCount: 33, leaderCode: "300418", leaderName: "昆仑万维", leaderPrice: 38.6, leaderChangePct: 1.42 })
+        ],
+        style: [
+          mk({ code: "883900", name: "昨日涨停表现", changePct: 1.84, speed: 0.34, volumeRatio: 1.62, turnoverRate: 13.23, limitUpCount: 14, limitDownCount: 1, latest: 6754.31, change: 122.1, amount: 1373.6e8, rising: 54, falling: 31, memberCount: 85, subGroup: "短线情绪" }),
+          mk({ code: "883910", name: "同花顺热股", changePct: 1.42, speed: 0.21, volumeRatio: 1.48, turnoverRate: 9.84, limitUpCount: 9, limitDownCount: 0, latest: 3421.8, change: 47.9, amount: 2150.2e8, rising: 68, falling: 32, memberCount: 100, subGroup: "人气风格" }),
+          mk({ code: "883969", name: "融资盘高持仓", changePct: 0.96, speed: 0.14, volumeRatio: 1.29, turnoverRate: 4.15, limitUpCount: 4, limitDownCount: 0, latest: 1842.6, change: 17.5, amount: 793.3e8, rising: 26, falling: 14, memberCount: 40, subGroup: "杠杆资金" }),
+          mk({ code: "399376", name: "小盘成长", changePct: 0.88, speed: 0.09, volumeRatio: 1.12, turnoverRate: 1.72, latest: 4612.4, change: 40.2, amount: 2840.0e8, subGroup: "宽基风格" }),
+          mk({ code: "000852", name: "中证1000", changePct: 0.64, speed: 0.05, volumeRatio: 1.04, turnoverRate: 1.56, latest: 6125.4, change: 38.9, amount: 3286.0e8, subGroup: "小微风格" }),
+          mk({ code: "399372", name: "大盘成长", changePct: 0.32, speed: 0.02, volumeRatio: 0.88, turnoverRate: 0.64, latest: 5180.2, change: 16.5, amount: 1945.0e8, subGroup: "宽基风格" }),
+          mk({ code: "000922", name: "中证红利", changePct: -0.45, speed: -0.06, volumeRatio: 0.72, turnoverRate: 0.26, latest: 5412.8, change: -24.5, amount: 965.4e8, subGroup: "红利因子" }),
+          mk({ code: "883918", name: "昨日炸板股", changePct: -1.36, speed: -0.28, volumeRatio: 0.91, turnoverRate: 11.4, limitUpCount: 2, limitDownCount: 2, latest: 2918.5, change: -40.2, amount: 612.0e8, rising: 8, falling: 22, memberCount: 30, subGroup: "短线情绪" })
+        ],
+        region: [
+          mk({ code: "882016", name: "吉林", changePct: 1.75, speed: 0.16, volumeRatio: 1.32, turnoverRate: 2.06, limitUpCount: 4, amount: 66.22e8, netInflow: 1.46e8, rising: 33, falling: 13, memberCount: 46, leaderCode: "003029", leaderName: "吉大正元", leaderPrice: 23.4, leaderChangePct: 9.98 }),
+          mk({ code: "882030", name: "西藏", changePct: 1.65, speed: 0.22, volumeRatio: 1.44, turnoverRate: 2.48, limitUpCount: 3, amount: 43.29e8, netInflow: 1.86e8, rising: 18, falling: 4, memberCount: 22, leaderCode: "002827", leaderName: "高争民爆", leaderPrice: 32.1, leaderChangePct: 9.71 }),
+          mk({ code: "882012", name: "河北", changePct: 1.57, speed: 0.11, volumeRatio: 1.18, turnoverRate: 1.85, limitUpCount: 5, amount: 257.28e8, netInflow: 3.12e8, rising: 60, falling: 19, memberCount: 79, leaderCode: "688146", leaderName: "中船特气", leaderPrice: 36.8, leaderChangePct: 20.0 }),
+          mk({ code: "882002", name: "深圳", changePct: 1.28, speed: 0.19, volumeRatio: 1.24, turnoverRate: 2.65, limitUpCount: 9, amount: 1420.5e8, netInflow: 12.6e8, rising: 268, falling: 112, memberCount: 380, leaderCode: "002475", leaderName: "立讯精密", leaderPrice: 41.2, leaderChangePct: 5.31 }),
+          mk({ code: "882001", name: "北京", changePct: 1.12, speed: 0.08, volumeRatio: 1.09, turnoverRate: 1.24, limitUpCount: 10, amount: 1685.2e8, netInflow: 8.42e8, rising: 312, falling: 140, memberCount: 452, leaderCode: "301153", leaderName: "中科江南", leaderPrice: 36.4, leaderChangePct: 19.99 }),
+          mk({ code: "882003", name: "上海", changePct: 0.94, speed: 0.06, volumeRatio: 1.02, turnoverRate: 1.52, limitUpCount: 6, amount: 1512.8e8, netInflow: 4.15e8, rising: 274, falling: 156, memberCount: 430, leaderCode: "688981", leaderName: "中芯国际", leaderPrice: 92.6, leaderChangePct: 11.35 }),
+          mk({ code: "882005", name: "浙江", changePct: 0.82, speed: 0.04, volumeRatio: 0.96, turnoverRate: 1.88, limitUpCount: 7, amount: 1890.0e8, netInflow: -2.65e8, rising: 425, falling: 230, memberCount: 655, leaderCode: "300308", leaderName: "中际旭创", leaderPrice: 136.5, leaderChangePct: 8.42 }),
+          mk({ code: "882026", name: "海南", changePct: -0.68, speed: -0.14, volumeRatio: 0.82, turnoverRate: 1.12, limitUpCount: 0, amount: 52.4e8, netInflow: -1.94e8, rising: 9, falling: 18, memberCount: 27, leaderCode: "601888", leaderName: "中国中免", leaderPrice: 68.2, leaderChangePct: 1.05 })
+        ],
+        index: [
+          mk({ code: "399805", name: "互联金融", changePct: 3.08, volumeRatio: 1.44, turnoverRate: 1.59, latest: 2691.15, change: 80.54, amount: 411.89e8, subGroup: "深证/国证" }),
+          mk({ code: "399693", name: "安防产业", changePct: 2.96, volumeRatio: 1.26, turnoverRate: 5.57, latest: 4030.62, change: 115.88, amount: 382.8e8, subGroup: "深证/国证" }),
+          mk({ code: "399994", name: "信息安全", changePct: 2.54, volumeRatio: 1.36, turnoverRate: 6.05, latest: 1842.3, change: 45.62, amount: 638.7e8, subGroup: "深证/国证" }),
+          mk({ code: "399967", name: "中证军工", changePct: 2.18, volumeRatio: 1.18, turnoverRate: 3.42, latest: 11245.8, change: 240.1, amount: 486.5e8, subGroup: "深证/国证" }),
+          mk({ code: "000688", name: "科创50", changePct: 1.64, volumeRatio: 0.94, turnoverRate: 1.25, latest: 1024.5, change: 16.53, amount: 912.4e8, subGroup: "核心宽基" }),
+          mk({ code: "399006", name: "创业板指", changePct: 1.12, volumeRatio: 0.88, turnoverRate: 3.37, latest: 2269.4, change: 25.13, amount: 2480.6e8, subGroup: "核心宽基" }),
+          mk({ code: "000001", name: "上证指数", changePct: 0.48, volumeRatio: 0.8, turnoverRate: 0.91, latest: 3530.12, change: 16.86, amount: 5210.4e8, subGroup: "核心宽基" }),
+          mk({ code: "399248", name: "文化指数", changePct: -1.42, volumeRatio: 0.76, turnoverRate: 2.14, latest: 745.63, change: -10.74, amount: 112.4e8, subGroup: "深证/国证" })
+        ],
+        stock: [
+          mk({ code: "920304", name: "迪尔化工", changePct: 29.9, speed: 0.85, volumeRatio: 3.49, turnoverRate: 8.94, limitUpCount: 1, latest: 10.08, change: 2.32, amount: 1.18e8, netInflow: 0.42e8, subGroup: "北交所", tag: "首板", leaderCode: "920304", leaderName: "迪尔化工", leaderPrice: 10.08, leaderChangePct: 29.9 }),
+          mk({ code: "300641", name: "正丹股份", changePct: 20.04, speed: 1.42, volumeRatio: 4.16, turnoverRate: 14.8, limitUpCount: 2, latest: 24.8, change: 4.14, amount: 18.4e8, netInflow: 3.18e8, subGroup: "创业板", tag: "2连板", leaderCode: "300641", leaderName: "正丹股份", leaderPrice: 24.8, leaderChangePct: 20.04 }),
+          mk({ code: "688171", name: "纬德信息", changePct: 20.02, speed: 2.66, volumeRatio: 2.38, turnoverRate: 12.1, limitUpCount: 1, latest: 31.2, change: 5.2, amount: 6.12e8, netInflow: 1.54e8, subGroup: "科创板", tag: "首板", leaderCode: "688171", leaderName: "纬德信息", leaderPrice: 31.2, leaderChangePct: 20.02 }),
+          mk({ code: "000158", name: "常山北明", changePct: 10.01, speed: 0.65, volumeRatio: 8.36, turnoverRate: 18.17, limitUpCount: 6, latest: 24.6, change: 2.24, amount: 46.8e8, netInflow: 9.86e8, subGroup: "主板", tag: "6天6板", leaderCode: "000158", leaderName: "常山北明", leaderPrice: 24.6, leaderChangePct: 10.01 }),
+          mk({ code: "002146", name: "荣盛发展", changePct: 4.26, speed: 3.16, volumeRatio: 1.59, turnoverRate: 6.83, latest: 1.96, change: 0.08, amount: 2.48e8, netInflow: 0.68e8, subGroup: "主板", leaderCode: "002146", leaderName: "荣盛发展", leaderPrice: 1.96, leaderChangePct: 4.26 }),
+          mk({ code: "603608", name: "天创股份", changePct: 7.11, speed: 1.94, volumeRatio: 9.62, turnoverRate: 18.93, latest: 11.45, change: 0.76, amount: 16.79e8, netInflow: 2.45e8, subGroup: "主板", leaderCode: "603608", leaderName: "天创股份", leaderPrice: 11.45, leaderChangePct: 7.11 }),
+          mk({ code: "600519", name: "贵州茅台", changePct: 0.54, speed: 0.11, volumeRatio: 0.75, turnoverRate: 0.24, latest: 1488.99, change: 8.0, amount: 44.04e8, netInflow: 4.12e8, subGroup: "主板", leaderCode: "600519", leaderName: "贵州茅台", leaderPrice: 1488.99, leaderChangePct: 0.54 }),
+          mk({ code: "300502", name: "新易盛", changePct: -3.53, speed: 0.02, volumeRatio: 0.74, turnoverRate: 6.15, latest: 121.4, change: -4.44, amount: 167.32e8, netInflow: -5.78e8, subGroup: "创业板", leaderCode: "300502", leaderName: "新易盛", leaderPrice: 121.4, leaderChangePct: -3.53 }),
+          mk({ code: "688981", name: "中芯国际", changePct: 5.12, speed: 0.74, volumeRatio: 1.92, turnoverRate: 4.82, latest: 92.6, change: 4.51, amount: 112.6e8, netInflow: 12.68e8, subGroup: "科创板", leaderCode: "688981", leaderName: "中芯国际", leaderPrice: 92.6, leaderChangePct: 5.12 }),
+          mk({ code: "000802", name: "*ST京文", changePct: -4.98, speed: -0.62, volumeRatio: 1.12, turnoverRate: 3.45, latest: 3.82, change: -0.2, amount: 0.96e8, netInflow: -0.34e8, subGroup: "主板", leaderCode: "000802", leaderName: "*ST京文", leaderPrice: 3.82, leaderChangePct: -4.98 })
+        ]
+      };
+      const matchMkt = (code: string) => {
+        if (market === "all") return true;
+        if (market === "sh") return /^(?:60|68)/.test(code);
+        if (market === "sz") return /^(?:00|30)/.test(code);
+        if (market === "main") return /^(?:60|00)/.test(code);
+        if (market === "cyb") return /^30/.test(code);
+        if (market === "kcb") return /^68/.test(code);
+        if (market === "bj") return /^(?:43|83|87|88|92)\d{4}$/.test(code);
+        return true;
+      };
+      const items = fixtures[category]
+        .filter(item => category !== "stock" || (matchMkt(item.code) && (!excludeSt || !/^\*?ST/i.test(item.name))))
+        .sort((a, b) => {
+          if (sort === "asc") return (a.changePct ?? Infinity) - (b.changePct ?? Infinity);
+          if (sort === "speed") return (b.speed ?? -Infinity) - (a.speed ?? -Infinity);
+          if (sort === "volumeRatio") return (b.volumeRatio ?? -Infinity) - (a.volumeRatio ?? -Infinity);
+          if (sort === "turnoverRate") return (b.turnoverRate ?? -Infinity) - (a.turnoverRate ?? -Infinity);
+          if (sort === "limitUp") return (b.limitUpCount ?? -Infinity) - (a.limitUpCount ?? -Infinity) || (b.changePct ?? -Infinity) - (a.changePct ?? -Infinity);
+          if (sort === "inflow") return (b.netInflow ?? -Infinity) - (a.netInflow ?? -Infinity);
+          if (sort === "amount") return (b.amount ?? -Infinity) - (a.amount ?? -Infinity);
+          return (b.changePct ?? -Infinity) - (a.changePct ?? -Infinity);
+        });
+      const rising = items.filter(i => (i.changePct ?? 0) > 0).length;
+      const falling = items.filter(i => (i.changePct ?? 0) < 0).length;
+      const pctItems = items.filter(i => i.changePct !== null);
+      const avgChangePct = pctItems.length ? Math.round((pctItems.reduce((s, i) => s + (i.changePct || 0), 0) / pctItems.length) * 100) / 100 : null;
+      const byPct = pctItems.slice().sort((a, b) => (b.changePct || 0) - (a.changePct || 0));
+      const inflowItems = items.filter(i => i.netInflow !== null);
+      return {
+        category,
+        sort,
+        market,
+        excludeSt,
+        fetchedAt: new Date().toISOString(),
+        source: "浏览器预览演示数据",
+        items,
+        summary: {
+          total: items.length,
+          rising,
+          falling,
+          flat: items.length - rising - falling,
+          avgChangePct,
+          topName: byPct[0]?.name || "",
+          topChangePct: byPct[0]?.changePct ?? null,
+          bottomName: byPct[byPct.length - 1]?.name || "",
+          bottomChangePct: byPct[byPct.length - 1]?.changePct ?? null,
+          netInflowTotal: inflowItems.length ? inflowItems.reduce((s, i) => s + (i.netInflow || 0), 0) : null,
+          limitUpTotal: category === "index" ? null : 83,
+          complete: category !== "concept" && category !== "index" && category !== "stock"
+        }
+      };
+    },
     async getHotStocks(options?: { period?: "hour" | "day" }) {
       const rows: Array<[string, string, number, string, string, string[]]> = [
         ["002242", "九阳股份", -1.53, "持续上榜", "", ["净水概念", "智能家居"]],
@@ -835,6 +977,89 @@ export function createPreviewMarketMethods(): PreviewMarketApi {
         ["flat", "平", "flat", 154], ["0toM3", "0~-3%", "down", 1449], ["M3toM5", "-3~-5%", "down", 92], ["M5toM7", "-5~-7%", "down", 14], ["ltM7", "<-7%", "down", 4], ["limitDown", "跌停", "down", 0]
       ].map(([id, label, tone, count]) => ({ id: String(id), label: String(label), tone: tone as "up" | "down" | "flat", count: Number(count) }));
       return { date: previewShanghaiDate(), fetchedAt: new Date().toISOString(), buckets, up: 3671, down: 1559, flat: 154, total: 5384, limitUp: 83, limitDown: 0, temperature: 68, mood: "偏暖", source: "浏览器预览演示数据" };
+    },
+    async getMarketFundFlow(options?: { scope?: "industry" | "concept" | "stock" }) {
+      const scope = options?.scope === "concept" || options?.scope === "stock" ? options.scope : "industry";
+      const market = {
+        name: "同花顺全A",
+        updateTime: `${previewShanghaiDate()} 15:00`,
+        changePct: 0.7,
+        totalAmount: 16442.81e8,
+        mainInflow: 4790.44e8,
+        mainOutflow: 4995.76e8,
+        mainNet: -205.32e8,
+        mainInflowRatio: 49,
+        tiers: [
+          { id: "super", label: "超大单", inflow: 2324.39e8, outflow: 2406.44e8, net: -82.05e8 },
+          { id: "large", label: "大单", inflow: 2466.04e8, outflow: 2589.32e8, net: -123.27e8 },
+          { id: "medium", label: "中单", inflow: null, outflow: null, net: -100.56e8 },
+          { id: "small", label: "小单", inflow: null, outflow: null, net: 305.83e8 }
+        ]
+      };
+      const fixtures = {
+        industry: {
+          inflows: [
+            { code: "881272", name: "软件开发", latest: 5621.4, changePct: 3.04, inflow: 328.4e8, outflow: 309.45e8, netInflow: 18.95e8, amount: null, turnoverRate: null, memberCount: 139, leaderCode: "688171", leaderName: "纬德信息", leaderChangePct: 20.02 },
+            { code: "881169", name: "贵金属", latest: 4259.57, changePct: 2.75, inflow: 66.29e8, outflow: 53.69e8, netInflow: 12.6e8, amount: null, turnoverRate: null, memberCount: 12, leaderCode: "600547", leaderName: "山东黄金", leaderChangePct: 5.82 },
+            { code: "881124", name: "通信设备", latest: 3842.1, changePct: 1.92, inflow: 218.5e8, outflow: 208.65e8, netInflow: 9.85e8, amount: null, turnoverRate: null, memberCount: 81, leaderCode: "300308", leaderName: "中际旭创", leaderChangePct: 8.42 },
+            { code: "881108", name: "化学原料", latest: 2858.41, changePct: 3.51, inflow: 82.4e8, outflow: 75.98e8, netInflow: 6.42e8, amount: null, turnoverRate: null, memberCount: 59, leaderCode: "300641", leaderName: "正丹股份", leaderChangePct: 20.04 },
+            { code: "881131", name: "军工电子", latest: 3190.2, changePct: 2.34, inflow: 112.0e8, outflow: 106.82e8, netInflow: 5.18e8, amount: null, turnoverRate: null, memberCount: 60, leaderCode: "300722", leaderName: "新余国科", leaderChangePct: 12.77 },
+            { code: "881118", name: "自动化设备", latest: 2745.8, changePct: 1.65, inflow: 148.2e8, outflow: 144.75e8, netInflow: 3.45e8, amount: null, turnoverRate: null, memberCount: 90, leaderCode: "300124", leaderName: "汇川技术", leaderChangePct: 6.18 }
+          ],
+          outflows: [
+            { code: "881121", name: "半导体", latest: 13570.1, changePct: -0.39, inflow: 716.27e8, outflow: 808.6e8, netInflow: -92.33e8, amount: null, turnoverRate: null, memberCount: 159, leaderCode: "688981", leaderName: "中芯国际", leaderChangePct: 5.12 },
+            { code: "881128", name: "消费电子", latest: 6218.4, changePct: -0.82, inflow: 242.1e8, outflow: 284.6e8, netInflow: -42.5e8, amount: null, turnoverRate: null, memberCount: 97, leaderCode: "002475", leaderName: "立讯精密", leaderChangePct: 1.24 },
+            { code: "881157", name: "证券", latest: 4120.6, changePct: -0.64, inflow: 196.4e8, outflow: 229.8e8, netInflow: -33.4e8, amount: null, turnoverRate: null, memberCount: 50, leaderCode: "300059", leaderName: "东方财富", leaderChangePct: -1.12 },
+            { code: "881126", name: "汽车整车", latest: 3420.5, changePct: -0.95, inflow: 154.0e8, outflow: 179.2e8, netInflow: -25.2e8, amount: null, turnoverRate: null, memberCount: 25, leaderCode: "002594", leaderName: "比亚迪", leaderChangePct: -0.84 },
+            { code: "881109", name: "化学制品", latest: 3910.2, changePct: 1.12, inflow: 185.0e8, outflow: 201.96e8, netInflow: -16.96e8, amount: null, turnoverRate: null, memberCount: 184, leaderCode: "300641", leaderName: "正丹股份", leaderChangePct: 20.04 },
+            { code: "881274", name: "影视院线", latest: 1894.3, changePct: -2.2, inflow: 39.8e8, outflow: 47.13e8, netInflow: -7.33e8, amount: null, turnoverRate: null, memberCount: 20, leaderCode: "000802", leaderName: "北京文化", leaderChangePct: 2.19 }
+          ]
+        },
+        concept: {
+          inflows: [
+            { code: "301577", name: "金属铜", latest: 1394.38, changePct: 1.22, inflow: 132.15e8, outflow: 117.18e8, netInflow: 14.97e8, amount: null, turnoverRate: null, memberCount: 38, leaderCode: "601899", leaderName: "紫金矿业", leaderChangePct: 3.45 },
+            { code: "300756", name: "网络安全", latest: 2248.3, changePct: 3.94, inflow: 264.0e8, outflow: 249.8e8, netInflow: 14.2e8, amount: null, turnoverRate: null, memberCount: 54, leaderCode: "688171", leaderName: "纬德信息", leaderChangePct: 20.02 },
+            { code: "309090", name: "华为昇腾", latest: 1924.8, changePct: 3.21, inflow: 312.4e8, outflow: 300.8e8, netInflow: 11.6e8, amount: null, turnoverRate: null, memberCount: 68, leaderCode: "000158", leaderName: "常山北明", leaderChangePct: 10.01 },
+            { code: "308612", name: "液冷服务器", latest: 2110.5, changePct: 2.86, inflow: 162.5e8, outflow: 154.16e8, netInflow: 8.34e8, amount: null, turnoverRate: null, memberCount: 41, leaderCode: "002837", leaderName: "英维克", leaderChangePct: 10.01 },
+            { code: "301713", name: "中船系", latest: 1842.1, changePct: 5.06, inflow: 94.2e8, outflow: 88.08e8, netInflow: 6.12e8, amount: null, turnoverRate: null, memberCount: 14, leaderCode: "301311", leaderName: "昆船智能", leaderChangePct: 20.0 },
+            { code: "308869", name: "电子身份证", latest: 1412.6, changePct: 4.82, inflow: 78.4e8, outflow: 72.64e8, netInflow: 5.76e8, amount: null, turnoverRate: null, memberCount: 28, leaderCode: "301153", leaderName: "中科江南", leaderChangePct: 19.99 }
+          ],
+          outflows: [
+            { code: "300900", name: "融资融券", latest: 1555.41, changePct: 0.59, inflow: 4464.92e8, outflow: 4872.58e8, netInflow: -407.66e8, amount: null, turnoverRate: null, memberCount: 3420, leaderCode: "601899", leaderName: "紫金矿业", leaderChangePct: 3.45 },
+            { code: "308660", name: "芯片概念", latest: 2145.6, changePct: -0.42, inflow: 842.0e8, outflow: 954.2e8, netInflow: -112.2e8, amount: null, turnoverRate: null, memberCount: 310, leaderCode: "688981", leaderName: "中芯国际", leaderChangePct: 5.12 },
+            { code: "308910", name: "新能源汽车", latest: 1872.3, changePct: -0.68, inflow: 624.5e8, outflow: 702.8e8, netInflow: -78.3e8, amount: null, turnoverRate: null, memberCount: 285, leaderCode: "300750", leaderName: "宁德时代", leaderChangePct: 1.85 },
+            { code: "309012", name: "人工智能", latest: 2380.1, changePct: 0.24, inflow: 715.0e8, outflow: 774.4e8, netInflow: -59.4e8, amount: null, turnoverRate: null, memberCount: 260, leaderCode: "000158", leaderName: "常山北明", leaderChangePct: 10.01 },
+            { code: "308745", name: "人形机器人", latest: 1945.2, changePct: -0.31, inflow: 312.6e8, outflow: 356.8e8, netInflow: -44.2e8, amount: null, turnoverRate: null, memberCount: 128, leaderCode: "300124", leaderName: "汇川技术", leaderChangePct: 6.18 },
+            { code: "309118", name: "AI视频", latest: 2043.8, changePct: -1.05, inflow: 121.45e8, outflow: 152.3e8, netInflow: -30.85e8, amount: null, turnoverRate: null, memberCount: 33, leaderCode: "300418", leaderName: "昆仑万维", leaderChangePct: 1.42 }
+          ]
+        },
+        stock: {
+          inflows: [
+            { code: "688981", name: "中芯国际", latest: 92.6, changePct: 5.12, inflow: 62.64e8, outflow: 49.96e8, netInflow: 12.68e8, amount: 112.6e8, turnoverRate: 4.82, memberCount: null, leaderCode: "688981", leaderName: "中芯国际", leaderChangePct: 5.12 },
+            { code: "000158", name: "常山北明", latest: 24.6, changePct: 10.01, inflow: 28.33e8, outflow: 18.47e8, netInflow: 9.86e8, amount: 46.8e8, turnoverRate: 18.17, memberCount: null, leaderCode: "000158", leaderName: "常山北明", leaderChangePct: 10.01 },
+            { code: "601899", name: "紫金矿业", latest: 18.42, changePct: 3.45, inflow: 26.7e8, outflow: 19.03e8, netInflow: 7.67e8, amount: 45.73e8, turnoverRate: 1.42, memberCount: null, leaderCode: "601899", leaderName: "紫金矿业", leaderChangePct: 3.45 },
+            { code: "600519", name: "贵州茅台", latest: 1488.99, changePct: 0.54, inflow: 24.08e8, outflow: 19.96e8, netInflow: 4.12e8, amount: 44.04e8, turnoverRate: 0.24, memberCount: null, leaderCode: "600519", leaderName: "贵州茅台", leaderChangePct: 0.54 },
+            { code: "300641", name: "正丹股份", latest: 24.8, changePct: 20.04, inflow: 10.79e8, outflow: 7.61e8, netInflow: 3.18e8, amount: 18.4e8, turnoverRate: 14.8, memberCount: null, leaderCode: "300641", leaderName: "正丹股份", leaderChangePct: 20.04 },
+            { code: "603608", name: "天创股份", latest: 11.45, changePct: 7.11, inflow: 9.62e8, outflow: 7.17e8, netInflow: 2.45e8, amount: 16.79e8, turnoverRate: 18.93, memberCount: null, leaderCode: "603608", leaderName: "天创股份", leaderChangePct: 7.11 }
+          ],
+          outflows: [
+            { code: "000034", name: "神州数码", latest: 38.42, changePct: -4.18, inflow: 24.59e8, outflow: 40.65e8, netInflow: -16.06e8, amount: 65.24e8, turnoverRate: 9.84, memberCount: null, leaderCode: "000034", leaderName: "神州数码", leaderChangePct: -4.18 },
+            { code: "300502", name: "新易盛", latest: 121.4, changePct: -3.53, inflow: 80.77e8, outflow: 86.55e8, netInflow: -5.78e8, amount: 167.32e8, turnoverRate: 6.15, memberCount: null, leaderCode: "300502", leaderName: "新易盛", leaderChangePct: -3.53 },
+            { code: "300059", name: "东方财富", latest: 24.18, changePct: -1.12, inflow: 42.1e8, outflow: 47.42e8, netInflow: -5.32e8, amount: 89.52e8, turnoverRate: 3.21, memberCount: null, leaderCode: "300059", leaderName: "东方财富", leaderChangePct: -1.12 },
+            { code: "002594", name: "比亚迪", latest: 292.4, changePct: -0.84, inflow: 21.8e8, outflow: 26.25e8, netInflow: -4.45e8, amount: 48.05e8, turnoverRate: 0.96, memberCount: null, leaderCode: "002594", leaderName: "比亚迪", leaderChangePct: -0.84 },
+            { code: "600410", name: "华胜天成", latest: 9.82, changePct: -2.45, inflow: 8.15e8, outflow: 11.4e8, netInflow: -3.25e8, amount: 19.55e8, turnoverRate: 14.2, memberCount: null, leaderCode: "600410", leaderName: "华胜天成", leaderChangePct: -2.45 },
+            { code: "002242", name: "九阳股份", latest: 11.24, changePct: -1.53, inflow: 2.18e8, outflow: 3.62e8, netInflow: -1.44e8, amount: 5.8e8, turnoverRate: 2.84, memberCount: null, leaderCode: "002242", leaderName: "九阳股份", leaderChangePct: -1.53 }
+          ]
+        }
+      };
+      return {
+        scope,
+        fetchedAt: new Date().toISOString(),
+        source: scope === "concept" ? "同花顺概念资金流（预览）" : scope === "stock" ? "同花顺个股资金流（预览）" : "同花顺行业资金流（预览）",
+        market,
+        inflows: fixtures[scope].inflows,
+        outflows: fixtures[scope].outflows
+      };
     },
     // 浏览器预览的实时推送：订阅后每 1.5 秒随机挑几个指数跳一下，用来检查跳动闪烁和推送标识。
     async subscribeIndexStream(options?: { active?: boolean }) {

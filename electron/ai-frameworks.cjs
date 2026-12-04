@@ -770,7 +770,8 @@ function applyOrchestration(evaluation, rawPlays, why) {
 
 /** AI 给出的分数落到框架允许的范围：基础分 ±15，命中硬规则时封顶 59。 */
 function settleScore(aiScore, evaluation) {
-  const raw = Math.round(Number(aiScore));
+  const hasNumeric = typeof aiScore === "number" || (typeof aiScore === "string" && aiScore.trim() !== "");
+  const raw = hasNumeric ? Math.round(Number(aiScore)) : NaN;
   let score = Number.isFinite(raw) ? clamp(raw, evaluation.base - MAX_ADJUST, evaluation.base + MAX_ADJUST) : evaluation.base;
   score = clamp(score);
   if (evaluation.cap !== null) score = Math.min(score, evaluation.cap);

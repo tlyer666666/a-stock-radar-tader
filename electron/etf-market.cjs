@@ -194,18 +194,22 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
     const byCode = new Map();
     const headers = { Referer: "https://vip.stock.finance.sina.com.cn/mkt/" };
     const first = await fetchJson(sinaPageUrl(1), { signal, headers }, 12000);
-    if (!Array.isArray(first) || !first.length) return [];
+    if (!Array.isArray(first) || !first.length) return { items: [], failedPages: 0 };
     for (const raw of first) {
       const item = normalizeSinaRow(raw);
       if (item && !byCode.has(item.code)) byCode.set(item.code, item);
     }
     if (first.length < PAGE_SIZE) {
-      return [...byCode.values()].sort((a, b) => (b.amount ?? -1) - (a.amount ?? -1));
+      return {
+        items: [...byCode.values()].sort((a, b) => (b.amount ?? -1) - (a.amount ?? -1)),
+        failedPages: 0
+      };
     }
 
-    // 按批并发读取剩余页（按成交额降序），遇到不足一页或空页立即停，兼顾全量覆盖与低延迟。
+    // 按批并发读取剩余页（按成交额降序），遇到不足一页或空页停止，单页失败不中断后续页并标记不完整。
     const batchSize = Math.max(2, Math.min(4, concurrency + 1));
     let nextPage = 2;
+    let failedPages = 0;
     while (nextPage <= SINA_MAX_PAGES) {
       signal?.throwIfAborted?.();
       const batchPages = [];
@@ -217,7 +221,11 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
       );
       let reachedEnd = false;
       for (const res of settled) {
-        if (res.status !== "fulfilled" || !Array.isArray(res.value) || res.value.length === 0) {
+        if (res.status !== "fulfilled") {
+          failedPages += 1;
+          continue;
+        }
+        if (!Array.isArray(res.value) || res.value.length === 0) {
           reachedEnd = true;
           continue;
         }
@@ -229,7 +237,10 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
       }
       if (reachedEnd) break;
     }
-    return [...byCode.values()].sort((a, b) => (b.amount ?? -1) - (a.amount ?? -1));
+    return {
+      items: [...byCode.values()].sort((a, b) => (b.amount ?? -1) - (a.amount ?? -1)),
+      failedPages
+    };
   }
 
   /**
@@ -293,20 +304,24 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
     if (byCode.size === 0) {
       if (!skipEastmoney) eastmoneyDownUntil = now() + EAST_COOLDOWN_MS;
       try {
-        const sinaItems = await readSinaFallback(signal);
+        const sinaResult = await readSinaFallback(signal);
+        const sinaItems = sinaResult.items;
+        const sinaFailedPages = sinaResult.failedPages;
         if (sinaItems.length > 0) {
           const enriched = await enrichFromTencent(sinaItems, signal).catch(() => { signal?.throwIfAborted?.(); return 0; });
+          const sinaWarnings = [enriched > 0
+            ? `东方财富列表通道暂不可用，已自动切换新浪财经 ETF 行情；溢价率与量比由腾讯实时净值补齐（${enriched}/${sinaItems.length} 只）`
+            : "东方财富列表通道暂不可用，已自动切换新浪财经 ETF 实时行情（暂不含盘中 IOPV 溢价率与量比）"];
+          if (sinaFailedPages > 0) sinaWarnings.push(`新浪备用通道有 ${sinaFailedPages} 页读取失败，当前 ETF 列表可能不完整`);
           return {
             fetchedAt: new Date(now()).toISOString(),
             items: sinaItems,
             summary: summarize(sinaItems),
             topThemes: topThemes(sinaItems),
             highPremiumPercent: HIGH_PREMIUM_PERCENT,
-            complete: true,
+            complete: sinaFailedPages === 0,
             source: enriched > 0 ? "新浪财经 ETF 行情 + 腾讯实时净值（备用通道）" : "新浪财经 ETF 实时行情（备用通道）",
-            warnings: [enriched > 0
-              ? `东方财富列表通道暂不可用，已自动切换新浪财经 ETF 行情；溢价率与量比由腾讯实时净值补齐（${enriched}/${sinaItems.length} 只）`
-              : "东方财富列表通道暂不可用，已自动切换新浪财经 ETF 实时行情（暂不含盘中 IOPV 溢价率与量比）"]
+            warnings: sinaWarnings
           };
         }
       } catch {

@@ -13,7 +13,27 @@ const { sameOrigin } = require("./ai-profile-store.cjs");
 const FORMAT = "a-stock-radar-backup";
 const VERSION = 1;
 const FILE_PREFIX = "A股雷达备份-";
-const FILE_PATTERN = /^A股雷达备份-(\d{8})-(\d{6})(?:-\d{1,3})?\.json$/;
+const FILE_PATTERN = /^A股雷达备份-(\d{8})-(\d{6})(?:-(\d{1,3}))?\.json$/;
+const MIRROR_MAX_KEYS = 256;
+const MIRROR_MAX_VALUE_BYTES = 32 * 1024 * 1024;
+const MIRROR_MAX_TOTAL_BYTES = 128 * 1024 * 1024;
+
+function parseKeep(value) {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
+  const parsed = Math.floor(Number(value));
+  return Number.isFinite(parsed) ? Math.max(3, Math.min(365, parsed)) : null;
+}
+
+function compareBackupNamesDesc(left, right) {
+  const lm = FILE_PATTERN.exec(left);
+  const rm = FILE_PATTERN.exec(right);
+  if (!lm || !rm) return right.localeCompare(left);
+  if (lm[1] !== rm[1]) return rm[1].localeCompare(lm[1]);
+  if (lm[2] !== rm[2]) return rm[2].localeCompare(lm[2]);
+  const lSeq = lm[3] ? Number(lm[3]) : 0;
+  const rSeq = rm[3] ? Number(rm[3]) : 0;
+  return rSeq - lSeq;
+}
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_KEEP = 30;
 /** 备份的本机数据（userData 下的 JSON）；行情缓存类（可转债名单、行业索引）不备份。 */
@@ -303,9 +323,9 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
   const config = () => {
     const value = readConfig();
     const merged = { folder: "", auto: true, keep: DEFAULT_KEEP, lastBackupAt: "", lastError: "", password: "", ...(isRecord(value) ? value : {}) };
-    // 读路径也钳制：配置文件被手改或损坏成 keep:0 / 负数时，清理逻辑会把备份（含刚写的那份）全部删掉。
-    const keep = Math.floor(Number(merged.keep));
-    merged.keep = Number.isFinite(keep) ? Math.max(3, Math.min(365, keep)) : DEFAULT_KEEP;
+    // 读路径也钳制：配置文件被手改或损坏成 keep:0 / null / 负数时，防止清理逻辑把备份全部删掉。
+    const keep = parseKeep(merged.keep);
+    merged.keep = keep !== null ? keep : DEFAULT_KEEP;
     return merged;
   };
   const listFiles = folder => {
@@ -313,7 +333,7 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
     let names = [];
     try { names = fsApi.readdirSync(folder); } catch { return []; }
     const items = [];
-    for (const name of names.filter(item => FILE_PATTERN.test(item)).sort().reverse()) {
+    for (const name of names.filter(item => FILE_PATTERN.test(item)).sort(compareBackupNamesDesc)) {
       const fullPath = path.join(folder, name);
       try {
         const stat = fsApi.lstatSync ? fsApi.lstatSync(fullPath) : fsApi.statSync(fullPath);
@@ -399,6 +419,35 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
     return plan;
   }
 
+  function validateLocalMirrorQuota(local) {
+    if (!localMirror) return;
+    const nextLocal = isRecord(local) ? local : {};
+    const incomingKeys = Object.keys(nextLocal).filter(
+      key => isAppLocalKey(key) && typeof nextLocal[key] === "string" && MIRROR_KEY_RE.test(key)
+    );
+    const preservedKeys = typeof localMirror.keys === "function"
+      ? localMirror.keys().filter(key => !isAppLocalKey(key))
+      : [];
+    if (preservedKeys.length + incomingKeys.length > MIRROR_MAX_KEYS) {
+      throw fail("BACKUP_TOO_LARGE", `备份中的本地数据键数量超出上限（最多 ${MIRROR_MAX_KEYS} 项），已取消恢复`);
+    }
+    let totalBytes = 0;
+    for (const key of preservedKeys) {
+      const existing = typeof localMirror.get === "function" ? localMirror.get(key) : null;
+      if (typeof existing === "string") totalBytes += Buffer.byteLength(existing, "utf8");
+    }
+    for (const key of incomingKeys) {
+      const bytes = Buffer.byteLength(nextLocal[key], "utf8");
+      if (bytes > MIRROR_MAX_VALUE_BYTES) {
+        throw fail("BACKUP_TOO_LARGE", `备份中的本地数据项「${key}」超过 32MB 上限，已取消恢复`);
+      }
+      totalBytes += bytes;
+    }
+    if (totalBytes > MIRROR_MAX_TOTAL_BYTES) {
+      throw fail("BACKUP_TOO_LARGE", "备份中的本地数据总容量超过 128MB 上限，已取消恢复");
+    }
+  }
+
   async function prepareRestore(name, password) {
     const current = config();
     if (!current.folder) throw fail("BACKUP_FOLDER", "还没有选择备份文件夹");
@@ -407,6 +456,7 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
     const backup = await decodeBackup(text, resolveSavedPassword(current, password));
     planStores(backup);
     const local = Object.fromEntries(Object.entries(backup.local).filter(([key, value]) => isAppLocalKey(key) && typeof value === "string"));
+    validateLocalMirrorQuota(local);
     return { ...backup, local };
   }
 
@@ -478,7 +528,8 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
         next.folder = folder;
       }
       if (typeof patch?.auto === "boolean") next.auto = patch.auto;
-      if (Number.isFinite(Number(patch?.keep)) && patch?.keep !== undefined) next.keep = Math.max(3, Math.min(365, Math.floor(Number(patch.keep))));
+      const parsedKeep = parseKeep(patch?.keep);
+      if (parsedKeep !== null) next.keep = parsedKeep;
       if (typeof patch?.password === "string") {
         if (current.password && patch.password === "" && secretLocked()) {
           throw lockedError();

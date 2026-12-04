@@ -100,6 +100,10 @@ async function getFuyaoReviewSnapshot(options = {}) {
       throw Object.assign(new Error(`同花顺扶摇复盘数据全部不可用：${first?.message || first}`), { code: first?.code });
     }
     const limitUpRows = (value.limitUp?.rows || []).filter((row) => !row.isSt);
+    const limitBreakNonStRows = (value.limitBreak?.rows || []).filter((row) => !row.isSt && !/\*?ST|退/i.test(String(row.name || "")));
+    const breakCountForRate = value.limitBreak
+      ? (value.limitBreak.rows?.length === value.limitBreak.total ? limitBreakNonStRows.length : value.limitBreak.total)
+      : 0;
     const hotLists = await fuyaoHotLists(value, signal);
     const maxBoards = limitUpRows.reduce((max, row) => Math.max(max, Number(row.boards) || 0), 0);
     const review = {
@@ -121,8 +125,8 @@ async function getFuyaoReviewSnapshot(options = {}) {
         byCode: Object.fromEntries(value.limitBreak.rows.slice(0, 400).map((row) => [row.code, { name: row.name, changePct: row.changePct, openTimes: row.openTimes, turnoverRate: row.turnoverRate }])) } : null,
       limitDown: value.limitDown ? { count: value.limitDown.total, top: value.limitDown.rows.slice(0, 10),
         byCode: Object.fromEntries(value.limitDown.rows.slice(0, 300).map((row) => [row.code, { name: row.name, changePct: row.changePct, firstLimitTime: row.firstLimitTime, lastLimitTime: row.lastLimitTime }])) } : null,
-      sealRate: value.limitUp && value.limitBreak && limitUpRows.length + value.limitBreak.total > 0
-        ? limitUpRows.length / (limitUpRows.length + value.limitBreak.total) : null,
+      sealRate: value.limitUp && value.limitBreak && limitUpRows.length + breakCountForRate > 0
+        ? limitUpRows.length / (limitUpRows.length + breakCountForRate) : null,
       ladder: value.ladder ? { days: value.ladder.days.slice(-5) } : null,
       hot: value.hot ? value.hot.slice(0, 20) : null,
       skyrocket: value.skyrocket ? value.skyrocket.slice(0, 10) : null,

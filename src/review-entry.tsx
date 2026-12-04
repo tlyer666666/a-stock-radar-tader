@@ -93,7 +93,14 @@ if (standaloneHost) mountProfessionalReview(standaloneHost);
 
 if (document.body?.hasAttribute('data-standalone-review') && window.stockApi) {
   const media = window.matchMedia('(prefers-color-scheme: dark)');
-  let mode = 'system';
+  let mode = (() => {
+    try {
+      const savedSettings = JSON.parse(window.localStorage.getItem('a-stock-radar:settings:v1') || '{}') as { theme?: string };
+      return ['dark', 'light'].includes(String(savedSettings?.theme)) ? String(savedSettings.theme) : 'system';
+    } catch {
+      return 'system';
+    }
+  })();
   const apply = () => {
     const theme = mode === 'system' ? media.matches ? 'dark' : 'light' : mode;
     document.documentElement.dataset.theme = theme;

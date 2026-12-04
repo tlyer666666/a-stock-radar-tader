@@ -977,7 +977,7 @@ export function HoldingsView({
                 }}
               >
                 <option value="">选择已有持仓（或直接输代码）</option>
-                {items.map(item => <option key={item.code} value={item.code}>{item.name} ({item.code}) · {item.shares}股 @ {fmt(item.costPrice)}</option>)}
+                {items.map(item => <option key={item.code} value={item.code}>{item.name} ({item.code}) · {maskSensitiveText(`${item.shares}股`, privacyMask)} @ {fmt(item.costPrice)}</option>)}
               </select>
             )}
             <input aria-label="交易证券代码" value={tradeCode} onChange={e => setTradeCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6 位股票代码" inputMode="numeric" />
@@ -1049,8 +1049,8 @@ export function HoldingsView({
                           <tr key={row.code}>
                             <td>{row.code}</td>
                             <td>{row.name}</td>
-                            <td>{row.shares.toLocaleString("zh-CN")}</td>
-                            <td>{row.availableShares !== undefined ? row.availableShares.toLocaleString("zh-CN") : "—"}</td>
+                            <td>{maskSensitiveText(row.shares.toLocaleString("zh-CN"), privacyMask)}</td>
+                            <td>{row.availableShares !== undefined ? maskSensitiveText(row.availableShares.toLocaleString("zh-CN"), privacyMask) : "—"}</td>
                             <td>{fmt(row.costPrice)}</td>
                           </tr>
                         ))}

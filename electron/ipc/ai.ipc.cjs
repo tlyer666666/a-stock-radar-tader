@@ -30,6 +30,8 @@ function registerAiIpc({
   getFuyaoReviewData,
   getSectorStrengthBoard,
   analyzeSector,
+  getGlobalMarkets = null,
+  getNewsFeed = null,
   situationOf,
   emitAiStream,
   setWorkspaceAgentSnapshot,
@@ -61,6 +63,8 @@ function registerAiIpc({
     loadSectorBoard: () => getSectorStrengthBoard(settingsForService()),
     analyzeSector: name => analyzeSector({ name }, settingsForService()),
     loadProfiles: (list, opts) => loadAiStockProfiles(list, opts),
+    ...(typeof getGlobalMarkets === "function" ? { loadGlobalMarkets: ({ signal } = {}) => getGlobalMarkets(signal ? { signal } : undefined) } : {}),
+    ...(typeof getNewsFeed === "function" ? { loadMarketNews: ({ signal } = {}) => getNewsFeed({ scope: "all", limit: 60 }, settingsForService(), signal ? { signal } : undefined) } : {}),
     previousReviews: count => aiService().recentMarketReviews(String(snapshot?.date || ""), count),
     situationOf
   });
@@ -93,7 +97,7 @@ function registerAiIpc({
 
   handleTrustedIpc("ai:market-review", async (event, input) => withAbortableRuntime(event, input, async runtime => {
     const snapshot = await reviewSnapshot(runtime?.signal);
-    return aiService().marketReview({ snapshot, force: aiPayload(input).force === true, skills: reviewSkillsFor(snapshot), onProgress: emitAiStream }, runtime);
+    return aiService().marketReview({ snapshot, force: aiPayload(input).force === true, skills: reviewSkillsFor(snapshot), deepReport: true, onProgress: emitAiStream }, runtime);
   }));
   handleTrustedIpc("ai:lookback", async (event, input) => withAbortableRuntime(event, input, async runtime =>
     aiService().lookback({ snapshot: await reviewSnapshot(runtime?.signal), force: aiPayload(input).force === true }, runtime)));
@@ -279,7 +283,7 @@ function registerAiIpc({
       conversationId: typeof payload.conversationId === "string" ? payload.conversationId.slice(0, 80) : "",
       ...(Object.hasOwn(payload, "focus") ? { focus: payload.focus && typeof payload.focus === "object" ? { code: String(payload.focus.code || ""), name: String(payload.focus.name || ""), ...(["etf", "sector", "market"].includes(payload.focus.kind) ? { kind: payload.focus.kind } : {}) } : null } : {}),
       ...(Array.isArray(payload.skillIds) ? { skillIds: payload.skillIds.slice(0, 6).map(item => String(item).slice(0, 40)) } : {}),
-      ...(payload.analysisMode === "deep" || payload.analysisMode === "quick" ? { analysisMode: payload.analysisMode } : {}),
+      ...(["roundtable", "deep", "quick"].includes(payload.analysisMode) ? { analysisMode: payload.analysisMode } : {}),
       ...(payload.userContext && typeof payload.userContext === "object" && !Array.isArray(payload.userContext) ? { userContext: payload.userContext } : {}),
       allowPersonalContext: payload.allowPersonalContext !== false
     });
@@ -293,7 +297,7 @@ function registerAiIpc({
       ...(typeof payload.memory === "string" ? { memory: payload.memory } : {}),
       ...(typeof payload.profileId === "string" ? { profileId: payload.profileId.slice(0, 80) } : {}),
       ...(Array.isArray(payload.skillIds) ? { skillIds: payload.skillIds.slice(0, 6).map(item => String(item).slice(0, 40)) } : {}),
-      ...(payload.analysisMode === "deep" || payload.analysisMode === "quick" ? { analysisMode: payload.analysisMode } : {})
+      ...(["roundtable", "deep", "quick"].includes(payload.analysisMode) ? { analysisMode: payload.analysisMode } : {})
     });
   });
   handleTrustedIpc("agent:skill-save", (_, input) => {

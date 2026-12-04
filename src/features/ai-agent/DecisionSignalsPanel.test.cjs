@@ -166,6 +166,7 @@ test("DecisionSignalsPanel prevents slow load from overwriting newer mutation an
 
 test("renders signal meta (R:R, regime, deep mode) and byRrTier / byRegime attribution honestly", () => {
   assert.equal(model.signalMetaText({ rrRatio: 2.35, regime: "进攻", analysisMode: "deep" }), "R:R 2.4:1 · 大盘进攻 · 深度");
+  assert.equal(model.signalMetaText({ rrRatio: 2.5, regime: "进攻", analysisMode: "roundtable" }), "R:R 2.5:1 · 大盘进攻 · 专家圆桌");
   assert.equal(model.signalMetaText({ rrRatio: Number.NaN, regime: "", analysisMode: "quick" }), "");
   assert.equal(model.attributionBucketText({ count: 14, d5: summary({ completed: 12, enough: true, hit: 8, miss: 4, hitRatePct: 67, avgReturnPct: 2.4 }) }), "14条 · 5日命中 67% / +2.4%");
   assert.equal(model.attributionBucketText({ count: 3, d5: summary({ completed: 2, enough: false }) }), "3条 · 已评2");
@@ -258,4 +259,13 @@ test("closed-loop cockpit prefill: parseEntryZone, computeInitialPlanValues, AI 
     onAddToCockpit() {}
   }));
   assert.equal((tableHtml.match(/\+驾驶舱/g) || []).length, 1, "only active long/watch signal renders +驾驶舱 button");
+
+  // Limit-buy watch signals display 等低吸 + R:R and 未到价 outcome, while guardrailed watch stays 观望
+  const limitWatch = signal({ id: "w1", action: "watch", entryLow: 30.6, entryHigh: 31.4, stopLoss: 29.4, targetPrice: 40.89, guardrail: "" });
+  const downgradedWatch = signal({ id: "w2", action: "watch", entryLow: 30.6, entryHigh: 31.4, guardrail: "风险复核否决" });
+  assert.equal(model.displayActionLabel(limitWatch), "等低吸");
+  assert.equal(model.displayActionTone(limitWatch), "limit");
+  assert.equal(model.displayActionLabel(downgradedWatch), "观望");
+  assert.equal(model.planRrText(limitWatch), "R:R 6.2:1");
+  assert.deepEqual(model.outcomeText({ status: "unable", reason: "未回踩到低吸区" }), { text: "未到价", tone: "muted" });
 });

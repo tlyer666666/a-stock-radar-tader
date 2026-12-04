@@ -19,7 +19,7 @@ const BIG_ORDER_RMB = 1_000_000;
 function tencentSymbol(code) {
   const c = String(code || "");
   if (/^(?:4|8)\d{5}$/.test(c) || /^92\d{4}$/.test(c)) return `bj${c}`;
-  if (/^(?:60|68|51|56|58|11|90)\d{4}$/.test(c)) return `sh${c}`;
+  if (/^(?:60|68|50|51|52|56|58|11|90)\d{4}$/.test(c)) return `sh${c}`;
   return `sz${c}`;
 }
 
@@ -192,33 +192,67 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
   if (typeof fetchText !== "function") throw new TypeError("fetchText is required");
   const cache = new Map();
 
-  function cached(key, ttl, forceRefresh, loader) {
+  function attachSignal(flight, callerSignal) {
+    if (!callerSignal) {
+      const token = {};
+      flight.waiters.add(token);
+      return flight.pending.finally(() => flight.waiters.delete(token));
+    }
+    callerSignal.throwIfAborted();
+    return new Promise((resolve, reject) => {
+      const token = {};
+      flight.waiters.add(token);
+      const cleanup = () => {
+        flight.waiters.delete(token);
+        callerSignal.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        if (flight.waiters.size === 0) flight.controller.abort(callerSignal.reason);
+        reject(callerSignal.reason || new DOMException("Aborted", "AbortError"));
+      };
+      callerSignal.addEventListener("abort", onAbort, { once: true });
+      flight.pending.then(
+        value => { cleanup(); resolve(value); },
+        error => { cleanup(); reject(error); }
+      );
+    });
+  }
+
+  function cached(key, ttl, forceRefresh, loader, callerSignal) {
+    callerSignal?.throwIfAborted?.();
     const hit = cache.get(key);
     if (!forceRefresh && hit?.value && hit.expiresAt > now()) return Promise.resolve(hit.value);
-    if (!forceRefresh && hit?.pending) return hit.pending;
-    const pending = Promise.resolve().then(loader).then(value => {
-      cache.set(key, { value, expiresAt: now() + ttl });
-      while (cache.size > 64) cache.delete(cache.keys().next().value);
+    if (!forceRefresh && hit?.flight) return attachSignal(hit.flight, callerSignal);
+    const controller = new AbortController();
+    const flight = { controller, waiters: new Set(), pending: null };
+    const pending = Promise.resolve().then(() => loader(controller.signal)).then(value => {
+      if (cache.get(key)?.flight === flight) {
+        cache.set(key, { value, expiresAt: now() + ttl });
+        while (cache.size > 64) cache.delete(cache.keys().next().value);
+      }
       return value;
     }, error => {
-      if (cache.get(key)?.pending === pending) {
+      if (cache.get(key)?.flight === flight) {
         if (hit?.value) cache.set(key, { value: hit.value, expiresAt: hit.expiresAt });
         else cache.delete(key);
       }
       throw error;
     });
-    cache.set(key, { ...(hit || {}), pending });
-    return pending;
+    pending.catch(() => {});
+    flight.pending = pending;
+    cache.set(key, { ...(hit?.value ? { value: hit.value, expiresAt: hit.expiresAt } : {}), flight });
+    return attachSignal(flight, callerSignal);
   }
 
   async function stockTape({ code, forceRefresh = false, signal } = {}) {
     const clean = String(code || "").trim();
     if (!/^\d{6}$/.test(clean)) throw new Error("请输入六位证券代码");
-    return cached(`tape:${clean}`, TAPE_CACHE_MS, forceRefresh, async () => {
+    return cached(`tape:${clean}`, TAPE_CACHE_MS, forceRefresh, async (flightSignal) => {
       const sym = tencentSymbol(clean);
       const [quoteText, timelineText] = await Promise.all([
-        fetchText(`https://qt.gtimg.cn/q=${sym}`, { signal }, 5000, "gb18030"),
-        fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=timeline&c=${sym}`, { signal }, 5000, "gb18030").catch(() => "")
+        fetchText(`https://qt.gtimg.cn/q=${sym}`, { signal: flightSignal }, 5000, "gb18030"),
+        fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=timeline&c=${sym}`, { signal: flightSignal }, 5000, "gb18030").catch(() => { flightSignal?.throwIfAborted?.(); return ""; })
       ]);
       const book = parseOrderBook(quoteText, clean);
       if (!book) throw new Error("盘口数据暂时没取到");
@@ -227,7 +261,7 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
       const pageCount = pageMatch ? pageMatch[1].split("|").filter(Boolean).length : 0;
       const pages = pageCount > 0 ? [...new Set([Math.max(0, pageCount - 2), pageCount - 1])] : [0];
       const texts = await Promise.all(pages.map(page =>
-        fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c=${sym}&p=${page}`, { signal }, 5000, "gb18030").catch(() => "")
+        fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c=${sym}&p=${page}`, { signal: flightSignal }, 5000, "gb18030").catch(() => { flightSignal?.throwIfAborted?.(); return ""; })
       ));
       const seen = new Set();
       const ticks = texts.flatMap(parseTicks).filter(t => {
@@ -239,10 +273,10 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
       let recent = ticks.slice(-120);
       let tickSource = "腾讯证券逐笔";
       if (!recent.length) {
-        signal?.throwIfAborted?.();
+        flightSignal?.throwIfAborted?.();
         // 腾讯逐笔不覆盖北交所：改读东方财富逐笔（只有量，成交额按 价 × 手 × 100 计算）。
         const json = await fetchJson(`https://push2.eastmoney.com/api/qt/stock/details/get?secid=${eastSecid(clean)}&fields1=f1,f2,f3,f4&fields2=f51,f52,f53,f54,f55&pos=-120`,
-          { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 5000).catch(() => { signal?.throwIfAborted?.(); return null; });
+          { signal: flightSignal, headers: { Referer: "https://quote.eastmoney.com/" } }, 5000).catch(() => { flightSignal?.throwIfAborted?.(); return null; });
         recent = parseEastTicks(json).slice(-120);
         if (recent.length) tickSource = "东方财富逐笔";
       }
@@ -255,33 +289,34 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
         bigOrderThreshold: BIG_ORDER_RMB,
         source: `腾讯证券五档 · ${tickSource}`
       };
-    });
+    }, signal);
   }
 
   /** 当日全部大单（≥100 万）：并发扫完腾讯逐笔全部分页，只保留大单，给分时图打点用。 */
   async function dayBigTrades({ code, forceRefresh = false, signal } = {}) {
     const clean = String(code || "").trim();
     if (!/^\d{6}$/.test(clean)) throw new Error("请输入六位证券代码");
-    return cached(`big:${clean}`, 60_000, forceRefresh, async () => {
+    return cached(`big:${clean}`, 60_000, forceRefresh, async (flightSignal) => {
       const sym = tencentSymbol(clean);
-      const timelineText = await fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=timeline&c=${sym}`, { signal }, 5000, "gb18030");
+      const timelineText = await fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=timeline&c=${sym}`, { signal: flightSignal }, 5000, "gb18030")
+        .catch(() => { flightSignal?.throwIfAborted?.(); return ""; });
       const pageMatch = String(timelineText).match(/"([^"]*)"/);
       const pageCount = Math.min(160, pageMatch ? pageMatch[1].split("|").filter(Boolean).length : 0);
       const trades = [];
       if (pageCount === 0) {
-        signal?.throwIfAborted?.();
+        flightSignal?.throwIfAborted?.();
         const json = await fetchJson(`https://push2.eastmoney.com/api/qt/stock/details/get?secid=${eastSecid(clean)}&fields1=f1,f2,f3,f4&fields2=f51,f52,f53,f54,f55&pos=-6000`,
-          { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 8000).catch(() => { signal?.throwIfAborted?.(); return null; });
+          { signal: flightSignal, headers: { Referer: "https://quote.eastmoney.com/" } }, 8000).catch(() => { flightSignal?.throwIfAborted?.(); return null; });
         for (const t of parseEastTicks(json)) if (t.big && t.side !== "neutral") trades.push(t);
       }
       for (let start = 0; start < pageCount; start += 8) {
-        signal?.throwIfAborted?.();
+        flightSignal?.throwIfAborted?.();
         const batch = Array.from({ length: Math.min(8, pageCount - start) }, (_, i) => start + i);
         const texts = await Promise.all(batch.map(page =>
-          fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c=${sym}&p=${page}`, { signal }, 5000, "gb18030")
-            .catch(() => { signal?.throwIfAborted?.(); return ""; })
+          fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c=${sym}&p=${page}`, { signal: flightSignal }, 5000, "gb18030")
+            .catch(() => { flightSignal?.throwIfAborted?.(); return ""; })
         ));
-        signal?.throwIfAborted?.();
+        flightSignal?.throwIfAborted?.();
         for (const text of texts) for (const t of parseTicks(text)) if (t.big && t.side !== "neutral") trades.push(t);
       }
       trades.sort((a, b) => a.time.localeCompare(b.time) || a.seq - b.seq);
@@ -293,34 +328,34 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
       const markerThreshold = markers.reduce((min, t) => Math.min(min, t.amount || Infinity), Infinity);
       return { code: clean, fetchedAt: new Date(now()).toISOString(), pages: pageCount, trades: markers, summary,
         threshold: BIG_ORDER_RMB, markerThreshold: Number.isFinite(markerThreshold) ? Math.round(markerThreshold) : BIG_ORDER_RMB };
-    });
+    }, signal);
   }
 
   async function hotList({ period = "hour", forceRefresh = false, signal } = {}) {
     const type = period === "day" ? "day" : "hour";
-    return cached(`hot:${type}`, HOT_CACHE_MS, forceRefresh, async () => {
+    return cached(`hot:${type}`, HOT_CACHE_MS, forceRefresh, async (flightSignal) => {
       const json = await fetchJson(
         `https://dq.10jqka.com.cn/fuyao/hot_list_data/out/hot_list/v1/stock?stock_type=a&type=${type}&list_type=normal`,
-        { signal, headers: { Referer: "https://eq.10jqka.com.cn/" } },
+        { signal: flightSignal, headers: { Referer: "https://eq.10jqka.com.cn/" } },
         8000
       );
       const items = normalizeHotList(json);
       if (!items || !items.length) throw new Error("同花顺热股榜暂时没取到");
       return { period: type, fetchedAt: new Date(now()).toISOString(), items: items.slice(0, 50), source: "同花顺热股榜" };
-    });
+    }, signal);
   }
 
   async function marketBreadth({ forceRefresh = false, signal } = {}) {
-    return cached("breadth", BREADTH_CACHE_MS, forceRefresh, async () => {
+    return cached("breadth", BREADTH_CACHE_MS, forceRefresh, async (flightSignal) => {
       const json = await fetchJson(
         "https://push2ex.eastmoney.com/getTopicZDFenBu?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt",
-        { signal, headers: { Referer: "https://quote.eastmoney.com/" } },
+        { signal: flightSignal, headers: { Referer: "https://quote.eastmoney.com/" } },
         8000
       );
       const value = normalizeBreadth(json);
       if (!value) throw new Error("涨跌分布暂时没取到");
       return { ...value, fetchedAt: new Date(now()).toISOString(), source: "东方财富涨跌分布" };
-    });
+    }, signal);
   }
 
   return { stockTape, dayBigTrades, hotList, marketBreadth };

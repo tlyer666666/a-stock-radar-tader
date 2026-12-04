@@ -14,6 +14,7 @@
  * - 这里只记录和评估，不下单、不调仓。取不到的数保持 null。
  */
 
+const { intervalPriceBasisIssue } = require("./quant-history-safety.cjs");
 const ACTIONS = Object.freeze(["buy", "add", "hold", "reduce", "sell", "watch", "avoid"]);
 const ACTION_LABEL = Object.freeze({ buy: "买入", add: "加仓", hold: "持有", reduce: "减仓", sell: "卖出", watch: "观望", avoid: "回避" });
 const BULLISH = new Set(["buy", "add", "hold"]);
@@ -64,6 +65,7 @@ function normalizePlan(raw, { referencePrice = null } = {}) {
     const targetBase = entryHigh ?? ref;
     const distBase = ref ?? entryLow;
     if (stopLoss === null && !invalidation) guardrail = "没有给出止损价或失效条件，按观望记录";
+    else if (stopLoss !== null && targetPrice !== null && stopLoss >= targetPrice) guardrail = "止损价不低于目标价，价格关系矛盾，按观望记录";
     else if (stopLoss !== null && stopBase !== null && stopLoss >= stopBase) guardrail = "止损价不低于入场价，价格关系矛盾，按观望记录";
     else if (targetPrice !== null && targetBase !== null && targetPrice <= targetBase) guardrail = "目标价不高于入场价，价格关系矛盾，按观望记录";
     else if (distBase !== null && stopLoss !== null && stopLoss < distBase * 0.7) guardrail = "止损离现价超过 30%，不构成有效风控，按观望记录";
@@ -109,14 +111,66 @@ function evaluateSignal(signal, bars) {
   const start = price(signal.referencePrice) ?? (base ? price(base.close) : null);
   const stopLoss = price(signal.stopLoss);
   const targetPrice = price(signal.targetPrice);
+  const entryLow = price(signal.entryLow);
+  const entryHigh = price(signal.entryHigh);
+  const isLimitWatch = signal.action === "watch"
+    && !signal.guardrail
+    && entryHigh !== null
+    && stopLoss !== null
+    && stopLoss < (entryLow ?? entryHigh);
   const forward = rows.filter(row => preOpen ? row.date >= created : row.date > created);
+  const baseIdx = base ? rows.indexOf(base) : -1;
+  const hasVerifiedSplit = toRow => {
+    if (!toRow) return false;
+    const endIdx = rows.indexOf(toRow);
+    const startIdx = baseIdx >= 0 ? baseIdx + 1 : 1;
+    if (endIdx < startIdx) return false;
+    for (let i = startIdx; i <= endIdx; i += 1) {
+      const issue = intervalPriceBasisIssue(rows, i, i, signal.code || "", signal.name || "");
+      if (issue && issue.source !== "unexplained_price_discontinuity") return true;
+    }
+    return false;
+  };
   const out = {};
   for (const days of EVAL_DAYS) {
     if (signal.outcomes?.[days]) continue;
+    if (isLimitWatch) {
+      if (forward.length < days) continue;
+      const window = forward.slice(0, days);
+      if (hasVerifiedSplit(window.at(-1))) {
+        out[days] = { status: "unable", reason: "验证期内发生除权除息未复权跳变" };
+        continue;
+      }
+      const fillIndex = window.findIndex(row => finite(row.low) !== null && row.low > 0 && row.low <= entryHigh);
+      if (fillIndex === -1) {
+        out[days] = { status: "unable", reason: "未回踩到低吸区" };
+        continue;
+      }
+      const fillBar = window[fillIndex];
+      const fillOpen = finite(fillBar.open);
+      const fillPrice = price(fillOpen !== null && fillOpen > 0 ? Math.min(entryHigh, fillOpen) : entryHigh);
+      if (fillPrice === null) { out[days] = { status: "unable", reason: "没有有效触发价格" }; continue; }
+      const postFill = window.slice(fillIndex);
+      const sellablePostFill = signal.assetType === "etf" ? postFill : postFill.slice(1);
+      const end = postFill.at(-1);
+      const returnPct = (end.close / fillPrice - 1) * 100;
+      const lows = postFill.map(row => finite(row.low)).filter(value => value !== null && value > 0);
+      const sellableHighs = sellablePostFill.map(row => finite(row.high)).filter(value => value !== null && value > 0);
+      const adverse = lows.length ? Math.max(0, (fillPrice - Math.min(...lows)) / fillPrice * 100) : null;
+      const stopHit = stopLoss !== null && lows.some(low => low <= stopLoss);
+      const targetHit = targetPrice !== null && sellableHighs.some(high => high >= targetPrice);
+      const verdict = stopHit ? "miss" : returnPct >= HIT_PCT ? "hit" : returnPct <= -HIT_PCT ? "miss" : "neutral";
+      out[days] = { status: "done", verdict, returnPct: round2(returnPct), maxAdversePct: round2(adverse), stopHit, targetHit, triggered: true, endDate: end.date, endClose: price(end.close), startPrice: fillPrice };
+      continue;
+    }
     if (!BULLISH.has(signal.action) && !BEARISH.has(signal.action)) { out[days] = { status: "unable", reason: "观望类建议不评对错" }; continue; }
     if (start === null) { out[days] = { status: "unable", reason: "没有建议当时的价格" }; continue; }
     if (forward.length < days) continue;
     const window = forward.slice(0, days);
+    if (hasVerifiedSplit(window.at(-1))) {
+      out[days] = { status: "unable", reason: "验证期内发生除权除息未复权跳变" };
+      continue;
+    }
     const end = window.at(-1);
     const returnPct = (end.close / start - 1) * 100;
     const lows = window.map(row => finite(row.low)).filter(value => value !== null && value > 0);
@@ -125,8 +179,12 @@ function evaluateSignal(signal, bars) {
     const adverse = bullish
       ? lows.length ? Math.max(0, (start - Math.min(...lows)) / start * 100) : null
       : highs.length ? Math.max(0, (Math.max(...highs) - start) / start * 100) : null;
-    const stopHit = bullish && stopLoss !== null && lows.some(low => low <= stopLoss);
-    const targetHit = bullish && targetPrice !== null && highs.some(high => high >= targetPrice);
+    const stopHit = bullish
+      ? (stopLoss !== null && lows.some(low => low <= stopLoss))
+      : (stopLoss !== null && stopLoss > start && highs.some(high => high >= stopLoss));
+    const targetHit = bullish
+      ? (targetPrice !== null && highs.some(high => high >= targetPrice))
+      : (targetPrice !== null && targetPrice < start && lows.some(low => low <= targetPrice));
     const directional = bullish ? returnPct : -returnPct;
     const verdict = stopHit ? "miss" : directional >= HIT_PCT ? "hit" : directional <= -HIT_PCT ? "miss" : "neutral";
     out[days] = { status: "done", verdict, returnPct: round2(returnPct), maxAdversePct: round2(adverse), stopHit, targetHit, endDate: end.date, endClose: price(end.close), startPrice: start };
@@ -208,7 +266,7 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
     const iso = new Date(at).toISOString();
     const today = cnDate(at);
     const cleanMeta = meta && typeof meta === "object" && !Array.isArray(meta) ? {
-      ...(meta.analysisMode === "deep" || meta.analysisMode === "quick" ? { analysisMode: meta.analysisMode } : {}),
+      ...(meta.analysisMode === "roundtable" || meta.analysisMode === "deep" || meta.analysisMode === "quick" ? { analysisMode: meta.analysisMode } : {}),
       ...(finite(meta.rrRatio) !== null && finite(meta.rrRatio) > 0 ? { rrRatio: round2(finite(meta.rrRatio)) } : {}),
       ...(meta.regime ? { regime: clip(meta.regime, 12) } : {})
     } : null;
@@ -234,7 +292,7 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
         old.status = "invalidated"; old.updatedAt = iso; old.endedReason = `${today} 出了方向相反的新建议：${ACTION_LABEL[plan.action]}`;
       }
     }
-    const signal = { id: id(), code: String(code), name: clip(name || code, 16), assetType: assetType === "etf" || /^(?:5\d{5}|159\d{3})$/.test(String(code)) ? "etf" : "stock", status: "active",
+    const signal = { id: id(), code: String(code), name: clip(name || code, 16), assetType: assetType === "etf" || /^(?:5(?:0|1|2|6|8)\d{4}|159\d{3}|16\d{4}|184\d{3})$/.test(String(code)) ? "etf" : "stock", status: "active",
       createdAt: iso, updatedAt: iso, expiresAt: new Date(expiryOf(at, plan.horizon)).toISOString(), ...fields, outcomes: {}, feedback: null };
     state.signals.unshift(signal);
     save(state);

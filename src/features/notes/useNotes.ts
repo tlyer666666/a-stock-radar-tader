@@ -75,8 +75,14 @@ export function useNotes() {
       if (!active || !mountedRef.current || hasMutatedRef.current || localHasNotes || !hydrated) return;
       const normalized = normalizeNotes(hydrated);
       if (!normalized.notes.length) return;
-      storeRef.current = normalized;
-      setStore(normalized);
+      const sanitized: NotesStore = {
+        ...normalized,
+        notes: normalized.notes.map(note => note.ai?.status === "running" && !note.ai.runId
+          ? { ...note, ai: { ...note.ai, status: "error", answer: "上次的分析被中断了，点「再问一次 AI」重新分析" } }
+          : note)
+      };
+      storeRef.current = sanitized;
+      setStore(sanitized);
     });
     return () => { active = false; };
   }, []);
@@ -111,7 +117,11 @@ export function useNotes() {
     const at = new Date().toISOString();
     patchNote(id, item => ({ ...item, ai: { conversationId: item.ai?.conversationId || "pending", runId: null, status: "running", answer: "", stance: "", at, trigger } }));
     try {
-      const focus = note.stock ? { code: note.stock.code, name: note.stock.name } : null;
+      const focus = note.stock
+        ? (/^(?:5\d{5}|159\d{3}|16\d{4}|184\d{3})$/.test(note.stock.code)
+            ? { kind: "etf" as const, code: note.stock.code, name: note.stock.name }
+            : { code: note.stock.code, name: note.stock.name })
+        : null;
       // 同一条记录再问时接着上次的对话，AI 能看到它上次怎么说的。
       const previous = note.ai && note.ai.conversationId && !["pending", "none"].includes(note.ai.conversationId) ? note.ai.conversationId : "";
       const started = await agent.start({ message: aiQuestion(note), focus, title: `随心记 · ${brief(note.text, 10)}`, ...(previous ? { conversationId: previous } : {}) })
@@ -344,13 +354,14 @@ export function useNotes() {
         const next = { ...note, ...patch, updatedAt: new Date().toISOString() };
         // 改了提醒时间就重新计时；改了条件就重新盯；完成了就不再提醒。
         if ("remindAt" in patch || ("repeat" in patch && patch.repeat !== note.repeat)) { next.firedFor = null; next.lastFiredAt = null; }
-        if ("condition" in patch) next.conditionHit = null;
+        const stockChanged = "stock" in patch && patch.stock?.code !== note.stock?.code;
+        if ("condition" in patch || stockChanged) next.conditionHit = null;
         if (!next.remindAt) next.repeat = "none";
         if (!next.stock) next.condition = null;
         return next;
       })
     }));
-    if ("done" in patch || "remindAt" in patch || "condition" in patch) setPopup(current => current.filter(item => item.id !== id));
+    if ("done" in patch || "remindAt" in patch || "condition" in patch || "stock" in patch) setPopup(current => current.filter(item => item.id !== id));
     soon();
   }, [commit, soon]);
 
