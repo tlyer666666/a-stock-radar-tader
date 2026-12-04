@@ -95,7 +95,7 @@ test("DecisionCenterView supports Arrow/Home/End keyboard navigation, lazy mount
   tabs.openDecisionTab("signals");
 });
 
-test("the sidebar has three groups, lists 跟踪核对, and folds 观察池 / AI 选股 / 多因子选股 into their parent entries", () => {
+test("the sidebar has three groups, lists 跟踪核对, and folds 观察池 / 多因子选股 into their parent entries and keeps AI 选股 as a direct entry", () => {
   const icon = () => null;
   const ids = ["cockpit", "dashboard", "t-assistant", "previous-limit-up-failed", "favorites", "holdings", "watchlist", "sectors", "beijing", "bonds", "etf", "hsgt", "news", "notes", "signals", "ai-picks", "factors", "ai-agent", "decision", "compare", "review", "backtest"];
   const labels = { signals: "选股", "ai-picks": "AI 选股", factors: "多因子选股", decision: "跟踪核对", watchlist: "观察池", favorites: "自选监控" };
@@ -106,14 +106,16 @@ test("the sidebar has three groups, lists 跟踪核对, and folds 观察池 / AI
   for (const label of ["盯盘", "选股决策", "复盘与品种"]) assert.ok(html.includes(label), label);
   assert.match(html, /aria-label="跟踪核对" aria-current="page"/);
   assert.ok(!html.includes('aria-label="观察池"'), "观察池 is reached from the 自选监控 page tabs");
-  assert.ok(!html.includes('aria-label="AI 选股"') && !html.includes('aria-label="多因子选股"'), "AI 选股 / 多因子选股 are tabs of 选股");
-  assert.equal((html.match(/class="nav-item/g) || []).length, 20, "19 entries + settings");
+  assert.ok(html.includes('aria-label="AI 选股"'), "AI 选股 keeps its own sidebar entry");
+  assert.ok(!html.includes('aria-label="多因子选股"'), "多因子选股 is a tab of 选股");
+  assert.equal((html.match(/class="nav-item/g) || []).length, 21, "20 entries + settings");
   assert.match(render("watchlist"), /aria-label="自选监控" aria-current="page"/);
-  assert.match(render("ai-picks"), /aria-label="选股" aria-current="page"/);
+  assert.match(render("ai-picks"), /aria-label="AI 选股" aria-current="page"/);
   assert.match(render("factors"), /aria-label="选股" aria-current="page"/);
   const core = render("cockpit", true);
   assert.ok(core.includes('aria-label="跟踪核对"'), "跟踪核对 stays visible in the compact sidebar");
   assert.ok(core.includes('aria-label="compare"') && core.includes('aria-label="backtest"'), "the whole 选股决策 group stays in the compact sidebar");
   assert.ok((core.match(/class="nav-item/g) || []).length >= 10);
-  assert.match(core, /全部 \(19\)/);
+  assert.ok(core.includes('aria-label="AI 选股"'), "AI 选股 stays in the compact sidebar");
+  assert.match(core, /全部 \(20\)/);
 });

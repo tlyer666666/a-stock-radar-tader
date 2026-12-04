@@ -823,7 +823,7 @@ function App() {
     { id: "news" as View, label: "资讯中心", icon: Newspaper },
     { id: "notes" as View, label: "随心记", icon: NotebookPen },
     // 「选股」是一个页面三个页签：策略选股（signals）/ AI 选股（ai-picks）/ 多因子选股（factors）。
-    // 侧栏只列「选股」；ai-picks、factors 留在这里给标题栏和命令面板用。
+    // 侧栏列「选股」和常用的「AI 选股」；factors 只在选股页签里，留在这里给标题栏和命令面板用。
     { id: "signals" as View, label: "选股", icon: TrendingUp },
     { id: "ai-picks" as View, label: "AI 选股", icon: Bot },
     { id: "factors" as View, label: "多因子选股", icon: Filter },

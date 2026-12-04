@@ -5,22 +5,21 @@ type Item = { id: string; label: string; icon: LucideIcon };
  * 三组（打包后的布局检查要求恰好三组）：
  * - 盯盘：开盘到收盘一直开着看的页面。
  * - 选股决策：按「找股票 → 问 AI → 横向比 → 跟踪对错 → 回测验证」的顺序排。
- *   「选股」一个入口含三个页签（策略选股 / AI 选股 / 多因子选股），子页签路由的高亮都归到「选股」。
+ *   「选股」页含三个页签（策略选股 / AI 选股 / 多因子选股）；「AI 选股」常用，侧栏也单独保留一个入口直达。
  * - 复盘与品种：收盘后的复盘、资讯、记录，以及北交所 / 可转债 / ETF / 沪深港通这些单独品种。
  * 「观察池」不再单列：它是「自选监控」页顶部的一个页签（十日涨停跟踪），路由还在，高亮归到自选监控。
  */
 const groups = [
   { label: '盯盘', ids: ['cockpit', 'dashboard', 'previous-limit-up-failed', 'sectors', 'favorites', 'holdings', 't-assistant'] },
-  { label: '选股决策', ids: ['signals', 'ai-agent', 'compare', 'decision', 'backtest'] },
+  { label: '选股决策', ids: ['signals', 'ai-picks', 'ai-agent', 'compare', 'decision', 'backtest'] },
   { label: '复盘与品种', ids: ['review', 'news', 'notes', 'beijing', 'bonds', 'etf', 'hsgt'] }
 ];
 const TOTAL_ENTRIES = groups.reduce((sum, group) => sum + group.ids.length, 0);
-const CORE_IDS = new Set(['cockpit', 'signals', 'ai-agent', 'compare', 'decision', 'backtest', 'dashboard', 't-assistant', 'favorites', 'holdings', 'notes', 'review', 'news']);
+const CORE_IDS = new Set(['cockpit', 'signals', 'ai-picks', 'ai-agent', 'compare', 'decision', 'backtest', 'dashboard', 't-assistant', 'favorites', 'holdings', 'notes', 'review', 'news']);
 /** 子路由在侧栏上高亮到哪个入口。 */
 const NAV_PARENT: Record<string, string> = {
   announcements: 'news',
   'trend-screener': 'signals',
-  'ai-picks': 'signals',
   factors: 'signals',
   watchlist: 'favorites'
 };

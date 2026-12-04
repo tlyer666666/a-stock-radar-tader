@@ -352,7 +352,7 @@ test("TodayCockpitView deduplicates badge, surfaces real holdings KPI & quick-ad
   assert.match(compactPulseHtml, /较强方向：半导体（北方华创）/);
 
   const icon = () => null;
-  const ids = ["cockpit", "dashboard", "previous-limit-up-failed", "sectors", "favorites", "holdings", "t-assistant", "signals", "ai-agent", "compare", "decision", "backtest", "review", "news", "notes", "beijing", "bonds", "etf", "hsgt"];
+  const ids = ["cockpit", "dashboard", "previous-limit-up-failed", "sectors", "favorites", "holdings", "t-assistant", "signals", "ai-picks", "ai-agent", "compare", "decision", "backtest", "review", "news", "notes", "beijing", "bonds", "etf", "hsgt"];
   const navHtml = renderToStaticMarkup(React.createElement(WorkspaceNavigation, {
     items: ids.map(id => ({ id, label: id, icon })),
     active: "cockpit",
