@@ -429,12 +429,22 @@ const sectorLimitCounts = require("../sector-limit-counts.cjs").createSectorLimi
   },
   loadPool: async ({ signal }) => {
     if (!fuyao.configured()) throw new Error("实时涨停池尚未配置");
-    const result = await fuyao.limitUpPool({ signal });
-    const stamp = Date.parse(result.fetchedAt);
-    const asOfDate = Number.isFinite(stamp) ? new Date(stamp + 8 * 3600000).toISOString().slice(0, 10) : "";
+    const { createTradingCalendar, shanghaiClock } = require("../trend-trading-calendar.cjs");
+    const clock = shanghaiClock(Date.now());
+    const expectedDate = createTradingCalendar().previousSession(clock.date, true);
+    if (!expectedDate) throw new Error("无法确定最近交易日");
+    let result;
+    try {
+      result = await fuyao.limitUpPool({ date: expectedDate, signal });
+    } catch (error) {
+      if (expectedDate === clock.date && clock.minute < 9 * 60 + 25 && /missing required pagination/i.test(String(error?.message || error || ""))) {
+        return { stocks: [], complete: true, asOfDate: expectedDate, fetchedAt: new Date().toISOString() };
+      }
+      throw error;
+    }
     const stocks = result.rows.filter(row => !row.isSt && !isRiskStockName(row.name));
     return { stocks, complete: new Set(result.rows.map(row => row.code)).size === result.total,
-      asOfDate, fetchedAt: result.fetchedAt };
+      asOfDate: expectedDate, fetchedAt: result.fetchedAt || new Date().toISOString() };
   }
 });
 

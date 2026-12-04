@@ -432,3 +432,32 @@ test("H12: portfolio-backtest-worker.cjs executes single-stock replay, portfolio
   );
   assert.deepEqual(errorMsgs, [{ ok: false, error: "worker boom", name: "Error", code: "" }]);
 });
+
+test("external-factors archive skips redundant disk writes when factor values are unchanged and prefers writeJsonHot", () => {
+  let hotWrites = 0;
+  let syncWrites = 0;
+  let stored = null;
+  const archive = createExternalFactorArchive({
+    readJson: (_name, fallback) => stored ?? fallback,
+    writeJson: (_name, val) => { syncWrites += 1; stored = val; },
+    writeJsonHot: (_name, val) => { hotWrites += 1; stored = val; }
+  });
+  const payload = {
+    review: { date: "2026-12-04", score: 68, emotion: { score: 68, limitUpCount: 55, limitDownCount: 4 } },
+    sectorBoard: [{ name: "固态电池", changePct: 3.2 }]
+  };
+  archive.recordSnapshot(payload);
+  assert.equal(hotWrites, 1);
+  assert.equal(syncWrites, 0);
+
+  // Repeated identical poll on the same trading day must not trigger another disk write
+  archive.recordSnapshot(payload);
+  assert.equal(hotWrites, 1);
+
+  // Changed factor value writes once via writeJsonHot
+  archive.recordSnapshot({
+    ...payload,
+    review: { ...payload.review, emotion: { score: 72, limitUpCount: 62, limitDownCount: 3 } }
+  });
+  assert.equal(hotWrites, 2);
+});

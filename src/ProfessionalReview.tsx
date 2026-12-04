@@ -1497,8 +1497,14 @@ export default function ProfessionalReview({
       note: resolvedNote,
       createdAt: new Date().toISOString(),
       // 当时的 AI 复盘结论一并存档，第二天「回看」与档案都能对照。
-      ...(aiMarket && aiMarket.asOfDate === marketDate ? { ai: { headline: aiMarket.headline, cycle: aiMarket.cycle.phase, posture: aiMarket.nextDay.posture,
-        focus: aiMarket.nextDay.focus.slice(0, 5), model: aiMarket.model, generatedAt: aiMarket.generatedAt } } : {}),
+      ...(aiMarket && aiMarket.asOfDate === marketDate ? (() => {
+        const { steps: _steps, ...compactAiReview } = aiMarket;
+        return {
+          ai: { headline: aiMarket.headline, cycle: aiMarket.cycle.phase, posture: aiMarket.nextDay.posture,
+            focus: aiMarket.nextDay.focus.slice(0, 5), model: aiMarket.model, generatedAt: aiMarket.generatedAt },
+          aiReview: compactAiReview as unknown as Record<string, unknown>
+        };
+      })() : {}),
       // 归档时不保存扶摇的逐股原始明细（每条可达数十 KB），结论、证据和题材已并入复盘本身。
       snapshot: { ...market, fuyao: archivedFuyao(market.fuyao), dataNature: previewMode || isPreviewReviewSnapshot(market) ? "preview" : "market" }
     };
@@ -1551,7 +1557,24 @@ export default function ProfessionalReview({
         liveMarketNoteRef.current = marketNote;
       }
       setViewingArchivedMarket(true);
-      setArchivedAiMarket((record as { aiReview?: AiMarketReview | null }).aiReview ?? null);
+      const restoredAiReview: AiMarketReview | null = (record.aiReview as unknown as AiMarketReview | null | undefined)
+        ?? (record.ai ? {
+          asOfDate: record.date,
+          headline: record.ai.headline,
+          confidence: "中",
+          softwareRegime: String((record.snapshot.regime as { name?: unknown } | undefined)?.name || ""),
+          cycle: { phase: record.ai.cycle || "归档", reason: "" },
+          market: "",
+          mainlines: [],
+          ladder: "",
+          indices: "",
+          nextDay: { posture: record.ai.posture || "", focus: record.ai.focus || [], avoid: [] },
+          risks: [],
+          model: record.ai.model || "归档",
+          generatedAt: record.ai.generatedAt || record.createdAt,
+          cached: true
+        } : null);
+      setArchivedAiMarket(restoredAiReview);
       setMarketNote(record.note || "");
       setMarketJournalTarget(`archive:${record.id}`);
       setMarket(record.snapshot);

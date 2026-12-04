@@ -1,6 +1,6 @@
 import { timeShareSlot, type TimeShare, type TimeSharePoint } from "../market/timeShareModel";
 import { calcAshareBuyFee, calcAshareSellFee, paperLotRule, paperPriceLimitRate, paperRoundShares } from "../paper-simulation/paperTradingRules";
-import { isExchangeFundCode, priceDecimalsOf, priceTickOf, resolveT0, type TradingRuleSetting } from "../../domain/etfTradingRule";
+import { priceDecimalsOf, priceTickOf, resolveT0, type TradingRuleSetting } from "../../domain/etfTradingRule";
 
 /**
  * 做T助手的信号引擎（纯函数，不依赖界面）。
@@ -114,6 +114,9 @@ const pct = (value: number, base: number) => base > 0 ? (value / base - 1) * 100
 
 export function normalizeTConfig(input: Partial<TConfig> | null | undefined, code = "", name = ""): TConfig {
   const num = (value: unknown, fallback: number, min: number, max: number) => {
+    if (value === null || value === undefined || typeof value === "boolean" || (typeof value === "string" && value.trim() === "")) {
+      return fallback;
+    }
     const n = Number(value);
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
   };
@@ -141,9 +144,9 @@ export function normalizeTConfig(input: Partial<TConfig> | null | undefined, cod
 
 /** 场内基金免印花税和过户费，只收佣金（最低 5 元）；股票按 A 股费率。 */
 const buyFeeOf = (value: number, commissionPercent: number, code: string) =>
-  isExchangeFundCode(code) ? Math.max(5, value * commissionPercent / 100) : calcAshareBuyFee(value, commissionPercent);
+  calcAshareBuyFee(value, commissionPercent, code);
 const sellFeeOf = (value: number, commissionPercent: number, code: string) =>
-  isExchangeFundCode(code) ? Math.max(5, value * commissionPercent / 100) : calcAshareSellFee(value, commissionPercent);
+  calcAshareSellFee(value, commissionPercent, code);
 
 const roundToTick = (value: number, code: string) => {
   const invTick = Math.round(1 / priceTickOf(code));

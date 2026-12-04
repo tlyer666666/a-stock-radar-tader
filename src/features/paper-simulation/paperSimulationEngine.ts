@@ -776,10 +776,10 @@ export const evaluatePaperExecutionReadinessLocal = (
 
   const readinessLot = paperLotRule(code);
   const readinessCommissionRate = clampNumber(
-    (Number.isFinite(safe.commissionBps) ? safe.commissionBps : 3) / 100,
+    (Number.isFinite(safe.commissionBps) ? safe.commissionBps : 7) / 100,
     0,
     5,
-    0.09
+    0.07
   );
   const readinessMaxRiskMoney = normalized.cash * (safe.maxRiskPerTradePercent / 100);
   const readinessExitFill = finalStop * (1 - (safe.slippageBps || 0) / 10000);
@@ -1316,7 +1316,14 @@ export const closePaperSimulationByCode = (
     const corporateBlock = matchingPayload ? paperCorporateActionBlock(position, matchingPayload) : position.settlementBlockedReason || "";
     const { settlementBlockedReason: _staleBlock, ...unblockedPosition } = position;
     const basePosition = corporateBlock ? position : unblockedPosition;
-    const observed = matchingPayload ? { ...basePosition, ...paperQuoteEvidence(matchingPayload), latestPrice: Number(matchingPayload.quote?.latest) } : basePosition;
+    const payloadLatest = Number(matchingPayload?.quote?.latest);
+    const observed = matchingPayload
+      ? {
+          ...basePosition,
+          ...paperQuoteEvidence(matchingPayload),
+          ...(Number.isFinite(payloadLatest) && payloadLatest > 0 ? { latestPrice: payloadLatest } : {})
+        }
+      : basePosition;
     const block = corporateBlock || paperMatchBlock(observed, "sell", observed.latestPrice * (1 - (settings.slippageBps || 0) / 10000));
     if (block) {
       remain.push({ ...observed, ...(corporateBlock ? { settlementBlockedReason: corporateBlock } : {}) });

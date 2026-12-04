@@ -355,7 +355,7 @@ function emotionFromCounts({ currentDate, limitUpCount, limitDownCount, previous
     limitUpCount,
     limitDownCount,
     previousLimitUpCount,
-    limitDownRatio: limitUpCount ? limitDownCount / limitUpCount : 1,
+    limitDownRatio: limitUpCount ? limitDownCount / limitUpCount : (limitDownCount > 0 ? 1 : 0),
     indexReturn,
     score,
     state: score >= 75 ? "情绪强势" : score >= 60 ? "情绪回暖" : score >= 45 ? "情绪中性" : "情绪退潮",
@@ -416,28 +416,40 @@ async function marketEmotionSnapshot(options = {}) {
     fetchJson(poolUrl("getTopicDTPool", currentDate), {}, 10000),
     fetchJson(poolUrl("getTopicZTPool", previousDate), {}, 10000)
   ]);
-  const poolCount = json => {
-    if (Number(json?.rc) === 0 && json?.data === null) return 0;
+  const poolCount = (json, allowNullToday = false) => {
+    if (allowNullToday && Number(json?.rc) === 0 && json?.data === null) return 0;
     if (!Array.isArray(json?.data?.pool)) throw new Error("涨跌停情绪池缺少已确认记录");
     return json.data.pool.filter(item => isAStockCode(String(item.c || item.code || "")) && !isRiskStockName(item.n || item.name || "")).length;
   };
-  const limitUpCount = poolCount(limitUpJson);
-  const limitDownCount = poolCount(limitDownJson);
-  const previousLimitUpCount = poolCount(previousLimitUpJson);
+  const isToday = currentDate === shanghaiClock(Date.now()).date.replaceAll("-", "");
+  const limitUpCount = poolCount(limitUpJson, isToday);
+  const limitDownCount = poolCount(limitDownJson, true);
+  const previousLimitUpCount = poolCount(previousLimitUpJson, previousDate === currentDate && isToday);
   return emotionFromCounts({ currentDate, limitUpCount, limitDownCount, previousLimitUpCount,
     indexReturn: returnFor(benchmark, 1), source: "eastmoney_topic_pool" });
   }, options);
 }
 
+function parseAnnouncementTimeMs(value) {
+  let normalized = String(value || "").trim().replace(/:(\d{3})$/, ".$1");
+  if (!normalized) return Number.NaN;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(normalized)) normalized = `${normalized}T00:00:00+08:00`;
+  else if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(normalized)) {
+    normalized = `${normalized.replace(" ", "T")}+08:00`;
+  }
+  return Date.parse(normalized);
+}
+
 function scoreAnnouncement(item) {
-  const title = item.title || "";
-  const date = new Date(item.display_time || item.notice_date);
-  const ageHours = Math.max(0, (Date.now() - date.getTime()) / 3600000);
+  const record = item && typeof item === "object" ? item : { title: String(item || "") };
+  const title = record.title || "";
+  const timestamp = parseAnnouncementTimeMs(record.display_time || record.notice_date);
+  const ageHours = Number.isFinite(timestamp) ? Math.max(0, (Date.now() - timestamp) / 3600000) : Infinity;
   const classification = classifyEvent(title, "", "B");
   const freshness = ageHours < 24 ? 20 : ageHours < 72 ? 15 : ageHours < 168 ? 9 : 3;
   return {
-    ...item,
-    category: item.columns?.[0]?.column_name || "公司公告",
+    ...record,
+    category: record.columns?.[0]?.column_name || "公司公告",
     score: Math.max(0, Math.min(100, classification.importanceScore + freshness - 10)),
     impactScore: classification.importanceScore,
     confidenceScore: classification.credibilityScore,
@@ -884,24 +896,30 @@ async function testProvider(settings = {}) {
   settings = settings || {};
   const started = Date.now();
   const security = toSecurity("600000");
+  const sig = serviceSignal(settings.signal);
+  const fuyaoKey = String(settings.fuyaoApiKey || "").trim();
+  const trackLaneHealth = (id) => {
+    if (id === "quantapi") return false;
+    if (id === "fuyao") return Boolean(fuyao.configured() && fuyaoKey === String(_runtime.fuyaoApiKeyProvider() || "").trim());
+    return true;
+  };
   const lane = async (id, label, factory) => {
     const laneStarted = Date.now();
     try {
       const quote = await factory();
-      if (id !== "quantapi") marketSourceHealth.recordSuccess(id, Date.now() - laneStarted);
+      if (trackLaneHealth(id)) marketSourceHealth.recordSuccess(id, Date.now() - laneStarted);
       return { id, label, ok: true, latency: Date.now() - laneStarted, latest: quote.latest, name: quote.name };
     } catch (error) {
       if (chainShouldStop()) throw error;
-      if (id !== "quantapi") marketSourceHealth.recordFailure(id, error, Date.now() - laneStarted, serviceSignal(settings.signal));
+      if (trackLaneHealth(id)) marketSourceHealth.recordFailure(id, error, Date.now() - laneStarted, sig);
       return { id, label, ok: false, latency: Date.now() - laneStarted, message: String(error?.message || error).slice(0, 120) };
     }
   };
   const hasToken = Boolean(String(settings.refreshToken || "").trim());
-  const fuyaoKey = String(settings.fuyaoApiKey || "").trim();
   const lanes = await Promise.all([
     ...(fuyaoKey ? [lane("fuyao", "同花顺扶摇接口", async () => {
       const client = createFuyaoClient({ getApiKey: () => fuyaoKey });
-      const quote = (await client.snapshot([security])).get("600000.SH");
+      const quote = (await client.snapshot([security], { signal: sig })).get("600000.SH");
       if (!quote || !(quote.latest > 0)) throw new Error("扶摇快照没有返回有效价格");
       return { latest: quote.latest, name: "浦发银行" };
     })] : []),

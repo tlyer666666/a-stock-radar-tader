@@ -167,3 +167,11 @@ test('1.6.52 kill switch without a fresh quote still respects the last known sus
   const normal = engine.closePaperAllSimulationByCode(state(position({ ...stale, quoteVolume: 5000, latestPrice: 9.6 })), 'KILL_SWITCH', settings);
   assert.equal(normal.state.closedPositions.length, 1, 'an ordinary last quote can still be closed');
 });
+
+test('closePaperSimulationByCode preserves last valid latestPrice when matching payload has missing/zero latest quote', () => {
+  const pos = position({ quoteDate: '2026-10-16', quoteName: '样本', quotePreClose: 10, quoteVolume: 0, latestPrice: 10.25 });
+  const brokenQuote = quote(10, { latest: null, volume: 0 });
+  const blocked = engine.closePaperSimulationByCode(state(pos), brokenQuote, settings, 'MANUAL', '600001', 10.25);
+  assert.equal(blocked.changed, false);
+  assert.equal(blocked.state.openPositions[0].latestPrice, 10.25, 'missing payload.quote.latest must not overwrite latestPrice with 0 or NaN');
+});

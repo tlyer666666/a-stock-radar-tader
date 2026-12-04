@@ -224,3 +224,23 @@ test('Phase 3E: analyzeT adapts smart calibration style & win rate from prior ro
   assert.match(highConviction.calibration.reason, /近10日振幅 4\.5%/);
   assert.match(highConviction.calibration.reason, /累计 10 轮胜率 80%/);
 });
+
+test('normalizeTConfig treats null, empty string and boolean fields as missing rather than coercing to 0', () => {
+  const normalized = engine.normalizeTConfig({
+    baseShares: 1200,
+    sellableShares: null,
+    costPrice: '',
+    tShares: null,
+    minSpreadPct: null,
+    commissionPercent: ''
+  }, '600519', '贵州茅台');
+  assert.equal(normalized.baseShares, 1200);
+  assert.equal(normalized.sellableShares, 1200, 'null sellableShares must fall back to baseShares instead of 0');
+  assert.equal(normalized.tShares, 400);
+  assert.equal(normalized.minSpreadPct, 1, 'null minSpreadPct must fall back to default 1% instead of clamping 0 to 0.3%');
+  assert.equal(normalized.commissionPercent, 0.025, 'empty commissionPercent must fall back to default 0.025%');
+
+  // Explicit numeric 0 sellableShares (bought today under T+1) is still respected as 0
+  const zeroSellable = engine.normalizeTConfig({ baseShares: 1200, sellableShares: 0 }, '600519', '贵州茅台');
+  assert.equal(zeroSellable.sellableShares, 0);
+});

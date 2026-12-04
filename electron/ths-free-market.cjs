@@ -535,15 +535,22 @@ function parseThsTimeShare(payload, unitsPerLot = 100) {
   // 识别：成交额/成交量 ≈ 价格（量为股/张）或 ≈ 价格×每手单位（量为手）。
   // 不能靠 sa >= sb 猜测方向（价格 < 1 元的 ETF/低价股成交额小于股数）；
   // 在两种列顺序 × 两种成交量单位共 4 个候选里选对数相对误差最小者。
-  const sum = (key) => points.reduce((total, point) => total + (point[key] > 0 ? point[key] : 0), 0);
-  const meanPrice = points.reduce((total, point) => total + point.price, 0) / points.length;
-  const sa = sum("a"), sb = sum("b");
-  const candidates = sa > 0 && sb > 0
+  const validPairs = points.filter((point) => point.a > 0 && point.b > 0);
+  const candidateError = (amountFirst, sharesPerVolumeUnit) => {
+    let totalError = 0;
+    for (const point of validPairs) {
+      const amount = amountFirst ? point.a : point.b;
+      const volume = amountFirst ? point.b : point.a;
+      totalError += Math.abs(Math.log(amount / (point.price * volume * sharesPerVolumeUnit)));
+    }
+    return totalError / validPairs.length;
+  };
+  const candidates = validPairs.length > 0
     ? [
-        { amountFirst: true, sharesPerVolumeUnit: 1, error: Math.abs(Math.log((sa / sb) / meanPrice)) },
-        { amountFirst: true, sharesPerVolumeUnit: unitsPerLot, error: Math.abs(Math.log((sa / sb) / (meanPrice * unitsPerLot))) },
-        { amountFirst: false, sharesPerVolumeUnit: 1, error: Math.abs(Math.log((sb / sa) / meanPrice)) },
-        { amountFirst: false, sharesPerVolumeUnit: unitsPerLot, error: Math.abs(Math.log((sb / sa) / (meanPrice * unitsPerLot))) }
+        { amountFirst: true, sharesPerVolumeUnit: 1, error: candidateError(true, 1) },
+        { amountFirst: true, sharesPerVolumeUnit: unitsPerLot, error: candidateError(true, unitsPerLot) },
+        { amountFirst: false, sharesPerVolumeUnit: 1, error: candidateError(false, 1) },
+        { amountFirst: false, sharesPerVolumeUnit: unitsPerLot, error: candidateError(false, unitsPerLot) }
       ]
     : [{ amountFirst: true, sharesPerVolumeUnit: 1, error: 0 }];
   const best = candidates.reduce((acc, item) => (item.error < acc.error ? item : acc), candidates[0]);

@@ -292,7 +292,7 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
         old.status = "invalidated"; old.updatedAt = iso; old.endedReason = `${today} 出了方向相反的新建议：${ACTION_LABEL[plan.action]}`;
       }
     }
-    const signal = { id: id(), code: String(code), name: clip(name || code, 16), assetType: assetType === "etf" || /^(?:5(?:0|1|2|6|8)\d{4}|159\d{3}|16\d{4}|184\d{3})$/.test(String(code)) ? "etf" : "stock", status: "active",
+    const signal = { id: id(), code: String(code), name: clip(name || code, 16), assetType: assetType === "etf" || /^(?:5\d{5}|15\d{4}|16\d{4}|184\d{3})$/.test(String(code)) ? "etf" : "stock", status: "active",
       createdAt: iso, updatedAt: iso, expiresAt: new Date(expiryOf(at, plan.horizon)).toISOString(), ...fields, outcomes: {}, feedback: null };
     state.signals.unshift(signal);
     save(state);

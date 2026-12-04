@@ -85,8 +85,31 @@ export type ReviewRecord = {
   score: number; verdict: string; note: string; createdAt: string; snapshot: Record<string, unknown> & { security?: { code?: string | undefined; name?: string | undefined } | undefined };
   /** 保存时的 AI 复盘结论（可选，1.6.39 起）。 */
   ai?: { headline: string; cycle?: string; posture?: string; focus?: string[]; model?: string; generatedAt?: string } | undefined;
+  /** 完整 AI 市场复盘存档（可选，打开历史复盘档案时原样恢复）。 */
+  aiReview?: Record<string, unknown> | null | undefined;
 };
 const aiSummary = fields({ ...textFields("headline", "cycle", "posture", "model", "generatedAt"), focus: strings }, ["headline"]);
+const aiPrimaryCall = fields({
+  ...textFields("verdict", "mainPath", "soleFocus", "soleTrap", "invalidation"),
+  probabilityPct: numeric
+}, ["verdict"]);
+const aiReviewSchema = fields({
+  ...textFields("asOfDate", "headline", "confidence", "softwareRegime", "market", "globalAndMacro", "ladder", "indices", "deepReport", "model", "generatedAt"),
+  cached: flag,
+  primaryCall: value => value === null || aiPrimaryCall(value),
+  cycle: fields(textFields("phase", "reason"), ["phase", "reason"]),
+  expertViews: list(fields(textFields("role", "stance", "view"), ["role", "stance", "view"])),
+  mainlines: list(fields(textFields("name", "comment", "stage", "leaders"), ["name", "comment"])),
+  watchTargets: list(fields(textFields("name", "role", "note"), ["name", "note"])),
+  scenarios: list(fields(textFields("name", "trigger", "action", "invalidation"), ["name"])),
+  keyVariables: list(fields(textFields("variable", "threshold"), ["variable", "threshold"])),
+  nextDay: fields({ posture: text, focus: strings, avoid: strings }, ["posture", "focus", "avoid"]),
+  risks: strings,
+  steps: list(fields({
+    thought: text,
+    calls: list(fields({ ...textFields("name", "args", "summary"), ok: flag }, ["name", "summary"]))
+  }, ["calls"]))
+}, ["asOfDate", "headline", "cycle", "nextDay", "mainlines", "risks", "model", "generatedAt"]);
 
 export function isReviewRecord(value: unknown): value is ReviewRecord {
   if (!record(value) || !["market", "stock"].includes(String(value.type))) return false;
@@ -94,5 +117,6 @@ export function isReviewRecord(value: unknown): value is ReviewRecord {
   if (value.note !== undefined && !text(value.note)) return false;
   if (value.score !== undefined && !numeric(value.score)) return false;
   if (value.ai !== undefined && !aiSummary(value.ai)) return false;
+  if (value.aiReview !== undefined && value.aiReview !== null && !aiReviewSchema(value.aiReview)) return false;
   return (value.type === "stock" ? validStockSnapshot : marketSchema)(value.snapshot);
 }

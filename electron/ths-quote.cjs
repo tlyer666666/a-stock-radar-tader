@@ -104,11 +104,19 @@ const numCn = (value) => {
   return base * scale;
 };
 
+function parseRealheadQuoteAt(value) {
+  const match = String(value || "").trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)$/);
+  if (!match) return "";
+  const time = match[2].length === 5 ? `${match[2]}:00` : match[2];
+  const ms = Date.parse(`${match[1]}T${time}+08:00`);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : "";
+}
+
 /**
  * 实时快照。
  * @param {{ code: string, market?: "hs" | "48" }} target
  */
-function normalizeRealhead(items) {
+function normalizeRealhead(items, outer = null) {
   const pick = (key) => num(items?.[key]);
   const latest = pick("10");
   const preClose = pick("6");
@@ -117,6 +125,7 @@ function normalizeRealhead(items) {
   const open = pick("7");
   const volume = pick("13");
   const amount = pick("19");
+  const quoteAt = parseRealheadQuoteAt(items?.updateTime ?? outer?.updateTime);
   return {
     latest,
     open,
@@ -132,6 +141,7 @@ function normalizeRealhead(items) {
     change: pick("264648"),
     outerVolume: pick("15"),
     innerVolume: pick("14"),
+    ...(quoteAt ? { quoteAt } : {}),
     // 涨跌幅缺失时用现价/昨收推算，保持与其它 provider 口径一致
     changePctResolved:
       pick("199112") !== null
@@ -189,14 +199,14 @@ async function fetchThsText(fetchImpl, url, encoding, referer, timeoutMs = DEFAU
 async function fetchThsSectorSnapshot(fetchImpl, code, { signal } = {}) {
   const url = `${THS_QUOTE_HOST}/v6/realhead/48_${code}/last.js`;
   const payload = unwrapJsonp(await fetchThsText(fetchImpl, url, "utf-8", `${THS_SECTOR_PAGE}/`, 6000, { signal }));
-  return normalizeRealhead(payload?.items);
+  return normalizeRealhead(payload?.items, payload);
 }
 
 /** 个股实时快照（market 前缀 hs） */
 async function fetchThsStockSnapshot(fetchImpl, code, { signal } = {}) {
   const url = `${THS_QUOTE_HOST}/v6/realhead/hs_${code}/last.js`;
   const payload = unwrapJsonp(await fetchThsText(fetchImpl, url, "utf-8", "https://stockpage.10jqka.com.cn/", 6000, { signal }));
-  return normalizeRealhead(payload?.items);
+  return normalizeRealhead(payload?.items, payload);
 }
 
 /**
@@ -225,7 +235,7 @@ async function fetchThsDailyHistory(fetchImpl, code, { market = "48", limit = 16
       volume: num(cells[5]),
       amount: num(cells[6])
     };
-    if ([row.open, row.high, row.low, row.close].some((v) => v === null)) continue;
+    if (![row.open, row.high, row.low, row.close].every((v) => v !== null && v > 0)) continue;
     rows.push(row);
   }
   if (!rows.length) throw new Error("同花顺K线未解析出有效行");
@@ -411,7 +421,7 @@ async function fetchThsYearlyHistory(fetchImpl, code, year, { market = "bk", sig
       open: num(cells[1]), high: num(cells[2]), low: num(cells[3]), close: num(cells[4]),
       volume: num(cells[5]), amount: num(cells[6])
     };
-    if ([row.open, row.high, row.low, row.close].some((v) => v === null)) continue;
+    if (![row.open, row.high, row.low, row.close].every((v) => v !== null && v > 0)) continue;
     rows.push(row);
   }
   rows.sort((a, b) => a.date.localeCompare(b.date));
@@ -480,7 +490,7 @@ function parseThsFundFlowTable(html) {
     };
     // 资金流页的板块名是一个 <a href=".../thshy/detail/code/881270/"> 链接，
     // 顺手把 6 位板块代码抽出来 —— 后续取成分股/指数行情都要用它。
-    const codeMatch = row.match(/thshy\/detail\/code\/(\d{6})/);
+    const codeMatch = row.match(/(?:thshy|gn)\/detail\/code\/(\d{6})/);
     out.push({
       code: codeMatch ? codeMatch[1] : "",
       name: cells[1],

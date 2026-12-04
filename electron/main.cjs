@@ -2578,7 +2578,7 @@ app.on("window-all-closed", () => {
     debugLog("all windows closed; macOS application remains available from Dock");
     return;
   }
-  if (process.platform !== "win32") {
+  if (process.platform !== "win32" || !tray || tray.isDestroyed()) {
     debugLog("all windows closed; quitting application");
     app.quit();
     return;

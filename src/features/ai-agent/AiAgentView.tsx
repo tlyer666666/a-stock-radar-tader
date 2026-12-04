@@ -31,7 +31,7 @@ import CockpitAddButton, { useCockpitAdd } from "../../components/CockpitAddButt
 
 const errorText = (reason: unknown) => aiErrorMessage(reason).replace(/^\[[A-Z_]+\]\s*/, "").replace(/（可重试）$/, "");
 const secidFor = inferSecid;
-const toSecurity = (focus: AgentFocus): Security => ({ code: focus.code, name: focus.name, secid: focus.kind === "etf" ? `${/^[59]/.test(focus.code) ? 1 : 0}.${focus.code}` : secidFor(focus.code), assetType: focus.kind === "etf" ? "etf" : "stock" });
+const toSecurity = (focus: AgentFocus): Security => ({ code: focus.code, name: focus.name, secid: secidFor(focus.code), assetType: focus.kind === "etf" ? "etf" : "stock" });
 
 /**
  * AI 问股：像 OpenClaw 一样单独和 AI 对话分析个股。AI 自己决定查哪些数据（行情、日线体检、K线、分时、策略信号、

@@ -192,6 +192,18 @@ test('archive boundary accepts generated and legacy snapshots without altering h
   assert.equal(isReviewRecord(archiveRecord(market,'market')),true);
   assert.equal(isReviewRecord({...archiveRecord(market,'market'),ai:{headline:'分歧',cycle:'分歧',posture:'低吸',focus:['机器人'],model:'deepseek-chat',generatedAt:'2026-11-03T07:00:00Z'}}),true,'records may carry the AI conclusion');
   assert.equal(isReviewRecord({...archiveRecord(market,'market'),ai:{cycle:'分歧'}}),false,'an AI conclusion needs a headline');
+  const validAiReview = {
+    asOfDate: '2026-10-01', headline: '主线轮动修复', confidence: '高', softwareRegime: '震荡偏强',
+    cycle: { phase: '弱修复', reason: '连板晋级率回升' }, market: '量能温和放大',
+    mainlines: [{ name: '半导体', comment: '前排封板稳固', stage: '发酵' }],
+    ladder: '4连板领涨', indices: '双创领涨',
+    nextDay: { posture: '前排分歧低吸', focus: ['半导体'], avoid: ['高位缩量加速'] },
+    risks: ['外围波动'], deepReport: '### 一、盘面定性\n修复延续。',
+    primaryCall: { verdict: '只做前排低吸', probabilityPct: 68, mainPath: '回踩承接', soleFocus: '半导体龙头', soleTrap: '后排跟风', invalidation: '炸板率超35%' },
+    model: 'deepseek-chat', generatedAt: '2026-10-01T08:00:00Z', cached: true
+  };
+  assert.equal(isReviewRecord({...archiveRecord(market,'market'),aiReview:validAiReview}),true,'records may carry full archived AI market review');
+  assert.equal(isReviewRecord({...archiveRecord(market,'market'),aiReview:{headline:{bad:true}}}),false,'invalid aiReview must be rejected');
   const oldMarket = structuredClone(market);delete oldMarket.decision;
   assert.equal(isReviewRecord(archiveRecord(oldMarket,'market')),true);
   assert.equal(JSON.stringify(current),before);
@@ -635,6 +647,100 @@ test('H5: ProfessionalReview delegates monitor save to onSaveMonitor when provid
     }
   } finally {
     harness2.dispose();
+    resetSafeStorageCache();
+    if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
+    if (prevDocument === undefined) delete global.document; else global.document = prevDocument;
+  }
+});
+
+test('saveMarketReview persists full aiReview and openArchiveRecord restores both aiReview and legacy record.ai', async () => {
+  const { createHookHarness, find } = require('../qa/research-hook-harness.cjs');
+  const { resetSafeStorageCache } = require('./safeStorage.ts');
+  const prevWindow = global.window;
+  const prevDocument = global.document;
+  const ARCHIVE_KEY = 'a-stock-radar-professional-review-v1';
+  const map = new Map();
+  const marketSnap = require('../electron/review-service.cjs').buildProfessionalReviewSnapshot({ generatedAt: '2026-10-01T08:00:00Z' });
+  const liveAiReview = {
+    asOfDate: marketSnap.date,
+    headline: '机构级AI盘后复盘定性',
+    confidence: '高',
+    softwareRegime: marketSnap.regime.name,
+    cycle: { phase: '主升发酵', reason: '连板梯队完整' },
+    market: '市场赚钱效应回暖',
+    mainlines: [{ name: 'AI算力', comment: '核心容量票领涨', stage: '主升' }],
+    ladder: '最高5连板',
+    indices: '创业板领涨',
+    nextDay: { posture: '围绕主线低吸', focus: ['AI算力'], avoid: ['高位退潮股'] },
+    risks: ['量能不济风险'],
+    deepReport: '### 深度复盘\n主线清晰。',
+    steps: [{ thought: '先看涨停池', calls: [{ name: 'limit_up_pool', summary: '65家涨停', ok: true }] }],
+    model: 'deepseek-chat',
+    generatedAt: '2026-10-01T08:05:00Z',
+    cached: true
+  };
+  global.window = {
+    localStorage: {
+      getItem: k => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => { map.set(k, String(v)); },
+      removeItem: k => { map.delete(k); }
+    },
+    stockApi: {
+      getProfessionalReview: async () => marketSnap,
+      kvGet: async () => null,
+      kvSet: async () => true,
+      ai: {
+        status: async () => ({ configured: true }),
+        cachedMarketReview: async () => ({ previousDate: '', review: liveAiReview, lookback: null }),
+        marketReview: async () => liveAiReview,
+        lookback: async () => null
+      }
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout: () => 1,
+    clearTimeout() {}
+  };
+  global.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  resetSafeStorageCache();
+  const harness = createHookHarness(ProfessionalReview, { props: {} });
+  try {
+    harness.render();
+    await harness.flush();
+    const aiPanelEl = find(harness.tree, n => typeof n.type === 'function' && n.type.name === 'AiMarketReviewPanel');
+    assert.ok(aiPanelEl, 'AiMarketReviewPanel should render');
+    aiPanelEl.props.onReview(liveAiReview);
+    harness.render();
+    const refreshedMarketEl = find(harness.tree, n => typeof n.type === 'function' && n.type.name === 'MarketReview');
+    const savedOk = await refreshedMarketEl.props.onSave('今日归档备注');
+    assert.equal(savedOk, true);
+    const stored = JSON.parse(map.get(ARCHIVE_KEY));
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].aiReview.headline, '机构级AI盘后复盘定性');
+    assert.equal(stored[0].aiReview.deepReport, '### 深度复盘\n主线清晰。');
+    assert.equal(stored[0].aiReview.steps, undefined, 'transient steps should be stripped from archived aiReview');
+
+    // Opening the saved archive restores archivedAiReview on AiMarketReviewPanel
+    const archiveTabBtn = find(harness.tree, n => n.type === 'button' && Array.isArray(n.props.children) && n.props.children.some(c => String(c).includes('复盘档案')));
+    archiveTabBtn.props.onClick();
+    harness.render();
+    const archiveEl = find(harness.tree, n => typeof n.type === 'function' && n.type.name === 'ArchiveView');
+    archiveEl.props.onOpen(stored[0]);
+    harness.render();
+    const archivedAiPanel = find(harness.tree, n => typeof n.type === 'function' && n.type.name === 'AiMarketReviewPanel');
+    assert.equal(archivedAiPanel.props.readOnly, true);
+    assert.equal(archivedAiPanel.props.archivedAiReview?.headline, '机构级AI盘后复盘定性');
+    assert.equal(archivedAiPanel.props.archivedAiReview?.deepReport, '### 深度复盘\n主线清晰。');
+
+    // Legacy archive with only record.ai (no record.aiReview) still synthesizes a readable archivedAiReview
+    const { aiReview: _omitted, ...legacyRecord } = stored[0];
+    archiveEl.props.onOpen(legacyRecord);
+    harness.render();
+    const legacyAiPanel = find(harness.tree, n => typeof n.type === 'function' && n.type.name === 'AiMarketReviewPanel');
+    assert.equal(legacyAiPanel.props.archivedAiReview?.headline, '机构级AI盘后复盘定性');
+    assert.deepEqual(legacyAiPanel.props.archivedAiReview?.nextDay.focus, ['AI算力']);
+  } finally {
+    harness.dispose();
     resetSafeStorageCache();
     if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
     if (prevDocument === undefined) delete global.document; else global.document = prevDocument;

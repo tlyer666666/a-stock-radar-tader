@@ -208,6 +208,8 @@ async function broadAStockValidationUniverse() {
       enumerable: false
     });
     return rows;
+  }, {
+    shouldCache: (rows) => Array.isArray(rows) && rows.length > 0 && !(rows.failures && rows.failures.length)
   });
 }
 

@@ -11,14 +11,15 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { isOnePriceLimitUpEntry, isClosingLimitDownExit } = require("./price-limit-rules.cjs");
+const { isOnePriceLimitUpEntry, isClosingLimitDownExit, priceLimitRate } = require("./price-limit-rules.cjs");
 const { intervalPriceBasisIssue } = require("./quant-history-safety.cjs");
 
 const COST_PERCENT = 0.25;
 const MAX_PLANS = 400;
 
-function limitRateFor(code) {
-  return /^(30|68)/.test(String(code)) ? 0.2 : /^(8|4|92)/.test(String(code)) ? 0.3 : 0.1;
+function limitRateFor(code, name = "", date = "") {
+  const rate = priceLimitRate(String(code || ""), String(name || ""), String(date || ""));
+  return Number.isFinite(rate) && rate > 0 ? rate : 0.1;
 }
 
 function hasVerifiedBasisIssue(rows, idx, code, name = "") {
@@ -51,7 +52,7 @@ function settlePick(pick, rows, signalDate, holdDays) {
   if (hasVerifiedBasisIssue(rows, index + 1, pick.code, pick.name || "")) {
     return { status: "skipped", reason: "次日存在除权除息未复权跳变，跳过失真核对", entryDate: entry.date };
   }
-  const limitUp = signalClose * (1 + limitRateFor(pick.code)) * 0.998;
+  const limitUp = signalClose * (1 + limitRateFor(pick.code, pick.name || "", entry.date)) * 0.998;
   if (
     isOnePriceLimitUpEntry(signalClose, entry, pick.code, pick.name || "") ||
     (Number.isFinite(entryHigh) && Number.isFinite(entryLow) && open === entryHigh && entryLow === entryHigh && open >= limitUp)
@@ -124,6 +125,18 @@ function settlePick(pick, rows, signalDate, holdDays) {
       }
       const exitRow = rows[exitIdx];
       const exitClose = Number(exitRow?.close);
+      if (!exitRow || !(exitClose > 0 && Number.isFinite(exitClose))) {
+        const prevRow = rows[exitIdx - 1] || row;
+        const prevClose = Number(prevRow?.close);
+        return {
+          status: "holding",
+          entryDate: entry.date,
+          entryPrice: open,
+          heldDays: exitIdx - (index + 1),
+          lastClose: prevClose > 0 && Number.isFinite(prevClose) ? prevClose : close,
+          note: "等待补全日线"
+        };
+      }
       const ret = (exitClose / open - 1) * 100 - COST_PERCENT;
       return { status: "closed", how: "time", entryDate: entry.date, entryPrice: open, exitDate: exitRow.date, exitPrice: exitClose, returnPercent: Math.round(ret * 100) / 100 };
     }
