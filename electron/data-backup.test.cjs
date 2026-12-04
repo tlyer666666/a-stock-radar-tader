@@ -625,9 +625,10 @@ test("H3: concurrent backup.run rejects with BACKUP_BUSY, preserves concurrent c
   });
   api.configure({ password: "ConcurrentPass#2026" });
 
-  // 1) Launch first run (async scrypt keeps it in-flight), trigger concurrent run & concurrent configure()
+  // 1) Launch first run (async scrypt keeps it in-flight), trigger concurrent run, prepareRestore & concurrent configure()
   const firstRun = api.run({ "a-stock-radar:notes:v1": "v1" });
   await assert.rejects(() => api.run({}), { code: "BACKUP_BUSY" });
+  await assert.rejects(() => api.prepareRestore("A股雷达备份-20261112-160509.json", "ConcurrentPass#2026"), { code: "BACKUP_BUSY" });
   api.configure({ folder: dir2, auto: false, keep: 12 });
 
   const firstRes = await firstRun;
@@ -649,4 +650,30 @@ test("H3: concurrent backup.run rejects with BACKUP_BUSY, preserves concurrent c
   assert.equal(backup.FILE_PATTERN.test(secondRes.name), true);
   assert.equal((await api.inspect(secondRes.name)).localKeys, 1);
   assert.equal(api.status().files.length, 3);
+});
+
+test("未加密备份脱敏 settings.aiBaseUrl、ai-profiles.baseUrl 与 ai-selection 中的敏感查询参数", async () => {
+  const dir = tempDir();
+  const customStores = {
+    ...STORES,
+    settings: { ...STORES.settings, aiBaseUrl: "https://gw.example.com/v1?api_key=sk-leak-1&lang=zh" },
+    "ai-profiles": {
+      activeId: "p1",
+      rankIds: ["p1"],
+      profiles: [{ id: "p1", name: "主模型", baseUrl: "https://gw.example.com/v1?token=sk-leak-2", model: "m1", apiKey: "enc:k" }]
+    },
+    "ai-selection": {
+      version: 1,
+      picks: { asOfDate: "2026-12-04", baseUrl: "https://gw.example.com/v1?apikey=sk-leak-3", picks: [] },
+      reviews: { "600519": { baseUrl: "https://gw.example.com/v1?secret=sk-leak-4" } }
+    }
+  };
+  const { api } = service(customStores, { folder: dir });
+  const { name } = await api.run({});
+  const rawText = fs.readFileSync(path.join(dir, name), "utf8");
+  for (const secret of ["sk-leak-1", "sk-leak-2", "sk-leak-3", "sk-leak-4"]) {
+    assert.equal(rawText.includes(secret), false, `unencrypted backup must strip ${secret}`);
+  }
+  const decoded = await backup.decodeBackup(rawText);
+  assert.equal(decoded.stores.settings.aiBaseUrl, "https://gw.example.com/v1?lang=zh");
 });

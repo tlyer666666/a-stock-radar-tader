@@ -792,10 +792,10 @@ function eastmoneyKlineRow(line) {
     volumeUnit: "lots",
     ...(finiteOrNull(v[9]) !== null && Number(v[2]) - Number(v[9]) > 0 ? { preClose: roundPrice(Number(v[2]) - Number(v[9])) } : {}),
     amount: finiteOrNull(v[6]),
-    amplitude: Number(v[7]),
-    changePct: Number(v[8]),
-    change: Number(v[9]),
-    turnover: Number(v[10])
+    amplitude: finiteOrNull(v[7]),
+    changePct: finiteOrNull(v[8]),
+    change: finiteOrNull(v[9]),
+    turnover: finiteOrNull(v[10])
   };
 }
 
@@ -1136,9 +1136,9 @@ function normalizeThsHistoryTable(table, limit = 160, volumeDivisor = 100) {
       close: thsHistoryNumber(columns.close[index]),
       volume: thsHistoryNumber(columns.volume[index]) / divisor,
       volumeUnit: "lots",
-      amount: thsHistoryNumber(columns.amount[index]),
-      changePct: thsHistoryNumber(columns.changePct[index]),
-      turnover: thsHistoryNumber(columns.turnover[index])
+      amount: finiteOrNull(columns.amount[index]),
+      changePct: finiteOrNull(columns.changePct[index]),
+      turnover: finiteOrNull(columns.turnover[index])
     };
   });
 }

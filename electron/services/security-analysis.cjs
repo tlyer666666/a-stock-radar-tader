@@ -47,13 +47,13 @@ function buildTradeExecutionReadiness(analysis = {}, tradePlan = {}, settings = 
   const warnings = [];
   const signal = String(tradePlan?.signal || "WAIT");
   const minExecutionRatePercent = clamp(
-    Number(safeSettings.minExecutionRatePercent ?? 90),
+    finiteOrNull(safeSettings.minExecutionRatePercent) ?? 90,
     40,
     100,
     90
   );
   const executionFillRatePercent = clamp(
-    Number(tradePlan?.executionFillRatePercent),
+    finiteOrNull(tradePlan?.executionFillRatePercent) ?? 100,
     0,
     100,
     100
@@ -82,20 +82,20 @@ function buildTradeExecutionReadiness(analysis = {}, tradePlan = {}, settings = 
     );
   }
 
-  const riskPenalty = Number(analysis?.riskPenalty);
-  if (riskPenalty > 35) {
+  const riskPenalty = finiteOrNull(analysis?.riskPenalty);
+  if (riskPenalty !== null && riskPenalty > 35) {
     blockers.push(`风险惩罚过高：${riskPenalty.toFixed(1)}`);
-  } else if (riskPenalty > 15) {
+  } else if (riskPenalty !== null && riskPenalty > 15) {
     warnings.push(`风险惩罚偏高：${riskPenalty.toFixed(1)}`);
   }
 
-  const riskReward = Number(tradePlan?.riskReward);
-  if (Number.isFinite(riskReward) && riskReward > 0 && riskReward < 1.2) {
+  const riskReward = finiteOrNull(tradePlan?.riskReward);
+  if (riskReward !== null && riskReward > 0 && riskReward < 1.2) {
     warnings.push(`风险收益比偏低：${riskReward.toFixed(2)}`);
   }
 
-  const mrs = Number(analysis?.mrs);
-  if (Number.isFinite(mrs) && mrs < 65) {
+  const mrs = finiteOrNull(analysis?.mrs);
+  if (mrs !== null && mrs < 65) {
     warnings.push(`模型评分偏低：${mrs.toFixed(1)}`);
   }
 
@@ -390,13 +390,12 @@ function analyzeHistory(
       const todayCn = cnNow.toISOString().slice(0, 10);
       if (String(latest?.date || "") !== todayCn) return 1;
       const minutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes();
-      // 连续竞价：09:30-11:30（120 分钟）+ 13:00-15:00（120 分钟），全天 240 分钟
-      const traded = minutes < 9 * 60 + 30 ? 0
+      if (minutes < 9 * 60 + 15 || minutes >= 15 * 60) return 1;
+      // 连续竞价：09:30-11:30（120 分钟）+ 13:00-15:00（120 分钟），全天 240 分钟；集合竞价及首分钟按 5% 下限保护
+      const traded = minutes <= 9 * 60 + 30 ? 0
         : minutes <= 11 * 60 + 30 ? minutes - (9 * 60 + 30)
         : minutes < 13 * 60 ? 120
-        : minutes <= 15 * 60 ? 120 + (minutes - 13 * 60)
-        : 240;
-      if (traded <= 0 || traded >= 240) return 1;
+        : 120 + (minutes - 13 * 60);
       return Math.max(0.05, traded / 240);
     } catch { return 1; }
   })();
@@ -1069,7 +1068,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
     if (Number(analysis.divergence || 0) > 12) assetRiskReasons.push("均线乖离偏热");
     if (Number(analysis.volumeRatio || 0) > 2.2) assetRiskReasons.push("量能异常放大");
     if (Number(analysis.closePosition || 0) < 0.2) assetRiskReasons.push("日内收盘位置偏弱");
-    const assetWindow = core.history.slice(-10);
+    const assetWindow = indicatorHistory.slice(-10);
     const assetVolume = assetWindow.reduce(
       (sum, item) => sum + Math.max(0, Number(item.volume || 0)),
       0
@@ -1081,7 +1080,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
           Number(item.close || 0)) / 3;
       return sum + typicalPrice * Math.max(0, Number(item.volume || 0));
     }, 0);
-    const assetRangeWindow = core.history.slice(-20);
+    const assetRangeWindow = indicatorHistory.slice(-20);
     const assetWindowHigh = Math.max(...assetRangeWindow.map((item) => Number(item.high || 0)));
     const assetWindowLow = Math.min(...assetRangeWindow.map((item) => Number(item.low || 0)));
     analysis.assetType = security.assetType;
@@ -1105,7 +1104,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
     analysis.structureScore = clampScore(
       (analysis.maBull ? 35 : 10) +
         (analysis.slopesUp ? 25 : 5) +
-        (Number(core.history.at(-1)?.close || 0) > Number(analysis.ma5 || 0) ? 20 : 0) +
+        (Number(indicatorHistory.at(-1)?.close || 0) > Number(analysis.ma5 || 0) ? 20 : 0) +
         (volumePassed ? 10 : 3) +
         (Number(analysis.closePosition || 0) >= 0.5 ? 10 : 3)
     );
@@ -1174,7 +1173,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
       vetoReasons: assetRiskReasons,
       note: `${assetLabel} 不进入A股涨停策略、观察池和自动交易信号`
     };
-    analysis.tradePlan = buildTradePlan(analysis, core.quote, core.history, settings);
+    analysis.tradePlan = buildTradePlan(analysis, core.quote, indicatorHistory, settings);
     if (analysis.tradePlan) analysis.tradePlan.signal = "WAIT";
     analysis.actionSignal = "WAIT";
     analysis.tradeExecutionReadiness = buildTradeExecutionReadiness(
@@ -1328,7 +1327,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
       ...analysis.presetRequirements.missingFactors.map(id => `命名组合必要条件未满足：${id}`)
     ]
   };
-  analysis.tradePlan = buildTradePlan(analysis, core.quote, core.history, settings);
+  analysis.tradePlan = buildTradePlan(analysis, core.quote, indicatorHistory, settings);
   analysis.actionSignal = analysis.tradePlan?.signal || (analysis.alertQualified ? "BUY" : "WAIT");
   const tradeExecutionReadiness = buildTradeExecutionReadiness(
     analysis,

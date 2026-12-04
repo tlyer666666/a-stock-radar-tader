@@ -48,6 +48,7 @@ function classifyEtf(bucket, name) {
   const group = GROUPS.find(item => item.bucket === bucket);
   if (group?.category) return group.category;
   const base = String(name || "").replace(/^XD/, "").split(/ETF|LOF/i)[0];
+  if (MONEY_NAME.test(base)) return "货币";
   if (CROSS_BORDER_NAME.test(base) && !DOMESTIC_MIX_NAME.test(base)) return "跨境";
   if (STRATEGY.test(base)) return "行业主题";
   const matched = base.match(BROAD_INDEX);
@@ -60,12 +61,18 @@ function normalizeRow(raw, bucket) {
   if (!/^\d{6}$/.test(code)) return null;
   const name = String(raw?.f14 || code).trim();
   const market = Number(raw?.f13) === 1 ? 1 : 0;
-  const latest = num(raw?.f2), iopv = num(raw?.f441);
+  const rawLatest = num(raw?.f2);
+  const latest = rawLatest !== null && rawLatest > 0 ? rawLatest : null;
+  const rawOpen = num(raw?.f17);
+  const open = rawOpen !== null && rawOpen > 0 ? rawOpen : null;
+  const rawPreClose = num(raw?.f18);
+  const preClose = rawPreClose !== null && rawPreClose > 0 ? rawPreClose : null;
+  const iopv = num(raw?.f441);
   const category = classifyEtf(bucket, name);
   return {
     code, name, secid: `${market}.${code}`, category, t0: isT0Category(category),
-    latest, changePct: num(raw?.f3), amplitude: num(raw?.f7), volume: num(raw?.f5), amount: num(raw?.f6), turnover: num(raw?.f8), volumeRatio: num(raw?.f10),
-    open: num(raw?.f17), preClose: num(raw?.f18), scale: num(raw?.f20), iopv, premiumPct: premiumPercent(latest, iopv)
+    latest, changePct: latest !== null ? num(raw?.f3) : null, amplitude: num(raw?.f7), volume: num(raw?.f5), amount: num(raw?.f6), turnover: num(raw?.f8), volumeRatio: num(raw?.f10),
+    open, preClose, scale: num(raw?.f20), iopv, premiumPct: category === "货币" ? null : premiumPercent(latest, iopv)
   };
 }
 
@@ -132,8 +139,9 @@ function summarize(items) {
   let rising = 0, falling = 0, flat = 0, totalAmount = 0, highPremium = 0;
   for (const item of items) {
     if (item.amount !== null) totalAmount += item.amount;
+    if (item.category === "货币") continue;
     if (item.premiumPct !== null && item.premiumPct > HIGH_PREMIUM_PERCENT) highPremium += 1;
-    if (item.category === "货币" || item.changePct === null || item.latest === null) continue;
+    if (item.changePct === null || item.latest === null) continue;
     if (item.changePct > 0) rising += 1;
     else if (item.changePct < 0) falling += 1;
     else flat += 1;

@@ -786,8 +786,13 @@ function normalizeEastSectorMembers(rows = []) {
       const code = String(item?.f12 || "").trim();
       if (!isAStockCode(code)) return null;
       const identifiers = canonicalSecurityIdentifiers(code, "stock");
-      const previousClose = finiteOrNull(item.f18);
-      const latest = finiteOrNull(item.f2);
+      const rawPrev = finiteOrNull(item.f18);
+      const previousClose = rawPrev !== null && rawPrev > 0 ? rawPrev : null;
+      const rawLatest = finiteOrNull(item.f2);
+      const latest = rawLatest !== null && rawLatest > 0 ? rawLatest : null;
+      const rawHigh = finiteOrNull(item.f15);
+      const rawLow = finiteOrNull(item.f16);
+      const rawOpen = finiteOrNull(item.f17);
       const name = String(item.f14 || code);
       const target = previousClose && latest
         ? upperLimitPrice(previousClose, { preClose: previousClose, name }, code, name)
@@ -798,12 +803,12 @@ function normalizeEastSectorMembers(rows = []) {
         secid: identifiers.secid,
         thscode: identifiers.thscode,
         latest,
-        changePct: finiteOrNull(item.f3),
+        changePct: rawLatest !== null && rawLatest <= 0 ? null : finiteOrNull(item.f3),
         turnover: finiteOrNull(item.f8),
         amount: finiteOrNull(item.f6),
-        high: finiteOrNull(item.f15),
-        low: finiteOrNull(item.f16),
-        open: finiteOrNull(item.f17),
+        high: rawHigh !== null && rawHigh > 0 ? rawHigh : null,
+        low: rawLow !== null && rawLow > 0 ? rawLow : null,
+        open: rawOpen !== null && rawOpen > 0 ? rawOpen : null,
         preClose: previousClose,
         totalMarketCap: finiteOrNull(item.f20),
         floatMarketCap: finiteOrNull(item.f21),
@@ -875,8 +880,13 @@ function normalizeSinaSectorMembers(rows = []) {
       if (!isAStockCode(code)) return null;
       const identifiers = canonicalSecurityIdentifiers(code, "stock");
       const name = String(item.name || code).trim();
-      const previousClose = finiteOrNull(item.settlement ?? item.preClose);
-      const latest = finiteOrNull(item.trade ?? item.latest ?? item.price);
+      const rawPrev = finiteOrNull(item.settlement ?? item.preClose);
+      const previousClose = rawPrev !== null && rawPrev > 0 ? rawPrev : null;
+      const rawLatest = finiteOrNull(item.trade ?? item.latest ?? item.price);
+      const latest = rawLatest !== null && rawLatest > 0 ? rawLatest : null;
+      const rawHigh = finiteOrNull(item.high);
+      const rawLow = finiteOrNull(item.low);
+      const rawOpen = finiteOrNull(item.open);
       const target = previousClose && latest
         ? upperLimitPrice(previousClose, { preClose: previousClose, name }, code, name)
         : null;
@@ -886,12 +896,12 @@ function normalizeSinaSectorMembers(rows = []) {
         secid: identifiers.secid,
         thscode: identifiers.thscode,
         latest,
-        changePct: finiteOrNull(item.changepercent ?? item.changePct),
+        changePct: rawLatest !== null && rawLatest <= 0 ? null : finiteOrNull(item.changepercent ?? item.changePct),
         turnover: finiteOrNull(item.turnoverratio ?? item.turnover),
         amount: finiteOrNull(item.amount),
-        high: finiteOrNull(item.high),
-        low: finiteOrNull(item.low),
-        open: finiteOrNull(item.open),
+        high: rawHigh !== null && rawHigh > 0 ? rawHigh : null,
+        low: rawLow !== null && rawLow > 0 ? rawLow : null,
+        open: rawOpen !== null && rawOpen > 0 ? rawOpen : null,
         preClose: previousClose,
         totalMarketCap: item.mktcap === undefined ? finiteOrNull(item.totalMarketCap) : finiteOrNull(item.mktcap) === null ? null : Number(item.mktcap) * 10000,
         floatMarketCap: item.nmc === undefined ? finiteOrNull(item.floatMarketCap) : finiteOrNull(item.nmc) === null ? null : Number(item.nmc) * 10000,
@@ -1250,10 +1260,11 @@ function buildSectorStrengthFromData({ sector, members = [], history = [], bench
     r5: sectorWindows.r5 ? { startDate: sectorWindows.r5.startDate, endDate: sectorWindows.r5.endDate } : null
   };
   const previousAmounts = history.length >= 6
-    ? history.slice(-6, -1).map((item) => finiteOrNull(item.amount)).filter(Number.isFinite)
+    ? history.slice(-6, -1).map((item) => finiteOrNull(item.amount)).filter((v) => v !== null && v > 0)
     : [];
   const averageAmount = nullableAverage(previousAmounts);
-  const latestAmount = finiteOrNull(history.at(-1)?.amount);
+  const rawLatestAmount = finiteOrNull(history.at(-1)?.amount);
+  const latestAmount = rawLatestAmount !== null && rawLatestAmount > 0 ? rawLatestAmount : null;
   const amountHeat = averageAmount && latestAmount !== null ? latestAmount / averageAmount : null;
   const persistenceReturns = history.length >= 5
     ? history.slice(-5).map((item, idx) => {
@@ -1502,10 +1513,12 @@ async function loadSectorStrength(industryOrSector, context = {}) {
             changePct: industryOrSector.changePct, netInflow: industryOrSector.netInflow
           } : await thsOfficial.findThsConcept(fetchWithPolicy, /^(?:885|886)\d{3}$/.test(rawPlateCode) ? rawPlateCode : conceptNeedle, { signal: serviceSignal() });
           if (concept) {
-            const [conceptMembers, conceptHistory] = await Promise.all([
+            const [conceptMembers, rawConceptHistory, conceptSnapshot] = await Promise.all([
               thsOfficial.fetchThsSectorMembers(fetchWithPolicy, { kind: "concept", cid: concept.cid }, { signal: serviceSignal() }),
-              concept.platecode ? thsOfficial.fetchThsDailyHistory(fetchWithPolicy, concept.platecode, { market: "48", limit: 30, signal: serviceSignal() }).catch(() => []) : []
+              concept.platecode ? thsOfficial.fetchThsDailyHistory(fetchWithPolicy, concept.platecode, { market: "48", limit: 30, signal: serviceSignal() }).catch(() => []) : [],
+              concept.platecode ? thsOfficial.fetchThsSectorSnapshot(fetchWithPolicy, concept.platecode, { signal: serviceSignal() }).catch(() => null) : null
             ]);
+            const conceptHistory = rawConceptHistory.length ? thsFreeMarket.mergeQuoteIntoDailyRows(rawConceptHistory, conceptSnapshot) : [];
             if (conceptMembers.length) {
               recordSectorProviderResult("ths-official-sector", true);
               const built = buildSectorStrengthFromData({
@@ -1598,7 +1611,7 @@ async function loadSectorStrength(industryOrSector, context = {}) {
               }
             } catch { /* 补齐失败时保留同花顺成分页的 100 只 */ }
           }
-          const effectiveHistory = history.length ? history : [];
+          const effectiveHistory = history.length ? thsFreeMarket.mergeQuoteIntoDailyRows(history, snapshot) : [];
           // 广度口径：优先用榜单页的官方「上涨/下跌家数」（覆盖全量成分），
           // 成分页每页 20 只、最多只能取到 100 只，用它算广度会高估。
           const officialRising = finiteOrNull(matched.rising);

@@ -225,3 +225,22 @@ test("missing market caps and missing intraday volume stay null rather than zero
   const merged = market.mergeQuoteIntoDailyRows(rows, quote);
   assert.equal(merged[1].volume, null);
 });
+
+test("parseThsTimeShare keeps amount and volume unswapped around 1.00 CNY when VWAP and unweighted meanPrice straddle 1.00", () => {
+  // Minute 1: price 0.98, amount 980,000, volume 1,000,000 shares; Minute 2: price 1.04, amount 10,400, volume 10,000 shares
+  // Aggregate VWAP = 990400 / 1010000 = 0.9806 < 1.00, while unweighted meanPrice = 1.01 > 1.00!
+  const payload = {
+    hs_512880: {
+      pre: "0.990",
+      date: "20261204",
+      data: "0930,0.980,980000,0.980,1000000;0931,1.040,10400,0.981,10000"
+    }
+  };
+  const parsed = market.parseThsTimeShare(payload, 100);
+  assert.ok(parsed);
+  assert.equal(parsed.rows.length, 2);
+  assert.equal(parsed.rows[0].amount, 980000);
+  assert.equal(parsed.rows[0].volume, 10000, "1,000,000 shares = 10,000 lots");
+  assert.equal(parsed.rows[1].amount, 10400);
+  assert.equal(parsed.rows[1].volume, 100, "10,000 shares = 100 lots");
+});

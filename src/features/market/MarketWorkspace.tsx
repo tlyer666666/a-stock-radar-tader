@@ -1,5 +1,5 @@
 import { marketCapitalization } from "../../domain/marketCapitalization";
-import { inferAssetType } from "../../domain/securityIdentifiers";
+import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
 import type { BoardStock } from "../../domain/consecutiveBoardGroups";
 import LimitUpPool from "../dashboard/LimitUpPool";
 import type { LimitUpStock } from "../dashboard/limitUpPoolModel";
@@ -600,7 +600,7 @@ export function Dashboard({
               {isWatched ? "已加入自选" : "加入自选"}
             </button>
             {notes && !assetLabel && /^\d{6}$/.test(String(security?.code || "")) && <QuickNote api={notes}
-              stock={{ code: security.code, name: String(quote.name || security.name || security.code).slice(0, 16), secid: String(security.secid || `${/^[69]/.test(security.code) ? "1" : "0"}.${security.code}`) }} />}
+              stock={{ code: security.code, name: String(quote.name || security.name || security.code).slice(0, 16), secid: String(security.secid || inferSecid(security.code)) }} />}
             {onOpenBacktest && <button className="secondary-btn" onClick={() => onOpenBacktest(security)}>
               <LineChart size={17} />
               运行回测
@@ -2457,6 +2457,14 @@ function PriceChart({
     }
     setHoverIndex(null);
   };
+  const selectedChangePct = (() => {
+    const direct = nullableNumber(selected?.changePct);
+    if (direct !== null) return direct;
+    const prevClose = selectedIndex > 0 ? nullableNumber(data[selectedIndex - 1]?.close) : null;
+    const curClose = nullableNumber(selected?.close);
+    return prevClose !== null && prevClose > 0 && curClose !== null ? (curClose / prevClose - 1) * 100 : null;
+  })();
+  const selectedTurnover = nullableNumber(selected?.turnover);
   return (
     <div className="chart-wrap">
       <div className="chart-ohlc-strip">
@@ -2465,10 +2473,12 @@ function PriceChart({
         <span>高 <em className="red">{fmt(Number(selected?.high))}</em></span>
         <span>低 <em className="green">{fmt(Number(selected?.low))}</em></span>
         <span>收 <em>{fmt(Number(selected?.close))}</em></span>
-        <span>涨跌 <em className={Number(selected?.changePct) >= 0 ? "red" : "green"}>{Number(selected?.changePct) >= 0 ? "+" : ""}{fmt(Number(selected?.changePct))}%</em></span>
+        <span>涨跌 {selectedChangePct !== null
+          ? <em className={selectedChangePct >= 0 ? "red" : "green"}>{selectedChangePct >= 0 ? "+" : ""}{fmt(selectedChangePct)}%</em>
+          : <em>--</em>}</span>
         <span>量 <em>{fmtMoney(Number(selected?.volume || 0))}</em></span>
         <span>额 <em>{fmtMoney(Number(selected?.amount || 0))}</em></span>
-        <span>换手 <em>{fmt(Number(selected?.turnover || 0))}%</em></span>
+        <span>换手 <em>{selectedTurnover !== null ? `${fmt(selectedTurnover)}%` : "--"}</em></span>
       </div>
       <svg
         ref={svgRef}

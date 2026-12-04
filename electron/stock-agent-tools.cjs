@@ -49,7 +49,7 @@ const within = (promise, ms) => new Promise(resolve => {
 const DIRECTION_LABEL = { positive: "利好", negative: "利空", mixed: "多空交织", neutral: "中性" };
 const toolError = message => Object.assign(new Error(message), { code: "TOOL_FAILED" });
 
-const ETF_CODE = /^(?:5[1-9]\d{4}|15\d{4}|16\d{4})$/;
+const ETF_CODE = /^(?:5\d{5}|15\d{4}|16\d{4}|184\d{3})$/;
 
 /** 沪市（6 开头 A 股、900 开头 B 股、5 开头场内基金）secid 前缀 1；深市与北交所（含 920 新代码）为 0。 */
 function exchangePrefix(code) {

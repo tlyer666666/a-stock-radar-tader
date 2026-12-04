@@ -78,3 +78,27 @@ test("invalid bar prices never produce NaN/Infinity and summarize compounds tota
   // Two 10% trades at 20% weight each: 1.02 * 1.02 - 1 = 4.04%
   assert.equal(summary.totalReturn, 4.04);
 });
+
+test("limit-down rollover onto an incomplete zero-close bar stays holding instead of settling at -100.25%, and historical ST uses 5% limit rate", () => {
+  const rolloverRows = [
+    bar("2026-11-24", 10.0, 10.0, 10.0, 10.0),
+    bar("2026-11-25", 10.0, 10.2, 9.9, 10.0),
+    bar("2026-11-26", 10.0, 10.1, 9.9, 10.0),
+    bar("2026-11-27", 10.0, 10.1, 9.9, 10.0),
+    bar("2026-11-28", 10.0, 10.1, 9.9, 10.0),
+    bar("2026-12-01", 9.0, 9.0, 9.0, 9.0), // day 5 closing limit-down (-10%) -> rolls forward to index 6
+    bar("2026-12-02", 0, 0, 0, 0)          // incomplete placeholder bar
+  ];
+  const res = settlePick({ code: "600001", name: "测试", close: 10.0, maxBuyPrice: 10.3, stopPrice: 0 }, rolloverRows, "2026-11-24", 5);
+  assert.equal(res.status, "holding");
+  assert.equal(res.lastClose, 9.0);
+
+  // Pre-2026-07-06 main-board *ST one-price +5% limit-up must be skipped as unbuyable
+  const stRows = [
+    bar("2026-05-11", 10.0, 10.0, 10.0, 10.0),
+    bar("2026-05-12", 10.5, 10.5, 10.5, 10.5)
+  ];
+  const stRes = settlePick({ code: "600001", name: "*ST样本", close: 10.0, maxBuyPrice: 12.0, stopPrice: 9.0 }, stRows, "2026-05-11", 5);
+  assert.equal(stRes.status, "skipped");
+  assert.match(stRes.reason, /一字涨停/);
+});

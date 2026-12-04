@@ -278,6 +278,15 @@ function createLocalKvStore({
   }
 
   const { db, stmtGet, stmtGetSize, stmtSet, stmtRemove, stmtKeys, stmtStats } = opened;
+  const readDbStats = () => {
+    const row = stmtStats.get() || { count: 0, totalBytes: 0 };
+    return {
+      count: Number(row.count) || 0,
+      totalBytes: Number(row.totalBytes) || 0
+    };
+  };
+  let cachedStats = readDbStats();
+  let sidecarsTightened = false;
 
   function ensureOpen() {
     if (closed) {
@@ -286,13 +295,14 @@ function createLocalKvStore({
   }
 
   function assertQuotaWithinLimits() {
-    const row = stmtStats.get() || { count: 0, totalBytes: 0 };
-    if ((Number(row.count) || 0) > effectiveMaxKeys) {
+    const row = readDbStats();
+    if (row.count > effectiveMaxKeys) {
       throw fail(RangeError, "KV_KEY_LIMIT_EXCEEDED", `本地键值库键数量超过 ${effectiveMaxKeys} 上限`);
     }
-    if ((Number(row.totalBytes) || 0) > effectiveMaxTotalBytes) {
+    if (row.totalBytes > effectiveMaxTotalBytes) {
       throw fail(RangeError, "KV_QUOTA_EXCEEDED", "本地键值库总容量超过上限");
     }
+    return row;
   }
 
   return {
@@ -310,9 +320,8 @@ function createLocalKvStore({
       const valueBytes = Buffer.byteLength(validValue, "utf8");
       const existingRow = stmtGetSize.get(validKey);
       const existingBytes = existingRow ? Number(existingRow.bytes) || 0 : 0;
-      const currentStats = stmtStats.get() || { count: 0, totalBytes: 0 };
-      const nextCount = (Number(currentStats.count) || 0) + (existingRow ? 0 : 1);
-      const nextTotalBytes = (Number(currentStats.totalBytes) || 0) - existingBytes + valueBytes;
+      const nextCount = cachedStats.count + (existingRow ? 0 : 1);
+      const nextTotalBytes = cachedStats.totalBytes - existingBytes + valueBytes;
       if (nextCount > effectiveMaxKeys) {
         throw fail(RangeError, "KV_KEY_LIMIT_EXCEEDED", `本地键值库键数量超过 ${effectiveMaxKeys} 上限`);
       }
@@ -320,7 +329,11 @@ function createLocalKvStore({
         throw fail(RangeError, "KV_QUOTA_EXCEEDED", "本地键值库总容量超过上限");
       }
       stmtSet.run(validKey, validValue, currentTimestamp());
-      tightenDbFiles(resolvedPath);
+      cachedStats = { count: nextCount, totalBytes: nextTotalBytes };
+      if (!sidecarsTightened) {
+        tightenDbFiles(resolvedPath);
+        sidecarsTightened = true;
+      }
       return true;
     },
     replaceKeys(entries = [], removeKeys = []) {
@@ -336,6 +349,7 @@ function createLocalKvStore({
       });
       const validRemovals = (Array.isArray(removeKeys) ? removeKeys : []).map((key) => validateKey(key));
       const timestamp = currentTimestamp();
+      let nextStats = null;
       db.exec("BEGIN IMMEDIATE");
       try {
         for (const key of validRemovals) {
@@ -344,20 +358,31 @@ function createLocalKvStore({
         for (const [key, value] of validEntries) {
           stmtSet.run(key, value, timestamp);
         }
-        assertQuotaWithinLimits();
+        nextStats = assertQuotaWithinLimits();
         db.exec("COMMIT");
       } catch (error) {
         try { db.exec("ROLLBACK"); } catch { /* ignore */ }
         throw error;
       }
+      cachedStats = nextStats || readDbStats();
       tightenDbFiles(resolvedPath);
+      sidecarsTightened = true;
       return true;
     },
     remove(key) {
       ensureOpen();
       const validKey = validateKey(key);
+      const existingRow = stmtGetSize.get(validKey);
+      const existingBytes = existingRow ? Number(existingRow.bytes) || 0 : 0;
       const result = stmtRemove.run(validKey);
-      return Number(result?.changes || 0) > 0;
+      const removed = Number(result?.changes || 0) > 0;
+      if (removed) {
+        cachedStats = {
+          count: Math.max(0, cachedStats.count - 1),
+          totalBytes: Math.max(0, cachedStats.totalBytes - existingBytes)
+        };
+      }
+      return removed;
     },
     keys() {
       ensureOpen();
@@ -365,7 +390,6 @@ function createLocalKvStore({
     },
     stats() {
       ensureOpen();
-      const row = stmtStats.get() || { count: 0, totalBytes: 0 };
       let fileBytes = 0;
       if (!isMemory) {
         for (const suffix of ["", "-wal", "-shm"]) {
@@ -378,8 +402,8 @@ function createLocalKvStore({
         }
       }
       return {
-        keyCount: Number(row.count) || 0,
-        totalBytes: Number(row.totalBytes) || 0,
+        keyCount: cachedStats.count,
+        totalBytes: cachedStats.totalBytes,
         fileBytes,
         filePath: resolvedPath
       };

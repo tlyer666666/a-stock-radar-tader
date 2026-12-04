@@ -16,6 +16,22 @@ function sameOrigin(a, b) {
   try { return new URL(String(a)).origin === new URL(String(b)).origin; } catch { return false; }
 }
 
+/** 剥除粘贴进接口地址的查询串/锚点与账号密码，防止明文保存 URL 内嵌的 key/token。 */
+function sanitizeBaseUrl(rawUrl) {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    parsed.username = "";
+    parsed.password = "";
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString().replace(/\/$/, trimmed.endsWith("/") ? "/" : "");
+  } catch {
+    return trimmed;
+  }
+}
+
 function isAiProfileStore(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value) && Array.isArray(value.profiles);
 }
@@ -44,7 +60,7 @@ function createAiProfileStore({ read, write, encrypt, decrypt, legacy = () => nu
     if (!isAiProfileStore(value) && !migrated && !locked()) {
       const old = legacy?.() || null;
       if (old && (old.baseUrl || old.model || old.apiKey)) {
-        const profile = { id: randomUUID(), name: "默认", baseUrl: String(old.baseUrl || ""), model: String(old.model || ""), apiKey: old.apiKey ? encrypt(String(old.apiKey)) : "" };
+        const profile = { id: randomUUID(), name: "默认", baseUrl: sanitizeBaseUrl(old.baseUrl), model: String(old.model || ""), apiKey: old.apiKey ? encrypt(String(old.apiKey)) : "" };
         const next = { activeId: profile.id, rankIds: [profile.id], profiles: [profile] };
         write(next);
         migrated = true;
@@ -75,10 +91,11 @@ function createAiProfileStore({ read, write, encrypt, decrypt, legacy = () => nu
   function save(input = {}) {
     const store = load();
     const name = String(input.name || "").trim();
-    const baseUrl = String(input.baseUrl || "").trim();
+    const rawBaseUrl = String(input.baseUrl || "").trim();
     const model = String(input.model || "").trim();
     if (!name || [...name].length > 20) throw profileError("配置名称须为 1–20 个字", "name");
-    if (!chatCompletionsUrl(baseUrl)) throw profileError("接口地址须为 https 开头的有效网址（本机 localhost 可用 http）", "baseUrl");
+    if (!chatCompletionsUrl(rawBaseUrl)) throw profileError("接口地址须为 https 开头的有效网址（本机 localhost 可用 http）", "baseUrl");
+    const baseUrl = sanitizeBaseUrl(rawBaseUrl);
     if (!model || model.length > 100) throw profileError("请填写模型名称（不超过 100 个字符）", "model");
     const existing = typeof input.id === "string" ? store.profiles.find(item => item.id === input.id) : null;
     if (!existing && store.profiles.length >= MAX_PROFILES) throw profileError(`最多保存 ${MAX_PROFILES} 套模型配置`);

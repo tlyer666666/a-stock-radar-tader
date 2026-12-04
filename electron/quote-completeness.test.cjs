@@ -303,4 +303,44 @@ test("H-4 & M-8: Eastmoney f292 trade status maps suspended accurately and conve
   assert.equal(sinaBondRows[0].volume, 50, "sinaKline must divide convertible bond volume by 10");
   const sinaStockRows = await backtestMod.fixture.sinaKline(security, "101", 1);
   assert.equal(sinaStockRows[0].volume, 5, "sinaKline must divide stock volume by 100");
+
+  // normalizeThsHistoryTable keeps missing amount/changePct/turnover as null instead of NaN
+  const sparseTable = backtestMod.fixture.normalizeThsHistoryTable({
+    time: [recentDate],
+    open: [10], high: [11], low: [9.8], close: [10.5], volume: [1000],
+    amount: [null], changeRatio: [""], turnoverRatio: ["--"]
+  }, 1);
+  assert.equal(sparseTable[0].amount, null);
+  assert.equal(sparseTable[0].changePct, null);
+  assert.equal(sparseTable[0].turnover, null);
+});
+
+test("emotionFromCounts 0/0 limitDownRatio stays 0, scoreAnnouncement parses Eastmoney colon-ms timestamps, and null market fields never coerce to 0", () => {
+  const qc = require("./services/quotes-and-charts.cjs");
+  const zeroOpen = qc.emotionFromCounts({ currentDate: "20261204", limitUpCount: 0, limitDownCount: 0, previousLimitUpCount: 45, indexReturn: 0 });
+  assert.equal(zeroOpen.limitDownRatio, 0, "0 limit-ups and 0 limit-downs at market open must not report 100% limitDownRatio");
+
+  const cnNow = new Date(Date.now() + 8 * 3600000 - 60000).toISOString().replace("T", " ").slice(0, 19) + ":123";
+  const freshAnn = qc.scoreAnnouncement({ title: "签订重大日常经营合同公告", display_time: cnNow });
+  const staleAnn = qc.scoreAnnouncement({ title: "签订重大日常经营合同公告", display_time: "2020-01-01 09:00:00:000" });
+  assert.equal(freshAnn.score - staleAnn.score, 17, "fresh <24h Eastmoney colon-ms announcement must get +20 freshness instead of stale +3");
+
+  const secAnalysis = require("./services/security-analysis.cjs");
+  const readiness = secAnalysis.buildTradeExecutionReadiness(
+    { qualification: { riskVetoPassed: true }, riskPenalty: null, mrs: null },
+    { signal: "BUY", positionSizePercent: 20, executionFillRatePercent: null, riskReward: null },
+    { minExecutionRatePercent: 90 }
+  );
+  assert.equal(readiness.canExecute, true, "null executionFillRatePercent/mrs must not coerce to 0 and block execution");
+
+  const { confirmWithMarket } = require("./news-service.cjs");
+  const confirmed = confirmWithMarket(
+    { title: "半导体行业获新政支持", summary: "", direction: "positive", entities: ["600000"], matchedSectors: ["半导体"] },
+    {
+      currentStock: { code: "600000", name: "半导体测试", changePct: null },
+      sectorStrength: [{ name: "半导体", changePct: null, score: null }]
+    }
+  );
+  assert.equal(confirmed.matchedSectorStrength?.changePct, null, "null sector changePct must stay null rather than 0");
+  assert.equal(confirmed.marketConfirmation, "待行情确认");
 });

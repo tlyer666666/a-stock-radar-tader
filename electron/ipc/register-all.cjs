@@ -12,7 +12,8 @@ const { registerWorkspaceIpc } = require("./workspace.ipc.cjs");
 function registerAllIpc(deps) {
   const externalFactors = createExternalFactorArchive({
     readJson: deps.readJson,
-    writeJson: deps.writeJson
+    writeJson: deps.writeJson,
+    writeJsonHot: deps.writeJsonHot
   });
   const shared = {
     ...deps,

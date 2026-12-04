@@ -236,3 +236,27 @@ test("a transport that synchronously cancels its producer still retains its expl
     await runtime.shutdown();
   }
 });
+
+test("fetchThsDailyHistory drops 0.00 placeholder OHLC rows, normalizeRealhead extracts quoteAt, and parseThsFundFlowTable extracts gn concept codes", async () => {
+  const snap = normalizeRealhead(
+    { 10: "1450.25", 7: "1440.00", 8: "1455.00", 9: "1438.00", 6: "1435.00", 199112: "1.06" },
+    { updateTime: "2026-12-04 14:25:00" }
+  );
+  assert.equal(snap.quoteAt, new Date("2026-12-04T14:25:00+08:00").toISOString());
+
+  const jsonpText = 'quotebridge_v6_line_48_881121_01_last({"data":"20261203,1400,1420,1395,1412,1000,20000;20261204,0.00,0.00,0.00,1412.01,0,0"})';
+  const rows = await ths.fetchThsDailyHistory(
+    async () => new Response(jsonpText),
+    "881121",
+    { market: "48", limit: 10 }
+  );
+  assert.equal(rows.length, 1, "incomplete 0.00 open/high/low placeholder row must be discarded");
+  assert.equal(rows[0].date, "2026-12-03");
+
+  const { parseThsFundFlowTable } = require("./ths-quote.cjs");
+  const conceptHtml = `<tr><td>1</td><td><a href="https://q.10jqka.com.cn/gn/detail/code/301558/">固态电池</a></td><td>1280.5</td><td>+3.12%</td><td>28.4</td><td>19.1</td><td>9.3</td><td>85</td><td>宁德时代</td><td>+4.50%</td><td>265.00</td></tr>`;
+  const parsedFlows = parseThsFundFlowTable(conceptHtml);
+  assert.equal(parsedFlows.length, 1);
+  assert.equal(parsedFlows[0].code, "301558");
+  assert.equal(parsedFlows[0].name, "固态电池");
+});

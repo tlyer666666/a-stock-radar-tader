@@ -255,10 +255,15 @@ const numberOrNull = (...values: unknown[]) => {
 };
 
 const clamp = (value: unknown, minimum: number, maximum: number, fallback: number) => {
-  const parsed = Number(value);
-  return Number.isFinite(parsed)
+  const parsed = numberOrNull(value);
+  return parsed !== null
     ? Math.min(maximum, Math.max(minimum, parsed))
     : fallback;
+};
+
+const formatUnsignedPercent = (value: unknown, digits = 1) => {
+  const parsed = numberOrNull(value);
+  return parsed === null ? "--" : `${parsed.toFixed(digits)}%`;
 };
 
 const normalizeSecurity = (input: unknown): Security | null => {
@@ -1574,7 +1579,7 @@ export default function PortfolioBacktestView({
             <ResultMetric label="年化收益" value={formatPercent(annualizedReturn)} tone={toneFor(annualizedReturn)} />
             <ResultMetric label="最大回撤" value={formatPercent(maxDrawdown)} tone={maxDrawdown !== null && maxDrawdown < -15 ? "warning" : ""} />
             <ResultMetric label="Sharpe" value={formatNumber(sharpe)} detail="账户日收益年化" />
-            <ResultMetric label="交易胜率" value={formatPercent(winRate, 1)} />
+            <ResultMetric label="交易胜率" value={formatUnsignedPercent(winRate, 1)} />
             <ResultMetric label="完成交易" value={tradeCount === null ? "--" : `${Math.round(tradeCount)} 笔`} />
             <ResultMetric label="基准超额" value={formatPercent(excessReturn)} tone={toneFor(excessReturn)} detail={benchmark.name || "中证全指"} />
             <ResultMetric
@@ -1705,7 +1710,7 @@ export default function PortfolioBacktestView({
                             <td className={toneFor(row.contributionPercent)}>{formatPercent(row.contributionPercent)}</td>
                             <td className={toneFor(row.returnPercent)}>{formatPercent(row.returnPercent)}</td>
                             <td>{row.tradeCount === null ? "--" : Math.round(row.tradeCount)}</td>
-                            <td>{formatPercent(row.winRatePercent, 1)}</td>
+                            <td>{formatUnsignedPercent(row.winRatePercent, 1)}</td>
                           </tr>
                         ))}
                         {!contributions.length && <tr><td colSpan={6} className="pbt-table-empty">接口未返回每股贡献明细</td></tr>}

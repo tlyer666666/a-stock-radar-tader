@@ -87,4 +87,14 @@ test("M5: rejects mixed mask keys and mask-only keys on new profiles while prese
   }).saved;
   assert.equal(local.hasKey, false);
   assert.equal(store.resolve(local.id).apiKey, "");
+
+  // 7) Query-string / hash embedded secrets in baseUrl are stripped before persistence
+  const cleaned = store.save({
+    name: "网关脱敏",
+    baseUrl: "https://gateway.example.com/v1?api_key=sk-embedded-secret&token=xyz#frag",
+    model: "gpt-test",
+    apiKey: "sk-header-key"
+  }).saved;
+  assert.equal(cleaned.baseUrl, "https://gateway.example.com/v1");
+  assert.equal(JSON.stringify(stored).includes("sk-embedded-secret"), false);
 });

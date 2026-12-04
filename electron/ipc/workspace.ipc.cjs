@@ -53,6 +53,7 @@ function registerWorkspaceIpc({
   unlockMasterPassword = async () => { throw new Error("未启用主密码模块"); },
   clearMasterPassword = async () => { throw new Error("未启用主密码模块"); },
   setAppZoomFactor = factor => ({ factor }),
+  resetMarketSourceHealth = () => {},
   resetNewsCache,
   resetProfessionalReviewCache,
   applyWindowTheme,
@@ -146,6 +147,7 @@ function registerWorkspaceIpc({
     );
     loadStoredSettings.cached = saved;
     settingsForService.cached = undefined;
+    if (secretsChanged && typeof resetMarketSourceHealth === "function") resetMarketSourceHealth();
     resetNewsCache();
     resetProfessionalReviewCache();
     reviewWindows.broadcastTheme(applyWindowTheme(saved.theme));
@@ -265,16 +267,22 @@ function registerWorkspaceIpc({
   let stagedRestore = null;
   let restoreExpiry;
   let clearStagedSenderListeners = null;
+  let backupRunning = false;
   let restorePreparing = false;
   let restoreCommitting = false;
-  const restoreBusy = () => Object.assign(new Error("正在恢复备份，请稍后再试"), { code: "BACKUP_BUSY" });
+  const restoreBusy = () => Object.assign(new Error("正在备份或恢复数据，请稍后再试"), { code: "BACKUP_BUSY" });
   handleTrustedIpc("backup:run", async (_, local, options) => {
-    if (restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
-    const reason = options && options.reason === "auto" ? "auto" : "manual";
-    await flushHotWrites();
-    if (restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
-    const res = await backup.run(backupLocal(local), { reason });
-    return { ...res, status: await backupStatus() };
+    if (backupRunning || restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
+    backupRunning = true;
+    try {
+      const reason = options && options.reason === "auto" ? "auto" : "manual";
+      await flushHotWrites();
+      if (restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
+      const res = await backup.run(backupLocal(local), { reason });
+      return { ...res, status: await backupStatus() };
+    } finally {
+      backupRunning = false;
+    }
   });
   handleTrustedIpc("backup:inspect", (_, name, password) => backup.inspect(String(name || ""), typeof password === "string" ? password : ""));
   const clearStagedRestore = () => {
@@ -306,7 +314,7 @@ function registerWorkspaceIpc({
     };
   };
   handleTrustedIpc("backup:prepare-restore", async (event, name, password) => {
-    if (restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
+    if (backupRunning || restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
     restorePreparing = true;
     setRestoreInProgress(true);
     try {
@@ -337,7 +345,7 @@ function registerWorkspaceIpc({
     if (!stagedRestore || stagedRestore.token !== token || stagedRestore.owner !== event.sender.id) {
       throw Object.assign(new Error("恢复准备已失效，请重新选择备份"), { code: "BACKUP_EXPIRED" });
     }
-    if (restorePreparing || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
+    if (backupRunning || restorePreparing || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
     // 调用方必须是受信主窗口：校验放在丢弃暂存快照和任何副作用之前，失败时暂存的恢复仍可重试。
     if (trustedMainWebContents() !== event.sender) throw Object.assign(new Error("只有主窗口可以执行恢复"), { code: "BACKUP_UNTRUSTED" });
     const { snapshot } = stagedRestore;
@@ -373,7 +381,7 @@ function registerWorkspaceIpc({
     const result = noteWatcher().sync({ items: Array.isArray(value.items) ? value.items.slice(0, 60) : [], systemNotify: value.systemNotify !== false });
     return result?.error ? { ...result, error: redactRuntimeText(result.error) } : result;
   });
-  handleTrustedIpc("settings:test-provider", (_, next) => {
+  handleTrustedIpc("settings:test-provider", async (_, next) => {
     const input = next && typeof next === "object" && !Array.isArray(next) ? next : {};
     const saved = settingsForService();
     const merged = settingsForService({
@@ -382,7 +390,15 @@ function registerWorkspaceIpc({
       tushareToken: resolveTestSecret(input.tushareToken, saved.tushareToken),
       fuyaoApiKey: resolveTestSecret(input.fuyaoApiKey, saved.fuyaoApiKey)
     });
-    return testProvider(merged);
+    const res = await testProvider(merged);
+    if (!res || typeof res !== "object") return res;
+    return {
+      ...res,
+      ...(typeof res.message === "string" ? { message: redactRuntimeText(res.message) } : {}),
+      ...(Array.isArray(res.lanes)
+        ? { lanes: res.lanes.map(lane => (lane && typeof lane.message === "string" ? { ...lane, message: redactRuntimeText(lane.message) } : lane)) }
+        : {})
+    };
   });
   const externalOpenTimestamps = [];
   const EXTERNAL_OPEN_WINDOW_MS = 10_000;

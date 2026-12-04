@@ -113,13 +113,16 @@ function thsLimitUpConsecutiveBoards(item = {}) {
 function normalizeThsLimitUpItem(item = {}, date = "", dataProvider = "ths_public_limit_up") {
   const code = String(item.code || "");
   if (!isAStockCode(code)) return null;
-  const latest = Number(item.latest || 0);
+  const finiteOrNull = _backtest.finiteOrNull;
+  const rawLatest = finiteOrNull(item.latest);
+  const latest = rawLatest !== null && rawLatest > 0 ? rawLatest : null;
+  const changePct = finiteOrNull(item.change_rate);
+  const turnover = finiteOrNull(item.turnover_rate);
   const orderVolume = Number(item.order_volume || 0);
   const firstSealRaw = poolTimeRawFromEpoch(item.first_limit_up_time);
   const lastSealRaw = poolTimeRawFromEpoch(item.last_limit_up_time);
   const consecutiveBoards = thsLimitUpConsecutiveBoards(item);
   // 同花顺字段 19 返回为 turnover（成交额，元）；3541450/3475914 返回为 currency_value/sum_market_value。
-  const finiteOrNull = _backtest.finiteOrNull;
   const amount = finiteOrNull(item.amount) ?? finiteOrNull(item.turnover);
   const floatMarketCap = finiteOrNull(item.float_market_cap) ?? finiteOrNull(item.currency_value) ?? finiteOrNull(item.ltsz);
   const totalMarketCap = finiteOrNull(item.total_market_cap) ?? finiteOrNull(item.sum_market_value) ?? finiteOrNull(item.tshare);
@@ -127,7 +130,7 @@ function normalizeThsLimitUpItem(item = {}, date = "", dataProvider = "ths_publi
   // A2-04：封单额 = 最新价 × 封单量。任一缺失/非正 → 未知（null），绝不写 0：
   // 涨停股必然有封单队列，"0 元封单"不是一个可观测的真实值，只是"没拿到"。
   const sealedAmount =
-    Number.isFinite(latest) && latest > 0 && Number.isFinite(orderVolume) && orderVolume > 0
+    latest !== null && Number.isFinite(orderVolume) && orderVolume > 0
       ? latest * orderVolume
       : null;
   const normalized = decorateLimitPoolItem(
@@ -135,9 +138,9 @@ function normalizeThsLimitUpItem(item = {}, date = "", dataProvider = "ths_publi
       c: code,
       n: String(item.name || code),
       m: /^(6|68)/.test(code) ? 1 : 0,
-      p: latest ? Math.round(latest * 1000) : 0,
-      zdp: Number(item.change_rate || 0),
-      hs: Number(item.turnover_rate || 0),
+      p: latest !== null ? Math.round(latest * 1000) : 0,
+      zdp: changePct ?? 0,
+      hs: turnover ?? 0,
       amount: amount ?? 0,
       ltsz: floatMarketCap ?? 0,
       tshare: totalMarketCap ?? 0,
@@ -157,6 +160,9 @@ function normalizeThsLimitUpItem(item = {}, date = "", dataProvider = "ths_publi
   );
   return {
     ...normalized,
+    latest,
+    changePct,
+    turnover,
     amount: Number.isFinite(amount) ? amount : null,
     floatMarketCap: Number.isFinite(floatMarketCap) ? floatMarketCap : null,
     totalMarketCap: Number.isFinite(totalMarketCap) ? totalMarketCap : null,
@@ -213,6 +219,15 @@ function mergeThsAndEastmoneyLimitPool(thsPool, eastmoneyPool) {
       : thsItem.amount;
     return {
       ...thsItem,
+      latest: hasFiniteValue(thsItem.latest) && Number(thsItem.latest) > 0
+        ? Number(thsItem.latest)
+        : (hasFiniteValue(eastItem.latest) && Number(eastItem.latest) > 0 ? Number(eastItem.latest) : null),
+      changePct: hasFiniteValue(thsItem.changePct)
+        ? Number(thsItem.changePct)
+        : (hasFiniteValue(eastItem.changePct) ? Number(eastItem.changePct) : null),
+      turnover: hasFiniteValue(thsItem.turnover) && Number(thsItem.turnover) > 0
+        ? Number(thsItem.turnover)
+        : (hasFiniteValue(eastItem.turnover) && Number(eastItem.turnover) > 0 ? Number(eastItem.turnover) : thsItem.turnover),
       industry: String(eastItem.industry || thsItem.industry || "未分类"),
       amount,
       floatMarketCap,
@@ -441,8 +456,8 @@ async function topicPoolForDate(date, type = "limit", options = {}) {
       }
     }
   };
-  const ttl = () => {
-    return compactDate === todayInShanghai()
+  const ttl = (result) => {
+    return (result?.dateConfirmed === false || result?.dataAbsent === true || compactDate === todayInShanghai())
       ? type === "failed" ? 15000 : 12000
       : 24 * 60 * 60 * 1000;
   };

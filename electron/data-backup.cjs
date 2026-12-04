@@ -100,19 +100,39 @@ function sanitizeFeedUrlForBackup(rawUrl) {
   return changed ? parsed.href : rawUrl;
 }
 
-/** 去掉密钥：设置里的令牌/Key，模型配置里的 apiKey；未加密备份同时脱敏 RSS 地址中的敏感查询参数。 */
+/** 去掉密钥：设置里的令牌/Key，模型配置里的 apiKey；未加密备份同时脱敏接口地址与 RSS 地址中的敏感查询参数。 */
 function sanitizeStore(name, value, { stripFeedSecrets = true } = {}) {
   if (name === "settings" && isRecord(value)) {
     const copy = { ...value };
     for (const key of SECRET_SETTING_KEYS) delete copy[key];
+    if (stripFeedSecrets && typeof copy.aiBaseUrl === "string" && copy.aiBaseUrl) {
+      copy.aiBaseUrl = sanitizeFeedUrlForBackup(copy.aiBaseUrl);
+    }
     return copy;
   }
   if (name === "ai-profiles" && isRecord(value) && Array.isArray(value.profiles)) {
     return { ...value, profiles: value.profiles.map(profile => {
       if (!isRecord(profile)) return profile;
       const { apiKey: _apiKey, ...rest } = profile;
+      if (stripFeedSecrets && typeof rest.baseUrl === "string" && rest.baseUrl) {
+        rest.baseUrl = sanitizeFeedUrlForBackup(rest.baseUrl);
+      }
       return rest;
     }) };
+  }
+  if (name === "ai-selection" && stripFeedSecrets && isRecord(value)) {
+    const copy = { ...value };
+    if (isRecord(copy.picks) && typeof copy.picks.baseUrl === "string" && copy.picks.baseUrl) {
+      copy.picks = { ...copy.picks, baseUrl: sanitizeFeedUrlForBackup(copy.picks.baseUrl) };
+    }
+    if (isRecord(copy.reviews)) {
+      copy.reviews = Object.fromEntries(Object.entries(copy.reviews).map(([k, v]) => (
+        isRecord(v) && typeof v.baseUrl === "string" && v.baseUrl
+          ? [k, { ...v, baseUrl: sanitizeFeedUrlForBackup(v.baseUrl) }]
+          : [k, v]
+      )));
+    }
+    return copy;
   }
   if (name === "rss-feeds" && stripFeedSecrets && isRecord(value) && Array.isArray(value.feeds)) {
     return {
@@ -449,6 +469,7 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
   }
 
   async function prepareRestore(name, password) {
+    if (runInFlight) throw fail("BACKUP_BUSY", "正在执行备份，请稍后再试");
     const current = config();
     if (!current.folder) throw fail("BACKUP_FOLDER", "还没有选择备份文件夹");
     const file = safeFile(current.folder, name);
@@ -493,6 +514,7 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
   }
 
   async function applyRestore(backup) {
+    if (runInFlight) throw fail("BACKUP_BUSY", "正在执行备份，请稍后再试");
     const plan = planStores(backup);
     const written = [];
     try {

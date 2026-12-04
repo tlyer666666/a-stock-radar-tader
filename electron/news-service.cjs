@@ -627,14 +627,16 @@ function findMatchedEntry(item, collection = []) {
     .map((entry) => (typeof entry === "string" ? { name: entry, industry: entry } : entry))
     .filter((entry) => entry && typeof entry === "object");
   if (!entries.length) return null;
-  const text = `${item.title} ${item.summary}`;
+  const relatedStocks = Array.isArray(item?.relatedStocks) ? item.relatedStocks : [];
+  const relatedSectors = Array.isArray(item?.relatedSectors) ? item.relatedSectors : [];
+  const text = `${item?.title || ""} ${item?.summary || ""}`;
   return entries.find((entry) => {
     const code = String(entry.code || "");
     const name = String(entry.name || "");
     const industry = String(entry.industry || "");
-    return (code && item.relatedStocks.some((stock) => String(stock.code) === code)) ||
+    return (code && relatedStocks.some((stock) => String(stock?.code || "") === code)) ||
       (name && text.includes(name)) ||
-      (industry && (item.relatedSectors.includes(industry) || text.includes(industry)));
+      (industry && (relatedSectors.includes(industry) || text.includes(industry)));
   }) || null;
 }
 
@@ -684,30 +686,37 @@ function findMatchedSectorStrength(item, sectorStrength) {
   }) || null;
 }
 
+function finiteField(value) {
+  if (value === null || value === undefined || typeof value === "boolean") return null;
+  if (typeof value === "string" && value.trim() === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function confirmWithMarket(item, input = {}) {
   let marketConfirmed = item.marketConfirmed === true;
   let marketConfirmation = String(item.marketConfirmation || "待行情确认");
   let confirmedStockChangePct = null;
   const stock = input.currentStock && matchesCollection(item, [input.currentStock]) ? input.currentStock : null;
-  if (stock) {
-    const chg = Number(stock?.changePct);
-    const verdict = confirmDirectionFromChange(item, "个股", chg, true);
+  const stockChg = stock ? finiteField(stock.changePct) : null;
+  if (stock && stockChg !== null) {
+    const verdict = confirmDirectionFromChange(item, "个股", stockChg, true);
     if (verdict) {
       marketConfirmed = verdict.confirmed;
       marketConfirmation = verdict.text;
-      confirmedStockChangePct = chg;
+      confirmedStockChangePct = stockChg;
     }
   } else {
     const quoted = findMatchedQuote(item, input.liveQuotes);
     if (quoted) {
-      const chg = Number(quoted.changePct);
+      const chg = finiteField(quoted.changePct);
       const label = String(quoted.name || quoted.code || "关联股").slice(0, 6);
-      const verdict = confirmDirectionFromChange(item, label, chg);
+      const verdict = chg !== null ? confirmDirectionFromChange(item, label, chg) : null;
       if (verdict) {
         marketConfirmed = verdict.confirmed;
         marketConfirmation = verdict.text;
         confirmedStockChangePct = chg;
-      } else if (Number.isFinite(chg)) {
+      } else if (chg !== null) {
         marketConfirmation = `${label}(${chg >= 0 ? "+" : ""}${chg.toFixed(1)}%)观望`;
         confirmedStockChangePct = chg;
       }
@@ -722,17 +731,17 @@ function confirmWithMarket(item, input = {}) {
   const matchedSector = findMatchedSectorStrength(item, input.sectorStrength);
   let matchedSectorStrength = null;
   if (matchedSector) {
-    const secChg = Number(matchedSector.changePct);
-    const secScore = Number(matchedSector.strengthScore ?? matchedSector.score);
+    const secChg = finiteField(matchedSector.changePct);
+    const secScore = finiteField(matchedSector.strengthScore ?? matchedSector.score);
     const secName = String(matchedSector.name || "").slice(0, 8);
     matchedSectorStrength = {
       name: secName,
-      changePct: Number.isFinite(secChg) ? Number(secChg.toFixed(2)) : null,
-      score: Number.isFinite(secScore) ? Math.round(secScore) : null
+      changePct: secChg !== null ? Number(secChg.toFixed(2)) : null,
+      score: secScore !== null ? Math.round(secScore) : null
     };
-    if (!marketConfirmed && Number.isFinite(secChg)) {
+    if (!marketConfirmed && secChg !== null) {
       const secPct = `${secChg >= 0 ? "+" : ""}${secChg.toFixed(1)}%`;
-      if ((item.direction === "positive" && secChg >= 1.2) || (Number.isFinite(secScore) && secScore >= 70)) {
+      if ((item.direction === "positive" && secChg >= 1.2) || (secScore !== null && secScore >= 70)) {
         marketConfirmed = true;
         marketConfirmation = `板块共振(${secName} ${secPct})`;
       } else if (marketConfirmation === "待行情确认") {

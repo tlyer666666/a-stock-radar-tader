@@ -282,3 +282,24 @@ test("Sina fallback does not double-count duplicate Tencent lines", async () => 
   const value = await market.load();
   assert.match(value.warnings[0], /1\/1 只/);
 });
+
+test("Eastmoney primary path suppresses money-ETF NAV premium and treats 0-price suspended ETFs as null", async () => {
+  const moneyRows = [
+    { f12: "159001", f13: 0, f14: "保证金ETF", f2: 100.002, f3: 0.01, f5: 50000, f6: 500000000, f7: 0.02, f8: 1.2, f10: 1.0, f17: 100.001, f18: 100.001, f20: 8000000000, f441: 1.0 }
+  ];
+  const aShareRows = [
+    { f12: "510300", f13: 1, f14: "沪深300ETF", f2: 0, f3: 0, f5: 0, f6: 0, f7: 0, f8: 0, f10: 0, f17: 0, f18: 4.02, f20: 10000000000, f441: 4.02 }
+  ];
+  const market = createEtfMarket({
+    fetchJson: async url => ({
+      data: { diff: url.includes("MK0022") ? moneyRows : url.includes("MK0021") ? aShareRows : [] }
+    })
+  });
+  const res = await market.load();
+  const by = Object.fromEntries(res.items.map(item => [item.code, item]));
+  assert.equal(by["159001"].category, "货币");
+  assert.equal(by["159001"].premiumPct, null, "SZSE money ETF ~100 price vs 1.0000 unit NAV must never produce +9900% premium");
+  assert.equal(res.summary.highPremium, 0);
+  assert.equal(by["510300"].latest, null, "0-price suspended/pre-open ETF must stay null");
+  assert.equal(by["510300"].changePct, null);
+});

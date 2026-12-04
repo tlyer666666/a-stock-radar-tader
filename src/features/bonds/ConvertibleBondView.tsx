@@ -7,6 +7,7 @@ import { useVirtualWindow } from "../../components/useVirtualWindow";
 import { PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import { whenVisible } from "../../visiblePolling";
 import { bondSortState, selectBonds, toggleBondSort, type BondMarketFilter, type BondPriceFilter, type BondSort, type BondSortColumn, type ConvertibleBond, type ConvertibleBondSnapshot } from "./bondTypes";
+import { inferSecurityMeta } from "../../domain/securityIdentifiers";
 import { userErrorText } from "../../userErrorText";
 
 const PAGE = 50;
@@ -34,8 +35,8 @@ function bondSecurity(bond: ConvertibleBond): Security {
 }
 
 function stockSecurity(bond: ConvertibleBond): Security {
-  const sh = /^6/.test(bond.stockCode);
-  return { code: bond.stockCode, name: bond.stockName || bond.stockCode, secid: `${sh ? 1 : 0}.${bond.stockCode}`, thscode: `${bond.stockCode}.${sh ? "SH" : "SZ"}`, assetType: "stock" };
+  const meta = inferSecurityMeta(bond.stockCode);
+  return { code: bond.stockCode, name: bond.stockName || bond.stockCode, secid: meta.secid, ...(meta.thscode ? { thscode: meta.thscode } : {}), assetType: "stock" };
 }
 
 export function ConvertibleBondTable({
