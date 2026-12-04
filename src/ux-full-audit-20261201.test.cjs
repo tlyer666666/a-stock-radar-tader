@@ -363,8 +363,9 @@ test("TodayCockpitView deduplicates badge, surfaces real holdings KPI & quick-ad
     onCollapse() {},
     onNavigate() {}
   }));
-  // 选股决策 5 个入口都在精简侧栏里；收起的是板块、炸板和北交所 / 可转债 / ETF / 沪深港通 6 个。
-  assert.match(navHtml, /展开更多 6 个工具/);
+  // 盯盘（含板块强度）与选股决策全部入口保留在精简侧栏；收起的是炸板观察与北交所 / 可转债 / ETF / 沪深港通 5 个。
+  assert.ok(navHtml.includes('aria-label="sectors"'), "板块强度 stays visible in compact watch sidebar");
+  assert.match(navHtml, /展开更多 5 个工具/);
 });
 
 test("TodayCockpitView separates review and paper simulation cleanly, surfaces live limit-up ribbon and full sentinel actions", () => {

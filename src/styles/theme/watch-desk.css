@@ -1,0 +1,211 @@
+/*
+ * 盯盘页面（2026-12-04）：从「盯盘的人最先看什么」出发调整。
+ * - 今日驾驶舱：KPI 卡里的今日盈亏 / 总浮盈亏严格区分红绿涨跌色。
+ * - 持仓股：持仓明细放左边大栏、录入表单收到右侧窄栏；窄屏时明细在前。
+ * - 自选监控：页头支持直接搜股加自选，列表支持涨跌家数、涨跌幅排序与一键 ±3% 异动提醒。
+ * - 涨停监控：补齐连板 / 首板 / 20·30cm / 分歧炸板一键切片，收紧底部未选中留白。
+ */
+
+/* 今日驾驶舱 KPI 内部红绿盈亏色（不被 .cockpit-kpi small 墨色覆盖）。 */
+:root .app-shell.terminal-shell .cockpit-kpi small em { font-style: normal; font-weight: var(--fw-medium); }
+:root .app-shell.terminal-shell .cockpit-kpi small em.tone-up { color: var(--up); }
+:root .app-shell.terminal-shell .cockpit-kpi small em.tone-down { color: var(--down); }
+
+/* 持仓股：明细表优先占主栏，录入区收在右侧。 */
+:root .app-shell.terminal-shell .holdings-workspace-grid {
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+:root .app-shell.terminal-shell .holdings-workspace-grid > .holdings-table-panel { order: -1; }
+
+@media (max-width: 1100px) {
+  :root .app-shell.terminal-shell .holdings-workspace-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 自选监控：涨跌家数、排序按钮与页头快速加自选。 */
+:root .app-shell.terminal-shell .personal-monitor-heading .favorites-breadth {
+  margin-left: 8px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+:root .app-shell.terminal-shell .personal-monitor-heading .favorites-breadth em { font-style: normal; font-weight: var(--fw-medium); }
+:root .app-shell.terminal-shell .personal-monitor-heading .favorites-breadth .up { color: var(--up); }
+:root .app-shell.terminal-shell .personal-monitor-heading .favorites-breadth .down { color: var(--down); }
+
+:root .app-shell.terminal-shell .favorites-sort {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  margin-right: 8px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+:root .app-shell.terminal-shell .favorites-sort > button {
+  min-height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 1px);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+:root .app-shell.terminal-shell .favorites-sort > button.active {
+  background: var(--surface-1);
+  color: var(--accent);
+  box-shadow: var(--shadow-1);
+}
+
+:root .app-shell.terminal-shell .favorites-quick-bar {
+  margin: 8px 14px 4px;
+}
+
+:root .app-shell.terminal-shell .favorites-quick-add {
+  position: relative;
+  min-width: 240px;
+}
+:root .app-shell.terminal-shell .favorites-quick-add-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: var(--control-h-sm, 32px);
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--ink-3);
+}
+:root .app-shell.terminal-shell .favorites-quick-add-input:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+:root .app-shell.terminal-shell .favorites-quick-add-input > input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink-1);
+  font-size: var(--fs-xs);
+}
+:root .app-shell.terminal-shell .favorites-quick-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+:root .app-shell.terminal-shell .favorites-quick-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: var(--z-pop, 40);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-2);
+}
+:root .app-shell.terminal-shell .favorites-quick-dropdown > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink-1);
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+:root .app-shell.terminal-shell .favorites-quick-dropdown > button:hover:not(:disabled) {
+  background: var(--hover-bg);
+}
+:root .app-shell.terminal-shell .favorites-quick-dropdown > button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+:root .app-shell.terminal-shell .favorites-quick-dropdown > button small { color: var(--ink-3); }
+:root .app-shell.terminal-shell .favorites-quick-dropdown > button em { font-style: normal; color: var(--accent); font-weight: var(--fw-medium); }
+:root .app-shell.terminal-shell .favorites-quick-dropdown > button:disabled em { color: var(--ink-3); }
+:root .app-shell.terminal-shell .favorites-quick-empty {
+  display: block;
+  padding: 6px 8px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+:root .app-shell.terminal-shell .monitor-card-quote strong.up { color: var(--up); }
+:root .app-shell.terminal-shell .monitor-card-quote strong.down { color: var(--down); }
+:root .app-shell.terminal-shell .monitor-card-quote .flat { color: var(--ink-3); }
+
+/* 涨停监控：一键切片胶囊 + 收紧底部提示条，把主屏高度让给涨停池和连板梯队。 */
+:root .app-shell.terminal-shell .limit-pool-slices {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+:root .app-shell.terminal-shell .limit-pool-slices > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 1px);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+:root .app-shell.terminal-shell .limit-pool-slices > button:hover { color: var(--ink-1); }
+:root .app-shell.terminal-shell .limit-pool-slices > button.active {
+  background: var(--surface-1);
+  color: var(--accent);
+  font-weight: var(--fw-medium);
+  box-shadow: var(--shadow-1);
+}
+:root .app-shell.terminal-shell .limit-pool-slices > button small {
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+}
+:root .app-shell.terminal-shell .limit-pool-tools .limit-keyboard-hint {
+  white-space: nowrap;
+  margin-left: auto;
+}
+
+:root .app-shell.terminal-shell .limit-pool-workspace > .limit-pool-columns + .empty-inline {
+  flex: 0 0 auto;
+  min-height: 0;
+  padding: 6px 12px;
+}
+
+@media (min-width: 1025px) {
+  :root .app-shell.terminal-shell .limit-pool-workspace > .limit-pool-columns {
+    flex: 1 1 auto;
+    height: clamp(420px, calc(100vh - 245px), 960px);
+  }
+}
+
+@media (max-width: 760px) {
+  :root .app-shell.terminal-shell .favorites-quick-add { min-width: 0; width: 100%; }
+}

@@ -65,6 +65,26 @@ const CONTENT_MIN_WIDTH: Record<string, number> = { name: 84, latest: 60, change
 // 数字列内容短，可再收窄 15%。
 const COMPACT_LIMIT_COLUMNS = new Set(['latest', 'turnover', 'amount', 'firstSealTime', 'lastSealTime', 'openBoardCount', 'consecutiveBoards']);
 
+export type LimitPoolSlice = 'all' | 'multi' | 'first' | 'elastic' | 'diverged';
+
+const ELASTIC_BOARD_CODE = /^(?:30[01]|68[89]|920|8\d|43)/;
+
+/** 盘中盯涨停池最常用的五种切片：全部 / 连板晋级 / 首板发酵 / 20·30cm 弹性 / 分歧炸板。 */
+export function filterLimitPoolSlice(items: LimitUpStock[], slice: LimitPoolSlice): LimitUpStock[] {
+  if (slice === 'all') return items;
+  return items.filter(item => {
+    const boards = nullableNumber(item.consecutiveBoards);
+    if (slice === 'multi') return boards !== null && boards >= 2;
+    if (slice === 'first') return boards === 1;
+    if (slice === 'elastic') return ELASTIC_BOARD_CODE.test(String(item.code || ''));
+    if (slice === 'diverged') {
+      const opens = nullableNumber(item.openBoardCount);
+      return item.liveSealStatus === 'broken' || item.liveSealStatus === 'contested' || (opens !== null && opens > 0);
+    }
+    return true;
+  });
+}
+
 export default memo(function LimitUpPool({
   items: snapshotItems,
   meta,
@@ -90,6 +110,7 @@ export default memo(function LimitUpPool({
   onShowToast?: ((message: string) => void) | undefined;
 }) {
   const [query, setQuery] = useState('');
+  const [slice, setSlice] = useState<LimitPoolSlice>('all');
   const [sort, setSort] = useState<LimitPoolSort>({ key: 'changePct', direction: 'desc' });
   const [preferences, setPreferences] = useState(loadColumnPreferences);
   // 实时封单：订阅整张涨停池（最多 300 只），封单一变就更新封单额、封单/流通和封板状态。
@@ -126,8 +147,15 @@ export default memo(function LimitUpPool({
   const resize = useRef<{ key: string; start: number; width: number } | null>(null);
   const latestPreferences = useRef(preferences);
   const rowPrefix = useId();
+  const sliceCounts = useMemo(() => ({
+    multi: filterLimitPoolSlice(items, 'multi').length,
+    first: filterLimitPoolSlice(items, 'first').length,
+    elastic: filterLimitPoolSlice(items, 'elastic').length,
+    diverged: filterLimitPoolSlice(items, 'diverged').length
+  }), [items]);
+  const slicedItems = useMemo(() => filterLimitPoolSlice(items, slice), [items, slice]);
   const insights = useMemo(() => new Map(items.map(item => [item.code, limitUpMarketAnalysis(item)])), [items]);
-  const { filtered, visible } = useMemo(() => selectLimitUpRows(items, { query, sort, insights }), [items, query, sort, insights]);
+  const { filtered, visible } = useMemo(() => selectLimitUpRows(slicedItems, { query, sort, insights }), [slicedItems, query, sort, insights]);
   const columns = useMemo(() => LIMIT_COLUMNS.filter(column => preferences.visible.includes(column.key)), [preferences.visible]);
   const windowRows = limitPoolWindow(visible.length, viewport.top, viewport.height, viewport.rowHeight);
   const selected = visible.find(item => item.code === selectedCode) || visible[0];
@@ -185,7 +213,7 @@ export default memo(function LimitUpPool({
         const arrow = change !== null && change <= -10 ? <i className="seal-arrow down" title={`1 分钟 ${change.toFixed(0)}%`}>▼</i> : change !== null && change >= 10 ? <i className="seal-arrow up" title={`1 分钟 +${change.toFixed(0)}%`}>▲</i> : null;
         return value === null ? '--' : <span className="seal-cell">{item.liveSealStatus ? formatSealAmount(value) : fmtMoney(value)}{arrow}</span>;
       }
-      case 'consecutiveBoards': return value === null ? '--' : <b className={`board-tag ${value >= 3 ? 'high' : ''}`}>{value === 1 ? '首板' : `${value}板`}</b>;
+      case 'consecutiveBoards': return value === null || value <= 0 ? '--' : <b className={`board-tag ${value >= 3 ? 'high' : ''}`}>{value === 1 ? '首板' : `${value}板`}</b>;
       case 'quality': return insight.qualityScore === null ? `${insight.state} · ${insight.coreFieldCount}/3` : `${insight.state} · ${insight.qualityScore}分`;
       case 'status': return item.liveSealLabel ? <em className={`seal-cell status-${String(item.liveSealStatus)}`}>{String(item.liveSealLabel)}</em> : insight.state;
       case 'openBoardCount': return value === null ? '--' : value;
@@ -203,7 +231,27 @@ export default memo(function LimitUpPool({
     <PanelTitle title="涨停池" subtitle={`${meta?.dataDate ? `完整涨停名单 · 数据日 ${meta.dataDate}` : '最近交易日完整涨停名单'}${sealTickAt ? ' · 封单：同花顺涨停池实时' : ''}`} icon={Sparkles} badge={`${items.length} 只${brokenCount > 0 ? ` · 炸板 ${brokenCount}` : ''}`} />
     <div className="limit-pool-tools">
       <label className="limit-pool-search"><Search size={14} /><input aria-label="筛选涨停池" value={query} onChange={event => {setQuery(event.target.value); if (scroll.current) scroll.current.scrollTop = 0;}} placeholder="筛选股票、代码、板块或原因" />{query && <button aria-label="清除涨停池筛选" onClick={() => { setQuery(''); if (scroll.current) { scroll.current.scrollTop = 0; measureViewport(); } }}>×</button>}</label>
-      <span className="limit-keyboard-hint">↑↓ / Home / End 选择 · 回车打开{canOpenAgent() ? ' · Shift+回车问AI' : ''} · {query.trim() ? `匹配 ${filtered.length}` : `显示 ${visible.length} / ${items.length}`} 只</span>
+      <div className="limit-pool-slices" role="group" aria-label="涨停池快捷筛选">
+        {([
+          ['all', '全部', items.length],
+          ['multi', '连板', sliceCounts.multi],
+          ['first', '首板', sliceCounts.first],
+          ['elastic', '20/30cm', sliceCounts.elastic],
+          ['diverged', '分歧/炸板', sliceCounts.diverged]
+        ] as const).map(([id, label, count]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={slice === id}
+            className={slice === id ? 'active' : ''}
+            onClick={() => { setSlice(id); if (scroll.current) { scroll.current.scrollTop = 0; measureViewport(); } }}
+          >
+            {label}
+            {id !== 'all' && <small>{count}</small>}
+          </button>
+        ))}
+      </div>
+      <span className="limit-keyboard-hint" title={`↑↓ / Home / End 选择 · 回车打开${canOpenAgent() ? ' · Shift+回车问AI' : ''}`}>{query.trim() || slice !== 'all' ? `匹配 ${filtered.length}` : `显示 ${visible.length}`} / {items.length} 只</span>
       {selected && canOpenAgent() && (
         <button
           type="button"

@@ -933,6 +933,9 @@ export default function TodayCockpitView({
     let costBasisTotal = 0;
     let totalPnl = 0;
     let pricedCount = 0;
+    // 今日盈亏：盯盘时最先看的数字。优先用昨收，没有昨收时用涨跌幅反推。
+    let dayPnl = 0;
+    let dayPricedCount = 0;
     for (const h of holdings) {
       const shares = Number(h.shares) || 0;
       const cost = Number(h.costPrice) || 0;
@@ -947,9 +950,18 @@ export default function TodayCockpitView({
         if (cost > 0) {
           totalPnl += (latest - cost) * shares;
         }
+        const preClose = Number(q?.prevClose);
+        const changePct = q?.changePct;
+        const base = Number.isFinite(preClose) && preClose > 0
+          ? preClose
+          : typeof changePct === "number" && Number.isFinite(changePct) && changePct > -100 ? latest / (1 + changePct / 100) : Number.NaN;
+        if (Number.isFinite(base) && base > 0) {
+          dayPnl += (latest - base) * shares;
+          dayPricedCount += 1;
+        }
       }
     }
-    return { count: holdings.length, totalValue, costBasisTotal, totalPnl, pricedCount };
+    return { count: holdings.length, totalValue, costBasisTotal, totalPnl, pricedCount, dayPnl, dayPricedCount };
   }, [holdings, mergedQuotes]);
 
   const askAiForStock = useCallback((code: string, name: string) => {
@@ -1054,352 +1066,20 @@ export default function TodayCockpitView({
       ? phaseLabel
       : `${phaseLabel} · ${meta.badge}`;
 
-  return (
-    <div className="cockpit-view" data-cockpit-mode={mode}>
-      {showOnboarding && (
-        <section className="panel cockpit-onboarding" aria-label="3 步快速启用引导">
-          <header className="cockpit-onboarding-head">
-            <div>
-              <span className="cockpit-pill-badge"><Sparkles size={13} />快速上手</span>
-              <h3>3 步快速启用引导卡</h3>
-              <p>还没有持仓和自选股。按下面三步设置好，盘中就能自动帮你盯盘和复盘。</p>
-            </div>
-            <button
-              type="button"
-              className="secondary-btn cockpit-onboarding-dismiss"
-              aria-label="关闭快速启用引导"
-              onClick={dismissOnboarding}
-            >
-              <X size={14} />不再提示
-            </button>
-          </header>
-          <div className="cockpit-onboarding-steps">
-            <article className="cockpit-onboarding-step">
-              <span className="cockpit-onboarding-num">1</span>
-              <div>
-                <b>导入或添加持仓与自选</b>
-                <small>录入持仓成本和股数，或者添加自选，就能开启止损和异动提醒。</small>
-                <div className="cockpit-onboarding-actions">
-                  <button type="button" className="primary-btn" onClick={() => onNavigate("holdings")}>去添加持仓</button>
-                  <button type="button" className="secondary-btn" onClick={() => onNavigate("favorites")}>去添加自选</button>
-                </div>
-              </div>
-            </article>
-            <article className="cockpit-onboarding-step">
-              <span className="cockpit-onboarding-num">2</span>
-              <div>
-                <b>1 分钟配置扶摇行情或 AI 助手</b>
-                <small>填入同花顺扶摇 API Key 让行情更快；配置 AI 模型后可以用 AI 问股和 AI 复盘。</small>
-                <div className="cockpit-onboarding-actions">
-                  <button type="button" className="secondary-btn" onClick={() => openSettingsCategory("sources")}>配置扶摇行情</button>
-                  <button type="button" className="secondary-btn" onClick={() => openSettingsCategory("ai")}>配置 AI 助手</button>
-                </div>
-              </div>
-            </article>
-            <article className="cockpit-onboarding-step">
-              <span className="cockpit-onboarding-num">3</span>
-              <div>
-                <b>开始盘中盯盘或按需运行策略选股</b>
-                <small>选出的股票点「+驾驶舱」一键加入，这里会跟踪买点与止损 5 个交易日。</small>
-                <div className="cockpit-onboarding-actions">
-                  <button type="button" className="primary-btn" onClick={() => onNavigate("signals")}>去运行策略选股</button>
-                </div>
-              </div>
-            </article>
-          </div>
-        </section>
-      )}
-      <section className="panel cockpit-hero">
-        <div className="cockpit-hero-head">
-          <div className="cockpit-hero-title">
-            <span className="cockpit-pill-badge"><Radar size={14} />{heroBadge}</span>
-            <h1>今日驾驶舱</h1>
-            <p>{meta.focus}</p>
-          </div>
-          <div className="cockpit-hero-controls">
-            <div className="cockpit-mode-switch" role="tablist" aria-label="交易时段模式">
-              {(["preopen", "intraday", "afterclose"] as CockpitSessionMode[]).map(item => (
-                <button
-                  key={item}
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === item}
-                  className={mode === item ? "active" : ""}
-                  onClick={() => setManualMode(item)}
-                >
-                  {MODE_META[item].label}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              className={`primary-btn cockpit-quick-add-toggle${quickAddOpen ? " active" : ""}`}
-              aria-expanded={quickAddOpen}
-              onClick={() => setQuickAddOpen(v => !v)}
-              title="直接搜索股票并设定买点区间与止损位加入今日驾驶舱"
-            >
-              <Plus size={14} />
-              添加观察股
-            </button>
-            <label className="cockpit-default-toggle" title="下次打开软件直接进入今日驾驶舱">
-              <input
-                type="checkbox"
-                checked={isDefaultView}
-                onChange={event => onToggleDefaultView(event.target.checked)}
-              />
-              <span>设为默认启动页</span>
-            </label>
-            <button
-              type="button"
-              className="secondary-btn"
-              onClick={() => {
-                void refreshCockpit(true, true);
-                void loadMarketPulse(true);
-                void loadIndexBoard(true);
-                setMarketSyncNonce(n => n + 1);
-              }}
-              disabled={refreshing || pulseLoading}
-            >
-              <RefreshCw size={14} className={refreshing || pulseLoading ? "spin" : ""} />
-              {refreshing || pulseLoading ? "同步中…" : lastRefreshedAt ? `已同步 ${lastRefreshedAt}` : "同步驾驶舱"}
-            </button>
-          </div>
-        </div>
+  // 有实盘持仓、自选、观察计划、做T或预警时（或手动切换「盘前竞价 / 盘中哨兵 / 收盘核对」时），
+  // 把个人盯盘台提到公共榜单前面，打开驾驶舱第一屏就能盯自己的票，切换时段也立即可见。
+  const showPersonalDeskFirst =
+    manualMode !== null ||
+    morningPriorities.length > 0 ||
+    holdings.length > 0 ||
+    favorites.length > 0 ||
+    activePlans.length > 0 ||
+    tAssistant.store.items.length > 0 ||
+    liveAlerts.length > 0 ||
+    urgentNotes.length > 0;
 
-        {quickAddOpen && (
-          <div className="cockpit-quick-add-bar" role="region" aria-label="快速添加观察股到驾驶舱">
-            <label className="cockpit-quick-add-input">
-              <Search size={14} />
-              <input
-                type="search"
-                autoFocus
-                value={quickAddQuery}
-                onChange={e => setQuickAddQuery(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === "Escape") {
-                    setQuickAddOpen(false);
-                  } else if (e.key === "Enter" && quickAddCandidates[0]) {
-                    e.preventDefault();
-                    selectQuickAddSecurity(quickAddCandidates[0]);
-                  }
-                }}
-                placeholder="输入代码 / 名称 / 拼音，回车直接设定买点与止损加入驾驶舱…"
-                aria-label="搜索要加入驾驶舱的股票"
-              />
-              {quickAddSearching && <small>搜索中…</small>}
-            </label>
-            <div className="cockpit-quick-add-chips">
-              {quickAddCandidates.map(sec => (
-                <button
-                  key={sec.code}
-                  type="button"
-                  className="table-action"
-                  onClick={() => selectQuickAddSecurity(sec)}
-                >
-                  <Plus size={11} />
-                  <b>{sec.name}</b>
-                  <small>{sec.code}</small>
-                </button>
-              ))}
-              {!quickAddCandidates.length && quickAddQuery.trim() && !quickAddSearching && (
-                <small className="cockpit-muted">未找到匹配标的，请输入 6 位证券代码或简称</small>
-              )}
-            </div>
-            <button type="button" className="table-action" onClick={() => setQuickAddOpen(false)} aria-label="收起添加观察股"><X size={12} />收起</button>
-          </div>
-        )}
-
-        <div className="cockpit-kpi-strip">
-          <button
-            type="button"
-            className="cockpit-kpi is-interactive"
-            onClick={() => (liveAlerts.length > 0 ? setManualMode("intraday") : onNavigate("dashboard"))}
-            title={liveAlerts.length > 0 ? "切换到盘中哨兵查看实时预警明细" : "查看实时涨停池与短线热度"}
-          >
-            <span>实时预警 <ArrowUpRight size={12} /></span>
-            <strong className={liveAlerts.length > 0 || marketPulse?.tone === "defense" || marketPulse?.tone === "warning" ? "tone-warn" : "tone-ok"}>
-              {liveAlerts.length > 0 ? `${liveAlerts.length} 项待看` : marketPulse?.tone === "defense" ? (marketPulse.stale ? "上个交易日偏弱" : "大盘偏弱") : marketPulse?.tone === "warning" ? (marketPulse.stale ? "上个交易日有分歧" : "大盘有分歧") : "盘面平稳"}
-            </strong>
-            <small>{live ? (enabledMonitorCount > 0 ? `正在盯盘 ${enabledMonitorCount} 只标的` : "正在实时同步 · 点击看涨停池") : "实时轮询已暂停"}</small>
-          </button>
-          <button
-            type="button"
-            className="cockpit-kpi is-interactive"
-            onClick={() => (activePlans.length > 0 ? setManualMode("afterclose") : setQuickAddOpen(true))}
-            title={activePlans.length > 0 ? "查看观察股买点与止损触达状态" : "点击添加第一只观察股"}
-          >
-            <span>驾驶舱观察 <ArrowUpRight size={12} /></span>
-            <strong>{activePlans.length} 只待跟踪</strong>
-            <small>
-              {planReconciliation.filter(r => r.status === "stop-hit").length > 0
-                ? `${planReconciliation.filter(r => r.status === "stop-hit").length} 只触发止损`
-                : planReconciliation.filter(r => r.status === "target-hit").length > 0
-                  ? `${planReconciliation.filter(r => r.status === "target-hit").length} 只达成目标位`
-                  : planReconciliation.filter(r => r.status === "in-band").length > 0
-                    ? `${planReconciliation.filter(r => r.status === "in-band").length} 只处于买点区`
-                    : activePlans.length === 0
-                      ? "点击直接添加观察股"
-                      : `${PLAN_COCKPIT_TRADING_DAYS} 个交易日后自动移出`}
-            </small>
-          </button>
-          <button
-            type="button"
-            className="cockpit-kpi is-interactive"
-            onClick={() => onNavigate("t-assistant")}
-            title="进入做T助手查看分时偏离与可卖底仓"
-          >
-            <span>T+1 与做T队列 <ArrowUpRight size={12} /></span>
-            <strong>{tAssistant.store.items.length} 只跟踪</strong>
-            <small>
-              {todayTradeSummary.count > 0
-                ? `今日成交 ${todayTradeSummary.count} 笔 · 净盈亏 ${maskSensitiveText(`${todayTradeSummary.realized >= 0 ? "+" : ""}${todayTradeSummary.realized.toFixed(0)}`, privacyMask)}`
-                : tAssistant.store.lastRolloverDay === todayDate
-                  ? "今日已自动完成 T+1 仓位结转"
-                  : "点击进入做T助手"}
-            </small>
-          </button>
-          {realHoldingsSummary ? (
-            <button
-              type="button"
-              className="cockpit-kpi is-interactive"
-              onClick={() => onNavigate("holdings")}
-              title="进入持仓股查看实盘成本与止损盯盘"
-            >
-              <span>实盘持仓 / 浮盈亏 <ArrowUpRight size={12} /></span>
-              <strong>
-                {realHoldingsSummary.pricedCount > 0 && realHoldingsSummary.totalValue > 0
-                  ? maskSensitiveText(`${realHoldingsSummary.totalValue.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元${realHoldingsSummary.pricedCount < realHoldingsSummary.count ? `（${realHoldingsSummary.pricedCount}/${realHoldingsSummary.count}只已报价）` : ""}`, privacyMask)
-                  : realHoldingsSummary.costBasisTotal > 0
-                    ? `成本 ${maskSensitiveText(`${realHoldingsSummary.costBasisTotal.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元`, privacyMask)}`
-                    : `${maskSensitiveText(String(realHoldingsSummary.count), privacyMask)} 只持仓`}
-              </strong>
-              <small className={realHoldingsSummary.totalPnl > 0 ? "tone-up" : realHoldingsSummary.totalPnl < 0 ? "tone-down" : ""}>
-                {realHoldingsSummary.pricedCount > 0
-                  ? `持仓 ${realHoldingsSummary.count} 只 · 浮盈亏 ${maskSensitiveText(`${realHoldingsSummary.totalPnl >= 0 ? "+" : ""}${realHoldingsSummary.totalPnl.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元`, privacyMask)}`
-                  : `持仓 ${maskSensitiveText(String(realHoldingsSummary.count), privacyMask)} 只 · 点击管理成本与止损`}
-              </small>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="cockpit-kpi is-interactive"
-              onClick={() => onNavigate(favorites.length > 0 ? "favorites" : "holdings")}
-              title={favorites.length > 0 ? "进入自选监控管理实时价格预警" : "进入持仓股录入实盘持仓"}
-            >
-              <span>自选与实时盯盘 <ArrowUpRight size={12} /></span>
-              <strong>{maskSensitiveText(`${favorites.length} 只自选`, privacyMask)}</strong>
-              <small>
-                {enabledMonitorCount > 0
-                  ? `盯盘中 ${enabledMonitorCount} 只 · 触发预警 ${stockMonitors.alerts.length} 条`
-                  : favorites.length > 0
-                    ? "点击为自选开启价格盯盘"
-                    : "点击录入实盘持仓或添加自选"}
-              </small>
-            </button>
-          )}
-        </div>
-      </section>
-
-      <section className="panel index-board" aria-label="主要指数">
-        <IndexBoard
-          snapshot={indexBoard}
-          state={indexBoardState}
-          today={todayDate}
-          trendByName={indexTrendByName}
-          tickAt={live ? indexTickAt : 0}
-          defaultCompact
-          onRetry={() => void loadIndexBoard(true)}
-          onAskAi={canOpenAgent() ? () => { void openAgentForMarket(); } : undefined}
-        />
-      </section>
-
-      <div className="cockpit-market-split">
-        <HotSectorBoardCard
-          live={live}
-          syncNonce={marketSyncNonce}
-          onOpenStock={onOpenStock}
-          onNavigate={onNavigate}
-        />
-        <StockLeaderboardCard
-          live={live}
-          syncNonce={marketSyncNonce}
-          holdingCodes={holdingCodeSet}
-          onOpenStock={onOpenStock}
-          onAddToPlan={target => setAdjustTarget(target)}
-          onNavigate={onNavigate}
-        />
-      </div>
-
-      <MarketFundFlowCard
-        live={live}
-        syncNonce={marketSyncNonce}
-        holdingCodes={holdingCodeSet}
-        onOpenStock={onOpenStock}
-        onAddToPlan={target => setAdjustTarget(target)}
-        onNavigate={onNavigate}
-      />
-
-      <section className={`panel cockpit-pulse${indexBoard ? " is-compact" : ""}`} aria-label="今日大盘">
-        <MarketPulseCard
-          showIndices={!indexBoard}
-          compact={Boolean(indexBoard)}
-          pulse={marketPulse}
-          state={pulseState}
-          onRetry={() => void loadMarketPulse(true)}
-          onOpenReview={() => onNavigate("review")}
-          onAskAi={canOpenAgent() ? () => { void openAgentForMarket(); } : undefined}
-        />
-      </section>
-
-      {limitUpRibbon && (
-        <section className="panel cockpit-limitup-ribbon" aria-label="实时涨停热度">
-          <div className="cockpit-limitup-head">
-            <span className="cockpit-limitup-title">
-              <Flame size={14} />
-              <b>实时涨停</b>
-              <em>{limitUpRibbon.total} 家</em>
-            </span>
-            <span className="cockpit-chip muted">最高 {limitUpRibbon.maxBoards} 连板</span>
-          </div>
-          <div className="cockpit-limitup-leaders">
-            {limitUpRibbon.leaders.map(item => (
-              <button
-                key={item.code}
-                type="button"
-                className="cockpit-limitup-chip"
-                title={[item.code, item.firstSealTime ? `首封 ${item.firstSealTime}` : "", item.reason].filter(Boolean).join(" · ")}
-                onClick={() => onOpenStock({ code: item.code, name: item.name, secid: item.secid, assetType: inferAssetType(item.code) }, "返回今日驾驶舱")}
-              >
-                <b>{item.name}</b>
-                <small>{item.boards > 1 ? `${item.boards}板` : item.firstSealTime ? item.firstSealTime.slice(0, 5) : "首板"}</small>
-              </button>
-            ))}
-          </div>
-          <button type="button" className="link-btn cockpit-limitup-more" onClick={() => onNavigate("dashboard")}>
-            全部涨停 <ArrowUpRight size={13} />
-          </button>
-        </section>
-      )}
-
-      <MarketAnomalyRadar
-        live={live}
-        holdingCodes={holdingCodeSet}
-        favoriteCodes={favoriteCodeSet}
-        planCodes={planCodeSet}
-        onOpenStock={onOpenStock}
-        onAddToPlan={target => setAdjustTarget(target)}
-      />
-
-      <div className="cockpit-heat-grid">
-        <MarketBreadthCard live={live} />
-        <HotStocksCard
-          live={live}
-          holdingCodes={holdingCodeSet}
-          onOpenStock={onOpenStock}
-          onAddToPlan={target => setAdjustTarget(target)}
-        />
-      </div>
-
+  const personalDeskSection = (
+    <>
       {morningPriorities.length > 0 && (
         <section className="panel cockpit-priority-strip" aria-label="今日开盘先盯事项">
           <header className="cockpit-priority-head">
@@ -1655,69 +1335,6 @@ export default function TodayCockpitView({
 
       {mode === "intraday" && (
         <div className="cockpit-grid">
-          <section className="panel cockpit-card">
-            <header className="cockpit-card-head">
-              <div><BellRing size={16} /><h3>实时预警与动作优先队列</h3></div>
-              <span className="cockpit-muted">{liveAlerts.length} 条</span>
-            </header>
-            {liveAlerts.length === 0 ? (
-              <div className="cockpit-empty"><ShieldCheck size={20} /><p>当前没有触发的价格预警、做T信号或数据异常。</p></div>
-            ) : (
-              <ul className="cockpit-alert-feed">
-                {liveAlerts.slice(0, 8).map(alert => (
-                  <li key={alert.id}>
-                    <button
-                      type="button"
-                      className="cockpit-alert-row"
-                      onClick={() => {
-                        if (alert.stock && alert.targetView === "dashboard") {
-                          onOpenStock({ code: alert.stock.code, name: alert.stock.name, secid: alert.stock.secid || "", assetType: inferAssetType(alert.stock.code) }, "返回今日驾驶舱");
-                        } else {
-                          onNavigate(alert.targetView);
-                        }
-                      }}
-                    >
-                      <span className={`copilot-tag kind-${alert.kind}`}>{alert.tag}</span>
-                      <div>
-                        <strong>{alert.title}</strong>
-                        <small>{alert.detail}</small>
-                      </div>
-                      <ArrowUpRight size={14} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section className="panel cockpit-card">
-            <header className="cockpit-card-head">
-              <div><ZapIcon /><h3>常用入口</h3></div>
-            </header>
-            <div className="cockpit-quick-grid">
-              <button type="button" className="cockpit-quick-tile" onClick={() => onNavigate("signals")}>
-                <TrendingUp size={18} />
-                <b>策略选股与趋势雷达</b>
-                <small>按条件扫一遍全市场</small>
-              </button>
-              <button type="button" className="cockpit-quick-tile" onClick={() => onNavigate("ai-picks")}>
-                <Sparkles size={18} />
-                <b>AI 多模型一起打分</b>
-                <small>看几个模型的看法是否一致</small>
-              </button>
-              <button type="button" className="cockpit-quick-tile" onClick={() => onNavigate("ai-agent")}>
-                <Bot size={18} />
-                <b>AI 问股（已连账户）</b>
-                <small>自动读取持仓 / 做T / 计划</small>
-              </button>
-              <button type="button" className="cockpit-quick-tile" onClick={() => onNavigate("notes")}>
-                <NotebookPen size={18} />
-                <b>随心记与盘中盯盘</b>
-                <small>到点提醒 · 条件单直转做T</small>
-              </button>
-            </div>
-          </section>
-
           <section className="panel cockpit-card cockpit-card-wide">
             <header className="cockpit-card-head">
               <div><Activity size={16} /><h3>实盘实时哨兵（持仓 · 观察 · 做T · 盯盘）</h3></div>
@@ -1838,6 +1455,69 @@ export default function TodayCockpitView({
             )}
           </section>
 
+          <section className="panel cockpit-card">
+            <header className="cockpit-card-head">
+              <div><BellRing size={16} /><h3>实时预警与动作优先队列</h3></div>
+              <span className="cockpit-muted">{liveAlerts.length} 条</span>
+            </header>
+            {liveAlerts.length === 0 ? (
+              <div className="cockpit-empty"><ShieldCheck size={20} /><p>当前没有触发的价格预警、做T信号或数据异常。</p></div>
+            ) : (
+              <ul className="cockpit-alert-feed">
+                {liveAlerts.slice(0, 8).map(alert => (
+                  <li key={alert.id}>
+                    <button
+                      type="button"
+                      className="cockpit-alert-row"
+                      onClick={() => {
+                        if (alert.stock && alert.targetView === "dashboard") {
+                          onOpenStock({ code: alert.stock.code, name: alert.stock.name, secid: alert.stock.secid || "", assetType: inferAssetType(alert.stock.code) }, "返回今日驾驶舱");
+                        } else {
+                          onNavigate(alert.targetView);
+                        }
+                      }}
+                    >
+                      <span className={`copilot-tag kind-${alert.kind}`}>{alert.tag}</span>
+                      <div>
+                        <strong>{alert.title}</strong>
+                        <small>{alert.detail}</small>
+                      </div>
+                      <ArrowUpRight size={14} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="panel cockpit-card">
+            <header className="cockpit-card-head">
+              <div><ZapIcon /><h3>常用入口</h3></div>
+            </header>
+            <div className="cockpit-quick-grid">
+              <button type="button" className="cockpit-quick-tile" onClick={() => onNavigate("signals")}>
+                <TrendingUp size={18} />
+                <b>策略选股与趋势雷达</b>
+                <small>按条件扫一遍全市场</small>
+              </button>
+              <button type="button" className="cockpit-quick-tile" onClick={() => onNavigate("ai-picks")}>
+                <Sparkles size={18} />
+                <b>AI 多模型一起打分</b>
+                <small>看几个模型的看法是否一致</small>
+              </button>
+              <button type="button" className="cockpit-quick-tile" onClick={() => onNavigate("ai-agent")}>
+                <Bot size={18} />
+                <b>AI 问股（已连账户）</b>
+                <small>自动读取持仓 / 做T / 计划</small>
+              </button>
+              <button type="button" className="cockpit-quick-tile" onClick={() => onNavigate("notes")}>
+                <NotebookPen size={18} />
+                <b>随心记与盘中盯盘</b>
+                <small>到点提醒 · 条件单直转做T</small>
+              </button>
+            </div>
+          </section>
+
           {renderNewsCard(5, "盘中关联公告与实时快讯")}
         </div>
       )}
@@ -1941,9 +1621,17 @@ export default function TodayCockpitView({
                 实盘持仓：<b>{holdings.length}</b> 只
                 {realHoldingsSummary && realHoldingsSummary.pricedCount > 0 ? (
                   <>
+                    {realHoldingsSummary.dayPricedCount > 0 && (
+                      <>
+                        {" · "}今日：
+                        <b className={realHoldingsSummary.dayPnl >= 0 ? "tone-up" : "tone-down"}>
+                          {maskSensitiveText(`${realHoldingsSummary.dayPnl >= 0 ? "+" : ""}${realHoldingsSummary.dayPnl.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元`, privacyMask)}
+                        </b>
+                      </>
+                    )}
                     {" · "}实时总浮盈亏：
                     <b className={realHoldingsSummary.totalPnl >= 0 ? "tone-up" : "tone-down"}>
-                      {maskSensitiveText(`${realHoldingsSummary.totalPnl >= 0 ? "+" : ""}${realHoldingsSummary.totalPnl.toFixed(0)} 元`, privacyMask)}
+                      {maskSensitiveText(`${realHoldingsSummary.totalPnl >= 0 ? "+" : ""}${realHoldingsSummary.totalPnl.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元`, privacyMask)}
                     </b>
                   </>
                 ) : (
@@ -2006,6 +1694,363 @@ export default function TodayCockpitView({
           </section>
         </div>
       )}
+    </>
+  );
+  return (
+    <div className="cockpit-view" data-cockpit-mode={mode}>
+      {showOnboarding && (
+        <section className="panel cockpit-onboarding" aria-label="3 步快速启用引导">
+          <header className="cockpit-onboarding-head">
+            <div>
+              <span className="cockpit-pill-badge"><Sparkles size={13} />快速上手</span>
+              <h3>3 步快速启用引导卡</h3>
+              <p>还没有持仓和自选股。按下面三步设置好，盘中就能自动帮你盯盘和复盘。</p>
+            </div>
+            <button
+              type="button"
+              className="secondary-btn cockpit-onboarding-dismiss"
+              aria-label="关闭快速启用引导"
+              onClick={dismissOnboarding}
+            >
+              <X size={14} />不再提示
+            </button>
+          </header>
+          <div className="cockpit-onboarding-steps">
+            <article className="cockpit-onboarding-step">
+              <span className="cockpit-onboarding-num">1</span>
+              <div>
+                <b>导入或添加持仓与自选</b>
+                <small>录入持仓成本和股数，或者添加自选，就能开启止损和异动提醒。</small>
+                <div className="cockpit-onboarding-actions">
+                  <button type="button" className="primary-btn" onClick={() => onNavigate("holdings")}>去添加持仓</button>
+                  <button type="button" className="secondary-btn" onClick={() => onNavigate("favorites")}>去添加自选</button>
+                </div>
+              </div>
+            </article>
+            <article className="cockpit-onboarding-step">
+              <span className="cockpit-onboarding-num">2</span>
+              <div>
+                <b>1 分钟配置扶摇行情或 AI 助手</b>
+                <small>填入同花顺扶摇 API Key 让行情更快；配置 AI 模型后可以用 AI 问股和 AI 复盘。</small>
+                <div className="cockpit-onboarding-actions">
+                  <button type="button" className="secondary-btn" onClick={() => openSettingsCategory("sources")}>配置扶摇行情</button>
+                  <button type="button" className="secondary-btn" onClick={() => openSettingsCategory("ai")}>配置 AI 助手</button>
+                </div>
+              </div>
+            </article>
+            <article className="cockpit-onboarding-step">
+              <span className="cockpit-onboarding-num">3</span>
+              <div>
+                <b>开始盘中盯盘或按需运行策略选股</b>
+                <small>选出的股票点「+驾驶舱」一键加入，这里会跟踪买点与止损 5 个交易日。</small>
+                <div className="cockpit-onboarding-actions">
+                  <button type="button" className="primary-btn" onClick={() => onNavigate("signals")}>去运行策略选股</button>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+      )}
+      <section className="panel cockpit-hero">
+        <div className="cockpit-hero-head">
+          <div className="cockpit-hero-title">
+            <span className="cockpit-pill-badge"><Radar size={14} />{heroBadge}</span>
+            <h1>今日驾驶舱</h1>
+            <p>{meta.focus}</p>
+          </div>
+          <div className="cockpit-hero-controls">
+            <div className="cockpit-mode-switch" role="tablist" aria-label="交易时段模式">
+              {(["preopen", "intraday", "afterclose"] as CockpitSessionMode[]).map(item => (
+                <button
+                  key={item}
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === item}
+                  className={mode === item ? "active" : ""}
+                  onClick={() => setManualMode(item)}
+                >
+                  {MODE_META[item].label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className={`primary-btn cockpit-quick-add-toggle${quickAddOpen ? " active" : ""}`}
+              aria-expanded={quickAddOpen}
+              onClick={() => setQuickAddOpen(v => !v)}
+              title="直接搜索股票并设定买点区间与止损位加入今日驾驶舱"
+            >
+              <Plus size={14} />
+              添加观察股
+            </button>
+            <label className="cockpit-default-toggle" title="下次打开软件直接进入今日驾驶舱">
+              <input
+                type="checkbox"
+                checked={isDefaultView}
+                onChange={event => onToggleDefaultView(event.target.checked)}
+              />
+              <span>设为默认启动页</span>
+            </label>
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => {
+                void refreshCockpit(true, true);
+                void loadMarketPulse(true);
+                void loadIndexBoard(true);
+                setMarketSyncNonce(n => n + 1);
+              }}
+              disabled={refreshing || pulseLoading}
+            >
+              <RefreshCw size={14} className={refreshing || pulseLoading ? "spin" : ""} />
+              {refreshing || pulseLoading ? "同步中…" : lastRefreshedAt ? `已同步 ${lastRefreshedAt}` : "同步驾驶舱"}
+            </button>
+          </div>
+        </div>
+
+        {quickAddOpen && (
+          <div className="cockpit-quick-add-bar" role="region" aria-label="快速添加观察股到驾驶舱">
+            <label className="cockpit-quick-add-input">
+              <Search size={14} />
+              <input
+                type="search"
+                autoFocus
+                value={quickAddQuery}
+                onChange={e => setQuickAddQuery(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === "Escape") {
+                    setQuickAddOpen(false);
+                  } else if (e.key === "Enter" && quickAddCandidates[0]) {
+                    e.preventDefault();
+                    selectQuickAddSecurity(quickAddCandidates[0]);
+                  }
+                }}
+                placeholder="输入代码 / 名称 / 拼音，回车直接设定买点与止损加入驾驶舱…"
+                aria-label="搜索要加入驾驶舱的股票"
+              />
+              {quickAddSearching && <small>搜索中…</small>}
+            </label>
+            <div className="cockpit-quick-add-chips">
+              {quickAddCandidates.map(sec => (
+                <button
+                  key={sec.code}
+                  type="button"
+                  className="table-action"
+                  onClick={() => selectQuickAddSecurity(sec)}
+                >
+                  <Plus size={11} />
+                  <b>{sec.name}</b>
+                  <small>{sec.code}</small>
+                </button>
+              ))}
+              {!quickAddCandidates.length && quickAddQuery.trim() && !quickAddSearching && (
+                <small className="cockpit-muted">未找到匹配标的，请输入 6 位证券代码或简称</small>
+              )}
+            </div>
+            <button type="button" className="table-action" onClick={() => setQuickAddOpen(false)} aria-label="收起添加观察股"><X size={12} />收起</button>
+          </div>
+        )}
+
+        <div className="cockpit-kpi-strip">
+          <button
+            type="button"
+            className="cockpit-kpi is-interactive"
+            onClick={() => (liveAlerts.length > 0 ? setManualMode("intraday") : onNavigate("dashboard"))}
+            title={liveAlerts.length > 0 ? "切换到盘中哨兵查看实时预警明细" : "查看实时涨停池与短线热度"}
+          >
+            <span>实时预警 <ArrowUpRight size={12} /></span>
+            <strong className={liveAlerts.length > 0 || marketPulse?.tone === "defense" || marketPulse?.tone === "warning" ? "tone-warn" : "tone-ok"}>
+              {liveAlerts.length > 0 ? `${liveAlerts.length} 项待看` : marketPulse?.tone === "defense" ? (marketPulse.stale ? "上个交易日偏弱" : "大盘偏弱") : marketPulse?.tone === "warning" ? (marketPulse.stale ? "上个交易日有分歧" : "大盘有分歧") : "盘面平稳"}
+            </strong>
+            <small>{live ? (enabledMonitorCount > 0 ? `正在盯盘 ${enabledMonitorCount} 只标的` : "正在实时同步 · 点击看涨停池") : "实时轮询已暂停"}</small>
+          </button>
+          <button
+            type="button"
+            className="cockpit-kpi is-interactive"
+            onClick={() => (activePlans.length > 0 ? setManualMode("afterclose") : setQuickAddOpen(true))}
+            title={activePlans.length > 0 ? "查看观察股买点与止损触达状态" : "点击添加第一只观察股"}
+          >
+            <span>驾驶舱观察 <ArrowUpRight size={12} /></span>
+            <strong>{activePlans.length} 只待跟踪</strong>
+            <small>
+              {planReconciliation.filter(r => r.status === "stop-hit").length > 0
+                ? `${planReconciliation.filter(r => r.status === "stop-hit").length} 只触发止损`
+                : planReconciliation.filter(r => r.status === "target-hit").length > 0
+                  ? `${planReconciliation.filter(r => r.status === "target-hit").length} 只达成目标位`
+                  : planReconciliation.filter(r => r.status === "in-band").length > 0
+                    ? `${planReconciliation.filter(r => r.status === "in-band").length} 只处于买点区`
+                    : activePlans.length === 0
+                      ? "点击直接添加观察股"
+                      : `${PLAN_COCKPIT_TRADING_DAYS} 个交易日后自动移出`}
+            </small>
+          </button>
+          <button
+            type="button"
+            className="cockpit-kpi is-interactive"
+            onClick={() => onNavigate("t-assistant")}
+            title="进入做T助手查看分时偏离与可卖底仓"
+          >
+            <span>T+1 与做T队列 <ArrowUpRight size={12} /></span>
+            <strong>{tAssistant.store.items.length} 只跟踪</strong>
+            <small>
+              {todayTradeSummary.count > 0
+                ? `今日成交 ${todayTradeSummary.count} 笔 · 净盈亏 ${maskSensitiveText(`${todayTradeSummary.realized >= 0 ? "+" : ""}${todayTradeSummary.realized.toFixed(0)}`, privacyMask)}`
+                : tAssistant.store.lastRolloverDay === todayDate
+                  ? "今日已自动完成 T+1 仓位结转"
+                  : "点击进入做T助手"}
+            </small>
+          </button>
+          {realHoldingsSummary ? (
+            <button
+              type="button"
+              className="cockpit-kpi is-interactive"
+              onClick={() => onNavigate("holdings")}
+              title="进入持仓股查看实盘成本与止损盯盘"
+            >
+              <span>实盘持仓 / 浮盈亏 <ArrowUpRight size={12} /></span>
+              <strong>
+                {realHoldingsSummary.pricedCount > 0 && realHoldingsSummary.totalValue > 0
+                  ? maskSensitiveText(`${realHoldingsSummary.totalValue.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元${realHoldingsSummary.pricedCount < realHoldingsSummary.count ? `（${realHoldingsSummary.pricedCount}/${realHoldingsSummary.count}只已报价）` : ""}`, privacyMask)
+                  : realHoldingsSummary.costBasisTotal > 0
+                    ? `成本 ${maskSensitiveText(`${realHoldingsSummary.costBasisTotal.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元`, privacyMask)}`
+                    : `${maskSensitiveText(String(realHoldingsSummary.count), privacyMask)} 只持仓`}
+              </strong>
+              <small>
+                {realHoldingsSummary.pricedCount > 0
+                  ? <>
+                      {realHoldingsSummary.dayPricedCount > 0 && <em className={realHoldingsSummary.dayPnl > 0 ? "tone-up" : realHoldingsSummary.dayPnl < 0 ? "tone-down" : ""}>今日 {maskSensitiveText(`${realHoldingsSummary.dayPnl >= 0 ? "+" : ""}${realHoldingsSummary.dayPnl.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元`, privacyMask)}</em>}
+                      {realHoldingsSummary.dayPricedCount > 0 && " · "}
+                      <em className={realHoldingsSummary.totalPnl > 0 ? "tone-up" : realHoldingsSummary.totalPnl < 0 ? "tone-down" : ""}>浮盈亏 {maskSensitiveText(`${realHoldingsSummary.totalPnl >= 0 ? "+" : ""}${realHoldingsSummary.totalPnl.toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元`, privacyMask)}</em>
+                      {realHoldingsSummary.dayPricedCount === 0 && <> · 持仓 {realHoldingsSummary.count} 只</>}
+                    </>
+                  : `持仓 ${maskSensitiveText(String(realHoldingsSummary.count), privacyMask)} 只 · 点击管理成本与止损`}
+              </small>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="cockpit-kpi is-interactive"
+              onClick={() => onNavigate(favorites.length > 0 ? "favorites" : "holdings")}
+              title={favorites.length > 0 ? "进入自选监控管理实时价格预警" : "进入持仓股录入实盘持仓"}
+            >
+              <span>自选与实时盯盘 <ArrowUpRight size={12} /></span>
+              <strong>{maskSensitiveText(`${favorites.length} 只自选`, privacyMask)}</strong>
+              <small>
+                {enabledMonitorCount > 0
+                  ? `盯盘中 ${enabledMonitorCount} 只 · 触发预警 ${stockMonitors.alerts.length} 条`
+                  : favorites.length > 0
+                    ? "点击为自选开启价格盯盘"
+                    : "点击录入实盘持仓或添加自选"}
+              </small>
+            </button>
+          )}
+        </div>
+      </section>
+
+      <section className="panel index-board" aria-label="主要指数">
+        <IndexBoard
+          snapshot={indexBoard}
+          state={indexBoardState}
+          today={todayDate}
+          trendByName={indexTrendByName}
+          tickAt={live ? indexTickAt : 0}
+          defaultCompact
+          onRetry={() => void loadIndexBoard(true)}
+          onAskAi={canOpenAgent() ? () => { void openAgentForMarket(); } : undefined}
+        />
+      </section>
+
+      {showPersonalDeskFirst && personalDeskSection}
+
+      <div className="cockpit-market-split">
+        <HotSectorBoardCard
+          live={live}
+          syncNonce={marketSyncNonce}
+          onOpenStock={onOpenStock}
+          onNavigate={onNavigate}
+        />
+        <StockLeaderboardCard
+          live={live}
+          syncNonce={marketSyncNonce}
+          holdingCodes={holdingCodeSet}
+          onOpenStock={onOpenStock}
+          onAddToPlan={target => setAdjustTarget(target)}
+          onNavigate={onNavigate}
+        />
+      </div>
+
+      <MarketFundFlowCard
+        live={live}
+        syncNonce={marketSyncNonce}
+        holdingCodes={holdingCodeSet}
+        onOpenStock={onOpenStock}
+        onAddToPlan={target => setAdjustTarget(target)}
+        onNavigate={onNavigate}
+      />
+
+      <section className={`panel cockpit-pulse${indexBoard ? " is-compact" : ""}`} aria-label="今日大盘">
+        <MarketPulseCard
+          showIndices={!indexBoard}
+          compact={Boolean(indexBoard)}
+          pulse={marketPulse}
+          state={pulseState}
+          onRetry={() => void loadMarketPulse(true)}
+          onOpenReview={() => onNavigate("review")}
+          onAskAi={canOpenAgent() ? () => { void openAgentForMarket(); } : undefined}
+        />
+      </section>
+
+      {limitUpRibbon && (
+        <section className="panel cockpit-limitup-ribbon" aria-label="实时涨停热度">
+          <div className="cockpit-limitup-head">
+            <span className="cockpit-limitup-title">
+              <Flame size={14} />
+              <b>实时涨停</b>
+              <em>{limitUpRibbon.total} 家</em>
+            </span>
+            <span className="cockpit-chip muted">最高 {limitUpRibbon.maxBoards} 连板</span>
+          </div>
+          <div className="cockpit-limitup-leaders">
+            {limitUpRibbon.leaders.map(item => (
+              <button
+                key={item.code}
+                type="button"
+                className="cockpit-limitup-chip"
+                title={[item.code, item.firstSealTime ? `首封 ${item.firstSealTime}` : "", item.reason].filter(Boolean).join(" · ")}
+                onClick={() => onOpenStock({ code: item.code, name: item.name, secid: item.secid, assetType: inferAssetType(item.code) }, "返回今日驾驶舱")}
+              >
+                <b>{item.name}</b>
+                <small>{item.boards > 1 ? `${item.boards}板` : item.firstSealTime ? item.firstSealTime.slice(0, 5) : "首板"}</small>
+              </button>
+            ))}
+          </div>
+          <button type="button" className="link-btn cockpit-limitup-more" onClick={() => onNavigate("dashboard")}>
+            全部涨停 <ArrowUpRight size={13} />
+          </button>
+        </section>
+      )}
+
+      <MarketAnomalyRadar
+        live={live}
+        holdingCodes={holdingCodeSet}
+        favoriteCodes={favoriteCodeSet}
+        planCodes={planCodeSet}
+        onOpenStock={onOpenStock}
+        onAddToPlan={target => setAdjustTarget(target)}
+      />
+
+      <div className="cockpit-heat-grid">
+        <MarketBreadthCard live={live} />
+        <HotStocksCard
+          live={live}
+          holdingCodes={holdingCodeSet}
+          onOpenStock={onOpenStock}
+          onAddToPlan={target => setAdjustTarget(target)}
+        />
+      </div>
+
+
+      {!showPersonalDeskFirst && personalDeskSection}
       <QuickPlanModal
         target={adjustTarget}
         onClose={() => setAdjustTarget(null)}

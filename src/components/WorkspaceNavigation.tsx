@@ -15,7 +15,7 @@ const groups = [
   { label: '复盘与品种', ids: ['review', 'news', 'notes', 'beijing', 'bonds', 'etf', 'hsgt'] }
 ];
 const TOTAL_ENTRIES = groups.reduce((sum, group) => sum + group.ids.length, 0);
-const CORE_IDS = new Set(['cockpit', 'signals', 'ai-picks', 'ai-agent', 'compare', 'decision', 'backtest', 'dashboard', 't-assistant', 'favorites', 'holdings', 'notes', 'review', 'news']);
+const CORE_IDS = new Set(['cockpit', 'signals', 'ai-picks', 'ai-agent', 'compare', 'decision', 'backtest', 'dashboard', 'sectors', 't-assistant', 'favorites', 'holdings', 'notes', 'review', 'news']);
 /** 子路由在侧栏上高亮到哪个入口。 */
 const NAV_PARENT: Record<string, string> = {
   announcements: 'news',
@@ -83,10 +83,10 @@ export default function WorkspaceNavigation({
         type="button"
         className="sidebar-more-modules-btn"
         onClick={onToggleCoreOnly}
-        title="展开板块强度、炸板观察、ETF、可转债、北交所、沪深港通等全部模块"
+        title="展开炸板观察、ETF、可转债、北交所、沪深港通等全部模块"
       >
         <span>展开更多 {hiddenCount} 个工具</span>
-        <small>板块 · 炸板 · ETF · 可转债 · 北交所</small>
+        <small>炸板 · ETF · 可转债 · 北交所 · 沪深港通</small>
       </button>
     )}</nav>
     <div className="workspace-nav-bottom"><button className={`nav-item ${active === 'settings' ? 'active' : ''}`} title="数据源设置" aria-label="数据源设置" aria-current={active === 'settings' ? 'page' : undefined} onClick={() => onNavigate('settings')}><SettingsIcon size={18} /><span>数据源设置</span></button></div>

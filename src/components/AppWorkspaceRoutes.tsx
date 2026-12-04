@@ -521,6 +521,8 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               items={favoriteItems}
               monitors={stockMonitors}
               live={live}
+              quoteRefreshSeconds={settings.quoteRefreshSeconds}
+              onAddFavorite={(stock: Security) => { void addFavoriteSecurity(stock); }}
               onOpen={(item: WatchItem) => openAnalysis(item, { view: "favorites", label: "返回自选监控" }, favoriteItems)}
               onRemove={toggleFavorite}
               onNavigate={navigateTo}

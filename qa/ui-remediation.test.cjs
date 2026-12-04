@@ -131,7 +131,7 @@ test('holdings totals preserve precision and semantic tones with single-line act
     const facts = page.locator('.holdings-summary-grid .fact');
     assert.match(await facts.filter({ hasText: '持仓市值' }).innerText(), /2.43 万/);
     assert.ok(await facts.filter({ hasText: '浮动盈亏' }).locator('b.down').count());
-    assert.ok(await facts.filter({ hasText: '按昨收估算' }).locator('b.up').count());
+    assert.ok(await facts.filter({ hasText: '今日盈亏' }).locator('b.up').count());
     const actions = await page.locator('.holdings-row-actions').first().locator('button').evaluateAll(elements => elements.map(el => el.getBoundingClientRect().top));
     assert.equal(new Set(actions).size, 1);
     // D2-06：原断言写死「持仓行高 === 28px」。行情格现在多渲染一行
