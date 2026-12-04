@@ -10,7 +10,7 @@ const { fetchArrayBufferWithPolicy, fetchWithPolicy } = require("../http-client.
 // 同花顺免费网关的个股报价与日K线（不需要 QuantAPI Token），以及三路行情的健康度/熔断。
 const thsFreeMarket = require("../ths-free-market.cjs");
 const { thsProviderError } = require("../ths-token-manager.cjs");
-const { priceLimitRate, isLimitUpPrice } = require("../price-limit-rules.cjs");
+const { priceLimitRate, isLimitUpPrice, upperLimitPrice } = require("../price-limit-rules.cjs");
 const { buildSectorLadder } = require("../strategy-intelligence.cjs");
 // 同花顺官方免费行情网关（d.10jqka.com.cn）：实时快照 / 日K线 / 板块成分
 const thsOfficial = require("../ths-quote.cjs");
@@ -30,7 +30,7 @@ function conceptRootName(...args) { return _limit_pool.conceptRootName(...args);
 function currentLadderPools(...args) { return _limit_pool.currentLadderPools(...args); }
 function discoverLimitUps(...args) { return _limit_pool.discoverLimitUps(...args); }
 const _backtest = require("./backtest.cjs");
-const { EAST_QUOTE, SEARCH_API, THS_BASE } = _backtest;
+const { EAST_QUOTE, THS_BASE } = _backtest;
 function eastHistoryCached(...args) { return _backtest.eastHistoryCached(...args); }
 function finiteOrNull(...args) { return _backtest.finiteOrNull(...args); }
 function eastQuote(...args) { return _backtest.eastQuote(...args); }
@@ -266,20 +266,55 @@ async function wholeMarketSnapshot(options = {}) {
   }, options);
 }
 
+async function loadSectorCatalogEntries() {
+  const catalog = await sectorExplorer.getSectorCatalog({});
+  const entries = Array.isArray(catalog?.entries) ? catalog.entries : [];
+  if (!entries.length && catalog?.status === "unavailable") {
+    throw new Error("同花顺板块目录暂不可用");
+  }
+  return entries;
+}
+
+function rankSectorEntries(entries, rawQuery) {
+  const query = String(rawQuery || "").trim().toLowerCase();
+  const scored = [];
+  for (const entry of entries) {
+    const code = String(entry?.code || "");
+    const name = String(entry?.name || "");
+    if (!code || !name) continue;
+    const lowerName = name.toLowerCase();
+    const lowerCode = code.toLowerCase();
+    let score = 0;
+    if (lowerCode === query) score = 100;
+    else if (lowerName === query) score = 95;
+    else if (lowerName.startsWith(query)) score = 75;
+    else if (lowerCode.startsWith(query)) score = 70;
+    else if (lowerName.includes(query)) score = 50;
+    else if (query.length >= 2 && query.includes(lowerName) && lowerName.length >= 2) score = 35;
+    else continue;
+    if (entry.kind === "industry") score += 4;
+    scored.push({ entry, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.entry.name.length - b.entry.name.length || a.entry.code.localeCompare(b.entry.code));
+  return scored.map(item => item.entry);
+}
+
 async function findSector(industry) {
   if (!industry || industry === "未分类") return null;
   const key = String(industry).trim().toLowerCase();
   const cached = sectorLookupCache.get(key);
   let stale = false;
-  // 空结果只缓存 10 分钟：东财限流时返回 200+空 Data 不抛异常，6 小时缓存会把限流毒化一整天；
-  // 真不存在的板块名 10 分钟后多查一次也无妨。命中的正常结果仍缓存 6 小时。
+  // 东方财富搜索联想（searchapi.eastmoney.com）已下线，改为基于同花顺公开行业/概念目录匹配。
+  // 空结果只缓存 10 分钟，命中的正常结果缓存 6 小时。
   return serviceRuntime.cached(sectorLookupCache, key, value => stale ? 0 : value ? 6 * 60 * 60 * 1000 : 10 * 60 * 1000, async () => {
     try {
-      const json = await fetchJson(`${SEARCH_API}?input=${encodeURIComponent(industry)}&count=20&type=14`);
-      const items = json?.QuotationCodeTable?.Data || [];
-      const match = items.find(x => x.Classify === "BK" && x.Name === industry)
-        || items.find(x => x.Classify === "BK" && (x.Name.includes(industry) || industry.includes(x.Name)));
-      return match ? { code: match.Code, name: match.Name, secid: match.QuoteID } : null;
+      const entries = await loadSectorCatalogEntries();
+      const target = String(industry).trim();
+      const match = entries.find(x => x.kind === "industry" && x.name === target)
+        || entries.find(x => x.name === target)
+        || entries.find(x => x.kind === "industry" && (x.name.includes(target) || target.includes(x.name)))
+        || entries.find(x => x.name.includes(target) || target.includes(x.name));
+      return match ? { code: match.code, name: match.name, secid: "" } : null;
     } catch (error) {
       serviceRuntime.checkpoint();
       if (cached?.value) { stale = true; return cached.value; }
@@ -291,19 +326,27 @@ async function findSector(industry) {
 async function searchSectors(query) {
   const text = String(query || "").trim();
   if (!text) return [];
-  if (isBeijingSector(text)) return [{ ...BEIJING_BOARD }];
-  const json = await fetchJson(
-    `${SEARCH_API}?input=${encodeURIComponent(text)}&count=30&type=14`
-  );
-  return (json?.QuotationCodeTable?.Data || [])
-    .filter((item) => item.Classify === "BK")
-    .slice(0, 10)
-    .map((item) => ({
-      code: item.Code,
-      name: item.Name,
-      secid: item.QuoteID,
-      type: item.SecurityTypeName || "板块"
-    }));
+  const results = [];
+  if (isBeijingSector(text)) results.push({ ...BEIJING_BOARD });
+  try {
+    const entries = await loadSectorCatalogEntries();
+    for (const entry of rankSectorEntries(entries, text)) {
+      if (results.length >= 12) break;
+      if (results.some(item => item.code === entry.code || item.name === entry.name)) continue;
+      results.push({
+        code: entry.code,
+        name: entry.name,
+        secid: "",
+        type: entry.kind === "concept" ? "概念板块" : "行业板块",
+        boardType: entry.kind === "concept" ? "concept" : "industry",
+        ...(entry.kind === "concept" ? { conceptCid: entry.code } : {})
+      });
+    }
+  } catch (error) {
+    serviceRuntime.checkpoint();
+    if (!results.length) throw error;
+  }
+  return results;
 }
 
 function collectArrays(value, path = [], result = []) {
@@ -746,8 +789,8 @@ function normalizeEastSectorMembers(rows = []) {
       const previousClose = finiteOrNull(item.f18);
       const latest = finiteOrNull(item.f2);
       const name = String(item.f14 || code);
-      const target = previousClose && latest && !isRiskStockName(name)
-        ? roundPrice(previousClose * (1 + priceLimitRate(code, name)))
+      const target = previousClose && latest
+        ? upperLimitPrice(previousClose, { preClose: previousClose, name }, code, name)
         : null;
       return {
         code,
@@ -834,8 +877,8 @@ function normalizeSinaSectorMembers(rows = []) {
       const name = String(item.name || code).trim();
       const previousClose = finiteOrNull(item.settlement ?? item.preClose);
       const latest = finiteOrNull(item.trade ?? item.latest ?? item.price);
-      const target = previousClose && latest && !isRiskStockName(name)
-        ? roundPrice(previousClose * (1 + priceLimitRate(code, name)))
+      const target = previousClose && latest
+        ? upperLimitPrice(previousClose, { preClose: previousClose, name }, code, name)
         : null;
       return {
         code,
@@ -900,8 +943,8 @@ function extractThsSectorMembers(json) {
         const value = finiteOrNull(fields[key]?.values[index]);
         if (value !== null) row[key] = value;
       }
-      const target = row.preClose && row.latest && !isRiskStockName(row.name)
-        ? roundPrice(row.preClose * (1 + priceLimitRate(row.code, row.name)))
+      const target = row.preClose && row.latest
+        ? upperLimitPrice(row.preClose, { preClose: row.preClose, name: row.name }, row.code, row.name)
         : null;
       row.isLimitUp = target !== null && isLimitUpPrice(row.latest, target);
       rows.push(row);
@@ -1002,7 +1045,13 @@ function parseThsPublicSectorTable(html) {
     const codeMatch = row.match(/\/thshy\/detail\/code\/(\d{6})/);
     const name = text[1];
     if (!name || name.length > 20) continue;
-    const num = (v) => { const n = Number(String(v).replace(/[^\d.+-]/g, "")); return Number.isFinite(n) ? n : null; };
+    const num = (v) => {
+      if (v === null || v === undefined) return null;
+      const cleaned = String(v).replace(/[^\d.+-]/g, "");
+      if (!cleaned || /^[+-]+$/.test(cleaned)) return null;
+      const n = Number(cleaned);
+      return Number.isFinite(n) ? n : null;
+    };
     const changePct = num(text[2]);
     const volume = num(text[3]);        // 万手
     const amount = num(text[4]);        // 亿元
@@ -1206,8 +1255,18 @@ function buildSectorStrengthFromData({ sector, members = [], history = [], bench
   const averageAmount = nullableAverage(previousAmounts);
   const latestAmount = finiteOrNull(history.at(-1)?.amount);
   const amountHeat = averageAmount && latestAmount !== null ? latestAmount / averageAmount : null;
-  const persistence = history.length >= 5
-    ? history.slice(-5).filter((item) => finiteOrNull(item.changePct) > 0).length / 5
+  const persistenceReturns = history.length >= 5
+    ? history.slice(-5).map((item, idx) => {
+        const direct = finiteOrNull(item?.changePct);
+        if (direct !== null) return direct;
+        const absIdx = history.length - 5 + idx;
+        const close = finiteOrNull(item?.close);
+        const prevClose = absIdx > 0 ? finiteOrNull(history[absIdx - 1]?.close) : finiteOrNull(item?.preClose);
+        return close !== null && prevClose !== null && prevClose > 0 ? ((close / prevClose) - 1) * 100 : null;
+      }).filter((v) => v !== null)
+    : [];
+  const persistence = persistenceReturns.length >= 5
+    ? persistenceReturns.filter((v) => v > 0).length / 5
     : null;
   const breadthDiagnostics = constituents.length ? {
     ...buildSectorBreadthDiagnostics(constituents),
@@ -1242,7 +1301,7 @@ function buildSectorStrengthFromData({ sector, members = [], history = [], bench
     if (breadthDiagnostics) rawScore += breadthDiagnostics.scoreAdjustment;
     score = Math.round(clamp(rawScore, 0, 100));
   }
-  const partial = history.length < 6 || constituents.length === 0 || source !== "同花顺 QuantAPI";
+  const partial = history.length < 6 || constituents.length === 0;
   const sampleNotice = sampleMetrics
     ? `${officialBreadth !== null ? "广度采用源端上涨/下跌家数汇总；" : "广度仅来自本次成分样本；"}集中度、涨跌分布、领涨及梯队指标基于本次取得的${constituents.length}只成分，不代表全量覆盖。`
     : "";
@@ -1314,6 +1373,12 @@ async function loadBeijingSector(options = {}, context = {}) {
   const built = buildSectorStrengthFromData({
     sector: BEIJING_BOARD, members: snapshot.members, context, source: snapshot.source, warning: snapshot.warning
   });
+  const memberAmounts = (Array.isArray(snapshot.members) ? snapshot.members : [])
+    .map((m) => finiteOrNull(m?.amount))
+    .filter((v) => v !== null && v >= 0);
+  const totalAmount = memberAmounts.length > 0 && memberAmounts.length === (snapshot.members || []).length
+    ? memberAmounts.reduce((sum, v) => sum + v, 0)
+    : null;
   return {
     ...built, ...BEIJING_BOARD,
     returns: { r1: snapshot.changePct, r3: null, r5: null },
@@ -1327,7 +1392,7 @@ async function loadBeijingSector(options = {}, context = {}) {
     partial: !snapshot.complete || !snapshot.quoteCoverage.complete,
     warning: snapshot.warning,
     breadth: snapshot.complete && snapshot.quoteCoverage.complete ? built.breadth : null,
-    amount: snapshot.complete && snapshot.quoteCoverage.complete ? built.amount : null,
+    amount: snapshot.complete && snapshot.quoteCoverage.complete ? totalAmount : null,
     netInflow: null,
     dataCoveragePercent: snapshot.complete && snapshot.quoteCoverage.complete ? built.dataCoveragePercent : null,
     score: null,
@@ -1715,10 +1780,19 @@ async function analyzeSector(input, options = {}) {
     const beijingOptions = { ...options, forceRefresh: options.forceRefresh === true || input?.forceRefresh === true, waitForQuotes: input?.waitForQuotes !== false };
     const result = await loadBeijingSector(beijingOptions);
     const funds = await sectorFundFlows.load(result.constituents, beijingOptions);
-    // 实时行情覆盖后按覆盖后的价格重判涨停（北交所 30%；涨停池不含北交所，只按价格判断）。
-    const rows = markMemberLimitUps(funds.rows, null);
-    const limitUps = rows.filter((item) => item?.isLimitUp).length;
-    return { ...result, constituents: rows, limitUps, fundFlow: funds.fundFlow, leaders: rows.slice(0, 8) };
+    // 实时行情覆盖后按覆盖后的价格重判涨停（北交所 30%；涨停池不含北交所，只按价格判断），并按最新涨跌幅重排。
+    const rows = markMemberLimitUps(funds.rows, null)
+      .sort((left, right) => (finiteOrNull(right?.changePct) ?? -Infinity) - (finiteOrNull(left?.changePct) ?? -Infinity));
+    const limitUpStocks = rows.filter((item) => item?.isLimitUp);
+    return {
+      ...result,
+      constituents: rows,
+      limitUps: limitUpStocks.length,
+      limitUpStocks,
+      fundFlow: funds.fundFlow,
+      leaders: rows.slice(0, 8),
+      leaderName: rows[0]?.name || result.leaderName || ""
+    };
   }
   // IPC callers pass either a query string or a ranking row. Preserve the row's
   // identity even if a fallback source did not supply a code.

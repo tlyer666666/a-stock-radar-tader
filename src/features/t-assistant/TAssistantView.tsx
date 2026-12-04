@@ -13,7 +13,7 @@ import type { TAssistantApi, TRuntime } from "./useTAssistant";
 
 import TToolbox, { type TToolboxDisplay } from "./TToolbox";
 import { DEFAULT_CHART_PREFERENCES, isTChartPreferences } from "./tToolboxModel";
-import { clampHoldingCostPrice, type HoldingItemWithSellable } from "../collections/holdingsLedger";
+import { clampHoldingCostPrice, maskSensitiveText, type HoldingItemWithSellable } from "../collections/holdingsLedger";
 
 const CHART_PREFERENCES_KEY = "a-stock-radar:t-toolbox-display:v1";
 const COST_SYNC_STORAGE_KEY = "a-stock-radar:t-cost-synced:v1";
@@ -55,9 +55,10 @@ type Props = {
   api: TAssistantApi;
   holdings: HoldingItem[];
   live: boolean;
+  privacyMask?: boolean | undefined;
   onOpenStock: (security: Security) => void;
   onToast: (message: string) => void;
-  onSyncCostToHolding?: ((code: string, shares: number, newCost: number, name?: string) => Promise<boolean> | boolean | void) | undefined;
+  onSyncCostToHolding?: ((code: string, shares: number, newCost: number, name?: string, remainingSellable?: number) => Promise<boolean> | boolean | void) | undefined;
 };
 
 type TradeDraft = { day: string; side: "buy" | "sell"; price: string; shares: string; time: string };
@@ -67,7 +68,7 @@ const toneOf = (value: number | null | undefined) => !value ? "" : value > 0 ? "
 const sideTone = (side: "buy" | "sell" | null) => side === "buy" ? "buy" : side === "sell" ? "sell" : "";
 const clockOf = (ms: number | null) => ms ? new Date(ms + 8 * 3600_000).toISOString().slice(11, 19) : "--";
 
-export default function TAssistantView({ api, holdings, live, onOpenStock, onToast, onSyncCostToHolding }: Props) {
+export default function TAssistantView({ api, holdings, live, privacyMask = false, onOpenStock, onToast, onSyncCostToHolding }: Props) {
   const { store, runtimes } = api;
   // Display settings are shared across stocks; the keyed detail still isolates drawings and trade drafts.
   const [preferences, setPreferences] = useState(() =>
@@ -84,11 +85,30 @@ export default function TAssistantView({ api, holdings, live, onOpenStock, onToa
   const runtime = item ? runtimes[item.code] : undefined;
   const session = inTradingSession();
 
+  const resolveHoldingBaseline = (holding: HoldingItemWithSellable, fallbackSellable = holding.sellableShares ?? 0) => {
+    const existingItem = store.items.find(it => it.code === holding.code);
+    const todayKey = `${shanghaiDay()}:${holding.code}`;
+    const persisted = loadSafeLocalJson<TCostSyncMap>(COST_SYNC_STORAGE_KEY, {}, isCostSyncMap);
+    const synced = persisted[todayKey];
+    if (synced && Math.abs(holding.costPrice - synced.syncedCost) < 0.002 && holding.shares === synced.syncedShares) {
+      return {
+        baseShares: existingItem?.config.baseShares ?? holding.shares,
+        sellableShares: existingItem?.config.sellableShares ?? fallbackSellable,
+        costPrice: synced.baseCost
+      };
+    }
+    return {
+      baseShares: holding.shares,
+      sellableShares: existingItem?.config.sellableShares ?? fallbackSellable,
+      costPrice: holding.costPrice
+    };
+  };
+
   const add = (security: Security) => {
     const holding = holdings.find(entry => entry.code === security.code) as HoldingItemWithSellable | undefined;
-    // A股 T+1 安全约束：持仓未显式填写可卖股数时，不能假定当日买入份额可卖。
     const defaultSellable = holding ? (holding.sellableShares ?? 0) : 0;
-    const message = api.addStock(security, holding ? { baseShares: holding.shares, sellableShares: store.items.find(item => item.code === holding.code)?.config.sellableShares ?? defaultSellable, costPrice: holding.costPrice } : undefined);
+    // A股 T+1 安全约束：持仓未显式填写可卖股数时，不能假定当日买入份额可卖；当日已同步过做T成本时保留日初底仓基准成本。
+    const message = api.addStock(security, holding ? resolveHoldingBaseline(holding, defaultSellable) : undefined);
     if (message) onToast(message);
     else setSelected(security.code);
   };
@@ -104,7 +124,7 @@ export default function TAssistantView({ api, holdings, live, onOpenStock, onToa
       if (isNew && existingCodes.size >= MAX_T_ITEMS) continue;
       if (entry.sellableShares === undefined) missingSellable += 1;
       const defaultSellable = entry.sellableShares ?? 0;
-      const message = api.addStock(entry, { baseShares: entry.shares, sellableShares: store.items.find(item => item.code === entry.code)?.config.sellableShares ?? defaultSellable, costPrice: entry.costPrice });
+      const message = api.addStock(entry, resolveHoldingBaseline(entry, defaultSellable));
       if (!message) {
         if (isNew) {
           existingCodes.add(entry.code);
@@ -147,7 +167,7 @@ export default function TAssistantView({ api, holdings, live, onOpenStock, onToa
       <aside className="panel t-assistant-list" aria-label="跟踪的股票">
         {store.items.map(entry => <StockRow key={entry.code} item={entry} runtime={runtimes[entry.code]} active={entry.code === selected} onSelect={() => setSelected(entry.code)} />)}
       </aside>
-      {item && runtime && <StockDetail key={item.code} item={item} runtime={runtime} api={api} live={live} showReplay={store.showReplay} onOpenStock={onOpenStock} onToast={onToast} onSyncCostToHolding={onSyncCostToHolding} display={{ preferences, setPreferences }} />}
+      {item && runtime && <StockDetail key={item.code} item={item} runtime={runtime} api={api} live={live} privacyMask={privacyMask} showReplay={store.showReplay} onOpenStock={onOpenStock} onToast={onToast} onSyncCostToHolding={onSyncCostToHolding} display={{ preferences, setPreferences }} />}
     </div>}
   </div>;
 }
@@ -169,7 +189,7 @@ function StockRow({ item, runtime, active, onSelect }: { item: TItem; runtime: T
   </button>;
 }
 
-function StockDetail({ item, runtime, api, live, showReplay, onOpenStock, onToast, onSyncCostToHolding, display }: { item: TItem; runtime: TRuntime; api: TAssistantApi; live: boolean; showReplay: boolean; onOpenStock: (security: Security) => void; onToast: (message: string) => void; onSyncCostToHolding?: ((code: string, shares: number, newCost: number, name?: string) => Promise<boolean> | boolean | void) | undefined; display: TToolboxDisplay }) {
+function StockDetail({ item, runtime, api, live, privacyMask = false, showReplay, onOpenStock, onToast, onSyncCostToHolding, display }: { item: TItem; runtime: TRuntime; api: TAssistantApi; live: boolean; privacyMask?: boolean | undefined; showReplay: boolean; onOpenStock: (security: Security) => void; onToast: (message: string) => void; onSyncCostToHolding?: ((code: string, shares: number, newCost: number, name?: string, remainingSellable?: number) => Promise<boolean> | boolean | void) | undefined; display: TToolboxDisplay }) {
   const { analysis, share } = runtime;
   const replay = useMemo(
     () => (showReplay && share ? replayT(share, { code: item.code, name: item.name }, item.config) : runtime.replay ?? null),
@@ -318,9 +338,13 @@ function StockDetail({ item, runtime, api, live, showReplay, onOpenStock, onToas
                   rawPostTCost = (item.config.baseShares * item.config.costPrice + buyCashOutflow - sellCashInflow) / postTShares;
                 }
                 const clampedNewCost = clampHoldingCostPrice(rawPostTCost);
+                const t0 = resolveT0(item.code, item.name, item.config.tradingRule);
+                const remainingSellable = t0
+                  ? postTShares
+                  : Math.max(0, Math.min(postTShares, item.config.sellableShares - analysis.stats.soldShares));
                 syncingCostRef.current = true;
                 setSyncingCost(true);
-                void Promise.resolve(onSyncCostToHolding(item.code, postTShares, clampedNewCost, item.name))
+                void Promise.resolve(onSyncCostToHolding(item.code, postTShares, clampedNewCost, item.name, remainingSellable))
                   .then(result => {
                     if (result === false || !syncSlotKey) return;
                     const persisted = loadSafeLocalJson<TCostSyncMap>(COST_SYNC_STORAGE_KEY, {}, isCostSyncMap);
@@ -349,6 +373,7 @@ function StockDetail({ item, runtime, api, live, showReplay, onOpenStock, onToas
           return (
             <LevelsCard
               analysis={analysis}
+              privacyMask={privacyMask}
               onSyncCost={handleSyncCost}
               canSyncCost={canComputeCost}
               costSynced={costSynced}
@@ -391,7 +416,7 @@ function SignalCard({ analysis, referenceNote, onRecord }: { analysis: TAnalysis
   </div>;
 }
 
-function LevelsCard({ analysis, onSyncCost, canSyncCost = false, costSynced = false, syncingCost = false }: { analysis: TAnalysis; onSyncCost?: (() => void) | undefined; canSyncCost?: boolean; costSynced?: boolean; syncingCost?: boolean }) {
+function LevelsCard({ analysis, privacyMask = false, onSyncCost, canSyncCost = false, costSynced = false, syncingCost = false }: { analysis: TAnalysis; privacyMask?: boolean | undefined; onSyncCost?: (() => void) | undefined; canSyncCost?: boolean; costSynced?: boolean; syncingCost?: boolean }) {
   const { levels, open, stats } = analysis;
   const d = analysis.priceDigits ?? 2;
   const rows: Array<[string, number | null, string]> = [
@@ -410,8 +435,8 @@ function LevelsCard({ analysis, onSyncCost, canSyncCost = false, costSynced = fa
     <h4>今日做T</h4>
     <dl>
       <div><dt>完成次数</dt><dd>{stats.rounds} 次</dd></div>
-      <div><dt>{open ? "做T盈亏（含未完成那笔的手续费）" : "做T盈亏（扣费）"}</dt><dd className={toneOf(stats.realized)}>{signed(stats.realized, 2)} 元</dd></div>
-      <div><dt>手续费</dt><dd>{fmt(stats.fees)} 元</dd></div>
+      <div><dt>{open ? "已完成做T盈亏（扣费）" : "做T盈亏（扣费）"}</dt><dd className={toneOf(stats.realized)}>{maskSensitiveText(`${signed(stats.realized, 2)} 元`, privacyMask)}</dd></div>
+      <div><dt>手续费</dt><dd>{maskSensitiveText(`${fmt(stats.fees)} 元`, privacyMask)}</dd></div>
       <div><dt>每股成本降低</dt><dd className={toneOf(stats.costReduction)}>{signed(stats.costReduction, 3)}</dd></div>
       {stats.newCost !== null && <div><dt>做T后成本</dt><dd>{fmt(stats.newCost, 3)}</dd></div>}
     </dl>

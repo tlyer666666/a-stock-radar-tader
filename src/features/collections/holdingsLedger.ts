@@ -2,6 +2,7 @@ import {
   normalizeStockMonitorConfig,
   type StockMonitorConfig
 } from "../../stockMonitorRules";
+import { areSafeLocalWritesPaused } from "../../safeStorage";
 import { userErrorText } from "../../userErrorText";
 
 export type HoldingTradeSide = "buy" | "sell";
@@ -317,7 +318,7 @@ export function appendHoldingTradeRecord(
   const combined = [record, ...ledger.records.filter(item => item.id !== record.id)];
   const next = combined.slice(0, MAX_HOLDING_TRADES);
   const archived = foldIntoArchive(ledger.archived, combined.slice(MAX_HOLDING_TRADES));
-  if (!storage) return next;
+  if (!storage || areSafeLocalWritesPaused()) return next;
   try {
     storage.setItem(HOLDING_TRADES_STORAGE_KEY, JSON.stringify({ records: next, archived }));
   } catch (error) {
@@ -330,7 +331,7 @@ export function appendHoldingTradeRecord(
 }
 
 export function clearHoldingTrades(storage: Pick<Storage, "setItem"> | null = defaultTradeStorage()): boolean {
-  if (!storage) return false;
+  if (!storage || areSafeLocalWritesPaused()) return false;
   try {
     storage.setItem(HOLDING_TRADES_STORAGE_KEY, JSON.stringify({ records: [], archived: EMPTY_ARCHIVE }));
     if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {

@@ -1,5 +1,5 @@
 import { shanghaiDateTag } from "../../dateUtils";
-import { isExchangeFundCode, priceTickOf } from "../../domain/etfTradingRule";
+import { detectT0, isExchangeFundCode, priceTickOf } from "../../domain/etfTradingRule";
 import { nullableNumber } from "../../numericValue";
 import type { PaperPosition } from "../../domain/paperSimulationTypes";
 import type { AnalysisPayload } from "../market/analysisTypes";
@@ -24,9 +24,15 @@ export const paperPriceLimitRate = (code: string, name = "", date = shanghaiDate
   return /\*?ST/i.test(name) && date < "2026-07-06" ? .05 : .1;
 };
 // Broker commission is a user setting; this simulation models a RMB 5 minimum.
-// ChinaClear transfer fee 0.01‰ both sides; stamp tax 0.5‰ seller only.
-export const calcAshareBuyFee = (value: number, commissionPercent: number) => Math.max(5, value * commissionPercent / 100) + value * .00001;
-export const calcAshareSellFee = (value: number, commissionPercent: number) => calcAshareBuyFee(value, commissionPercent) + value * .0005;
+// ChinaClear transfer fee 0.01‰ both sides; stamp tax 0.5‰ seller only (exchange funds are exempt from stamp tax & transfer fee).
+export const calcAshareBuyFee = (value: number, commissionPercent: number, code = "") =>
+  isExchangeFundCode(code)
+    ? Math.max(5, value * commissionPercent / 100)
+    : Math.max(5, value * commissionPercent / 100) + value * .00001;
+export const calcAshareSellFee = (value: number, commissionPercent: number, code = "") =>
+  isExchangeFundCode(code)
+    ? Math.max(5, value * commissionPercent / 100)
+    : calcAshareBuyFee(value, commissionPercent) + value * .0005;
 export const paperDate = (value: string): string => /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : Number.isFinite(Date.parse(value)) ? shanghaiDateTag(new Date(value)) : "";
 
 export const isPostShanghai1500 = (isoString: string): boolean => {
@@ -37,19 +43,36 @@ export const isPostShanghai1500 = (isoString: string): boolean => {
 };
 
 export const paperEffectiveQuoteIso = (payload: AnalysisPayload): string => {
-  const quoteAt = typeof payload.quote?.quoteAt === "string" ? payload.quote.quoteAt.trim() : "";
-  if (quoteAt && Number.isFinite(Date.parse(quoteAt))) return quoteAt;
-  return payload.updatedAt && Number.isFinite(Date.parse(payload.updatedAt)) ? payload.updatedAt : "";
+  const isTradeTime = (payload.quote as { quoteAtIsTradeTime?: boolean } | undefined)?.quoteAtIsTradeTime !== false;
+  const quoteAt = isTradeTime && typeof payload.quote?.quoteAt === "string" ? payload.quote.quoteAt.trim() : "";
+  const updatedAt = payload.updatedAt && Number.isFinite(Date.parse(payload.updatedAt)) ? payload.updatedAt : "";
+  if (quoteAt && Number.isFinite(Date.parse(quoteAt))) {
+    // 盘后或午休拉取收盘/午盘快照时，上游 quoteAt 常固定停在 11:30:00 或 15:00:00，
+    // 若实际拉取时间 updatedAt 已晚于 quoteAt 超过 90 秒且处于休市/非交易时段，以实际拉取时间标记，防止盘后按收盘价撮合。
+    if (updatedAt) {
+      const qMs = Date.parse(quoteAt);
+      const uMs = Date.parse(updatedAt);
+      if (uMs - qMs > 90_000 && paperDate(quoteAt) === paperDate(updatedAt) && paperSessionBlock(new Date(uMs)) !== "") {
+        return updatedAt;
+      }
+    }
+    return quoteAt;
+  }
+  return updatedAt;
 };
 
 export const paperQuoteEvidence = (payload: AnalysisPayload): Partial<PaperPosition> => {
-  const rawQuoteAt = typeof payload.quote?.quoteAt === "string" ? payload.quote.quoteAt.trim() : "";
+  const isTradeTime = (payload.quote as { quoteAtIsTradeTime?: boolean } | undefined)?.quoteAtIsTradeTime !== false;
+  const rawQuoteAt = isTradeTime && typeof payload.quote?.quoteAt === "string" ? payload.quote.quoteAt.trim() : "";
   const quoteIso = paperEffectiveQuoteIso(payload);
   const effectiveDate = quoteIso ? paperDate(quoteIso) : "";
+  const effectiveQuoteAt = rawQuoteAt && Number.isFinite(Date.parse(rawQuoteAt))
+    ? (quoteIso && Date.parse(quoteIso) > Date.parse(rawQuoteAt) + 90_000 ? quoteIso : rawQuoteAt)
+    : (!isTradeTime && quoteIso ? quoteIso : undefined);
   return {
     quoteDate: effectiveDate,
     // 新报价不带 quoteAt 时显式清掉旧值，避免前一晚的报价时间一直留在持仓上卡住次日撮合。
-    quoteAt: rawQuoteAt && Number.isFinite(Date.parse(rawQuoteAt)) ? rawQuoteAt : undefined,
+    quoteAt: effectiveQuoteAt,
     quoteName: String(payload.quote?.name || payload.security?.name || ""),
     ...(nullableNumber(payload.quote?.volume) !== null ? { quoteVolume: Math.max(0, Number(payload.quote?.volume)) } : {}),
     ...(positive(payload.quote?.preClose) !== null ? { quotePreClose: Number(payload.quote?.preClose) } : {}),
@@ -148,7 +171,7 @@ export const paperMatchBlock = (position: PaperPosition, side: "buy" | "sell", e
     const sessionBlock = paperSessionBlock(sessionAt);
     if (sessionBlock) return sessionBlock;
   }
-  if (side === "sell" && (!paperDate(position.openedAt) || paperDate(position.openedAt) >= today)) return "T+1：当日买入股份尚不可卖出";
+  if (side === "sell" && !detectT0(position.code, position.quoteName || position.name) && (!paperDate(position.openedAt) || paperDate(position.openedAt) >= today)) return "T+1：当日买入股份尚不可卖出";
   if (position.quoteDate !== today) return "缺少今日有效行情，暂停撮合";
   if (!(position.quoteVolume && position.quoteVolume > 0)) return "停牌或缺少有效成交量，暂停撮合";
   if (!(positive(executionPrice) && positive(position.latestPrice))) return "缺少有效价格，暂停撮合";

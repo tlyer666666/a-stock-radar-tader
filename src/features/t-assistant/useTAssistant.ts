@@ -30,7 +30,7 @@ const isStore = (value: unknown) => Boolean(value) && typeof value === "object" 
  * 做T助手的数据层（挂在 App 上，切到别的页面也继续跟踪和提醒）：
  * 交易时段每 10 秒（窗口可见时）刷新一次跟踪股票的分时，算出当前信号；出现新的操作信号时弹提示、可选语音播报。
  */
-export function useTAssistant({ live, holdings, onAlert }: { live: boolean; holdings?: Array<{ code: string; shares?: number; costPrice?: number }> | undefined; onAlert: (message: string) => void }) {
+export function useTAssistant({ live, holdings, onAlert, privacyMask = false }: { live: boolean; holdings?: Array<{ code: string; shares?: number; costPrice?: number }> | undefined; onAlert: (message: string) => void; privacyMask?: boolean | undefined }) {
   const [store, setStore] = useState<TStore>(() => normalizeTStore(loadSafeLocalJson<unknown>(T_STORE_KEY, EMPTY_T_STORE, isStore)));
   const [shares, setShares] = useState<Record<string, { share: TimeShare | null; loading: boolean; error: string; updatedAt: number | null; source: string }>>({});
   // 分时按股陆续到达：每只一次根部 setState 会带着整棵应用树重渲染（本 hook 挂在 App 上）。
@@ -84,6 +84,8 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
   const alerted = useRef<AlertMemory>({});
   const onAlertRef = useRef(onAlert);
   onAlertRef.current = onAlert;
+  const privacyMaskRef = useRef(Boolean(privacyMask));
+  privacyMaskRef.current = Boolean(privacyMask);
   const mountedRef = useRef(true);
   const inSessionRef = useRef(inTradingSession());
 
@@ -117,7 +119,11 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
     setStore(result.store);
     setSaveError(!saveSafeLocalJson(T_STORE_KEY, result.store, isStore));
     if (result.rolled.length) {
-      onAlertRef.current(`做T助手新交易日已自动滚动 T+1 可卖底仓：${result.rolled.map(r => `${r.name} ${r.sellableShares}股`).join("、")}`);
+      onAlertRef.current(
+        privacyMaskRef.current
+          ? `做T助手新交易日已自动滚动 T+1 可卖底仓（${result.rolled.map(r => r.name).join("、")}）`
+          : `做T助手新交易日已自动滚动 T+1 可卖底仓：${result.rolled.map(r => `${r.name} ${r.sellableShares}股`).join("、")}`
+      );
     }
   }, [todayKey, holdings]);
 
@@ -166,7 +172,9 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
             const prevClose = Number(bars[i - 1]?.close);
             const high = Number(bars[i]?.high);
             const low = Number(bars[i]?.low);
-            if (prevClose > 0 && high >= low && high > 0) amplitudes.push(((high - low) / prevClose) * 100);
+            if (Number.isFinite(prevClose) && prevClose > 0 && Number.isFinite(high) && Number.isFinite(low) && low > 0 && high >= low) {
+              amplitudes.push(((high - low) / prevClose) * 100);
+            }
           }
           const avgVol = amplitudes.length ? Number((amplitudes.reduce((s, v) => s + v, 0) / amplitudes.length).toFixed(2)) : null;
           if (mountedRef.current && storeRef.current.items.some(entry => entry.code === item.code)) {
@@ -310,7 +318,12 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
       if (!shouldAlert(alerted.current, item.code, signal.action, analysis.time, nowMs, clock, runtime.share?.date)) continue;
       alerted.current[item.code] = { action: signal.action, at: nowMs, date: runtime.share?.date || "", signalTime: analysis.time };
       if (!primaryItem) primaryItem = item;
-      messages.push(`${item.name}：${signal.title} ${signal.shares} 股，参考价 ${signal.price.toFixed(2)}`);
+      const digits = analysis.priceDigits ?? 2;
+      messages.push(
+        privacyMaskRef.current
+          ? `${item.name}：${signal.title}，参考价 ${signal.price.toFixed(digits)}`
+          : `${item.name}：${signal.title} ${signal.shares} 股，参考价 ${signal.price.toFixed(digits)}`
+      );
     }
     if (!messages.length) return;
     const alertText = `做T提示 · ${messages.join("；")}`;
@@ -354,9 +367,11 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
       const base = exists ? exists.config : null;
       const resolvedName = security.name || exists?.name || code;
       const merged = normalizeTConfig({ ...(base || {}), ...(config || {}) }, code, resolvedName);
-      const rolledTradeIds = config?.baseShares !== undefined
-        ? collectRolledTradeIdsThrough(current, code, shanghaiDay())
-        : exists?.rolledTradeIds;
+      const rolledTradeIds = exists
+        ? (config?.baseShares !== undefined && merged.baseShares !== exists.config.baseShares
+            ? collectRolledTradeIdsThrough(current, code, shanghaiDay())
+            : exists.rolledTradeIds)
+        : (config?.baseShares !== undefined ? collectRolledTradeIdsThrough(current, code, shanghaiDay()) : undefined);
       const next: TItem = {
         code,
         name: resolvedName,
@@ -387,12 +402,13 @@ export function useTAssistant({ live, holdings, onAlert }: { live: boolean; hold
       ...current,
       items: current.items.map(item => {
         if (item.code !== code) return item;
-        const rolledTradeIds = patch.baseShares !== undefined
+        const nextConfig = normalizeTConfig({ ...item.config, ...patch }, code, item.name);
+        const rolledTradeIds = patch.baseShares !== undefined && nextConfig.baseShares !== item.config.baseShares
           ? collectRolledTradeIdsThrough(current, code, shanghaiDay())
           : item.rolledTradeIds;
         return {
           ...item,
-          config: normalizeTConfig({ ...item.config, ...patch }, code, item.name),
+          config: nextConfig,
           ...(rolledTradeIds ? { rolledTradeIds } : {})
         };
       })

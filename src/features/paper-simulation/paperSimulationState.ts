@@ -3,6 +3,7 @@ import { shanghaiDateTag } from "../../dateUtils";
 import type { PaperClosedPosition, PaperPosition } from "../../domain/paperSimulationTypes";
 import type { PaperSimulationState } from "./paperSimulationTypes";
 
+import { priceTickOf } from "../../domain/etfTradingRule";
 import { calcAshareSellFee } from "./paperTradingRules";
 
 import { compactClosedHistory } from "./paperClosedHistory";
@@ -177,15 +178,16 @@ export const settlePaperPosition = (
   settings: Settings
 ) => {
   const executionSlip = clampNumber(settings?.slippageBps, 0, 80, 2) / 10000;
+  const minPrice = priceTickOf(position.code);
   const executionClosePrice = clampNumber(
     closePrice * (1 - executionSlip),
-    0.01,
+    minPrice,
     Number.MAX_SAFE_INTEGER,
     closePrice
   );
   const entryValue = position.entryPrice * position.shares;
   const closeValue = executionClosePrice * position.shares;
-  const closeFee = calcAshareSellFee(closeValue, position.feeRatePercent);
+  const closeFee = calcAshareSellFee(closeValue, position.feeRatePercent, position.code);
   const realizedPnl = closeValue - entryValue - position.entryFee - closeFee;
   const realizedPnlPercent = entryValue > 0 ? realizedPnl / entryValue * 100 : 0;
   const record: PaperClosedPosition = {

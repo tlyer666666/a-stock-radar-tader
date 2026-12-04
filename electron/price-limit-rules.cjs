@@ -69,14 +69,23 @@ function isBseAshareCode(code) {
   return /^(?:(?:43|83|87|88)\d{4}|920\d{3})$/.test(String(code || "").trim());
 }
 
+function isExchangeFundCode(code) {
+  return /^(?:5(?:0|1|2|6|8)\d{4}|159\d{3}|16\d{4}|184\d{3})$/.test(String(code || "").trim());
+}
+
 function priceLimitRate(code, name = "", date, isST) {
   const normalizedCode = String(code || "").trim();
+  const effectiveName = String(name || "").trim();
   const ruleDate = normalizeRuleDate(date) || currentShanghaiDate();
   const riskWarning = typeof isST === "boolean"
     ? isST
-    : /\*?ST/i.test(String(name || ""));
+    : /\*?ST/i.test(effectiveName);
 
   if (/^68[89]\d{3}$/.test(normalizedCode)) return 0.2;
+  if (/^58[89]\d{3}$/.test(normalizedCode)) return 0.2;
+  if (isExchangeFundCode(normalizedCode) && /科创|双创|创业板|创50|创成长|创蓝筹|创大盘/.test(effectiveName)) {
+    return ruleDate >= CHINEXT_RATE_EFFECTIVE ? 0.2 : 0.1;
+  }
   if (/^30[012]\d{3}$/.test(normalizedCode)) {
     if (ruleDate >= CHINEXT_RATE_EFFECTIVE) return 0.2;
     return riskWarning ? 0.05 : 0.1;
@@ -86,8 +95,17 @@ function priceLimitRate(code, name = "", date, isST) {
   return 0.1;
 }
 
-function roundPrice(value) {
-  return Math.round(value * 100 + 1e-7) / 100;
+function roundPrice(value, decimals = 2) {
+  const factor = decimals === 3 ? 1000 : 100;
+  return Math.round(value * factor + 1e-7) / factor;
+}
+
+function tickToleranceForCode(code) {
+  return isExchangeFundCode(code) ? 0.0005 : 0.005;
+}
+
+function decimalsForCode(code) {
+  return isExchangeFundCode(code) ? 3 : 2;
 }
 
 function numericPrice(value) {
@@ -107,30 +125,33 @@ function resolvePreviousClose(previousClose, current) {
 }
 
 function upperLimitPrice(previousClose, current, code, name = "") {
-  if (!current || current.noPriceLimit === true || /^[NC]/i.test(String(current.name ?? name).trim())) return null;
+  const effectiveName = String(current?.name || name || "").trim();
+  if (!current || current.noPriceLimit === true || /^[NC]/i.test(effectiveName)) return null;
   const previous = resolvePreviousClose(previousClose, current);
   if (previous === null) return null;
   if (Object.hasOwn(current, "upperLimit")) {
     const own = numericPrice(current.upperLimit);
     if (own !== null) return own;
   }
-  return roundPrice(previous * (1 + priceLimitRate(code, name, current.date, current.isST)));
+  return roundPrice(previous * (1 + priceLimitRate(code, effectiveName, current.date, current.isST)), decimalsForCode(code));
 }
 
-function isLimitUpPrice(price, target) {
+function isLimitUpPrice(price, target, code = "") {
   const current = numericPrice(price);
   const limit = numericPrice(target);
-  return current !== null && limit !== null && Math.abs(current - limit) < 0.005;
+  const tol = code ? tickToleranceForCode(code) : 0.005;
+  return current !== null && limit !== null && Math.abs(current - limit) < tol;
 }
 
 function isLimitUpBar(previousClose, current, code, name = "") {
   const target = upperLimitPrice(previousClose, current, code, name);
   const high = numericPrice(current?.high);
+  const tol = tickToleranceForCode(code);
   return target !== null &&
     high !== null &&
-    isLimitUpPrice(current?.close, target) &&
-    high >= target - 0.005 &&
-    high <= target + 0.005;
+    isLimitUpPrice(current?.close, target, code) &&
+    high >= target - tol &&
+    high <= target + tol;
 }
 
 function isOnePriceLimitUpEntry(previousClose, entry, code, name = "") {
@@ -138,35 +159,39 @@ function isOnePriceLimitUpEntry(previousClose, entry, code, name = "") {
   const target = upperLimitPrice(previousClose, entry, code, name);
   const high = numericPrice(entry.high);
   const low = numericPrice(entry.low);
+  const spreadTol = isExchangeFundCode(code) ? 0.0002 : 0.001;
   return target !== null &&
     high !== null &&
     low !== null &&
-    isLimitUpPrice(high, target) &&
-    isLimitUpPrice(low, target) &&
-    Math.abs(high - low) < 0.001;
+    isLimitUpPrice(high, target, code) &&
+    isLimitUpPrice(low, target, code) &&
+    Math.abs(high - low) < spreadTol;
 }
 
 function lowerLimitPrice(previousClose, current, code, name = "") {
-  if (!current || current.noPriceLimit === true || /^[NC]/i.test(String(current.name ?? name).trim())) return null;
+  const effectiveName = String(current?.name || name || "").trim();
+  if (!current || current.noPriceLimit === true || /^[NC]/i.test(effectiveName)) return null;
   const previous = resolvePreviousClose(previousClose, current);
   if (previous === null) return null;
   if (Object.hasOwn(current, "lowerLimit")) {
     const own = numericPrice(current.lowerLimit);
     if (own !== null) return own;
   }
-  return roundPrice(previous * (1 - priceLimitRate(code, name, current.date, current.isST)));
+  return roundPrice(previous * (1 - priceLimitRate(code, effectiveName, current.date, current.isST)), decimalsForCode(code));
 }
 
 function isOpeningLimitUpEntry(previousClose, entry, code, name = "") {
   const target = upperLimitPrice(previousClose, entry, code, name);
   const open = numericPrice(entry?.open);
-  return target !== null && open !== null && open >= target - 0.005;
+  const tol = tickToleranceForCode(code);
+  return target !== null && open !== null && open >= target - tol;
 }
 
 function isClosingLimitDownExit(previousClose, exit, code, name = "") {
   const target = lowerLimitPrice(previousClose, exit, code, name);
   const close = numericPrice(exit?.close);
-  return target !== null && close !== null && close <= target + 0.005;
+  const tol = tickToleranceForCode(code);
+  return target !== null && close !== null && close <= target + tol;
 }
 
 module.exports = {

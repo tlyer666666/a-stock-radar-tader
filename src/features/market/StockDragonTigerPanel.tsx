@@ -64,7 +64,7 @@ export default function StockDragonTigerPanel({ code }: { code: string }) {
         <div><span>净买入</span><b className={tone(entry.net)}>{money(entry.net)}</b>{entry.netRate !== null && entry.netRate !== undefined && <small>占成交 {(entry.netRate * 100).toFixed(2)}%</small>}</div>
         <div>
           <span>机构</span><b className={tone(entry.orgNet)}>{money(entry.orgNet)}</b>
-          {(entry.orgBuyCount ?? null) !== null && <small>买 {entry.orgBuyCount} 席 · 卖 {entry.orgSellCount ?? 0} 席</small>}
+          {(entry.orgBuyCount != null || entry.orgSellCount != null) && <small>买 {entry.orgBuyCount ?? 0} 席 · 卖 {entry.orgSellCount ?? 0} 席</small>}
         </div>
         <div><span>游资</span><b className={tone(entry.hotMoneyNet)}>{money(entry.hotMoneyNet)}</b></div>
         {otherNet !== null && <div><span>其他席位</span><b className={tone(otherNet)}>{money(otherNet)}</b></div>}
@@ -73,7 +73,7 @@ export default function StockDragonTigerPanel({ code }: { code: string }) {
         <div className="stock-dragon-desks">
           <span className="stock-dragon-desks-label">知名游资</span>
           {desks.map(desk => (
-            <span key={desk.name} className={`stock-dragon-desk ${tone(desk.net)}`} title={desk.net === null ? desk.name : `${desk.name} 净${(desk.net ?? 0) >= 0 ? "买" : "卖"} ${plain(desk.net)}`}>
+            <span key={desk.name} className={`stock-dragon-desk ${tone(desk.net)}`} title={desk.net === null ? desk.name : `${desk.name} 净${desk.net >= 0 ? "买" : "卖"} ${plain(Math.abs(desk.net))}`}>
               <b>{desk.name}</b>{desk.net !== null && <small>{money(desk.net)}</small>}
             </span>
           ))}

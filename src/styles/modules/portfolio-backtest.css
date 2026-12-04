@@ -1142,7 +1142,7 @@ button.pbt-tr:disabled {
 [data-theme="light"] .portfolio-backtest-view { color: var(--ink-1); }
 [data-theme="light"] .pbt-account-disclosure,
 [data-theme="light"] .pbt-result-metric,
-[data-theme="light"] .pbt-equity-chart-wrap { background-color: var(--ink-on-accent); }
+[data-theme="light"] .pbt-equity-chart-wrap { background-color: var(--surface-1); }
 [data-theme="light"] .pbt-strategy-grid > button,
 [data-theme="light"] .pbt-account-fields label,
 [data-theme="light"] .pbt-stock-search { background: var(--surface-2); }

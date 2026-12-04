@@ -417,3 +417,58 @@ test("H4: when Caller 1 aborts a slow-settling evaluatePending upstream and Call
   settleSlow?.();
   await new Promise(resolve => setImmediate(resolve));
 });
+
+test("limit-buy watch signals preserve roundtable meta and verify trigger vs untriggered vs stopHit honestly", () => {
+  const { api } = hub(cn("2026-12-03T12:20:00"));
+  const watchPlan = normalizePlan({
+    action: "watch",
+    horizon: "5d",
+    entryLow: 30.6,
+    entryHigh: 31.4,
+    stopLoss: 29.4,
+    targetPrice: 40.89,
+    invalidation: "收盘跌破29.57",
+    reason: "等回踩AVWAP20低吸"
+  });
+  const saved = api.record({
+    code: "000636",
+    name: "风华高科",
+    ...watchPlan,
+    stance: "偏多",
+    confidence: "中",
+    referencePrice: 35.1,
+    meta: { analysisMode: "roundtable", rrRatio: 6.18, regime: "防守" }
+  });
+  assert.equal(saved.signal.meta.analysisMode, "roundtable", "roundtable analysisMode must be preserved");
+  assert.equal(saved.signal.meta.rrRatio, 6.18);
+
+  // Case 1: Price stays above 31.4 -> untriggered ("未回踩到低吸区")
+  const notTriggered = evaluateSignal(saved.signal, [
+    bar("2026-12-03", 35.1, 34.5, 35.4),
+    bar("2026-12-04", 36.2, 34.8, 36.5)
+  ]);
+  assert.equal(notTriggered[1].status, "unable");
+  assert.equal(notTriggered[1].reason, "未回踩到低吸区");
+
+  // Case 2: Day 2 dips to 31.0 (triggered at 31.4) and closes Day 3 at 34.0 -> hit!
+  const triggeredHit = evaluateSignal(saved.signal, [
+    bar("2026-12-03", 35.1, 34.5, 35.4),
+    bar("2026-12-04", 34.9, 34.2, 35.2),
+    bar("2026-12-07", 32.2, 31.0, 32.8),
+    bar("2026-12-08", 34.0, 32.0, 34.5)
+  ]);
+  assert.equal(triggeredHit[3].status, "done");
+  assert.equal(triggeredHit[3].triggered, true);
+  assert.equal(triggeredHit[3].startPrice, 31.4);
+  assert.equal(triggeredHit[3].verdict, "hit");
+  assert.ok(triggeredHit[3].returnPct > 8);
+
+  // Case 3: Triggered at 31.4 then slices through stopLoss 29.4 -> miss with stopHit
+  const triggeredStop = evaluateSignal(saved.signal, [
+    bar("2026-12-03", 35.1, 34.5, 35.4),
+    bar("2026-12-04", 29.1, 29.0, 32.0)
+  ]);
+  assert.equal(triggeredStop[1].status, "done");
+  assert.equal(triggeredStop[1].stopHit, true);
+  assert.equal(triggeredStop[1].verdict, "miss");
+});

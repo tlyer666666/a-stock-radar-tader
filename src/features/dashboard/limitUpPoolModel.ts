@@ -49,7 +49,12 @@ export function selectLimitUpRows(items: LimitUpStock[], options: { query: strin
   const filtered = items.filter(item => !query || [item.name, item.code, item.industry, item.limitReason].join(' ').toLocaleLowerCase().includes(query));
   const valueFor = (item: LimitUpStock): string | number | null => {
     if (options.sort.key === 'quality') return options.insights?.get(item.code)?.qualityScore ?? null;
-    if (options.sort.key === 'status') return options.insights?.get(item.code)?.state ?? null;
+    if (options.sort.key === 'status') {
+      const liveRank: Record<string, number> = { sealed: 4, contested: 3, broken: 2, open: 1, downSealed: 0 };
+      if (typeof item.liveSealStatus === 'string' && Object.hasOwn(liveRank, item.liveSealStatus)) return liveRank[item.liveSealStatus]!;
+      const liveLabel = typeof item.liveSealLabel === 'string' ? item.liveSealLabel.trim() : '';
+      return liveLabel || options.insights?.get(item.code)?.state || null;
+    }
     if (options.sort.key === 'firstSealTime') return firstSealSeconds(item.firstSealTime);
     return column && 'numeric' in column ? nullableNumber(item[options.sort.key]) : String(item[options.sort.key] ?? '');
   };

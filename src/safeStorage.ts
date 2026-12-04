@@ -66,6 +66,10 @@ export const loadSafeLocalJson = <T>(key: string, fallback: T, validate = sameSt
 
 let writesPaused = false;
 
+export function areSafeLocalWritesPaused(): boolean {
+  return writesPaused;
+}
+
 /** Keep old in-memory state from writing over local data during backup restore. */
 export function pauseSafeLocalWrites(): () => void {
   writesPaused = true;

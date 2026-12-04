@@ -1318,7 +1318,7 @@ function summarizeWalkForwardSamples(samples = [], expectedCostPercent = 0) {
   const usable = (Array.isArray(samples) ? samples : []).filter((item) => finiteOrNull(item?.r5) !== null);
   const returns = usable.map((item) => Number(item.r5));
   const averageReturn = returns.length ? average(returns) : 0;
-  const wins = returns.filter((value) => value > 0).length;
+  const wins = returns.filter((value) => value - expectedCostPercent > 0).length;
   const winRate5 = returns.length ? (wins / returns.length) * 100 : 0;
   const mddValues = usable.map((item) => finiteOrNull(item?.mdd5)).filter((value) => value !== null);
   const worstMdd5 = mddValues.length ? Math.min(...mddValues) : null;
@@ -2524,7 +2524,7 @@ function buildSingleStockTradeLedger(samples = [], options = {}) {
       /^\d{4}-\d{2}-\d{2}$/.test(String(sample?.signalDate || "")) &&
       /^\d{4}-\d{2}-\d{2}$/.test(String(sample?.entryDate || "")) &&
       /^\d{4}-\d{2}-\d{2}$/.test(String(sample?.exitDate || "")) &&
-      Number.isFinite(Number(sample?.grossReturn))
+      finiteOrNull(sample?.grossReturn) !== null
     )
     .sort((left, right) => {
       const entryOrder = String(left.entryDate).localeCompare(String(right.entryDate));
@@ -2544,7 +2544,7 @@ function buildSingleStockTradeLedger(samples = [], options = {}) {
       continue;
     }
     const grossReturnPercent = Number(sample.grossReturn);
-    const netReturnPercent = Number.isFinite(Number(sample.netReturn))
+    const netReturnPercent = finiteOrNull(sample.netReturn) !== null
       ? Number(sample.netReturn)
       : grossReturnPercent - roundTripCostPercent;
     const allocatedCapital = capital * positionPercent / 100;
@@ -2569,17 +2569,17 @@ function buildSingleStockTradeLedger(samples = [], options = {}) {
       signalDate: String(sample.signalDate).slice(0, 10),
       entryDate,
       exitDate,
-      entryPrice: Number.isFinite(Number(sample.entryPrice)) ? Number(sample.entryPrice) : null,
-      exitPrice: Number.isFinite(Number(sample.exitPrice)) ? Number(sample.exitPrice) : null,
+      entryPrice: finiteOrNull(sample.entryPrice),
+      exitPrice: finiteOrNull(sample.exitPrice),
       grossReturnPercent: Number(grossReturnPercent.toFixed(4)),
       netReturnPercent: Number(netReturnPercent.toFixed(4)),
-      benchmarkReturnPercent: Number.isFinite(Number(sample.benchmarkReturn))
+      benchmarkReturnPercent: finiteOrNull(sample.benchmarkReturn) !== null
         ? Number(Number(sample.benchmarkReturn).toFixed(4))
         : null,
-      excessReturnPercent: Number.isFinite(Number(sample.excessReturn))
+      excessReturnPercent: finiteOrNull(sample.excessReturn) !== null
         ? Number(Number(sample.excessReturn).toFixed(4))
         : null,
-      maxAdverseExcursionPercent: Number.isFinite(Number(sample.maxAdverseExcursion))
+      maxAdverseExcursionPercent: finiteOrNull(sample.maxAdverseExcursion) !== null
         ? Number(Number(sample.maxAdverseExcursion).toFixed(4))
         : null,
       positionPercent: Number(positionPercent.toFixed(2)),
@@ -2851,21 +2851,11 @@ async function executeBacktest(input, serviceSettings = {}, options = {}) {
       }))
     };
     const tradeSamples = Number(validation.sampleCount || 0);
-    const averageGrossReturn = Number.isFinite(Number(validation.averageGrossReturn))
-      ? Number(validation.averageGrossReturn)
-      : 0;
-    const averageNetReturn = Number.isFinite(Number(validation.averageReturn))
-      ? Number(validation.averageReturn)
-      : 0;
-    const medianReturn = Number.isFinite(Number(validation.medianReturn))
-      ? Number(validation.medianReturn)
-      : 0;
-    const winRate = Number.isFinite(Number(validation.winRate))
-      ? Number(validation.winRate)
-      : 0;
-    const maxDrawdown = Number.isFinite(Number(validation.maxDrawdown))
-      ? Number(validation.maxDrawdown)
-      : 0;
+    const averageGrossReturn = finiteOrNull(validation.averageGrossReturn) ?? 0;
+    const averageNetReturn = finiteOrNull(validation.averageReturn) ?? 0;
+    const medianReturn = finiteOrNull(validation.medianReturn) ?? 0;
+    const winRate = finiteOrNull(validation.winRate) ?? 0;
+    const maxDrawdown = finiteOrNull(validation.maxDrawdown) ?? 0;
     const accepted = validation.accepted === true;
     const metrics = {
       totalSignals: tradeSamples + Number(validation.untradeableCount || 0),

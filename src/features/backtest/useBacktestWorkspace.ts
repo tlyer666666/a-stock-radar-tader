@@ -209,7 +209,7 @@ export function useBacktestWorkspace({
       minQuoteAmount: clampNumber(normalizedDraft.minQuoteAmount, 0, 1_000_000_000, safeSettings.minQuoteAmount ?? 1200000),
       maxQuoteAgeSeconds: clampNumber(normalizedDraft.maxQuoteAgeSeconds, 30, 1800, safeSettings.maxQuoteAgeSeconds ?? 480),
       commissionBps: clampNumber(normalizedDraft.commissionBps, 0, 60, safeSettings.commissionBps),
-      slippageBps: clampNumber(normalizedDraft.slippageBps, 0, 40, safeSettings.slippageBps)
+      slippageBps: clampNumber(normalizedDraft.slippageBps, 0, 60, safeSettings.slippageBps)
     };
     const result = await jobs.run(requestId => window.stockApi.runBacktest(backtestSecurity, {
       requestId,

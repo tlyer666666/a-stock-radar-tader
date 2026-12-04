@@ -62,7 +62,7 @@ export function useAgentConversation(
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [skillIds, setSkillIds] = useState<string[] | null>(null);
-  const [analysisMode, setAnalysisMode] = useState<"deep" | "quick">("deep");
+  const [analysisMode, setAnalysisMode] = useState<AgentAnalysisMode>("deep");
   const generation = useRef(0);
   const transcriptRevision = useRef(0);
   const mounted = useRef(true);
@@ -89,6 +89,7 @@ export function useAgentConversation(
     setDraftValue(text);
   }, [embeddedCode]);
   const setFocus = useCallback((value: AgentFocus | null) => {
+    handoffContextRef.current = undefined;
     applyFocus(value);
     const key = draftKey(active.current, embeddedCode);
     const current = drafts.get(key);
@@ -110,7 +111,7 @@ export function useAgentConversation(
       const value = await api.state();
       if (!mounted.current || request !== stateRequest.current) return null;
       setStateValue(value); setSkillIds(current => current ?? value.skillIds ?? []);
-      if (value.analysisMode === "deep" || value.analysisMode === "quick") setAnalysisMode(value.analysisMode);
+      if (value.analysisMode === "roundtable" || value.analysisMode === "deep" || value.analysisMode === "quick") setAnalysisMode(value.analysisMode);
       setLoadError("");
       return value;
     } catch (reason) { if (mounted.current && request === stateRequest.current) setLoadError(errorText(reason)); return null; }
@@ -128,6 +129,7 @@ export function useAgentConversation(
   }, [refreshState]);
 
   const openConversation = useCallback(async (id: string | null) => {
+    handoffContextRef.current = undefined;
     const owner = ++generation.current;
     const loading = api && id ? Symbol("history") : null;
     sendOwner.current = loading;
@@ -165,7 +167,7 @@ export function useAgentConversation(
     finally { if (isCurrent(owner) && sendOwner.current === loading) { sendOwner.current = null; setSending(false); } }
   }, [api, applyFocus, embeddedCode, isCurrent, setRun, refreshState]);
 
-  const send = useCallback(async (text: string, options: { focus?: AgentFocus | null; conversationId?: string | null; title?: string; fromDraft?: boolean; userContext?: Record<string, unknown>; allowPersonalContext?: boolean } = {}) => {
+  const send = useCallback(async (text: string, options: { focus?: AgentFocus | null; conversationId?: string | null; title?: string; fromDraft?: boolean; analysisMode?: AgentAnalysisMode | undefined; userContext?: Record<string, unknown>; allowPersonalContext?: boolean } = {}) => {
     const message = text.trim();
     if (!api || !mounted.current || !message || sendOwner.current || currentRun.current?.status === "running") return;
     const owner = ++generation.current;
@@ -175,7 +177,9 @@ export function useAgentConversation(
     const target = options.conversationId === undefined ? active.current : options.conversationId;
     const stock = options.focus === undefined ? focusRef.current : options.focus;
     const usePersonal = options.allowPersonalContext ?? allowPersonalContextRef.current;
+    const effectiveMode = options.analysisMode || analysisMode;
     const mergedContext = { ...(handoffContextRef.current || {}), ...(userContextRef.current || {}), ...(options.userContext || {}) };
+    handoffContextRef.current = undefined;
     const cleanEntries = Object.entries(mergedContext).filter(([, value]) => value !== undefined && value !== null && value !== "");
     const activeContext = usePersonal && cleanEntries.length ? Object.fromEntries(cleanEntries) : undefined;
     const sourceKey = draftKey(active.current, embeddedCode);
@@ -189,7 +193,7 @@ export function useAgentConversation(
         focus: stock,
         ...(options.title ? { title: options.title } : {}),
         ...(skillIds ? { skillIds } : {}),
-        analysisMode,
+        analysisMode: effectiveMode,
         ...(activeContext ? { userContext: activeContext } : {}),
         allowPersonalContext: usePersonal
       });
@@ -258,8 +262,9 @@ export function useAgentConversation(
         const promptText = customPrompt || task.prompt(handoff.focus, { costPrice });
         const titleText = handoff.title || (customPrompt ? customPrompt.slice(0, 18) : task.label);
         const shouldAutoSend = Boolean(customPrompt || task.send || costPrice !== null);
+        const handoffMode = handoff.analysisMode || task.mode;
         if (value?.configured && shouldAutoSend) {
-          void send(promptText, { focus: handoff.focus, conversationId: null, title: titleText, ...(handoff.userContext ? { userContext: handoff.userContext } : {}) });
+          void send(promptText, { focus: handoff.focus, conversationId: null, title: titleText, ...(handoffMode ? { analysisMode: handoffMode } : {}), ...(handoff.userContext ? { userContext: handoff.userContext } : {}) });
         } else {
           await openConversation(null);
           setFocus(handoff.focus);
@@ -271,6 +276,45 @@ export function useAgentConversation(
     // Entry initialization uses the handlers from this mount. Later selections
     // invalidate it through the same generation used by send and polling.
   }, [api]);
+
+  useEffect(() => {
+    if (embeddedFocus || typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    const onNavigate = () => {
+      const handoff = takeAgentHandoff();
+      if (handoff) {
+        handoffContextRef.current = handoff.userContext;
+        applyFocus(handoff.focus);
+        const task = QUICK_TASKS.find(item => item.id === handoff.task) || QUICK_TASKS[0]!;
+        const costPrice = typeof handoff.userContext?.costPrice === "number" && handoff.userContext.costPrice > 0
+          ? handoff.userContext.costPrice
+          : null;
+        const customPrompt = typeof handoff.prompt === "string" ? handoff.prompt.trim() : "";
+        const promptText = customPrompt || task.prompt(handoff.focus, { costPrice });
+        const titleText = handoff.title || (customPrompt ? customPrompt.slice(0, 18) : task.label);
+        const shouldAutoSend = Boolean(customPrompt || task.send || costPrice !== null);
+        const handoffMode = handoff.analysisMode || task.mode;
+        if (state?.configured && shouldAutoSend) {
+          void send(promptText, { focus: handoff.focus, conversationId: null, title: titleText, ...(handoffMode ? { analysisMode: handoffMode } : {}), ...(handoff.userContext ? { userContext: handoff.userContext } : {}) });
+        } else {
+          void openConversation(null).then(() => {
+            setFocus(handoff.focus);
+            handoffContextRef.current = handoff.userContext;
+            if (customPrompt || !task.send) setDraft(promptText);
+          });
+        }
+        return;
+      }
+      if (rememberedConversation && rememberedConversation !== active.current) {
+        void openConversation(rememberedConversation);
+      }
+    };
+    window.addEventListener("a-stock-radar:agent-navigate", onNavigate);
+    return () => {
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener("a-stock-radar:agent-navigate", onNavigate);
+      }
+    };
+  }, [applyFocus, embeddedFocus, openConversation, send, setDraft, setFocus, state?.configured]);
 
   useEffect(() => {
     if (!api || !run || run.status !== "running" || sending) return;
@@ -382,7 +426,7 @@ export function useAgentConversation(
 
   const hasDraft = (id: string) => Boolean(drafts.get(draftKey(id))?.text.trim());
 
-  const chooseAnalysisMode = useCallback(async (mode: "deep" | "quick") => {
+  const chooseAnalysisMode = useCallback(async (mode: AgentAnalysisMode) => {
     const previous = analysisMode;
     const request = ++stateRequest.current;
     setAnalysisMode(mode);
@@ -391,7 +435,7 @@ export function useAgentConversation(
       const value = await api.settings({ analysisMode: mode });
       if (!mounted.current || request !== stateRequest.current) return;
       setStateValue(value);
-      if (value.analysisMode === "deep" || value.analysisMode === "quick") setAnalysisMode(value.analysisMode);
+      if (value.analysisMode === "roundtable" || value.analysisMode === "deep" || value.analysisMode === "quick") setAnalysisMode(value.analysisMode);
     } catch (reason) {
       if (!mounted.current || request !== stateRequest.current) return;
       setAnalysisMode(previous);

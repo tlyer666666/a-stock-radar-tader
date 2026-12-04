@@ -481,7 +481,8 @@ function App() {
     handleQuickHoldingTrade
   } = useWorkspaceCollections({
     payload,
-    showToast
+    showToast,
+    privacyMask
   });
 
   const originForView = (sourceView: View = view): AnalysisOrigin => {
@@ -601,7 +602,7 @@ function App() {
 
   const openAnalysis = (security: Security | string, origin?: AnalysisOrigin | null, queue?: Security[]) => {
     if (typeof document !== "undefined" && view !== "dashboard") {
-      const pageEl = document.querySelector<HTMLElement>(".page");
+      const pageEl = document.querySelector<HTMLElement>(".page:not([hidden]):not([hidden] *)") || document.querySelector<HTMLElement>(".page");
       if (pageEl) scrollPositionsRef.current[view] = pageEl.scrollTop;
     }
     if (Array.isArray(queue) && queue.length > 0) setAnalysisQueue(queue);
@@ -707,6 +708,7 @@ function App() {
     live: effectiveLive,
     payload,
     holdings,
+    privacyMask,
     favoriteItems,
     favoriteCodes,
     paperSummary,
@@ -764,7 +766,7 @@ function App() {
   }, [view]);
 
   useEffect(() => {
-    const pageEl = document.querySelector<HTMLElement>(".page");
+    const pageEl = document.querySelector<HTMLElement>(".page:not([hidden]):not([hidden] *)") || document.querySelector<HTMLElement>(".page");
     if (!pageEl) return;
     const pending = pendingRestoreScrollRef.current;
     if (pending && pending.view === view) {
@@ -774,6 +776,9 @@ function App() {
     }
     pendingRestoreScrollRef.current = null;
     pageEl.scrollTo({ top: 0, behavior: "auto" });
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function" && window.scrollY > 0) {
+      window.scrollTo(0, 0);
+    }
   }, [view]);
 
   const compareCandidates = useMemo(() => {

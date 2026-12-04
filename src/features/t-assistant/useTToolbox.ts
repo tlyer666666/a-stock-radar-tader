@@ -21,7 +21,7 @@ function useHistoryChart(security: Security, frame: TFrame, adjustment: string, 
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const scope = createServiceJobScope();
     const cached = cache.current.get(key);
-    setSnapshot({ key, data: cached?.data || null, loading: !cached, error: '' });
+    setSnapshot({ key, data: cached?.data || null, loading: false, error: '' });
     const load = async (manual = false) => {
       if (disposed || busy || document.hidden) return;
       busy = true;
@@ -55,7 +55,13 @@ function useHistoryChart(security: Security, frame: TFrame, adjustment: string, 
     const interval = live ? window.setInterval(tick, 30_000) : undefined;
     const visible = () => { if (typeof navigator !== 'undefined' && navigator.onLine === false) return; if (!cache.current.has(key)) void load(); else tick(); };
     document.addEventListener('visibilitychange', visible);
-    return () => { disposed = true; generation++; clearTimeout(timeout); window.clearInterval(interval); document.removeEventListener('visibilitychange', visible); void scope.cancelAll(); };
+    if (typeof window.addEventListener === 'function') window.addEventListener('online', visible);
+    return () => {
+      disposed = true; generation++; clearTimeout(timeout); window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', visible);
+      if (typeof window.removeEventListener === 'function') window.removeEventListener('online', visible);
+      void scope.cancelAll();
+    };
   }, [key, security.code, security.name, security.secid, frame, adjustment, live, enabled, revision]);
   return { ...(snapshot.key === key ? snapshot : { key, data: null, loading: enabled, error: '' }), refresh };
 }

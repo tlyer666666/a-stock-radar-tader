@@ -340,13 +340,25 @@ export default function MultiStockCompareView({
           setResults((current) => {
             const existing = current[security.code];
             if (!active || !existing?.payload) return current;
+            const incomingQuote = snapshot?.quote && typeof snapshot.quote === "object" ? snapshot.quote : null;
+            const mergedQuote = { ...existing.payload.quote };
+            if (incomingQuote) {
+              for (const [k, v] of Object.entries(incomingQuote)) {
+                if (v === null || v === undefined) continue;
+                if (k === "industry") {
+                  const text = String(v).trim();
+                  if (!text || text === "未分类") continue;
+                }
+                (mergedQuote as Record<string, unknown>)[k] = v;
+              }
+            }
             return {
               ...current,
               [security.code]: {
                 ...existing,
                 payload: {
                   ...existing.payload,
-                  quote: { ...existing.payload.quote, ...(snapshot?.quote || {}) },
+                  quote: mergedQuote,
                   actualProvider: snapshot?.actualProvider || existing.payload.actualProvider || "",
                   updatedAt: snapshot?.updatedAt || new Date().toISOString()
                 }

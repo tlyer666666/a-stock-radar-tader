@@ -2,10 +2,10 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { chromium } = require("playwright-core");
+const { launchHeadlessChromium } = require("./chromium-launcher.cjs");
 
 async function main() {
-  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true });
+  const browser = await launchHeadlessChromium();
   const page = await browser.newPage({ viewport: { width: 1480, height: 1050 } });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));

@@ -784,12 +784,12 @@ export const evaluatePaperExecutionReadinessLocal = (
   const readinessMaxRiskMoney = normalized.cash * (safe.maxRiskPerTradePercent / 100);
   const readinessExitFill = finalStop * (1 - (safe.slippageBps || 0) / 10000);
   const minLotRiskLoss = Math.max(0, readinessLot.min * executionEntryPrice - readinessLot.min * readinessExitFill)
-    + calcAshareBuyFee(readinessLot.min * executionEntryPrice, readinessCommissionRate)
-    + calcAshareSellFee(readinessLot.min * readinessExitFill, readinessCommissionRate);
+    + calcAshareBuyFee(readinessLot.min * executionEntryPrice, readinessCommissionRate, code)
+    + calcAshareSellFee(readinessLot.min * readinessExitFill, readinessCommissionRate, code);
   if (minLotRiskLoss > readinessMaxRiskMoney + 1e-6) {
     reasonList.push(`按当前单笔风险上限 ${safe.maxRiskPerTradePercent}% 可买不足${readinessLot.step === 100 ? " 1 手" : "最低申报数"}（${readinessLot.min} 股），本次不建仓；如需提高上限请在设置中调整`);
   } else {
-    const minLotCashNeeded = readinessLot.min * executionEntryPrice + calcAshareBuyFee(readinessLot.min * executionEntryPrice, readinessCommissionRate);
+    const minLotCashNeeded = readinessLot.min * executionEntryPrice + calcAshareBuyFee(readinessLot.min * executionEntryPrice, readinessCommissionRate, code);
     if (minLotCashNeeded > normalized.cash + 1e-6) {
       reasonList.push("资金不足，无法满足最低申报数及入场费用");
     }
@@ -1147,8 +1147,8 @@ export const openPaperPositionFromSignal = (
   const lot = paperLotRule(code);
   const modeledStopLoss = (qty: number) =>
     qty * unitStopLoss
-    + calcAshareBuyFee(qty * executionEntryPrice, commissionRate)
-    + calcAshareSellFee(qty * stopExitFill, commissionRate);
+    + calcAshareBuyFee(qty * executionEntryPrice, commissionRate, code)
+    + calcAshareSellFee(qty * stopExitFill, commissionRate, code);
   let sharesByRisk = Math.max(0, paperRoundShares(code, maxRiskMoney / unitStopLoss));
   while (sharesByRisk >= lot.min && modeledStopLoss(sharesByRisk) > maxRiskMoney + 1e-6) {
     sharesByRisk -= lot.step;
@@ -1194,17 +1194,27 @@ export const openPaperPositionFromSignal = (
   }
 
   const entryValue = shares * executionEntryPrice;
-  const entryFee = calcAshareBuyFee(entryValue, commissionRate);
+  const entryFee = calcAshareBuyFee(entryValue, commissionRate, code);
   const required = entryValue + entryFee;
   if (required > normalized.cash + 1e-6) {
-    while (shares >= lot.min && shares * executionEntryPrice + calcAshareBuyFee(shares * executionEntryPrice, commissionRate) > normalized.cash) shares -= lot.step;
+    while (shares >= lot.min && shares * executionEntryPrice + calcAshareBuyFee(shares * executionEntryPrice, commissionRate, code) > normalized.cash) shares -= lot.step;
     if (shares < lot.min) {
       return { state: normalized, message: "资金不足，无法满足入场费用", changed: false };
     }
   }
 
+  if (sectorName) {
+    while (shares > lot.min) {
+      const candidateFee = calcAshareBuyFee(shares * executionEntryPrice, commissionRate, code);
+      const candidateEquity = normalized.cash + currentOpenValue - candidateFee - (executionEntryPrice - latest) * shares;
+      const candidateSectorPct = candidateEquity > 0 ? (currentSectorExposureValue + latest * shares) / candidateEquity * 100 : 0;
+      if (candidateSectorPct <= maxSectorExposurePercent) break;
+      shares -= lot.step;
+    }
+  }
+
   const finalEntryValue = shares * executionEntryPrice;
-  const finalEntryFee = calcAshareBuyFee(finalEntryValue, commissionRate);
+  const finalEntryFee = calcAshareBuyFee(finalEntryValue, commissionRate, code);
   const finalStopLossPrice = finalStop;
   const finalTakeProfitPrice = finalTake;
   const currentEquity = normalized.cash + currentOpenValue;

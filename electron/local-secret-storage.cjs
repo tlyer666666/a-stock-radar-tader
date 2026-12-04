@@ -266,7 +266,9 @@ function createLocalSecretStorage({
             try { renameWithRetrySync(keyPath, `${keyPath}.corrupt-${Date.now()}`); }
             catch (error) { if (error?.code !== "ENOENT") throw error; }
           }
-          masterKey = Buffer.from(randomBytes(KEY_BYTES));
+          // Synchronously establish the key on disk and in cachedKey before awaiting scrypt
+          // so any concurrent encryptString() during key derivation encrypts under the same key.
+          masterKey = loadKey(true);
         }
         const envelope = await wrapMasterKey(masterKey, newPassword);
         writeKeyFileAtomic(envelope);

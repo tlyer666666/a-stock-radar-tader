@@ -96,12 +96,24 @@ test('news first-seen identities have bounded retention while repeated current s
 });
 
 test('sector lookup stale fallback releases failed promise so the next call can recover', async () => {
-  const s = load('services.cjs', `module.exports.probe = { findSector: _sectors.findSector, sectorLookupCache: _runtime.sectorLookupCache };`);
+  const s = load('services.cjs', `module.exports.probe = { findSector: _sectors.findSector, searchSectors: _sectors.searchSectors, sectorLookupCache: _runtime.sectorLookupCache, sectorExplorer: _runtime.sectorExplorer };`);
   s.probe.sectorLookupCache.set('银行', { value: { name: 'old' }, expiresAt: Date.now() - 1 });
-  rebindAll(s, 'fetchJson', async () => { throw new Error('offline'); });
+  s.probe.sectorExplorer.getSectorCatalog = async () => { throw new Error('offline'); };
   assert.equal((await s.probe.findSector('银行')).name, 'old');
-  rebindAll(s, 'fetchJson', async () => ({ QuotationCodeTable: { Data: [{ Classify: 'BK', Name: '银行', Code: 'BK001', QuoteID: '90.BK001' }] } }));
-  assert.equal((await s.probe.findSector('银行')).code, 'BK001');
+  s.probe.sectorExplorer.getSectorCatalog = async () => ({
+    status: 'ready',
+    entries: [
+      { id: 'ths:industry:881155', code: '881155', name: '银行', kind: 'industry' },
+      { id: 'ths:concept:300800', code: '300800', name: '数字银行', kind: 'concept' }
+    ]
+  });
+  assert.equal((await s.probe.findSector('银行')).code, '881155');
+  const hits = await s.probe.searchSectors('银行');
+  assert.equal(hits.length, 2);
+  assert.equal(hits[0].code, '881155');
+  assert.equal(hits[0].boardType, 'industry');
+  assert.equal(hits[1].code, '300800');
+  assert.equal(hits[1].boardType, 'concept');
 });
 
 test('negative cache results expire even when their completed value is null', () => {

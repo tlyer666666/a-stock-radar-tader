@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { test, before, after } = require('node:test');
-const { chromium } = require('playwright-core');
+const { launchHeadlessChromium } = require('./chromium-launcher.cjs');
 let browser, server, base;
 before(async () => {
   const { createServer } = await import('vite');
@@ -35,7 +35,7 @@ before(async () => {
   });
   await server.listen();
   base = `http://127.0.0.1:${server.httpServer.address().port}/qa/stability-ui-harness.html`;
-  browser = await chromium.launch({ executablePath: process.env.QA_CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
+  browser = await launchHeadlessChromium();
 });
 after(async () => { await browser?.close(); await server?.close(); });
 async function withPage(mode, run, virtualClock = false) {
@@ -370,6 +370,7 @@ test('portfolio results completed on another page remain visible when returning'
   await page.getByRole('button',{name:'执行策略回测',exact:true}).click();
   await page.waitForFunction(()=>!!window.finishPortfolio);
   await page.getByRole('button',{name:'持仓股',exact:true}).click();
+  await page.getByRole('heading',{name:'持仓股',exact:true}).waitFor();
   await page.evaluate(()=>window.finishPortfolio());
   await openPortfolio(page);
   assert.equal(await page.locator('.pbt-results').count(),1);
@@ -381,9 +382,11 @@ test('portfolio navigation preserves an unfinished job and its failure can be re
   await page.getByRole('button',{name:'执行策略回测',exact:true}).click();
   await page.waitForFunction(()=>!!window.finishPortfolio);
   await page.getByRole('button',{name:'持仓股',exact:true}).click();
+  await page.getByRole('heading',{name:'持仓股',exact:true}).waitFor();
   await openPortfolio(page);
   assert.equal(await page.locator('.pbt-running-state').count(),1);
   await page.getByRole('button',{name:'持仓股',exact:true}).click();
+  await page.getByRole('heading',{name:'持仓股',exact:true}).waitFor();
   await page.evaluate(()=>window.rejectPortfolio());
   await openPortfolio(page);
   assert.match(await page.locator('.pbt-error-state').innerText(),/离线组合回测失败/);

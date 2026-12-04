@@ -166,8 +166,13 @@ export function renderAppHeaderBar({
             }
             if (event.key === "Escape") {
               searchEditVersion.current += 1;
+              searchRequestId.current += 1;
+              window.clearTimeout(searchTimer.current);
               setQuery("");
               setSuggestions([]);
+              setSearching(false);
+              setSearchError("");
+              setSearchComplete(false);
             } else if (event.key === "ArrowDown" && suggestions.length > 0) {
               event.preventDefault();
               document.querySelector<HTMLButtonElement>("#global-security-suggestions button")?.focus();
@@ -191,7 +196,22 @@ export function renderAppHeaderBar({
           </button>
         )}
         {query && !searching && (
-          <button type="button" onClick={() => { searchEditVersion.current += 1; setQuery(""); }} aria-label="清空证券搜索"><X size={15} /></button>
+          <button
+            type="button"
+            onClick={() => {
+              searchEditVersion.current += 1;
+              searchRequestId.current += 1;
+              window.clearTimeout(searchTimer.current);
+              setQuery("");
+              setSuggestions([]);
+              setSearching(false);
+              setSearchError("");
+              setSearchComplete(false);
+            }}
+            aria-label="清空证券搜索"
+          >
+            <X size={15} />
+          </button>
         )}
         {query.trim() && !searchComposing && suggestions.length === 0 && (searching || searchError || searchComplete) && (
           <div className="suggestions security-search-feedback" role={searchError ? "alert" : "status"} aria-live="polite">

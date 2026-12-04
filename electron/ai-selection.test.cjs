@@ -1143,6 +1143,12 @@ test('H3: parseModelJson parses JSON after 4+ Chinese bracket tags and stays fas
   const started = Date.now();
   assert.throws(() => parseModelJson('{'.repeat(100_000)), { code: 'AI_BAD_JSON' });
   assert.ok(Date.now() - started < 500, '100KB unbalanced braces must stay bounded by the scan step budget');
+
+  // Repairs unescaped ASCII quotes and literal newlines inside Chinese Markdown JSON strings
+  const unescaped = '{"thought":"够了","final":{"answer":"现价处于"涨停后第4天"的缩量消化段\n### 结论\n评级"偏低", 追价无优势","stance":"中性","followUps":["何时低吸？","看支撑位"]}}';
+  const parsedUnescaped = parseModelJson(unescaped);
+  assert.equal(parsedUnescaped.final.stance, '中性');
+  assert.match(parsedUnescaped.final.answer, /处于"涨停后第4天"的缩量消化段\n### 结论\n评级"偏低", 追价无优势/);
 });
 
 test('M2: recentMissLessons deduplicates concurrent evaluations, never negative-caches transient/abort errors, uses injected now(), and invalidates on rank/custom writes', async t => {

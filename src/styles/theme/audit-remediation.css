@@ -739,7 +739,7 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
 :root .terminal-shell .cockpit-hot-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; max-height: 420px; overflow: auto; }
 :root .terminal-shell .cockpit-hot-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--line-1); }
 :root .terminal-shell .cockpit-hot-rank { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: var(--radius-xs); background: var(--surface-2); color: var(--ink-2); font-size: var(--fs-2xs); font-weight: var(--fw-semibold); }
-:root .terminal-shell .cockpit-hot-rank.top { background: var(--up); color: #fff; }
+:root .terminal-shell .cockpit-hot-rank.top { background: var(--up); color: var(--on-up); }
 :root .terminal-shell .cockpit-hot-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 :root .terminal-shell .cockpit-hot-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 :root .terminal-shell .cockpit-hot-line .link-btn { padding: 0; }
@@ -879,3 +879,256 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
 :root .terminal-shell .dsa-score-part .val small { color: var(--ink-3); }
 :root .terminal-shell .dsa-score-part .note { grid-column: 1 / -1; color: var(--ink-3); font-size: var(--fs-2xs); }
 :root .terminal-shell .dsa-score-caveat { margin: 0; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--warn-soft); color: var(--ink-2); font-size: var(--fs-2xs); line-height: 1.7; }
+
+/* —— 驾驶舱顶栏精简与同花顺专业行情排版 —— */
+:root .terminal-shell .cockpit-hero { padding: 10px 16px; gap: 9px; }
+:root .terminal-shell .cockpit-hero-head { align-items: center; gap: 8px 14px; }
+:root .terminal-shell .cockpit-hero-title { flex: 1 1 280px; min-width: 0; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+:root .terminal-shell .cockpit-hero-title :is(h1, h2) { font-size: 17px; line-height: 1.2; }
+:root .terminal-shell .cockpit-hero-title p { flex-basis: 100%; font-size: var(--fs-2xs); color: var(--ink-3); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root .terminal-shell .cockpit-hero-controls { flex: 0 0 auto; }
+:root .terminal-shell .cockpit-kpi-strip { gap: 8px; }
+:root .terminal-shell .cockpit-kpi { padding: 7px 11px 7px 14px; gap: 2px; border-radius: var(--radius-sm); }
+:root .terminal-shell .cockpit-kpi strong { font-size: 15px; line-height: 1.25; }
+:root .terminal-shell .cockpit-kpi small { font-size: 11px; }
+
+/* —— 同花顺风格：指数下方「热门板块」+「股票排行」对称双联看板 —— */
+@keyframes hot-sector-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+:root .terminal-shell .cockpit-market-split { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: var(--space-md); align-items: stretch; min-width: 0; }
+:root .terminal-shell .cockpit-market-split > .panel { min-width: 0; padding: 12px 14px; }
+
+/* 共享：对称 3 层头部（标题与操作 / 分段主 Tab / 过滤排序胶囊条） */
+:root .terminal-shell .cockpit-hot-sectors,
+:root .terminal-shell .cockpit-stock-rank { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+:root .terminal-shell .hot-sectors-head,
+:root .terminal-shell .stock-rank-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; min-height: 26px; min-width: 0; }
+
+:root .terminal-shell .hot-sectors-title,
+:root .terminal-shell .stock-rank-title { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-1); }
+:root .terminal-shell .hot-sectors-title svg { color: var(--up); flex: 0 0 auto; }
+:root .terminal-shell .stock-rank-title svg { color: var(--accent); flex: 0 0 auto; }
+:root .terminal-shell .hot-sectors-title h3,
+:root .terminal-shell .stock-rank-title h3 { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--ink-1); white-space: nowrap; }
+
+:root .terminal-shell .hot-sectors-zt-summary,
+:root .terminal-shell .stock-rank-zt-pill { padding: 1px 7px; border-radius: var(--radius-full); background: var(--up-soft); color: var(--up); font-size: 11px; font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:root .terminal-shell .hot-sectors-source-pill { padding: 1px 6px; border-radius: var(--radius-xs); background: var(--surface-2); border: 1px solid var(--line-1); color: var(--ink-3); font-size: 10px; font-weight: var(--fw-medium); white-space: nowrap; }
+
+:root .terminal-shell .hot-sectors-tools,
+:root .terminal-shell .stock-rank-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+:root .terminal-shell .hot-sectors-tools .spin,
+:root .terminal-shell .stock-rank-tools .spin { animation: hot-sector-spin 0.8s linear infinite; }
+:root .terminal-shell .hot-sectors-more-link,
+:root .terminal-shell .stock-rank-more-link { font-size: var(--fs-xs); white-space: nowrap; }
+
+/* Tier 2：左右完全对齐的分段 Tab 条 */
+:root .terminal-shell .hot-sectors-tabs,
+:root .terminal-shell .stock-rank-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 2px; border: 1px solid var(--line-1); border-radius: var(--radius-sm); background: var(--surface-2); }
+:root .terminal-shell .hot-sectors-tab,
+:root .terminal-shell .stock-rank-tab { flex: 1 1 auto; padding: 4px 6px; border: 1px solid transparent; border-radius: calc(var(--radius-sm) - 2px); background: transparent; color: var(--ink-2); font-size: var(--fs-xs); font-weight: var(--fw-medium); cursor: pointer; white-space: nowrap; text-align: center; transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease; }
+:root .terminal-shell .hot-sectors-tab:hover,
+:root .terminal-shell .stock-rank-tab:hover { color: var(--ink-1); background: var(--surface-1); }
+:root .terminal-shell .hot-sectors-tab.active,
+:root .terminal-shell .stock-rank-tab.active { background: var(--surface-1); border-color: var(--accent); color: var(--accent); font-weight: var(--fw-semibold); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); }
+
+/* Tier 3：左右完全对齐的次级过滤/排序胶囊条 */
+:root .terminal-shell .hot-sectors-subbar,
+:root .terminal-shell .stock-rank-markets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 24px; min-width: 0; }
+:root .terminal-shell .hot-sectors-sorts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+:root .terminal-shell .hot-sectors-sort,
+:root .terminal-shell .stock-rank-market { padding: 2px 8px; border: 1px solid var(--line-1); border-radius: var(--radius-full); background: var(--surface-2); color: var(--ink-2); font-size: var(--fs-2xs); font-weight: var(--fw-medium); cursor: pointer; white-space: nowrap; transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease; }
+:root .terminal-shell .hot-sectors-sort:hover,
+:root .terminal-shell .stock-rank-market:hover { color: var(--ink-1); border-color: var(--line-3); }
+:root .terminal-shell .hot-sectors-sort.active,
+:root .terminal-shell .stock-rank-market.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #ffffff); font-weight: var(--fw-semibold); }
+
+:root .terminal-shell .hot-sectors-inline-stats { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:root .terminal-shell .hot-sectors-counts { display: inline-flex; align-items: center; gap: 5px; }
+:root .terminal-shell .hot-sectors-counts .rise { color: var(--up); }
+:root .terminal-shell .hot-sectors-counts .fall { color: var(--down); }
+:root .terminal-shell .hot-sectors-bar { display: inline-flex; align-items: stretch; width: 46px; height: 5px; border-radius: var(--radius-full); background: var(--surface-3); overflow: hidden; flex: 0 0 auto; }
+:root .terminal-shell .hot-sectors-bar .up { display: block; background: var(--up); }
+:root .terminal-shell .hot-sectors-bar .flat { display: block; background: var(--ink-3); opacity: 0.45; }
+:root .terminal-shell .hot-sectors-bar .down { display: block; background: var(--down); }
+:root .terminal-shell .hot-sectors-meta,
+:root .terminal-shell .stock-rank-clock { margin-left: auto; color: var(--ink-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:root .terminal-shell .hot-sectors-inline-stats .hot-sectors-meta { margin-left: 2px; }
+
+/* 左侧：热门板块宫格（与顶部指数卡统一渐变色调与视觉语言） */
+:root .terminal-shell .hot-sectors-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-width: 0; }
+:root .terminal-shell .hot-sector-tile { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px 11px 9px; border: 1px solid var(--line-1); border-top: 2px solid var(--line-2); border-radius: var(--radius-md); background: var(--surface-2); min-width: 0; transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease; }
+:root .terminal-shell .hot-sector-tile.tone-up { border-top-color: var(--up); background: linear-gradient(180deg, var(--up-soft) 0%, var(--surface-2) 54%); }
+:root .terminal-shell .hot-sector-tile.tone-down { border-top-color: var(--down); background: linear-gradient(180deg, var(--down-soft) 0%, var(--surface-2) 54%); }
+:root .terminal-shell .hot-sector-tile:hover { border-color: var(--line-3); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06); transform: translateY(-1px); }
+:root .terminal-shell .hot-sector-tile.tone-up:hover { border-top-color: var(--up); }
+:root .terminal-shell .hot-sector-tile.tone-down:hover { border-top-color: var(--down); }
+
+:root .terminal-shell .hot-sector-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
+:root .terminal-shell .hot-sector-rank { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: 0 0 auto; border-radius: var(--radius-xs); background: var(--surface-3); color: var(--ink-2); font-size: var(--fs-2xs); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+:root .terminal-shell .hot-sector-rank.top.tone-up { background: var(--up); color: var(--on-up); }
+:root .terminal-shell .hot-sector-rank.top.tone-down { background: var(--down); color: var(--on-down, #ffffff); }
+:root .terminal-shell .hot-sector-name { flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--ink-1); font-size: var(--fs-sm); font-weight: var(--fw-semibold); text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root .terminal-shell .hot-sector-name:hover { color: var(--accent); text-decoration: underline; }
+:root .terminal-shell .hot-sector-zt-badge { flex: 0 0 auto; padding: 1px 6px; border-radius: var(--radius-full); background: var(--up-soft); color: var(--up); font-size: 10px; font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:root .terminal-shell .hot-sector-badge { flex: 0 0 auto; padding: 1px 6px; border-radius: var(--radius-full); background: var(--surface-1); border: 1px solid var(--line-1); color: var(--ink-3); font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+:root .terminal-shell .hot-sector-kpi { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; min-width: 0; font-variant-numeric: tabular-nums; }
+:root .terminal-shell .hot-sector-pct { display: inline-flex; align-items: center; gap: 3px; font-size: 19px; line-height: 1.15; font-weight: var(--fw-bold, 700); letter-spacing: -0.02em; color: var(--ink-1); white-space: nowrap; }
+:root .terminal-shell .hot-sector-pct.up { color: var(--up); }
+:root .terminal-shell .hot-sector-pct.down { color: var(--down); }
+:root .terminal-shell .hot-sector-metric { font-size: var(--fs-2xs); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root .terminal-shell .hot-sector-metric small { color: var(--ink-3); font-size: var(--fs-2xs); }
+:root .terminal-shell .hot-sector-metric.up { color: var(--up); }
+:root .terminal-shell .hot-sector-metric.down { color: var(--down); }
+
+:root .terminal-shell .hot-sector-micro { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 9px; font-size: var(--fs-2xs); color: var(--ink-2); font-variant-numeric: tabular-nums; min-width: 0; }
+:root .terminal-shell .hot-sector-micro .micro-item { display: inline-flex; align-items: baseline; gap: 3px; white-space: nowrap; }
+:root .terminal-shell .hot-sector-micro .micro-item small { color: var(--ink-3); font-size: 10px; }
+:root .terminal-shell .hot-sector-micro .micro-item.up { color: var(--up); font-weight: var(--fw-medium); }
+:root .terminal-shell .hot-sector-micro .micro-item.down { color: var(--down); font-weight: var(--fw-medium); }
+:root .terminal-shell .hot-sector-micro .micro-item.hot { color: var(--up); font-weight: var(--fw-semibold); }
+
+:root .terminal-shell .hot-sector-foot { display: flex; align-items: center; padding-top: 6px; border-top: 1px solid var(--line-1); min-width: 0; }
+:root .terminal-shell .hot-sector-leader { display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0; padding: 2px 4px; margin: -2px -4px; border: 0; border-radius: var(--radius-xs); background: transparent; cursor: pointer; text-align: left; font-variant-numeric: tabular-nums; transition: background-color 0.12s ease; }
+:root .terminal-shell .hot-sector-leader:hover { background: var(--accent-soft); }
+:root .terminal-shell .hot-sector-leader-tag { flex: 0 0 auto; padding: 0 4px; border-radius: 3px; background: var(--up-soft); color: var(--up); font-size: 10px; font-weight: var(--fw-semibold); line-height: 1.5; }
+:root .terminal-shell .hot-sector-sub-pill { flex: 0 0 auto; padding: 0 5px; border-radius: 3px; background: var(--surface-3); color: var(--ink-2); font-size: 10px; font-weight: var(--fw-medium); line-height: 1.5; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root .terminal-shell .hot-sector-leader-name { flex: 1 1 auto; min-width: 0; color: var(--ink-1); font-size: var(--fs-xs); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root .terminal-shell .hot-sector-leader-pct { flex: 0 0 auto; font-style: normal; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--ink-2); }
+:root .terminal-shell .hot-sector-leader-pct.up { color: var(--up); }
+:root .terminal-shell .hot-sector-leader-pct.down { color: var(--down); }
+:root .terminal-shell .hot-sector-sub { font-size: var(--fs-2xs); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+:root .terminal-shell .hot-sectors-footer { margin-top: auto; padding-top: 2px; display: flex; justify-content: center; }
+:root .terminal-shell .hot-sectors-expand { font-size: var(--fs-xs); }
+
+/* 右侧：同花顺风格股票排行榜表格（红绿涨跌幅胶囊 + 紧凑加自选） */
+:root .terminal-shell .stock-rank-table-wrap { width: 100%; overflow-x: auto; }
+:root .terminal-shell .stock-rank-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; table-layout: fixed; }
+:root .terminal-shell .stock-rank-table th { padding: 5px 4px; border-bottom: 1px solid var(--line-1); color: var(--ink-3); font-size: var(--fs-2xs); font-weight: var(--fw-medium); white-space: nowrap; }
+:root .terminal-shell .stock-rank-table td { padding: 5px 4px; border-bottom: 1px solid var(--line-1); vertical-align: middle; }
+:root .terminal-shell .stock-rank-table tbody tr:last-child td { border-bottom: 0; }
+:root .terminal-shell .stock-rank-table tbody tr:hover { background: var(--surface-2); }
+:root .terminal-shell .stock-rank-table .col-name { text-align: left; width: 42%; }
+:root .terminal-shell .stock-rank-table .col-num { text-align: right; white-space: nowrap; }
+:root .terminal-shell .stock-rank-table .col-act { text-align: right; width: 34px; white-space: nowrap; }
+:root .terminal-shell .stock-rank-table td.col-name { display: flex; align-items: center; gap: 6px; width: auto; min-width: 0; }
+:root .terminal-shell .stock-rank-name-btn { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
+:root .terminal-shell .stock-rank-name-btn:hover b { color: var(--accent); text-decoration: underline; }
+:root .terminal-shell .stock-rank-name-line { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; }
+:root .terminal-shell .stock-rank-name-line b { color: var(--ink-1); font-size: var(--fs-xs); font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root .terminal-shell .stock-rank-code-line { color: var(--ink-3); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+:root .terminal-shell .stock-rank-price { font-weight: var(--fw-semibold); color: var(--ink-1); }
+:root .terminal-shell .stock-rank-price.up { color: var(--up); }
+:root .terminal-shell .stock-rank-price.down { color: var(--down); }
+:root .terminal-shell .stock-rank-pct-pill { display: inline-block; min-width: 62px; padding: 2px 6px; border-radius: var(--radius-xs); text-align: right; font-weight: var(--fw-bold, 700); font-size: var(--fs-xs); background: var(--surface-2); color: var(--ink-2); }
+:root .terminal-shell .stock-rank-pct-pill.up { background: var(--up-soft); color: var(--up); }
+:root .terminal-shell .stock-rank-pct-pill.down { background: var(--down-soft); color: var(--down); }
+:root .terminal-shell .stock-rank-dyn { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 1px; line-height: 1.2; color: var(--ink-1); }
+:root .terminal-shell .stock-rank-dyn b { font-weight: var(--fw-semibold); font-size: var(--fs-xs); }
+:root .terminal-shell .stock-rank-dyn small { font-size: 10px; color: var(--ink-3); }
+:root .terminal-shell .stock-rank-dyn.up b { color: var(--up); }
+:root .terminal-shell .stock-rank-dyn.down b { color: var(--down); }
+:root .terminal-shell .stock-rank-add { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border-radius: var(--radius-xs); }
+
+@media (max-width: 1579px) and (min-width: 1121px) {
+  :root .terminal-shell .cockpit-market-split .hot-sectors-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1120px) {
+  :root .terminal-shell .cockpit-market-split { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 780px) {
+  :root .terminal-shell .hot-sectors-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :root .terminal-shell .hot-sectors-inline-stats { margin-left: 0; }
+}
+@media (max-width: 500px) {
+  :root .terminal-shell .hot-sectors-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* —— 同花顺风格：资金流向（全 A 四档结构 + 净流入/净流出双栏对比） —— */
+:root .terminal-shell .cockpit-fund-flow { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; min-width: 0; }
+:root .terminal-shell .fund-flow-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-width: 0; }
+:root .terminal-shell .fund-flow-brand { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+:root .terminal-shell .fund-flow-title { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-1); }
+:root .terminal-shell .fund-flow-title svg { color: var(--up); flex: 0 0 auto; }
+:root .terminal-shell .fund-flow-title h3 { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--ink-1); white-space: nowrap; }
+:root .terminal-shell .fund-flow-tabs { display: inline-flex; align-items: center; gap: 3px; padding: 2px; border: 1px solid var(--line-1); border-radius: var(--radius-sm); background: var(--surface-2); }
+:root .terminal-shell .fund-flow-tab { padding: 3px 10px; border: 1px solid transparent; border-radius: calc(var(--radius-sm) - 2px); background: transparent; color: var(--ink-2); font-size: var(--fs-xs); font-weight: var(--fw-medium); cursor: pointer; white-space: nowrap; transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease; }
+:root .terminal-shell .fund-flow-tab:hover { color: var(--ink-1); background: var(--surface-1); }
+:root .terminal-shell .fund-flow-tab.active { background: var(--surface-1); border-color: var(--accent); color: var(--accent); font-weight: var(--fw-semibold); }
+:root .terminal-shell .fund-flow-tools { display: inline-flex; align-items: center; gap: 6px; }
+:root .terminal-shell .fund-flow-tools .spin { animation: hot-sector-spin 0.8s linear infinite; }
+
+:root .terminal-shell .fund-flow-overview { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.35fr); gap: 10px 14px; padding: 9px 12px; border: 1px solid var(--line-1); border-radius: var(--radius-md); background: var(--surface-2); align-items: center; min-width: 0; }
+:root .terminal-shell .fund-flow-main-kpi { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-variant-numeric: tabular-nums; }
+:root .terminal-shell .fund-flow-main-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+:root .terminal-shell .fund-flow-main-head .label { font-size: var(--fs-xs); color: var(--ink-2); font-weight: var(--fw-medium); }
+:root .terminal-shell .fund-flow-main-head .val { font-size: 19px; line-height: 1.1; font-weight: var(--fw-bold, 700); letter-spacing: -0.02em; }
+:root .terminal-shell .fund-flow-main-head .val.up { color: var(--up); }
+:root .terminal-shell .fund-flow-main-head .val.down { color: var(--down); }
+:root .terminal-shell .fund-flow-main-head .amt { margin-left: auto; font-size: var(--fs-2xs); color: var(--ink-3); }
+:root .terminal-shell .fund-flow-ratio-wrap { display: grid; grid-template-columns: auto minmax(60px, 1fr) auto; align-items: center; gap: 8px; font-size: 11px; }
+:root .terminal-shell .fund-flow-ratio-wrap .in { color: var(--up); white-space: nowrap; }
+:root .terminal-shell .fund-flow-ratio-wrap .out { color: var(--down); white-space: nowrap; }
+:root .terminal-shell .fund-flow-ratio-bar { display: flex; height: 7px; border-radius: var(--radius-full); background: var(--surface-3); overflow: hidden; }
+:root .terminal-shell .fund-flow-ratio-bar .up { display: block; background: var(--up); }
+:root .terminal-shell .fund-flow-ratio-bar .down { display: block; background: var(--down); }
+
+:root .terminal-shell .fund-flow-tiers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; min-width: 0; }
+:root .terminal-shell .fund-flow-tier { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border: 1px solid var(--line-1); border-radius: var(--radius-sm); background: var(--surface-1); font-variant-numeric: tabular-nums; min-width: 0; }
+:root .terminal-shell .fund-flow-tier span { font-size: 10px; color: var(--ink-3); }
+:root .terminal-shell .fund-flow-tier b { font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root .terminal-shell .fund-flow-tier.tone-up b { color: var(--up); }
+:root .terminal-shell .fund-flow-tier.tone-down b { color: var(--down); }
+:root .terminal-shell .fund-flow-tier small { font-size: 10px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+:root .terminal-shell .fund-flow-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; min-width: 0; }
+:root .terminal-shell .fund-flow-col { display: flex; flex-direction: column; gap: 4px; padding: 9px 11px; border: 1px solid var(--line-1); border-radius: var(--radius-md); background: var(--surface-2); min-width: 0; }
+:root .terminal-shell .fund-flow-col.is-in { border-top: 2px solid var(--up); }
+:root .terminal-shell .fund-flow-col.is-out { border-top: 2px solid var(--down); }
+:root .terminal-shell .fund-flow-col-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 5px; border-bottom: 1px solid var(--line-1); }
+:root .terminal-shell .fund-flow-col-title { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); }
+:root .terminal-shell .fund-flow-col-title.up { color: var(--up); }
+:root .terminal-shell .fund-flow-col-title.down { color: var(--down); }
+:root .terminal-shell .fund-flow-col-hint { font-size: 10px; color: var(--ink-3); }
+:root .terminal-shell .fund-flow-empty { padding: 14px 0; text-align: center; font-size: var(--fs-xs); color: var(--ink-3); }
+
+:root .terminal-shell .fund-flow-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+:root .terminal-shell .fund-flow-row { display: flex; flex-direction: column; gap: 3px; padding: 6px 2px; border-bottom: 1px solid var(--line-1); font-variant-numeric: tabular-nums; min-width: 0; }
+:root .terminal-shell .fund-flow-row:last-child { border-bottom: 0; }
+:root .terminal-shell .fund-flow-row-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+:root .terminal-shell .fund-flow-name { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: baseline; gap: 5px; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
+:root .terminal-shell .fund-flow-name b { color: var(--ink-1); font-size: var(--fs-xs); font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root .terminal-shell .fund-flow-name small { color: var(--ink-3); font-size: 10px; flex: 0 0 auto; }
+:root .terminal-shell .fund-flow-name:hover b { color: var(--accent); text-decoration: underline; }
+:root .terminal-shell .fund-flow-pct { flex: 0 0 auto; font-size: var(--fs-xs); font-weight: var(--fw-medium); min-width: 52px; text-align: right; color: var(--ink-2); }
+:root .terminal-shell .fund-flow-pct.up { color: var(--up); }
+:root .terminal-shell .fund-flow-pct.down { color: var(--down); }
+:root .terminal-shell .fund-flow-bar-track { flex: 0 0 64px; height: 6px; border-radius: var(--radius-full); background: var(--surface-3); overflow: hidden; }
+:root .terminal-shell .fund-flow-bar-track i { display: block; height: 100%; border-radius: var(--radius-full); }
+:root .terminal-shell .fund-flow-bar-track i.up { background: var(--up); }
+:root .terminal-shell .fund-flow-bar-track i.down { background: var(--down); }
+:root .terminal-shell .fund-flow-net { flex: 0 0 68px; text-align: right; font-size: var(--fs-xs); font-weight: var(--fw-bold, 700); white-space: nowrap; }
+:root .terminal-shell .fund-flow-net.up { color: var(--up); }
+:root .terminal-shell .fund-flow-net.down { color: var(--down); }
+
+:root .terminal-shell .fund-flow-row-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 24px; font-size: 11px; color: var(--ink-3); min-width: 0; }
+:root .terminal-shell .fund-flow-io-nums { white-space: nowrap; }
+:root .terminal-shell .fund-flow-io-nums em { font-style: normal; color: var(--ink-2); }
+:root .terminal-shell .fund-flow-extra { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root .terminal-shell .fund-flow-leader-btn { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; color: var(--ink-3); font-size: 11px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root .terminal-shell .fund-flow-leader-btn b { color: var(--ink-1); font-weight: var(--fw-medium); }
+:root .terminal-shell .fund-flow-leader-btn em { font-style: normal; font-weight: var(--fw-semibold); }
+:root .terminal-shell .fund-flow-leader-btn em.up { color: var(--up); }
+:root .terminal-shell .fund-flow-leader-btn em.down { color: var(--down); }
+:root .terminal-shell .fund-flow-leader-btn:hover b { color: var(--accent); text-decoration: underline; }
+
+@media (max-width: 1120px) {
+  :root .terminal-shell .fund-flow-overview { grid-template-columns: minmax(0, 1fr); }
+  :root .terminal-shell .fund-flow-split { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  :root .terminal-shell .fund-flow-tiers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :root .terminal-shell .fund-flow-bar-track { display: none; }
+}

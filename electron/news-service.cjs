@@ -669,7 +669,7 @@ function findMatchedQuote(item, liveQuotes) {
     if (!code) continue;
     const direct = !Array.isArray(liveQuotes) ? liveQuotes[code] : null;
     const found = direct || rows.find(row => String(row?.code || "") === code);
-    if (found && Number.isFinite(Number(found.changePct))) return found;
+    if (found && found.changePct !== null && found.changePct !== undefined && found.changePct !== "" && Number.isFinite(Number(found.changePct))) return found;
   }
   return null;
 }
@@ -782,8 +782,12 @@ function buildNewsImpactPromptInput(item = {}, input = {}) {
       .slice(0, 6),
     sectorStrength: (Array.isArray(input.sectorStrength) ? input.sectorStrength : []).slice(0, 5).map(sec => ({
       name: String(sec?.name || "").slice(0, 12),
-      changePct: Number.isFinite(Number(sec?.changePct)) ? Number(Number(sec.changePct).toFixed(2)) : null,
-      score: Number.isFinite(Number(sec?.strengthScore ?? sec?.score)) ? Math.round(Number(sec.strengthScore ?? sec.score)) : null
+      changePct: sec?.changePct !== null && sec?.changePct !== undefined && sec?.changePct !== "" && Number.isFinite(Number(sec.changePct))
+        ? Number(Number(sec.changePct).toFixed(2))
+        : null,
+      score: (sec?.strengthScore ?? sec?.score) !== null && (sec?.strengthScore ?? sec?.score) !== undefined && (sec?.strengthScore ?? sec?.score) !== "" && Number.isFinite(Number(sec.strengthScore ?? sec.score))
+        ? Math.round(Number(sec.strengthScore ?? sec.score))
+        : null
     }))
   };
 }

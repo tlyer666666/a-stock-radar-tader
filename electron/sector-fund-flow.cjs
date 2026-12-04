@@ -2,6 +2,8 @@
 const { BoundedCache } = require('./bounded-cache.cjs');
 
 const ORIGINS = ['https://push2.eastmoney.com/api/qt', 'https://push2delay.eastmoney.com/api/qt'];
+const EAST_COOLDOWN_MS = 5 * 60_000;
+const LOCAL_TRANSPORT_CODES = new Set(['QUEUE_FULL', 'QUEUE_TIMEOUT', 'RESPONSE_TOO_LARGE']);
 const numberOrNull = value => {
   if (typeof value !== 'number' && typeof value !== 'string') return null;
   if (typeof value === 'string' && !value.trim()) return null;
@@ -16,15 +18,53 @@ const shanghaiDate = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 10)
  * 板块成分的「主力净流入」，同一个请求顺带取实时行情（最新价、涨跌幅、成交额、换手、昨收）。
  * 同花顺成分页在集合竞价和开盘前后显示的还是上一交易日的成交额/换手，所以行情以这里为准：
  * 东方财富返回的更新时间是今天时，用它覆盖成分页的数值，并标注行情时间。
+ * 东方财富列表通道不可用时，如提供了腾讯批量行情回调，仍补齐成分股实时行情（主力净流入保持不可用，不编造）。
  */
-function createSectorFundFlowSource({ fetchJson, runtime, identify, now = Date.now }) {
+function createSectorFundFlowSource({ fetchJson, readQuoteFallback = null, runtime, identify, now = Date.now }) {
   const cache = new BoundedCache({ maxEntries: 128, maxBytes: 1024 * 1024, now });
+  let consecutiveOutages = 0;
+  let eastmoneyDownUntil = 0;
+
+  async function fallbackBatch(securities, signal) {
+    if (typeof readQuoteFallback !== 'function' || !securities.length) return null;
+    const res = await readQuoteFallback(securities, signal);
+    const quotes = res?.quotes;
+    const checkedAt = new Date(now()).toISOString();
+    const rows = [];
+    for (const sec of securities) {
+      const q = quotes instanceof Map ? quotes.get(sec.code) : quotes?.[sec.code];
+      const latest = numberOrNull(q?.latest);
+      if (latest === null || !(latest > 0)) continue;
+      const asOf = typeof q?.quoteAt === 'string' && Number.isFinite(Date.parse(q.quoteAt)) ? q.quoteAt : null;
+      rows.push([sec.secid, {
+        quote: {
+          latest,
+          changePct: numberOrNull(q.changePct),
+          amount: numberOrNull(q.amount),
+          turnover: numberOrNull(q.turnover),
+          preClose: numberOrNull(q.preClose),
+          high: numberOrNull(q.high),
+          low: numberOrNull(q.low),
+          open: numberOrNull(q.open),
+          asOf,
+          source: '腾讯实时行情'
+        }
+      }]);
+    }
+    return rows.length ? { rows, checkedAt } : null;
+  }
+
   async function batch(securities, forceRefresh) {
     const key = securities.map(item => item.secid).join(',');
     return runtime.cached(cache, key, 60000, async () => {
       const requested = new Set(securities.map(item => item.secid));
       const callerSignal = runtime.signal();
       const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(6000)]);
+      const skipEastmoney = !forceRefresh && eastmoneyDownUntil > now() && typeof readQuoteFallback === 'function';
+      if (skipEastmoney) {
+        const fb = await fallbackBatch(securities, signal).catch(() => { callerSignal.throwIfAborted(); return null; });
+        if (fb) return fb;
+      }
       let lastError;
       for (let index = 0; index < ORIGINS.length; index++) {
         try {
@@ -54,13 +94,19 @@ function createSectorFundFlowSource({ fetchJson, runtime, identify, now = Date.n
               ...(latest !== null && latest > 0 ? { quote: { latest, changePct: numberOrNull(raw.f3), amount: numberOrNull(raw.f6), turnover: numberOrNull(raw.f8),
                 preClose: numberOrNull(raw.f18), high: numberOrNull(raw.f15), low: numberOrNull(raw.f16), open: numberOrNull(raw.f17), asOf, source } } : {}) });
           }
+          consecutiveOutages = 0;
+          eastmoneyDownUntil = 0;
           return { rows: [...rows.entries()], checkedAt };
         } catch (error) {
           callerSignal.throwIfAborted();
-          if (['QUEUE_FULL', 'QUEUE_TIMEOUT', 'RESPONSE_TOO_LARGE'].includes(error?.code)) throw error;
+          if (LOCAL_TRANSPORT_CODES.has(error?.code)) throw error;
           lastError = error;
         }
       }
+      consecutiveOutages += 1;
+      if (consecutiveOutages >= 2) eastmoneyDownUntil = now() + EAST_COOLDOWN_MS;
+      const fb = await fallbackBatch(securities, signal).catch(() => { callerSignal.throwIfAborted(); return null; });
+      if (fb) return fb;
       throw lastError || new Error('个股资金源暂不可用');
     }, { forceRefresh, shouldCache: value => value.rows.length > 0 });
   }

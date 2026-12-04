@@ -4,11 +4,11 @@ export type SignalAction = "buy" | "add" | "hold" | "reduce" | "sell" | "watch" 
 export type SignalHorizon = "1d" | "3d" | "5d" | "10d" | "swing";
 export type SignalStatus = "active" | "expired" | "invalidated" | "closed";
 export type SignalOutcome =
-  | { status: "done"; verdict: "hit" | "miss" | "neutral"; returnPct: number | null; maxAdversePct: number | null; stopHit: boolean; targetHit: boolean; endDate: string; endClose: number | null; startPrice: number }
+  | { status: "done"; verdict: "hit" | "miss" | "neutral"; returnPct: number | null; maxAdversePct: number | null; stopHit: boolean; targetHit: boolean; triggered?: boolean | undefined; endDate: string; endClose: number | null; startPrice: number }
   | { status: "unable"; reason: string };
 
 export type SignalMeta = {
-  analysisMode?: "deep" | "quick" | undefined;
+  analysisMode?: "roundtable" | "deep" | "quick" | undefined;
   rrRatio?: number | null | undefined;
   regime?: string | undefined;
 };
@@ -48,7 +48,8 @@ export type DecisionSignalList = { signals: DecisionSignal[]; stats: SignalStats
 export type MessageDecision = {
   id: string; action: SignalAction; actionLabel: string; horizon: SignalHorizon; horizonLabel: string;
   entryLow: number | null; entryHigh: number | null; stopLoss: number | null; targetPrice: number | null;
-  invalidation: string; watch: string[]; guardrail: string; expiresAt: string; created: boolean;
+  invalidation: string; reason?: string | undefined; rrRatio?: number | null | undefined;
+  watch: string[]; guardrail: string; expiresAt: string; created: boolean;
 };
 
 export const ACTION_LABEL: Record<SignalAction, string> = { buy: "买入", add: "加仓", hold: "持有", reduce: "减仓", sell: "卖出", watch: "观望", avoid: "回避" };
@@ -63,6 +64,40 @@ export function actionTone(action: SignalAction): "up" | "down" | "muted" {
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const price = (value: number | null) => !finite(value) ? "--" : String(Number(value.toFixed(value < 10 ? 3 : 2)));
+
+/** 区分「CIO 明确挂低吸位的等待（等低吸）」与「无买点或因风控护栏降级的普通观望」。 */
+export function isLimitWatchSignal(signal: Pick<DecisionSignal, "action" | "entryLow" | "entryHigh" | "stopLoss" | "guardrail">): boolean {
+  const entry = finite(signal.entryLow) && signal.entryLow > 0
+    ? signal.entryLow
+    : (finite(signal.entryHigh) && signal.entryHigh > 0 ? signal.entryHigh : null);
+  return signal.action === "watch"
+    && !signal.guardrail
+    && entry !== null
+    && finite(signal.stopLoss)
+    && signal.stopLoss > 0
+    && signal.stopLoss < entry;
+}
+
+export function displayActionLabel(signal: Pick<DecisionSignal, "action" | "entryLow" | "entryHigh" | "stopLoss" | "guardrail">): string {
+  return isLimitWatchSignal(signal) ? "等低吸" : ACTION_LABEL[signal.action];
+}
+
+export function displayActionTone(signal: Pick<DecisionSignal, "action" | "entryLow" | "entryHigh" | "stopLoss" | "guardrail">): "up" | "down" | "limit" | "muted" {
+  return isLimitWatchSignal(signal) ? "limit" : actionTone(signal.action);
+}
+
+/** 计算计划本身的盈亏比文本（如 "R:R 6.2:1"），用于建议卡与表格展示。 */
+export function planRrText(signal: Pick<DecisionSignal, "entryLow" | "entryHigh" | "stopLoss" | "targetPrice"> & { rrRatio?: number | null | undefined }): string {
+  if (finite(signal.rrRatio) && signal.rrRatio > 0) return `R:R ${signal.rrRatio.toFixed(1)}:1`;
+  const low = finite(signal.entryLow) && signal.entryLow > 0 ? signal.entryLow : null;
+  const high = finite(signal.entryHigh) && signal.entryHigh > 0 ? signal.entryHigh : null;
+  const entry = low !== null && high !== null ? (low + high) / 2 : (low ?? high);
+  if (entry !== null && finite(signal.stopLoss) && signal.stopLoss > 0 && finite(signal.targetPrice) && signal.targetPrice > entry && entry > signal.stopLoss) {
+    const rr = (signal.targetPrice - entry) / (entry - signal.stopLoss);
+    if (Number.isFinite(rr) && rr > 0 && rr < 50) return `R:R ${rr.toFixed(1)}:1`;
+  }
+  return "";
+}
 
 /** 「入场 10.2–10.5 · 止损 9.8 · 目标 11.6」；全都没有时返回空字符串。 */
 export function planText(signal: Pick<DecisionSignal, "entryLow" | "entryHigh" | "stopLoss" | "targetPrice">): string {
@@ -80,7 +115,9 @@ export function planText(signal: Pick<DecisionSignal, "entryLow" | "entryHigh" |
 
 export function outcomeText(outcome: SignalOutcome | undefined): { text: string; tone: "good" | "bad" | "muted" } {
   if (!outcome) return { text: "待评", tone: "muted" };
-  if (outcome.status === "unable") return { text: "不评", tone: "muted" };
+  if (outcome.status === "unable") {
+    return outcome.reason === "未回踩到低吸区" ? { text: "未到价", tone: "muted" } : { text: "不评", tone: "muted" };
+  }
   const pct = !finite(outcome.returnPct) ? "" : ` ${outcome.returnPct > 0 ? "+" : ""}${outcome.returnPct.toFixed(1)}%`;
   if (outcome.verdict === "hit") return { text: `对${pct}`, tone: "good" };
   if (outcome.verdict === "miss") return { text: `${outcome.stopHit ? "破止损" : "错"}${pct}`, tone: "bad" };
@@ -111,7 +148,8 @@ export function signalMetaText(meta: SignalMeta | undefined): string {
   const parts: string[] = [];
   if (finite(meta.rrRatio) && meta.rrRatio > 0) parts.push(`R:R ${meta.rrRatio.toFixed(1)}:1`);
   if (meta.regime) parts.push(`大盘${meta.regime}`);
-  if (meta.analysisMode === "deep") parts.push("深度");
+  if (meta.analysisMode === "roundtable") parts.push("专家圆桌");
+  else if (meta.analysisMode === "deep") parts.push("深度");
   return parts.join(" · ");
 }
 

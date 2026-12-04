@@ -234,7 +234,10 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
   }
   function boardView(board, codes) {
     if (!board) return null;
-    if (!codes?.length) return board;
+    if (!Array.isArray(codes)) return board;
+    if (!codes.length) {
+      return { ...board, items: [], evaluated: 0, ...(Array.isArray(board.profiles) ? { profiles: [] } : {}) };
+    }
     const wanted = new Set(codes);
     const items = (board.items || []).filter(item => wanted.has(item.code));
     const profiles = Array.isArray(board.profiles) ? board.profiles.filter(item => wanted.has(item.code)) : undefined;
@@ -305,10 +308,13 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
    * 用当前模型和要求逐日找，找到就返回（换了模型或要求则视为没有）。
    */
   function latestCached(kind, codes) {
-    const wanted = [...new Set((codes || []).map(String))].sort().join(",");
+    if (Array.isArray(codes) && codes.length === 0) return null;
+    const wanted = Array.isArray(codes) ? [...new Set(codes.map(String))].sort().join(",") : "";
     const dates = [...new Set(readEntries().filter(entry => entry.kind === kind).map(entry => String(entry.value?.asOfDate || "")).filter(Boolean))].sort().reverse();
     for (const asOfDate of dates) {
-      const input = { asOfDate, picks: wanted.split(",").filter(Boolean).map(code => ({ code })) };
+      const input = Array.isArray(codes)
+        ? { asOfDate, picks: wanted.split(",").filter(Boolean).map(code => ({ code })) }
+        : { asOfDate };
       const hit = cachedScores(kind, input);
       if (hit) return hit;
     }
@@ -484,8 +490,13 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
       const outcomeMap = outcomesByDate.get(asOfDate) || {};
       const modelLabel = String(value.profileName || value.model || "未命名模型");
       const modelSub = value.profileName && value.model && value.profileName !== value.model ? String(value.model) : "";
-      const frameworkLabel = String(value.framework?.name || "经典评分框架");
-      const frameworkId = String(value.framework?.id || "default");
+      const rawFw = value.framework;
+      const frameworkLabel = typeof rawFw === "string" && rawFw.trim()
+        ? rawFw.trim()
+        : String(rawFw?.name || "经典评分框架");
+      const frameworkId = typeof rawFw === "string" && rawFw.trim()
+        ? rawFw.trim()
+        : String(rawFw?.id || frameworkLabel || "default");
       const cycleLabel = cycleByDate.get(asOfDate) || "未市场复盘";
 
       for (const item of value.items || []) {
@@ -552,13 +563,12 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
           ...(bucket.sublabel ? { sublabel: bucket.sublabel } : {}),
           totalScored: bucket.totalScored,
           sampleCount: evaluatedCount,
+          highScoreEvaluated: bucket.highScoreEvaluated,
           highScoreMisses: bucket.highScoreMisses,
           missRatePct:
             bucket.highScoreEvaluated > 0
               ? Math.round((bucket.highScoreMisses / bucket.highScoreEvaluated) * 100)
-              : evaluatedCount > 0
-                ? 0
-                : null,
+              : null,
           avgDrawdownPct: stats?.avgDrawdownPct ?? null,
           stopHits: stats?.stopHits ?? 0,
           stopHitRatePct: stats?.stopHitRatePct ?? null,
@@ -607,7 +617,7 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
       if (regimeInsights.length >= 2) break;
     }
     for (const cyc of cycleBuckets) {
-      if (cyc.label !== "未市场复盘" && cyc.sampleCount >= 3 && cyc.missRatePct !== null && cyc.missRatePct >= 50) {
+      if (cyc.label !== "未市场复盘" && cyc.highScoreEvaluated >= 3 && cyc.missRatePct !== null && cyc.missRatePct >= 50) {
         regimeInsights.push(`[周期归因] 「${cyc.label}」阶段高分股失手率达 ${cyc.missRatePct}%，该周期须收紧追高并抬高赔率门槛`);
         break;
       }
@@ -745,7 +755,7 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
 
   const service = {
     // skills：复盘技能（由主进程按当次数据源创建）；有技能时 AI 会自主调用技能再写复盘。
-    marketReview: ({ snapshot, force, skills, onProgress } = {}, snap, options = {}) => keyedReview("market", String(snapshot?.date || ""), "", force === true,
+    marketReview: ({ snapshot, force, skills, deepReport = false, onProgress } = {}, snap, options = {}) => keyedReview("market", String(snapshot?.date || ""), "", force === true,
       async (review, instructions, flightOptions) => {
         const lb = snapshot && !snapshot.previousLookback ? latestLookbackUpTo(snapshot?.date) : null;
         const recentSelectionLessons = snapshot && !snapshot.recentSelectionLessons ? await recentMissLessons(String(snapshot?.date || ""), 4) : [];
@@ -754,7 +764,7 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
           ...(lb ? { previousLookback: { date: lb.asOfDate, hitRatePct: lb.hitRatePct, summary: lb.summary, lessons: lb.lessons } } : {}),
           ...(recentSelectionLessons.length ? { recentSelectionLessons } : {})
         } : snapshot;
-        return review.marketReview({ snapshot: enriched, instructions, skills, onProgress }, flightOptions);
+        return review.marketReview({ snapshot: enriched, instructions, skills, deepReport, onProgress }, flightOptions);
       }, snap, options),
     outcomesLeaderboard: ({ days = 30 } = {}) => collectOutcomeStats({ days }),
     analyzeNewsImpact: async (payload = {}, snap = {}) => {
@@ -1009,10 +1019,14 @@ function combineRankings(results, input) {
     if (caps.length) score = Math.min(score, CAP_SCORE);
     const spread = scores.length > 1 ? Math.max(...values) - Math.min(...values) : 0;
     const disagreementDetail = buildDisagreementDetail(answered, spread);
-    const extras = Object.fromEntries(["trend", "volume", "keyLevels", "reason", "framework", "orchestration", "role", "bullCase", "bearCase", "falsification"]
+    const extras = Object.fromEntries(["trend", "volume", "keyLevels", "reason", "framework", "orchestration", "role", "hardAction", "bullCase", "bearCase", "falsification", "essence", "expectationGap"]
       .filter(key => typeof primary[key] === "string").map(key => [key, primary[key]]));
+    if (extras.hardAction) {
+      if (score < 40) extras.hardAction = "坚决回避";
+      else if ((score < 60 || caps.length > 0) && extras.hardAction === "现在可买") extras.hardAction = "只持不加";
+    }
     if (primary.tradePlan && typeof primary.tradePlan === "object") extras.tradePlan = primary.tradePlan;
-    for (const key of ["plays", "situation"]) if (Array.isArray(primary[key])) extras[key] = primary[key];
+    for (const key of ["plays", "situation", "expertVotes"]) if (Array.isArray(primary[key])) extras[key] = primary[key];
     if (bases.length) Object.assign(extras, { base: Math.round(bases.reduce((sum, value) => sum + value, 0) / bases.length), dims: primary.dims || [] });
     return { code: primary.code, name: primary.name, score, rating: ratingFor(score),
       highlights: primary.highlights, risks: primary.risks, nextDay: primary.nextDay, ...extras, caps,
@@ -1021,9 +1035,17 @@ function combineRankings(results, input) {
   }).sort((a, b) => Number(Boolean(a.fallback)) - Number(Boolean(b.fallback)) ||
     b.score - a.score || b.scores.length - a.scores.length || a.code.localeCompare(b.code));
   const ok = models.filter(item => item.ok);
-  const firstValue = results.find(item => item.outcome.status === "fulfilled")?.outcome.value || {};
+  const fulfilledValues = results.filter(item => item.outcome.status === "fulfilled").map(item => item.outcome.value).filter(Boolean);
+  const firstValue = fulfilledValues[0] || {};
+  const mergedProfilesMap = new Map();
+  for (const val of fulfilledValues) {
+    for (const prof of Array.isArray(val.profiles) ? val.profiles : []) {
+      if (prof?.code && !mergedProfilesMap.has(prof.code)) mergedProfilesMap.set(prof.code, prof);
+    }
+  }
+  const mergedProfiles = mergedProfilesMap.size ? [...mergedProfilesMap.values()] : undefined;
   return {
-    ...(Array.isArray(firstValue.profiles) ? { profiles: firstValue.profiles } : {}),
+    ...(mergedProfiles ? { profiles: mergedProfiles } : {}),
     ...(firstValue.profile ? { profile: firstValue.profile } : {}),
     ...(typeof firstValue.framework === "string" ? { framework: firstValue.framework } : {}),
     asOfDate: String(input?.asOfDate || firstValue.asOfDate || ""), model: ok.map(item => item.name).join(" + "),

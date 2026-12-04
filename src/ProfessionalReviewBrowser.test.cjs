@@ -30,7 +30,7 @@ before(async () => {
   </script></body></html>`;
   server = await createServer({plugins:[{name:'signal-polish-fixture',configureServer(vite){vite.middlewares.use(async(request,response,next)=>{if(!request.url.startsWith('/__signal_polish__'))return next();try{response.setHeader('Content-Type','text/html');response.end(await vite.transformIndexHtml(request.url,html));}catch(error){next(error);}});}}],server:{host:'127.0.0.1',port:0,strictPort:false},logLevel:'error'});
   await server.listen(); url=`http://127.0.0.1:${server.httpServer.address().port}/__signal_polish__`;
-  browser=await require('playwright-core').chromium.launch({executablePath:process.env.QA_CHROMIUM_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
+  browser=await require('../qa/chromium-launcher.cjs').launchHeadlessChromium();
 });
 after(async()=>{await browser?.close();await server?.close();});
 async function inPage(run,suffix='') {const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(3000);try{await page.goto(url+suffix);await run(page);assert.deepEqual(errors,[]);}finally{await page.close();}}

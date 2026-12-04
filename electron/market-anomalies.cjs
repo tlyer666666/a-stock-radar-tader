@@ -169,10 +169,11 @@ function parseAnomalyRow(raw, idx = 0) {
   };
 }
 
-function summarizeAnomalies(items, marketTotal = 0) {
+function summarizeAnomalies(items, marketTotal = null) {
+  const parsedTotal = num(marketTotal);
   const counts = {
     total: items.length,
-    marketTotal: Number.isFinite(Number(marketTotal)) && Number(marketTotal) >= 0 ? Math.round(Number(marketTotal)) : items.length,
+    marketTotal: parsedTotal !== null && parsedTotal >= items.length ? Math.round(parsedTotal) : items.length,
     surge: 0,
     bigBuy: 0,
     bigSell: 0,
@@ -287,11 +288,13 @@ function createMarketAnomalies({ fetchJson, now = () => Date.now() } = {}) {
     if (!pending || forceRefresh) {
       pending = fetchCategory(cleanCategory, cleanLimit)
         .then(value => {
-          if (cache.size >= MAX_CACHE_ENTRIES) {
-            const firstKey = cache.keys().next().value;
-            if (firstKey && firstKey !== key) cache.delete(firstKey);
+          if (cache.get(key)?.pending === pending) {
+            cache.set(key, { value, expiresAt: now() + CACHE_MS });
+            for (const [k, entry] of cache) {
+              if (cache.size <= MAX_CACHE_ENTRIES) break;
+              if (k !== key && !entry?.pending) cache.delete(k);
+            }
           }
-          cache.set(key, { value, expiresAt: now() + CACHE_MS });
           return value;
         })
         .catch(err => {
@@ -307,7 +310,7 @@ function createMarketAnomalies({ fetchJson, now = () => Date.now() } = {}) {
     return waitWithSignal(pending, signal);
   }
 
-  return { load };
+  return { load, clearCache: () => cache.clear() };
 }
 
 module.exports = {

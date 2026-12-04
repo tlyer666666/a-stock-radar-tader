@@ -11,11 +11,13 @@ import { userErrorText } from "../../userErrorText";
 type UseWorkspaceCollectionsOptions = {
   payload: AnalysisPayload | null;
   showToast: (message: string) => void;
+  privacyMask?: boolean | undefined;
 };
 
 export function useWorkspaceCollections({
   payload,
-  showToast
+  showToast,
+  privacyMask = false
 }: UseWorkspaceCollectionsOptions) {
   const [watchlist, setWatchlist] = useState<WatchItem[]>([]);
   const [holdings, setHoldings] = useState<HoldingItem[]>([]);
@@ -32,6 +34,8 @@ export function useWorkspaceCollections({
   const settingsLoaded = useRef(false);
   const settingsMountedRef = useRef(true);
   const settingsLoadRequestId = useRef(0);
+  const privacyMaskRef = useRef(Boolean(privacyMask));
+  privacyMaskRef.current = Boolean(privacyMask);
 
   const holdingsWriter = useRef<ReturnType<typeof createCollectionWriter<HoldingItem>> | null>(null);
   const settingsWriterRef = useRef<ReturnType<typeof createLatestSettingsWriter<Settings>> | null>(null);
@@ -52,6 +56,7 @@ export function useWorkspaceCollections({
       normalize: normalizeSettings,
       persist: next => window.stockApi.saveSettings(next),
       accept: saved => {
+        settingsLoadRequestId.current += 1;
         settingsRef.current = saved;
         setSettings(saved);
       }
@@ -122,6 +127,7 @@ export function useWorkspaceCollections({
     if (!settingsLoaded.current) {
       return Promise.reject(new Error("本地设置尚未成功读取，请重新加载后再保存，原配置未更改。"));
     }
+    settingsLoadRequestId.current += 1;
     return settingsWriterRef.current!(patch);
   }, []);
 
@@ -382,7 +388,10 @@ export function useWorkspaceCollections({
         } catch (ledgerError) {
           ledgerWarning = userErrorText(ledgerError, "持仓已更新，但这笔成交流水未能保存，请勿重复提交本笔交易");
         }
-        showToast(ledgerWarning ? `${feedback}；${ledgerWarning}` : feedback);
+        const visibleFeedback = privacyMaskRef.current
+          ? `${settledName} 已完成${input.side === "buy" ? "加仓" : "减仓"}记账`
+          : feedback;
+        showToast(ledgerWarning ? `${visibleFeedback}；${ledgerWarning}` : visibleFeedback);
         return true;
       }
       return false;

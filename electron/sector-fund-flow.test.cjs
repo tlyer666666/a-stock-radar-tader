@@ -5,7 +5,7 @@ const { loadServices, rebindAll } = require('../qa/service-fixture.cjs');
 
 // P0-2b 拆分后改为共享夹具：services/*.cjs 子模块每次 fixture 都是全新实例。
 // 通过 rebindAll 在各子模块声明处重绑定（sectors / backtest / limit-pool / runtime）。
-function fixture(t, members, read) {
+function fixture(t, members, read, quoteFallback = null) {
   const service = loadServices(`
     module.exports.fixture = {
       close: () => serviceRuntime.shutdown()
@@ -14,6 +14,7 @@ function fixture(t, members, read) {
   rebindAll(service, 'eastHistoryCached', async () => []);
   rebindAll(service, 'wholeMarketSnapshot', async () => ({ breadth: .5, averageReturn: 0, stockCount: 0 }));
   rebindAll(service, 'currentLadderPools', async () => ({ currentPool: [], previousPool: [], failedPool: [] }));
+  rebindAll(service, 'readSectorQuoteFallback', quoteFallback);
   rebindAll(service, 'fetchJson', read);
   t.after(() => service.fixture.close());
   return options => service.analyzeSector({ code: '881270', name: '元件', ...options });
@@ -149,4 +150,47 @@ test('live quotes from the same request replace the member page values (pre-open
   assert.equal(result.constituents[0].code, '600519', 'members are re-sorted by the live change');
   assert.equal(result.limitUps, null, 'individual live quotes cannot establish the full sector count without a complete membership/pool snapshot');
   assert.equal(result.countComplete, false);
+});
+
+test('Eastmoney outage falls back to Tencent live quotes while keeping mainNetInflow null, and cooldown skips repeated resets', async t => {
+  let eastCalls = 0, tencentCalls = 0;
+  const nowIso = new Date().toISOString();
+  const load = fixture(
+    t,
+    [member('600519', { latest: 10, changePct: 1, amount: 1e8, turnover: 1 })],
+    async () => { eastCalls += 1; throw new Error('fetch failed'); },
+    async (secs) => {
+      tencentCalls += 1;
+      return { quotes: Object.fromEntries(secs.map(sec => [sec.code, { latest: 1500, changePct: 2.5, amount: 3e9, turnover: 0.45, preClose: 1463.4, quoteAt: nowIso }])) };
+    }
+  );
+  const first = await load();
+  assert.equal(first.constituents[0].latest, 1500);
+  assert.equal(first.constituents[0].quoteStatus, 'live');
+  assert.equal(first.constituents[0].mainNetInflow, null, 'fallback never fabricates mainNetInflow');
+  assert.equal(first.fundFlow.status, 'unavailable');
+  assert.equal(tencentCalls, 1);
+  // Second forced miss engages the 5-minute Eastmoney cooldown
+  await load({ forceRefresh: true });
+  const eastAfterSecond = eastCalls;
+  assert.ok(eastAfterSecond >= 4);
+  // A third non-forced load with a fresh key skips Eastmoney during cooldown
+  const { createSectorFundFlowSource } = require('./sector-fund-flow.cjs');
+  const { createServiceRuntime } = require('./service-runtime.cjs');
+  let clock = 1000, eCalls = 0, qCalls = 0;
+  const rt = createServiceRuntime({ controller: new AbortController(), now: () => clock });
+  t.after(() => rt.shutdown());
+  const src = createSectorFundFlowSource({
+    fetchJson: async () => { eCalls += 1; throw new Error('reset'); },
+    readQuoteFallback: async (secs) => { qCalls += 1; return { quotes: Object.fromEntries(secs.map(s => [s.code, { latest: 20, changePct: 1, quoteAt: new Date(clock).toISOString() }])) }; },
+    runtime: rt,
+    identify: m => ({ code: m.code, secid: `1.${m.code}`, assetType: 'stock' }),
+    now: () => clock
+  });
+  await src.load([member('600001')]);
+  await src.load([member('600002')]);
+  const after2 = eCalls;
+  await src.load([member('600003')]);
+  assert.equal(eCalls, after2, '3rd request during 5m cooldown skips Eastmoney completely');
+  assert.equal(qCalls, 3);
 });

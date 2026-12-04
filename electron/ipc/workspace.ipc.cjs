@@ -196,7 +196,7 @@ function registerWorkspaceIpc({
     validateStore: (name, value) => Boolean(backupValidators[name]?.(value)),
     removeStore: name => {
       for (const file of [jsonPath(name), backupJsonPath(name)]) {
-        try { fs.unlinkSync(file); } catch { /* absent or already removed */ }
+        try { fs.unlinkSync(file); } catch (error) { if (error?.code !== "ENOENT") throw error; }
       }
     },
     readConfig: () => readMigratedBackupConfig(),
@@ -256,7 +256,7 @@ function registerWorkspaceIpc({
       next.folder = hit.path;
     }
     if (typeof patch.auto === "boolean") next.auto = patch.auto;
-    if (patch.keep !== undefined) next.keep = patch.keep;
+    if (typeof patch.keep === "number" || (typeof patch.keep === "string" && patch.keep.trim() !== "")) next.keep = patch.keep;
     if (typeof patch.password === "string") next.password = patch.password;
     backup.configure(next);
     return backupStatus();

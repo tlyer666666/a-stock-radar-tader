@@ -38,9 +38,10 @@ async function readThsQuote(code, signal) {
   if (!(quote.latest > 0) || !Number.isFinite(quote.changePctResolved)) throw new Error("同花顺个股行情价格或涨幅缺失");
   const quoteAsOf = String(items.updateTime || items.time || "");
   if (!/^\d{4}-\d{2}-\d{2}/.test(quoteAsOf)) throw new Error("同花顺个股行情时间缺失");
-  const turnover = Number(items["1968584"]);
+  const rawTurnover = items["1968584"];
+  const turnover = (typeof rawTurnover === "number" || (typeof rawTurnover === "string" && rawTurnover.trim() !== "")) ? Number(rawTurnover) : NaN;
   return { ...quote, code, changePct: quote.changePctResolved,
-    turnover: items["1968584"] !== "" && Number.isFinite(turnover) && turnover >= 0 ? turnover : null,
+    turnover: Number.isFinite(turnover) && turnover >= 0 ? turnover : null,
     quoteAsOf, quoteSource: "同花顺", quoteStatus: "ready", limitStatusKnown: false };
 }
 function validateRoster(roster) {
@@ -164,27 +165,27 @@ function createBeijingSectorSource({ readUniverse = loadBeijingUniverse, readQuo
     if (callerSignal?.aborted) throw callerSignal.reason;
     return snapshotFor(roster, members, rosterError, false, now);
   }
-  let runController = null;
-  let activeWaiters = new Set();
+  let activeRun = null;
 
-  function attachCallerSignal(promise, signal) {
+  function attachCallerSignal(promise, signal, run) {
+    const targetRun = run;
     if (!signal) {
       const token = {};
-      activeWaiters.add(token);
-      return promise.finally(() => activeWaiters.delete(token));
+      targetRun?.waiters.add(token);
+      return promise.finally(() => targetRun?.waiters.delete(token));
     }
     signal.throwIfAborted();
     return new Promise((resolve, reject) => {
-      const token = signal;
-      activeWaiters.add(token);
+      const token = {};
+      targetRun?.waiters.add(token);
       const cleanup = () => {
-        activeWaiters.delete(token);
+        targetRun?.waiters.delete(token);
         signal.removeEventListener("abort", onAbort);
       };
       const onAbort = () => {
         cleanup();
-        if (activeWaiters.size === 0 && runController) {
-          runController.abort(signal.reason);
+        if (targetRun && targetRun.waiters.size === 0) {
+          targetRun.controller.abort(signal.reason);
         }
         reject(signal.reason || new DOMException("Aborted", "AbortError"));
       };
@@ -196,38 +197,38 @@ function createBeijingSectorSource({ readUniverse = loadBeijingUniverse, readQuo
     });
   }
 
-  return {
-    async load({ forceRefresh = false, signal, waitForQuotes = true } = {}) {
-      signal?.throwIfAborted();
-      if (pending) {
-        if (forceRefresh && !pendingForced) {
-          try { await attachCallerSignal(pending, signal); } catch { signal?.throwIfAborted(); }
-          cached = null;
-          return this.load({ forceRefresh: true, signal, waitForQuotes });
-        }
-        return attachCallerSignal(waitForQuotes ? pending : progress ? Promise.resolve(progress) : ready, signal);
+  async function load({ forceRefresh = false, signal, waitForQuotes = true } = {}) {
+    signal?.throwIfAborted();
+    if (pending) {
+      if (forceRefresh && !pendingForced) {
+        try { await attachCallerSignal(pending, signal, activeRun); } catch { signal?.throwIfAborted(); }
+        cached = null;
+        return load({ forceRefresh: true, signal, waitForQuotes });
       }
-      if (!forceRefresh && cached && cached.expiresAt > now()) return cached.value;
-      runController = new AbortController();
-      activeWaiters = new Set();
-      const boundedSignal = AbortSignal.any([runController.signal, AbortSignal.timeout(timeoutMs)]);
-      progress = null;
-      let resolveReady, rejectReady;
-      ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
-      ready.catch(() => {});
-      const request = fetchSnapshot(boundedSignal, runController.signal, value => { progress = value; resolveReady(value); }).then(value => {
-        cached = { value, expiresAt: now() + (value.complete && value.quoteCoverage.complete ? 60000 : 15000) };
-        progress = value;
-        return value;
-      }, error => { rejectReady(error); throw error; });
-      pending = request;
-      pendingForced = Boolean(forceRefresh);
-      request.then(
-        () => { if (pending === request) { pending = null; pendingForced = false; runController = null; } },
-        () => { if (pending === request) { pending = null; pendingForced = false; runController = null; } }
-      );
-      return attachCallerSignal(waitForQuotes ? request : progress ? Promise.resolve(progress) : ready, signal);
+      return attachCallerSignal(waitForQuotes ? pending : progress ? Promise.resolve(progress) : ready, signal, activeRun);
     }
-  };
+    if (!forceRefresh && cached && cached.expiresAt > now()) return cached.value;
+    const run = { controller: new AbortController(), waiters: new Set() };
+    activeRun = run;
+    const boundedSignal = AbortSignal.any([run.controller.signal, AbortSignal.timeout(timeoutMs)]);
+    progress = null;
+    let resolveReady, rejectReady;
+    ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
+    ready.catch(() => {});
+    const request = fetchSnapshot(boundedSignal, run.controller.signal, value => { progress = value; resolveReady(value); }).then(value => {
+      cached = { value, expiresAt: now() + (value.complete && value.quoteCoverage.complete ? 60000 : 15000) };
+      progress = value;
+      return value;
+    }, error => { rejectReady(error); throw error; });
+    pending = request;
+    pendingForced = Boolean(forceRefresh);
+    request.then(
+      () => { if (pending === request) { pending = null; pendingForced = false; activeRun = null; } },
+      () => { if (pending === request) { pending = null; pendingForced = false; activeRun = null; } }
+    );
+    return attachCallerSignal(waitForQuotes ? request : progress ? Promise.resolve(progress) : ready, signal, run);
+  }
+
+  return { load };
 }
 module.exports = { BEIJING_BOARD, isBeijingSector, normalizeMembers, summarize, readThsQuote, validateRoster, createBeijingSectorSource };

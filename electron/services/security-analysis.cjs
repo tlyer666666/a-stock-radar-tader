@@ -3,6 +3,7 @@
 // services.cjs 通过顶部解构回本模块并继续按原契约 re-export，勿在这里引入
 // 对 services.cjs 的反向依赖。
 const { priceLimitRate, upperLimitPrice, isLimitUpBar } = require("../price-limit-rules.cjs");
+const { priceBasisIssueAt } = require("../quant-history-safety.cjs");
 const { DEFAULT_COSTS, roundTripBps } = require("../backtest-costs.cjs");
 const { anchoredVwap } = require("../market-history-rules.cjs");
 const { computePatternStrategies, scoreFirstBoardQuality, computeRegimeWeightProfile } = require("../strategy-intelligence.cjs");
@@ -402,7 +403,10 @@ function analyzeHistory(
   const volumeRatio = avgVol5 ? comparableVolume(latest) / (sessionVolumeFraction * avgVol5) : 0;
   const avgTurn20 = average(history.slice(-21, -1).map((x) => x.turnover).filter((v) => Number.isFinite(v) && v > 0));
   const latestTurnover = finiteOrNull(latest.turnover);
-  const relativeTurnover = avgTurn20 && latestTurnover !== null && latestTurnover > 0 ? latestTurnover / avgTurn20 : null;
+  const projectedLatestTurnover = latestTurnover !== null && latestTurnover > 0
+    ? latestTurnover / sessionVolumeFraction
+    : null;
+  const relativeTurnover = avgTurn20 && projectedLatestTurnover !== null ? projectedLatestTurnover / avgTurn20 : null;
   const maxDrawdown = limitEvent
     ? ((limitEvent.close - minLow) / limitEvent.close) * 100
     : 0;
@@ -943,7 +947,8 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
     marketSnapshot,
     ladderPools,
     replayHistory,
-    replayBenchmarkHistory
+    replayBenchmarkHistory,
+    dataFederation
   ] = await Promise.all([
     isStockAsset ? announcements(security.code).catch(() => null) : Promise.resolve([]),
     marketEmotionSnapshot(settings).catch(() => null),
@@ -971,21 +976,60 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
           30 * 60 * 1000,
           settings
         ).catch(() => [])
-      : Promise.resolve([])
+      : Promise.resolve([]),
+    quoteFederation(security, core, settings).catch(() => {
+      const providerMeta = quoteProviderMeta(core.actualProvider);
+      return buildQuoteConsensus([
+        sourceFromQuote(providerMeta.id, providerMeta.name, core.quote, {
+          kind: providerMeta.kind,
+          role: core.actualProvider === "ths" ? "主数据源" : "故障接力",
+          latencyMs: core.providerLatencyMs
+        })
+      ]);
+    })
   ]);
   const safeReplayHistory = Array.isArray(replayHistory) && replayHistory.length && Number(replayHistory.actualAdjustment ?? 0) === 0
     ? replayHistory
     : (Array.isArray(core.history) && Number(core.history.actualAdjustment ?? 1) === 0 ? core.history : []);
-  const dataFederation = await quoteFederation(security, core, settings).catch(() => {
-    const providerMeta = quoteProviderMeta(core.actualProvider);
-    return buildQuoteConsensus([
-      sourceFromQuote(providerMeta.id, providerMeta.name, core.quote, {
-        kind: providerMeta.kind,
-        role: core.actualProvider === "ths" ? "主数据源" : "故障接力",
-        latencyMs: core.providerLatencyMs
-      })
-    ]);
-  });
+  const sanitizeIndicatorHistory = (rows) => {
+    if (!Array.isArray(rows) || rows.length < 2 || Number(rows.actualAdjustment ?? 1) !== 0) {
+      return { rows, basisTruncated: false };
+    }
+    let factor = 1;
+    let cutFrom = 0;
+    const adjusted = rows.map((row) => ({ ...row }));
+    for (let i = adjusted.length - 1; i >= 1; i -= 1) {
+      const curr = adjusted[i];
+      const prev = adjusted[i - 1];
+      const prevClose = Number(prev?.close);
+      const refClose = finiteOrNull(curr?.preClose) ?? finiteOrNull(curr?.previousClose);
+      if (refClose !== null && refClose > 0 && prevClose > 0 && Math.abs(refClose / prevClose - 1) > 0.002) {
+        factor *= refClose / prevClose;
+      } else {
+        const issue = priceBasisIssueAt(rows, i, security.code, core.quote?.name || security.name || "");
+        if (issue) {
+          cutFrom = i;
+          break;
+        }
+      }
+      if (Math.abs(factor - 1) > 1e-6) {
+        prev.open = roundPrice(Number(prev.open) * factor);
+        prev.high = roundPrice(Number(prev.high) * factor);
+        prev.low = roundPrice(Number(prev.low) * factor);
+        prev.close = roundPrice(prevClose * factor);
+      }
+    }
+    if (cutFrom > 0 && adjusted.length - cutFrom >= 5) {
+      return { rows: adjusted.slice(cutFrom), basisTruncated: true };
+    }
+    return { rows: adjusted, basisTruncated: false };
+  };
+  const sanitizedIndicator = sanitizeIndicatorHistory(core.history);
+  const indicatorHistory = sanitizedIndicator.rows;
+  if (sanitizedIndicator.basisTruncated) {
+    const notice = "前复权源暂不可用，已截断除权断点前的未复权日线以避免均线与止损失真";
+    core.warning = core.warning ? `${core.warning}；${notice}` : notice;
+  }
   const sector = isStockAsset
     ? await sectorStrength(core.quote.industry, {
         marketBreadth: marketSnapshot.breadth,
@@ -1000,7 +1044,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
   const analysis = analyzeHistory(
     security,
     core.quote,
-    core.history,
+    indicatorHistory,
     sector,
     marketEmotion,
     replayBenchmarkHistory,
@@ -1202,8 +1246,21 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
   analysis.risks = Array.isArray(analysis.risks) ? analysis.risks : [];
   const rawExternal = options?.externalFactorSnapshots ?? settings?.externalFactorSnapshots;
   const externalSnapshots = rawExternal && typeof rawExternal === "object" ? rawExternal : null;
+  const completedReplayHistory = (() => {
+    if (!Array.isArray(safeReplayHistory) || !safeReplayHistory.length) return safeReplayHistory;
+    try {
+      const cnNow = new Date(Date.now() + 8 * 3600 * 1000);
+      const day = cnNow.getUTCDay();
+      const minutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes();
+      const todayCn = cnNow.toISOString().slice(0, 10);
+      if (day >= 1 && day <= 5 && minutes >= 9 * 60 + 15 && minutes < 15 * 60 && String(safeReplayHistory.at(-1)?.date || "").slice(0, 10) === todayCn) {
+        return safeReplayHistory.slice(0, -1);
+      }
+    } catch { /* ignore */ }
+    return safeReplayHistory;
+  })();
   analysis.historicalStats = await buildHistoricalStrategyStatsInWorker(
-    safeReplayHistory,
+    completedReplayHistory,
     security.code,
     core.quote.name,
     selectedIds,

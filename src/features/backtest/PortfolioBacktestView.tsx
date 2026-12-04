@@ -23,7 +23,7 @@ import {
   WalletCards,
   X
 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { loadSafeLocalJson, saveSafeLocalJson } from "../../safeStorage";
 import { userErrorText } from "../../userErrorText";
 
@@ -625,6 +625,7 @@ function EquityCurve({ points, startingCapital }: { points: EquityPoint[]; start
   const start = points[0]?.equity ?? startingCapital ?? 0;
   const finish = points.at(-1)?.equity || start;
   const rising = finish >= start;
+  const areaGradientId = `pbt-equity-area-${useId().replace(/:/g, "")}`;
   const active = Math.min(points.length - 1, Math.max(0, hoverIndex ?? points.length - 1));
   const hover = points[active] || points[points.length - 1];
   if (!hover) return null;
@@ -670,9 +671,9 @@ function EquityCurve({ points, startingCapital }: { points: EquityPoint[]; start
         }}
       >
         <defs>
-          <linearGradient id="pbt-equity-area" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={rising ? "#e24b5f" : "#39b980"} stopOpacity="0.32" />
-            <stop offset="100%" stopColor={rising ? "#e24b5f" : "#39b980"} stopOpacity="0" />
+          <linearGradient id={areaGradientId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={rising ? "var(--up)" : "var(--down)"} stopOpacity="0.32" />
+            <stop offset="100%" stopColor={rising ? "var(--up)" : "var(--down)"} stopOpacity="0" />
           </linearGradient>
         </defs>
         {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
@@ -692,7 +693,7 @@ function EquityCurve({ points, startingCapital }: { points: EquityPoint[]; start
           y2={yAt(startingCapital)}
           className="pbt-chart-start-line"
         />}
-        <path d={areaPath} fill="url(#pbt-equity-area)" />
+        <path d={areaPath} fill={`url(#${areaGradientId})`} />
         <path d={linePath} className={rising ? "pbt-equity-line rising" : "pbt-equity-line falling"} />
         {dateLabelIndexes.map((index) => (
           <text key={index} x={xAt(index)} y={height - 13} textAnchor={index === 0 ? "start" : index === points.length - 1 ? "end" : "middle"} className="pbt-chart-axis">
@@ -1138,12 +1139,15 @@ export default function PortfolioBacktestView({
     setRunning(true);
     setError("");
     try {
+      const sameInitialStrategies = Array.isArray(initialStrategyContext?.strategyIds)
+        && initialStrategyContext.strategyIds.length === selectedStrategyIds.length
+        && initialStrategyContext.strategyIds.every(id => selectedStrategyIds.includes(id));
       const strategyContext = {
-        source: initialStrategyContext?.source || (selectedStrategyIds.length > 1 ? "optimized_portfolio" : "single_strategy"),
+        source: (sameInitialStrategies ? initialStrategyContext?.source : undefined) || (selectedStrategyIds.length > 1 ? "optimized_portfolio" : "single_strategy"),
         strategyEngine: initialStrategyContext?.strategyEngine || "verified-signal-v2",
-        strategyId: initialStrategyContext?.strategyId || (selectedStrategyIds.length > 1 ? "custom_portfolio_vote" : primaryStrategyId),
-        strategyName: initialStrategyContext?.strategyName || (selectedStrategyIds.length > 1 ? "自定义多策略投票" : effectiveDefinitions.find((item) => item.id === primaryStrategyId)?.name || primaryStrategyId),
-        ...(initialStrategyContext?.strategyVersion
+        strategyId: (sameInitialStrategies ? initialStrategyContext?.strategyId : undefined) || (selectedStrategyIds.length > 1 ? "custom_portfolio_vote" : primaryStrategyId),
+        strategyName: (sameInitialStrategies ? initialStrategyContext?.strategyName : undefined) || (selectedStrategyIds.length > 1 ? "自定义多策略投票" : effectiveDefinitions.find((item) => item.id === primaryStrategyId)?.name || primaryStrategyId),
+        ...(sameInitialStrategies && initialStrategyContext?.strategyVersion
           ? { strategyVersion: initialStrategyContext.strategyVersion }
           : {}),
         strategyIds: selectedStrategyIds,
@@ -1477,6 +1481,7 @@ export default function PortfolioBacktestView({
               onCompositionEnd={() => setSearchComposing(false)}
               onKeyDown={(event) => { if (event.key === "Enter" && (searchComposing || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }}
               onFocus={() => setSuggestionsOpen(Boolean(suggestions.length))}
+              onBlur={() => window.setTimeout(() => setSuggestionsOpen(false), 150)}
               placeholder="输入股票名称或6位代码添加"
               autoComplete="off"
             />
@@ -1484,7 +1489,7 @@ export default function PortfolioBacktestView({
             {suggestionsOpen && !searchComposing && suggestionQuery === searchText.trim() && suggestions.length > 0 && (
               <div className="pbt-stock-suggestions">
                 {suggestions.map((item) => (
-                  <button key={`${item.code}-${item.secid}`} onClick={() => addSecurity(item)}>
+                  <button type="button" key={`${item.code}-${item.secid}`} onMouseDown={(event) => event.preventDefault()} onClick={() => addSecurity(item)}>
                     <span><b>{item.name}</b><small>{item.code}</small></span>
                     <em>{item.marketName || item.thscode?.split(".")[1] || "A股"}</em>
                   </button>

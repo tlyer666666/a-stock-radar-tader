@@ -101,19 +101,54 @@ function dailyPortfolioReturns(samples) {
     if (!finite(sample?.netReturn)) continue;
     const date = normalizeDate(sample.signalDate);
     if (!date) continue;
-    const values = grouped.get(date) || [];
-    const calendarDays = (Date.parse(sample.exitDate) - Date.parse(sample.entryDate)) / 86400000 + 1;
-    const horizon = finite(sample.holdingTradingDays) ? Math.max(1, Number(sample.holdingTradingDays)) : Number.isFinite(calendarDays) ? Math.max(1, calendarDays) : 1;
-    values.push(Number(sample.netReturn) / horizon);
-    grouped.set(date, values);
+    const entry = normalizeDate(sample.entryDate);
+    const exit = normalizeDate(sample.exitDate);
+    const hasSpan = Boolean(entry && exit && exit >= entry);
+    const calendarDays = hasSpan ? (Date.parse(exit) - Date.parse(entry)) / 86400000 + 1 : NaN;
+    const horizon = finite(sample.holdingTradingDays)
+      ? Math.max(1, Number(sample.holdingTradingDays))
+      : Number.isFinite(calendarDays)
+        ? Math.max(1, calendarDays)
+        : 1;
+    let cohort = grouped.get(date);
+    if (!cohort) {
+      cohort = { date, trancheValues: [], rawValues: [], hasSpan: false, start: "", end: "", maxHorizon: 1 };
+      grouped.set(date, cohort);
+    }
+    cohort.trancheValues.push(Number(sample.netReturn) / horizon);
+    cohort.rawValues.push(Number(sample.netReturn));
+    cohort.maxHorizon = Math.max(cohort.maxHorizon, horizon);
+    if (hasSpan) {
+      cohort.hasSpan = true;
+      if (!cohort.start || entry < cohort.start) cohort.start = entry;
+      if (!cohort.end || exit > cohort.end) cohort.end = exit;
+    }
   }
-  return [...grouped.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([date, values]) => ({
-      date,
-      return: average(values),
-      stockCount: values.length
-    }));
+  const cohorts = [...grouped.values()].sort((left, right) => left.date.localeCompare(right.date));
+  const spanned = cohorts.filter(item => item.hasSpan);
+  return cohorts.map(cohort => {
+    const trancheMean = average(cohort.trancheValues);
+    const rawMean = average(cohort.rawValues);
+    if (!cohort.hasSpan) {
+      return { date: cohort.date, return: trancheMean, activeReturn: rawMean, stockCount: cohort.rawValues.length };
+    }
+    let peakConcurrency = 1;
+    for (const probe of spanned) {
+      if (probe.start < cohort.start || probe.start > cohort.end) continue;
+      let active = 0;
+      for (const other of spanned) {
+        if (other.start <= probe.start && other.end >= probe.start) active += 1;
+      }
+      if (active > peakConcurrency) peakConcurrency = active;
+    }
+    const scale = Math.min(cohort.maxHorizon, Math.max(1, peakConcurrency));
+    return {
+      date: cohort.date,
+      return: trancheMean,
+      activeReturn: rawMean / scale,
+      stockCount: cohort.rawValues.length
+    };
+  });
 }
 
 function normalizeDate(value) {
@@ -1751,6 +1786,9 @@ function summarizeSamples(samples) {
   const maxDrawdown = sequenceMaxDrawdown(
     dailyReturns.map((row) => Number(row.return))
   );
+  const activeCohortMaxDrawdown = sequenceMaxDrawdown(
+    dailyReturns.map((row) => Number(row.activeReturn))
+  );
   const averageReturn = average(netReturns);
   // Keep the point estimate and confidence bound sample weighted. Cluster by
   // signal day and reduce effective degrees of freedom for overlapping holds.
@@ -1808,6 +1846,7 @@ function summarizeSamples(samples) {
     profitFactorStatus: grossLoss > 0 ? "finite" : grossProfit > 0 ? "no_losses" : "no_profit_or_loss",
     maxDrawdown: round(maxDrawdown),
     maxDrawdownPct: round(maxDrawdown),
+    activeCohortMaxDrawdown: round(activeCohortMaxDrawdown),
     independentSignalDays: dailyReturns.length,
     effectiveIndependentSamples,
     confidenceMethod: "样本等权均值；信号日聚类标准误，按平均持有期折减自由度；单侧95% Student-t下限",
@@ -3580,28 +3619,78 @@ function findBarIndexOnDate(rows, asOfDate) {
   return -1;
 }
 
-function equalWeightMarketTrend(historiesByCode, asOfDate, lookback) {
-  // 全市场等权均值：每只股票截至 asOfDate 的最近 lookback 个交易日涨跌幅，剔除异常跳变并要求覆盖足够多的股票。
-  const changes = [];
-  for (const rows of Object.values(historiesByCode || {})) {
+function hasVerifiedBasisDiscontinuity(rows, fromIdx, toIdx, code) {
+  for (let i = Math.max(1, fromIdx); i <= Math.min(rows.length - 1, toIdx); i += 1) {
+    const issue = priceBasisIssueAt(rows, i, code, rows[i]?.name || "");
+    if (issue && issue.source !== "unexplained_price_discontinuity") return true;
+  }
+  return false;
+}
+
+function collectDailyPlanMarketStats(historiesByCode, asOfDate, lookback) {
+  let sum = 0;
+  let sample = 0;
+  for (const [code, rows] of Object.entries(historiesByCode || {})) {
     const idx = findBarIndexOnDate(rows, asOfDate);
     if (idx < lookback) continue;
+    if (hasVerifiedBasisDiscontinuity(rows, idx - lookback + 1, idx, code)) continue;
     const base = rows[idx - lookback];
     const last = rows[idx];
     const a = Number(base?.close), b = Number(last?.close);
     if (!(a > 0 && b > 0 && Number.isFinite(a) && Number.isFinite(b))) continue;
     const pct = (b / a - 1) * 100;
-    if (pct > -95 && pct < 300) changes.push(pct);
+    if (pct > -95 && pct < 300) {
+      sum += pct;
+      sample += 1;
+    }
   }
-  if (changes.length < 500) return null;
-  const mean = changes.reduce((sum, value) => sum + value, 0) / changes.length;
-  return { changePercent: round(mean, 2), sample: changes.length, rising: mean > 0 };
+  return { sum, sample };
 }
 
-function buildDailyPlan(strategies, historiesByCode, asOfDate) {
+function marketTrendFromStats(stats) {
+  if (!stats || !(stats.sample >= 500)) return null;
+  const mean = stats.sum / stats.sample;
+  return { changePercent: round(mean, 2), sample: stats.sample, rising: mean > 0 };
+}
+
+function equalWeightMarketTrend(historiesByCode, asOfDate, lookback) {
+  // 全市场等权均值：每只股票截至 asOfDate 的最近 lookback 个交易日涨跌幅，剔除除权未复权跳变与异常跳变并要求覆盖足够多的股票。
+  return marketTrendFromStats(collectDailyPlanMarketStats(historiesByCode, asOfDate, lookback));
+}
+
+function collectDailyPlanCandidateMetrics(strategies, historiesByCode, asOfDate) {
+  const rule = DAILY_PLAN_RULE;
+  const group = (strategies || []).find(item => item.id === rule.strategyId);
+  const metricsByCode = {};
+  for (const stock of group?.stocks || []) {
+    const code = String(stock?.code || "");
+    if (!/^\d{6}$/.test(code) || metricsByCode[code]) continue;
+    if (String(stock.signalDate || stock.limitDate || "") !== asOfDate) continue;
+    const rows = historiesByCode?.[code] || [];
+    const idx = findBarIndexOnDate(rows, asOfDate);
+    if (idx < 0) continue;
+    const last = rows[idx] || {};
+    const close = Number(last.close);
+    const low = Number(last.low);
+    if (!(Number.isFinite(close) && close > 0 && Number.isFinite(low) && low > 0)) continue;
+    const hasSplitInWindow = hasVerifiedBasisDiscontinuity(rows, Math.max(1, idx - 59), idx, code);
+    const closes = !hasSplitInWindow
+      ? rows.slice(Math.max(0, idx - 59), idx + 1).map(row => Number(row.close)).filter(value => Number.isFinite(value) && value > 0)
+      : [];
+    const ma60 = closes.length >= 60 ? closes.reduce((sum, value) => sum + value, 0) / closes.length : null;
+    metricsByCode[code] = {
+      close,
+      low,
+      ma60Gap: ma60 && close > 0 ? (close / ma60 - 1) * 100 : null
+    };
+  }
+  return metricsByCode;
+}
+
+function buildDailyPlanFromAggregates(strategies, marketStats, candidateMetricsByCode, asOfDate) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate || ""))) return null;
   const rule = DAILY_PLAN_RULE;
-  const market = equalWeightMarketTrend(historiesByCode, asOfDate, rule.marketLookback);
+  const market = marketTrendFromStats(marketStats);
   const group = (strategies || []).find(item => item.id === rule.strategyId);
   const seenCodes = new Set();
   const fresh = (group?.stocks || []).filter(stock => {
@@ -3612,15 +3701,9 @@ function buildDailyPlan(strategies, historiesByCode, asOfDate) {
     return true;
   });
   const ranked = fresh.map(stock => {
-    const rows = historiesByCode?.[stock.code] || [];
-    const idx = findBarIndexOnDate(rows, asOfDate);
-    if (idx < 0) return { stock, close: 0, low: 0, ma60Gap: null };
-    const last = rows[idx] || {};
-    const close = Number(last.close);
-    const low = Number(last.low);
-    const closes = rows.slice(Math.max(0, idx - 59), idx + 1).map(row => Number(row.close)).filter(value => Number.isFinite(value) && value > 0);
-    const ma60 = closes.length >= 60 ? closes.reduce((sum, value) => sum + value, 0) / closes.length : null;
-    return { stock, close, low, ma60Gap: ma60 && close > 0 ? (close / ma60 - 1) * 100 : null };
+    const metric = candidateMetricsByCode?.[stock.code];
+    if (!metric) return { stock, close: 0, low: 0, ma60Gap: null };
+    return { stock, close: Number(metric.close), low: Number(metric.low), ma60Gap: metric.ma60Gap ?? null };
   }).filter(item => Number.isFinite(item.close) && item.close > 0 && Number.isFinite(item.low) && item.low > 0)
     .sort((a, b) => (a.ma60Gap ?? 0) - (b.ma60Gap ?? 0));
   const picks = ranked.slice(0, rule.maxPositions).map(item => ({
@@ -3653,6 +3736,13 @@ function buildDailyPlan(strategies, historiesByCode, asOfDate) {
     },
     evidence: rule.evidence
   };
+}
+
+function buildDailyPlan(strategies, historiesByCode, asOfDate) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate || ""))) return null;
+  const marketStats = collectDailyPlanMarketStats(historiesByCode, asOfDate, DAILY_PLAN_RULE.marketLookback);
+  const candidateMetrics = collectDailyPlanCandidateMetrics(strategies, historiesByCode, asOfDate);
+  return buildDailyPlanFromAggregates(strategies, marketStats, candidateMetrics, asOfDate);
 }
 
 /** Run the current rule snapshot; optionally attach a historical reference that never gates picks. */
@@ -3747,13 +3837,21 @@ function buildStrategySelectionReport(candidates = [], historiesByCode = {}, ben
       }
     }
   }
-  const dailyPlan = buildDailyPlan(strategies, historiesByCode, context.asOfDate);
+  const dailyPlanMarketStats = /^\d{4}-\d{2}-\d{2}$/.test(String(context.asOfDate || ""))
+    ? collectDailyPlanMarketStats(historiesByCode, context.asOfDate, DAILY_PLAN_RULE.marketLookback)
+    : null;
+  const dailyPlanCandidateMetrics = /^\d{4}-\d{2}-\d{2}$/.test(String(context.asOfDate || ""))
+    ? collectDailyPlanCandidateMetrics(strategies, historiesByCode, context.asOfDate)
+    : null;
+  const dailyPlan = dailyPlanMarketStats
+    ? buildDailyPlanFromAggregates(strategies, dailyPlanMarketStats, dailyPlanCandidateMetrics, context.asOfDate)
+    : null;
   return {
     mode: "selection", generatedAt: rawOptions.generatedAt || new Date().toISOString(),
     asOfDate: context.asOfDate, dataQuality,
     qualifiedCount: new Set(strategies.flatMap(group => group.stocks.map(stock => stock.code))).size,
     strategies,
-    ...(dailyPlan ? { dailyPlan } : {}),
+    ...(dailyPlan ? { dailyPlan, dailyPlanChunk: { asOfDate: context.asOfDate, marketStats: dailyPlanMarketStats, candidateMetrics: dailyPlanCandidateMetrics } } : {}),
     ...(historicalReview ? { historicalReview: { ...historicalReview, strategies: undefined } } : {})
   };
 }
@@ -4389,10 +4487,12 @@ module.exports = {
   buildSelectionHistoricalReview,
   buildStrategyLeaderboardChunk,
   buildDailyPlan,
+  buildDailyPlanFromAggregates,
   DAILY_PLAN_RULE,
   LEADERBOARD_HORIZONS,
   compileCustomDefinitions,
   __test: {
+    equalWeightMarketTrend,
     selectionExecutionNotes,
     volumeReboundHoldAt,
     VOLUME_REBOUND_HOLD,

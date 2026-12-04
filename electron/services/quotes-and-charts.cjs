@@ -123,7 +123,10 @@ async function eastChart(security, interval = "101", limit = 160, adjustment = 1
   if (!allowedIntervals.has(klt)) {
     throw new Error(`不支持的K线周期：${interval}`);
   }
-  const fqt = [0, 1, 2].includes(Number(adjustment)) ? Number(adjustment) : 1;
+  const numericAdj = adjustment === null || adjustment === undefined || adjustment === "" || typeof adjustment === "boolean"
+    ? NaN
+    : Number(adjustment);
+  const fqt = [0, 1, 2].includes(numericAdj) ? numericAdj : 1;
   // 同花顺免费K线为主源；只有同花顺不支持该品种或本次失败时，才用东方财富/腾讯/新浪应急。
   // 指数在同花顺用自己的代码（上证指数 = hs_1A0001、沪深300 = hs_1B0300）。
   const thsTarget = security?.assetType === "index" && security.thsCode ? { ...security, code: security.thsCode } : security;
@@ -414,6 +417,7 @@ async function marketEmotionSnapshot(options = {}) {
     fetchJson(poolUrl("getTopicZTPool", previousDate), {}, 10000)
   ]);
   const poolCount = json => {
+    if (Number(json?.rc) === 0 && json?.data === null) return 0;
     if (!Array.isArray(json?.data?.pool)) throw new Error("涨跌停情绪池缺少已确认记录");
     return json.data.pool.filter(item => isAStockCode(String(item.c || item.code || "")) && !isRiskStockName(item.n || item.name || "")).length;
   };
@@ -753,8 +757,11 @@ const CHART_DEFAULT_RANGE = {
 };
 
 function chartAdjustment(value) {
-  if (value === "none" || Number(value) === 0) return { label: "不复权", value: 0 };
-  if (value === "back" || Number(value) === 2) return { label: "后复权", value: 2 };
+  const numeric = value === null || value === undefined || value === "" || typeof value === "boolean"
+    ? NaN
+    : Number(value);
+  if (value === "none" || numeric === 0) return { label: "不复权", value: 0 };
+  if (value === "back" || numeric === 2) return { label: "后复权", value: 2 };
   return { label: "前复权", value: 1 };
 }
 
@@ -815,7 +822,10 @@ async function chartForSecurity(security, interval, options) {
   const ranges = CHART_RANGE_LIMITS[frame];
   if (!ranges) throw new Error(`不支持的K线周期：${interval}`);
   const range = ranges[options?.range] ? options.range : CHART_DEFAULT_RANGE[frame];
-  const requestedLimit = Number(options?.limit);
+  const rawLimit = options?.limit;
+  const requestedLimit = rawLimit === null || rawLimit === undefined || rawLimit === "" || typeof rawLimit === "boolean"
+    ? NaN
+    : Number(rawLimit);
   const visibleLimit = Number.isFinite(requestedLimit)
     ? Math.max(20, Math.min(3000, Math.round(requestedLimit)))
     : ranges[range];

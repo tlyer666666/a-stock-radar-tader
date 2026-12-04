@@ -975,7 +975,10 @@ export default function StrategySignalsView({
               );
               if (Number.isFinite(total) && total > 0 && processed >= 0) {
                 const clampedDone = Math.min(total, Math.max(0, Math.floor(processed)));
-                const rawEta = Number(p.etaSeconds ?? p.remainingSeconds);
+                const rawEtaVal = p.etaSeconds ?? p.remainingSeconds;
+                const rawEta = (typeof rawEtaVal === "number" || (typeof rawEtaVal === "string" && rawEtaVal.trim() !== ""))
+                  ? Number(rawEtaVal)
+                  : NaN;
                 let etaSeconds: number | null = Number.isFinite(rawEta) && rawEta >= 0 ? Math.round(rawEta) : null;
                 if (etaSeconds === null && clampedDone > 0 && clampedDone < total) {
                   const elapsedSec = Math.max(1, (Date.now() - loadStartedAt) / 1000);

@@ -151,9 +151,9 @@ export default function AiPicksView({
     } finally { if (scanRevision.current === current) setScanning(false); }
   }, []);
   useEffect(() => {
-    if (!getSelectionReport()) void scan(false);
+    if (tab === "strategy" && !getSelectionReport()) void scan(false);
     return () => { scanRevision.current += 1; void jobs.current.cancelAll(); };
-  }, [scan]);
+  }, [scan, tab]);
   useEffect(() => {
     if (!scanning) return;
     const started = Date.now();
@@ -306,12 +306,13 @@ export default function AiPicksView({
   const shownRanking = isHistory ? historyDay?.rank || null : ranking;
   const shownSummary = isHistory ? historyDay?.summary || null : summary;
   const profileByCode = useMemo(() => new Map((shownRanking?.profiles || []).map(item => [item.code, item])), [shownRanking?.profiles]);
+  const allBoardRows = useMemo(() => buildAiBoardRows(isHistory ? [] : candidates, shownRanking, "全部", !isHistory), [isHistory, candidates, shownRanking]);
   const boardRows = useMemo(() => buildAiBoardRows(isHistory ? [] : candidates, shownRanking, filter, !isHistory), [isHistory, candidates, shownRanking, filter]);
   const totalPages = Math.max(1, Math.ceil(boardRows.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
   const pageRows = boardRows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
-  const securities = useMemo(() => pageRows.map(row => toSecurity({ code: row.code, name: row.name, secid: row.source?.secid })), [pageRows]);
-  const quotes = useSelectionQuotes(securities, live && !isHistory, quoteRefreshSeconds);
+  const securities = useMemo(() => custom ? [] : pageRows.map(row => toSecurity({ code: row.code, name: row.name, secid: row.source?.secid })), [custom, pageRows]);
+  const quotes = useSelectionQuotes(securities, live && !isHistory && !custom, quoteRefreshSeconds);
   const seenQuotesRef = useRef<Record<string, number>>({});
   for (const [code, entry] of Object.entries(quotes.entries)) {
     const p = Number(entry?.quote?.latest);
@@ -563,7 +564,7 @@ export default function AiPicksView({
             shownRanking.outcomeSummary.avgDrawdownPct !== null && shownRanking.outcomeSummary.avgDrawdownPct !== undefined ? `均回撤${shownRanking.outcomeSummary.avgDrawdownPct}%` : ""
           ].filter(Boolean).join(" · ")}
         </em>}</span>
-        {shownRanking && <div role="group" aria-label="按评级筛选">{RATING_FILTERS.map(item => <button key={item} type="button" className={filter === item ? "active" : ""} aria-pressed={filter === item} onClick={() => setFilter(item)}>{item}{item !== "全部" ? ` ${shownRanking.items.filter(row => !row.fallback && row.rating === item).length}` : ""}</button>)}</div>}</div>
+        {shownRanking && <div role="group" aria-label="按评级筛选">{RATING_FILTERS.map(item => <button key={item} type="button" className={filter === item ? "active" : ""} aria-pressed={filter === item} onClick={() => setFilter(item)}>{item}{item !== "全部" ? ` ${allBoardRows.filter(row => row.ai && !row.ai.fallback && row.ai.rating === item).length}` : ""}</button>)}</div>}</div>
       {!!shownRanking?.failed?.length && <div className="test-result fail" role="status"><span />{shownRanking.failed.join("、")} 的日线没读到，这次没有参与打分，可稍后再点「AI 打分」补上。</div>}
       {partialModels.length > 0 && <div className="test-result fail" role="status"><span />{partialModels.map(item => `${item.name} 有 ${item.missed} 只这一批没有返回`).join("；")}，这些股票按基础分显示或暂缺 AI 点评，可点「重新打分」再试。</div>}
       {failedModels.length > 0 && <div className="test-result fail" role="alert"><span />{failedModels.map(item => `${item.name} 打分失败：${item.error || "未知原因"}`).join("；")}{shownRanking?.items.length ? "。请核对模型完成情况。" : ""}{onOpenSettings && <> <button type="button" className="link-btn" onClick={onOpenSettings}>前往 AI 设置</button></>}</div>}

@@ -794,7 +794,7 @@ export function stockReviewFromPayload(
       weight: 7,
       source: "风控预算·成交条件",
       detail: executionAvailable
-        ? `${executionStatusLabel(executionReadiness.status)} · ${executionReadiness.summary || "等待条件确认"} · 风险收益比 ${fmt(tradePlan.riskReward, 2)}x`
+        ? `${executionStatusLabel(executionReadiness.status)} · ${executionReadiness.summary || "等待条件确认"} · 风险收益比 ${unit(tradePlan.riskReward, 2, "x")}`
         : "执行准备度尚未计算"
     }),
     factor({
@@ -1202,6 +1202,8 @@ export default function ProfessionalReview({
   const marketRef = useRef(market);
   marketRef.current = market;
   const liveMarketRef = useRef<MarketReviewSnapshot | null>(null);
+  const liveMarketNoteRef = useRef("");
+  const [archivedAiMarket, setArchivedAiMarket] = useState<AiMarketReview | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const changeQuery = (value: string) => {
     suppressNextSearch.current = false;
@@ -1358,7 +1360,11 @@ export default function ProfessionalReview({
       const result = bridge ? await bridge.getProfessionalReview({ refresh }) : null;
       if (requestId === marketRequestId.current) {
         liveMarketRef.current = result;
+        if (viewingArchivedMarket) {
+          setMarketNote(liveMarketNoteRef.current);
+        }
         setViewingArchivedMarket(false);
+        setArchivedAiMarket(null);
         setMarketJournalTarget(`live:${result?.date || ""}`);
         setMarket(result);
       }
@@ -1541,7 +1547,11 @@ export default function ProfessionalReview({
     setMarketError("");
     setStockError("");
     if (record.type === "market") {
+      if (!viewingArchivedMarket) {
+        liveMarketNoteRef.current = marketNote;
+      }
       setViewingArchivedMarket(true);
+      setArchivedAiMarket((record as { aiReview?: AiMarketReview | null }).aiReview ?? null);
       setMarketNote(record.note || "");
       setMarketJournalTarget(`archive:${record.id}`);
       setMarket(record.snapshot);
@@ -1609,7 +1619,14 @@ export default function ProfessionalReview({
       </nav>
       </div>
 
-      {tab === "market" && market?.date && <AiMarketReviewPanel asOfDate={market.date} onReview={setAiMarket} />}
+      {tab === "market" && market?.date && (
+        <AiMarketReviewPanel
+          asOfDate={market.date}
+          onReview={viewingArchivedMarket ? undefined : setAiMarket}
+          readOnly={viewingArchivedMarket}
+          archivedAiReview={viewingArchivedMarket ? archivedAiMarket : undefined}
+        />
+      )}
 
       {tab === "stock" && stock?.security?.code && !stock.analysis?.isSearchOnlyAsset && (!stock.security.assetType || stock.security.assetType === "stock") &&
         <AiStockReviewPanel security={{ code: stock.security.code, name: stock.quote?.name || stock.security.name || stock.security.code }} context={stockReviewContext(stock)} />}
@@ -1840,7 +1857,7 @@ function MarketReview({ data, loading, error, note, journalTarget, onNote, onSav
               <span className={number(item.returns?.r3) >= 0 ? "review-up" : "review-down"}>{pct(item.returns?.r3)}</span>
               <span className={number(item.returns?.r5) >= 0 ? "review-up" : "review-down"}>{pct(item.returns?.r5)}</span>
               <span><b>{item.trend}</b><small>MA5 {fmt(item.ma5, 0)} / MA20 {fmt(item.ma20, 0)}</small></span>
-              <span>{fmt(item.volumeRatio, 2)}x</span>
+              <span>{unit(item.volumeRatio, 2, "x")}</span>
               <span><strong>{item.score}</strong></span>
             </div>
           ))}
@@ -1860,7 +1877,7 @@ function MarketReview({ data, loading, error, note, journalTarget, onNote, onSav
               <span>{unit(item.poolLimitUps ?? item.limitUps, 0, "只")}</span>
               <span>{fmt(item.returns?.r1)} / {fmt(item.returns?.r3)} / {fmt(item.returns?.r5)}</span>
               <span>{nullableNumber(item.breadth) === null ? "--" : unit(Number(item.breadth) * 100, 0, "%")}</span>
-              <span>{fmt(item.amountHeat, 2)}x</span>
+              <span>{unit(item.amountHeat, 2, "x")}</span>
               <span><strong>{fmt(item.score, 0)}</strong></span>
             </div>
           ))}
@@ -2038,15 +2055,25 @@ function StockReview({
       onAddQuickPlan(stockSecurity, Number.isFinite(latestPrice) && latestPrice > 0 ? latestPrice : null);
       return;
     }
-    const baseEntry = Number.isFinite(Number(data?.plan?.trigger)) && Number(data?.plan?.trigger) > 0
-      ? Number(data?.plan?.trigger)
-      : (Number.isFinite(latestPrice) && latestPrice > 0 ? latestPrice : 0);
-    const baseStop = Number.isFinite(Number(data?.plan?.stop)) && Number(data?.plan?.stop) > 0
-      ? Number(data?.plan?.stop)
-      : (baseEntry > 0 ? Math.max(0.01, Math.round(baseEntry * 0.94 * 100) / 100) : 0);
+    const existingSaved = typeof window !== "undefined" && window.localStorage
+      ? readTrendPlans(window.localStorage).plans.find(p => !p.archivedAt && p.candidate.security.code === stockSecurity.code)
+      : undefined;
+    const savedEntry = existingSaved?.candidate.plan?.maxEntry;
+    const savedStop = existingSaved?.candidate.plan?.stop;
+    const savedNote = existingSaved?.reviewDraft?.fields?.note;
+    const baseEntry = typeof savedEntry === "number" && Number.isFinite(savedEntry) && savedEntry > 0
+      ? savedEntry
+      : Number.isFinite(Number(data?.plan?.trigger)) && Number(data?.plan?.trigger) > 0
+        ? Number(data?.plan?.trigger)
+        : (Number.isFinite(latestPrice) && latestPrice > 0 ? latestPrice : 0);
+    const baseStop = typeof savedStop === "number" && Number.isFinite(savedStop) && savedStop > 0
+      ? savedStop
+      : Number.isFinite(Number(data?.plan?.stop)) && Number(data?.plan?.stop) > 0
+        ? Number(data?.plan?.stop)
+        : (baseEntry > 0 ? Math.max(0.01, Math.round(baseEntry * 0.94 * 100) / 100) : 0);
     setPlanEntryInput(baseEntry > 0 ? baseEntry.toFixed(2) : "");
     setPlanStopInput(baseStop > 0 ? baseStop.toFixed(2) : "");
-    setPlanNoteInput(data?.decision?.headline || data?.verdict || "专业复盘转入次日观察");
+    setPlanNoteInput(savedNote || data?.decision?.headline || data?.verdict || "专业复盘转入次日观察");
     setPlanDialogError("");
     setQuickPlanOpen(true);
   };
@@ -2090,25 +2117,35 @@ function StockReview({
       const minEntry = round2(Math.max(stop + 0.01, entry * 0.99));
       const maxEntry = round2(Math.max(minEntry, entry * 1.01));
       const maxRiskPercent = Math.max(0.5, round2(((maxEntry - stop) / maxEntry) * 100));
+      if (maxRiskPercent > 35) {
+        setPlanDialogError("止损距离超过 35% 上限，请上移止损价后重试");
+        return;
+      }
       const updated = read.plans.map(plan => {
         if (plan.id !== res.plan.id) return plan;
+        const preservedEvidence = (plan.candidate.evidence || []).filter(ev => ev.label !== "驾驶舱观察计划");
         return {
           ...plan,
           candidate: {
             ...plan.candidate,
-            evidence: [{
-              label: "驾驶舱观察计划",
-              passed: true,
-              value: trimmedNote.slice(0, 60),
-              rule: `参考入场 ${round2(entry).toFixed(2)} · 止损 ${round2(stop).toFixed(2)}`
-            }],
+            stage: "signal" as const,
+            evidence: [
+              {
+                label: "驾驶舱观察计划",
+                passed: true,
+                value: trimmedNote.slice(0, 60),
+                rule: `参考入场 ${round2(entry).toFixed(2)} · 止损 ${round2(stop).toFixed(2)}`
+              },
+              ...preservedEvidence
+            ],
             plan: {
               entryType: plan.candidate.plan?.entryType || "close-confirmation",
               stop: round2(stop),
               minEntry,
               maxEntry,
               maxRiskPercent,
-              holdingDays: plan.candidate.plan?.holdingDays || "3~10 个交易日"
+              holdingDays: plan.candidate.plan?.holdingDays || "3~10 个交易日",
+              manualOverride: true
             }
           },
           reviewDraft: {
@@ -2117,7 +2154,10 @@ function StockReview({
           }
         };
       });
-      writeTrendPlans(window.localStorage, updated);
+      if (!writeTrendPlans(window.localStorage, updated)) {
+        setPlanDialogError("计划参数保存失败，请检查本机存储空间后重试");
+        return;
+      }
     }
     setQuickPlanOpen(false);
     onPlanSaved?.(res.created ? `${stockSecurity.name} 已加入今日驾驶舱` : `已更新 ${stockSecurity.name} 的驾驶舱计划`);
@@ -2219,6 +2259,7 @@ function StockReview({
 
           {editingMonitor && stockSecurity && (
             <StockMonitorEditor
+              key={stockSecurity.code}
               stock={{ code: stockSecurity.code, name: stockSecurity.name }}
               config={monitorConfigs[stockCode]}
               onCancel={() => setEditingMonitor(false)}
@@ -2463,7 +2504,7 @@ function StockReview({
                 <ReviewMetric label="确认价" value={fmt(data.plan?.trigger, 2)} tone="up" />
                 <ReviewMetric label="失效价" value={fmt(data.plan?.stop, 2)} tone="down" />
                 <ReviewMetric label="目标参考" value={fmt(data.plan?.target, 2)} />
-                <ReviewMetric label="风险收益比" value={`${fmt(data.plan?.riskReward, 2)}x`} />
+                <ReviewMetric label="风险收益比" value={unit(data.plan?.riskReward, 2, "x")} />
               </div>
               <b>结构失效条件</b>
               <ul>{(data.plan?.invalidations || []).map((item: string) => <li key={item}>{item}</li>)}</ul>

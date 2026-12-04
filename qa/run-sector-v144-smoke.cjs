@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { chromium } = require('playwright-core');
+const { launchHeadlessChromium } = require('./chromium-launcher.cjs');
 const root = path.resolve(__dirname, '..');
 const artifactRoot = path.join(root, 'artifacts/sector-classification-v144/qa');
 const output = path.resolve(process.argv[2] || path.join(artifactRoot, 'latest'));
@@ -114,7 +114,7 @@ async function main() {
       await server.listen();
       baseUrl = `http://127.0.0.1:${server.httpServer.address().port}`;
     }
-    browser = await chromium.launch({ executablePath: process.env.QA_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
+    browser = await launchHeadlessChromium();
     async function createPage(flat = false) {
       const context = await browser.newContext({ viewport: { width: 1480, height: 1050 }, locale: 'zh-CN', colorScheme: 'dark' });
       contexts.push(context);

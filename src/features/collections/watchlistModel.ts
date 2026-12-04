@@ -54,7 +54,7 @@ export function watchQuoteStats<T extends { code: string }>(items: readonly T[],
     } else {
       flat += 1;
     }
-    if (latest !== null && typeof quote.limitUp === "number" && Number.isFinite(quote.limitUp) && latest >= quote.limitUp - 1e-6) limitUp += 1;
+    if (!suspended && latest !== null && typeof quote.limitUp === "number" && Number.isFinite(quote.limitUp) && quote.limitUp > 0 && latest >= quote.limitUp - 1e-6) limitUp += 1;
   }
   return { quoted, up, down, flat, limitUp };
 }

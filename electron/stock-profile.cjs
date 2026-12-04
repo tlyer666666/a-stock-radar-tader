@@ -19,7 +19,11 @@ function cleanRows(rows) {
     const close = finite(row?.close), high = finite(row?.high), low = finite(row?.low), open = finite(row?.open);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || close === null || close <= 0 || high === null || low === null) continue;
     if (list.length && list.at(-1).date >= date) continue;
-    list.push({ date, open: open ?? close, close, high, low, volume: finite(row?.volume), amount: finite(row?.amount), turnover: finite(row?.turnover) });
+    list.push({
+      date, open: open ?? close, close, high, low, volume: finite(row?.volume), amount: finite(row?.amount), turnover: finite(row?.turnover),
+      ...(row?.noPriceLimit === true ? { noPriceLimit: true } : {}),
+      ...(typeof row?.isST === "boolean" ? { isST: row.isST } : {})
+    });
   }
   return list;
 }
@@ -33,7 +37,7 @@ const movingAverage = (rows, size, end = rows.length) => end >= size ? average(r
 /** 以涨跌幅判断涨停（复权价对涨停价的四舍五入不敏感）：收盘涨幅达到限幅且收在最高价附近。 */
 function limitState(previous, row, code, name) {
   if (!previous || row?.noPriceLimit === true || /^[NC]/i.test(String(name || "").trim())) return { limitUp: false, touched: false };
-  const rate = priceLimitRate(code, name, row.date);
+  const rate = priceLimitRate(code, name, row.date, typeof row?.isST === "boolean" ? row.isST : undefined);
   const tolerance = rate >= 0.2 ? 0.004 : 0.003;
   const closeGain = row.close / previous.close - 1;
   const highGain = row.high / previous.close - 1;
@@ -310,11 +314,11 @@ function summarizeFundamentals(raw, latestPrice = null, announcements = []) {
 
   let profitAccel = "平稳";
   if ((ttmEps !== null && ttmEps <= 0) || (finite(latest.netProfitYi) !== null && finite(latest.netProfitYi) < 0)) profitAccel = "亏损";
+  else if (profYoy !== null && profYoy <= -15) profitAccel = "下滑";
   else if (profYoy !== null && prevProfYoy !== null) {
-    if (profYoy - prevProfYoy >= 8) profitAccel = "加速";
+    if (profYoy > 0 && profYoy - prevProfYoy >= 8) profitAccel = "加速";
     else if (profYoy - prevProfYoy <= -10) profitAccel = "放缓";
   } else if (profYoy !== null && profYoy >= 20) profitAccel = "高增";
-  else if (profYoy !== null && profYoy <= -15) profitAccel = "下滑";
 
   const marginTrend = grossMarginPct !== null && prevMargin !== null
     ? (grossMarginPct - prevMargin >= 1 ? "改善" : grossMarginPct - prevMargin <= -1 ? "承压" : "稳定")

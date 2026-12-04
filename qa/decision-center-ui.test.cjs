@@ -312,10 +312,7 @@ describe('决策中心 workspace in the actual renderer', () => {
     });
     await server.listen();
     url = `http://127.0.0.1:${server.httpServer.address().port}/__decision_center__`;
-    browser = await require('playwright-core').chromium.launch({
-      executablePath: process.env.QA_CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      headless: true
-    });
+    browser = await require('./chromium-launcher.cjs').launchHeadlessChromium();
   });
 
   after(async () => {

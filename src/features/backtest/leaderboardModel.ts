@@ -3,7 +3,11 @@ import type { StrategyLeaderboardReport, StrategyLeaderboardStrategyRow } from "
 export type LeaderboardSortColumn = "rank" | "winRate" | "edge";
 export type LeaderboardSort = { column: LeaderboardSortColumn; direction: "asc" | "desc" };
 
-const num = (value: unknown) => (Number.isFinite(Number(value)) ? Number(value) : null);
+const num = (value: unknown) => (
+  value !== null && value !== undefined && value !== "" && typeof value !== "boolean" && Number.isFinite(Number(value))
+    ? Number(value)
+    : null
+);
 
 /** 主口径：5 日持有期的按信号日等权优势；取不到则退回胜率，再退回平均收益。 */
 export function rowEdge(row: StrategyLeaderboardStrategyRow, horizon = "5"): number | null {
@@ -16,6 +20,15 @@ export function rowWinRate(row: StrategyLeaderboardStrategyRow, horizon = "5"): 
 }
 
 export function sortLeaderboardRows(rows: StrategyLeaderboardStrategyRow[], sort: LeaderboardSort, horizon = "5"): StrategyLeaderboardStrategyRow[] {
+  if (sort.column === "rank") {
+    return [...rows].sort((left, right) => {
+      const a = num(left.rank), b = num(right.rank);
+      if (a === null && b === null) return String(left.id || "").localeCompare(String(right.id || ""));
+      if (a === null) return 1;
+      if (b === null) return -1;
+      return sort.direction === "desc" ? b - a : a - b;
+    });
+  }
   const value = (row: StrategyLeaderboardStrategyRow) =>
     sort.column === "winRate" ? rowWinRate(row, horizon) : rowEdge(row, horizon);
   return [...rows].sort((left, right) => {

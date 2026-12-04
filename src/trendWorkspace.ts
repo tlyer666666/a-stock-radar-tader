@@ -2,6 +2,7 @@ import type { TrendCandidate, TrendScanStatus, TrendScanRequest } from "./trendS
 import { validStrategySnapshot, libraryDefinition, strategyName, sameTrendStrategy } from "./trendStrategyConfig";
 import { inferSecid } from "./domain/securityIdentifiers";
 import { isTradingDay } from "./features/notes/notesModel";
+import { areSafeLocalWritesPaused } from "./safeStorage";
 
 export const TREND_PLAN_STORAGE_KEY = "a-stock-radar:trend-plans:v1";
 export type TrendReviewDraft = { fields: Record<string, string>; checks: Record<string, boolean> };
@@ -111,17 +112,19 @@ function validCandidate(value: unknown): value is TrendCandidate {
     if (![q.atr14Previous, q.extensionAtr, q.closeLocation, q.volumeRatio, q.volumeMedian20, q.holdingMa20Count, q.stopDistanceAtr].every(finite)) return false;
     if (Number(q.atr14Previous) < 0 || Number(q.volumeMedian20) < 0 || Number(q.volumeRatio) < 0 || Number(q.closeLocation) < 0 || Number(q.closeLocation) > 1 || !Number.isInteger(q.holdingMa20Count) || Number(q.holdingMa20Count) < 0 || Number(q.holdingMa20Count) > 3) return false;
     if (typeof q.ma60Rising !== "boolean" || typeof q.relativeStrengthPositive !== "boolean") return false;
+    const maxAllowedRisk = record(value.plan) && value.plan.manualOverride === true ? 35 : 8;
     if (value.stage === "signal" && !record(value.plan)) return false;
     if (value.stage === "watch" && value.plan !== null) return false;
-    if (record(value.plan) && (!finite(value.plan.minEntry) || Number(value.plan.stop) <= 0 || value.plan.minEntry <= Number(value.plan.stop) || value.plan.minEntry > Number(value.plan.maxEntry) || Number(value.plan.maxRiskPercent) > 8 || Number(value.plan.maxRiskPercent) < 0)) return false;
+    if (record(value.plan) && (!finite(value.plan.minEntry) || Number(value.plan.stop) <= 0 || value.plan.minEntry <= Number(value.plan.stop) || value.plan.minEntry > Number(value.plan.maxEntry) || Number(value.plan.maxRiskPercent) > maxAllowedRisk || Number(value.plan.maxRiskPercent) < 0)) return false;
   }
   if (record(value.strategy) && libraryDefinition(String(value.strategy.id))) {
     if (!record(value.setup) || value.setup.id !== value.strategy.id || typeof value.setup.label !== "string" || !finite(value.setup.triggerPrice) || Number(value.setup.triggerPrice) <= 0 || typeof value.setup.stopBasis !== "string") return false;
     if (!record(value.technical) || !record(value.technical.indicators) || !Object.values(value.technical.indicators).every(finite) || !Object.keys(value.technical.indicators).length) return false;
     if ((value.patterns as string[]).length !== 0 || (value.primaryPattern !== undefined && value.primaryPattern !== null)) return false;
+    const maxAllowedRisk = record(value.plan) && value.plan.manualOverride === true ? 35 : 8;
     if (value.stage === "signal" && !record(value.plan)) return false;
     if (value.stage === "watch" && value.plan !== null) return false;
-    if (record(value.plan) && (!finite(value.plan.minEntry) || Number(value.plan.stop) <= 0 || Number(value.plan.minEntry) <= Number(value.plan.stop) || Number(value.plan.minEntry) > Number(value.plan.maxEntry) || Number(value.plan.maxRiskPercent) > 8 || Number(value.plan.maxRiskPercent) < 0)) return false;
+    if (record(value.plan) && (!finite(value.plan.minEntry) || Number(value.plan.stop) <= 0 || Number(value.plan.minEntry) <= Number(value.plan.stop) || Number(value.plan.minEntry) > Number(value.plan.maxEntry) || Number(value.plan.maxRiskPercent) > maxAllowedRisk || Number(value.plan.maxRiskPercent) < 0)) return false;
   }
   return true;
 }
@@ -160,6 +163,7 @@ export function readTrendPlans(storage: PlanStorage): PlanReadResult {
 const MAX_SAVED_TREND_PLANS = 200;
 
 export function writeTrendPlans(storage: PlanStorage, plans: SavedTrendPlan[]): boolean {
+  if (areSafeLocalWritesPaused()) return false;
   try {
     if (!plans.every(validPlan)) return false;
     const seenIds = new Set<string>();

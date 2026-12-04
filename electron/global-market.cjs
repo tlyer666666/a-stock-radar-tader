@@ -17,6 +17,7 @@ const FAST_NEWS_URL = "https://np-weblist.eastmoney.com/comm/web/getFastNewsList
 const CLS_TELEGRAPH_URL = "https://www.cls.cn/api/cache";
 const QUOTE_CACHE_MS = 60_000;
 const NEWS_CACHE_MS = 120_000;
+const EAST_COOLDOWN_MS = 5 * 60_000;
 
 /** 分组与证券代码（secid）。顺序就是展示与喂给模型的顺序。fallback 为东方财富断连时的腾讯/新浪备用代码。 */
 const GLOBAL_INSTRUMENTS = Object.freeze([
@@ -167,7 +168,10 @@ function summarizeGlobal(quotes) {
   const a50 = pick("富时A50期指");
   if (a50?.changePct !== null && a50) parts.push(`A50期指${signedPct(a50.changePct)}`);
   const cnh = pick("美元兑离岸人民币");
-  if (cnh?.latest !== null && cnh) parts.push(`离岸人民币 ${cnh.latest}（${cnh.changePct !== null && cnh.changePct > 0 ? "人民币走弱" : cnh.changePct !== null && cnh.changePct < 0 ? "人民币走强" : "持平"}）`);
+  if (cnh?.latest !== null && cnh) {
+    const dir = cnh.changePct === null ? "" : `（${cnh.changePct > 0 ? "人民币走弱" : cnh.changePct < 0 ? "人民币走强" : "持平"}）`;
+    parts.push(`离岸人民币 ${cnh.latest}${dir}`);
+  }
   return parts.join("；");
 }
 
@@ -255,6 +259,7 @@ function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now(
   let quoteCache = null;
   let quotePending = null;
   let quoteGeneration = 0;
+  let eastmoneyDownUntil = 0;
   let newsCache = null;
   let newsPending = null;
   let newsGeneration = 0;
@@ -290,28 +295,36 @@ function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now(
     return quotes.some(item => item.latest !== null) ? quotes : null;
   }
 
-  async function fetchQuotes(signal) {
+  async function fetchQuotes(signal, { skipEastmoney = false } = {}) {
     const url = `${EAST_ULIST}?fltt=2&invt=2&fields=f2,f3,f4,f12,f13,f14,f17,f18,f124&secids=${GLOBAL_INSTRUMENTS.map(item => item.secid).join(",")}`;
     let quotes = null;
     let source = "东方财富全球指数";
-    try {
-      const json = await fetchJson(url, { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 10000);
-      const rows = Array.isArray(json?.data?.diff) ? json.data.diff : [];
-      const bySecid = new Map(rows.map(row => [`${row?.f13}.${row?.f12}`, row]));
-      quotes = GLOBAL_INSTRUMENTS.map(instrument => {
-        const row = bySecid.get(instrument.secid);
-        return row ? normalizeQuote(row, instrument) : emptyQuote(instrument);
-      });
-    } catch (error) {
-      signal?.throwIfAborted?.();
-      const fallback = await fetchFallbackQuotes(signal);
-      if (!fallback) throw error;
-      quotes = fallback;
-      source = "腾讯/新浪全球行情（备用通道）";
-    }
-    if (!quotes.some(item => item.latest !== null)) {
-      const fallback = await fetchFallbackQuotes(signal).catch(() => null);
+    if (skipEastmoney && typeof fetchText === "function") {
+      const fallback = await fetchFallbackQuotes(signal).catch(() => { signal?.throwIfAborted?.(); return null; });
       if (fallback) { quotes = fallback; source = "腾讯/新浪全球行情（备用通道）"; }
+    }
+    if (!quotes) {
+      try {
+        const json = await fetchJson(url, { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 10000);
+        const rows = Array.isArray(json?.data?.diff) ? json.data.diff : [];
+        const bySecid = new Map(rows.map(row => [`${row?.f13}.${row?.f12}`, row]));
+        quotes = GLOBAL_INSTRUMENTS.map(instrument => {
+          const row = bySecid.get(instrument.secid);
+          return row ? normalizeQuote(row, instrument) : emptyQuote(instrument);
+        });
+        if (quotes.some(item => item.latest !== null)) eastmoneyDownUntil = 0;
+      } catch (error) {
+        signal?.throwIfAborted?.();
+        const fallback = await fetchFallbackQuotes(signal);
+        if (!fallback) throw error;
+        eastmoneyDownUntil = now() + EAST_COOLDOWN_MS;
+        quotes = fallback;
+        source = "腾讯/新浪全球行情（备用通道）";
+      }
+      if (!quotes.some(item => item.latest !== null)) {
+        const fallback = await fetchFallbackQuotes(signal).catch(() => { signal?.throwIfAborted?.(); return null; });
+        if (fallback) { eastmoneyDownUntil = now() + EAST_COOLDOWN_MS; quotes = fallback; source = "腾讯/新浪全球行情（备用通道）"; }
+      }
     }
     source = quotes.some((item, i) => item.latest !== null && GLOBAL_INSTRUMENTS[i].fallback?.src === "yahoo" && source.includes("备用"))
       ? "腾讯/新浪/Yahoo 全球行情（备用通道）" : source;
@@ -331,7 +344,8 @@ function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now(
     if (!forceRefresh && quoteCache && quoteCache.expiresAt > now()) return quoteCache.value;
     if (!forceRefresh && quotePending) return waitWithSignal(quotePending, signal);
     const generation = ++quoteGeneration;
-    const flight = fetchQuotes().then(value => {
+    const skipEastmoney = !forceRefresh && eastmoneyDownUntil > now();
+    const flight = fetchQuotes(undefined, { skipEastmoney }).then(value => {
       if (generation === quoteGeneration && value.quotes.some(item => item.latest !== null)) {
         quoteCache = { value, expiresAt: now() + QUOTE_CACHE_MS };
       }
@@ -411,7 +425,19 @@ function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now(
     };
   }
 
-  return { loadMarkets, loadNews };
+  return {
+    loadMarkets,
+    loadNews,
+    clearCache: () => {
+      quoteCache = null;
+      quotePending = null;
+      quoteGeneration += 1;
+      eastmoneyDownUntil = 0;
+      newsCache = null;
+      newsPending = null;
+      newsGeneration += 1;
+    }
+  };
 }
 
 module.exports = { createGlobalMarket, selectGlobalNews, summarizeGlobal, normalizeQuote, GLOBAL_INSTRUMENTS, NEWS_CATEGORIES };

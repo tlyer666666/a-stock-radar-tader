@@ -396,7 +396,7 @@ async function findThsConcept(fetchImpl, needle, { signal } = {}) {
 async function fetchThsYearlyHistory(fetchImpl, code, year, { market = "bk", signal } = {}) {
   const prefix = market === "bk" ? "bk" : market;
   const url = `${THS_QUOTE_HOST}/v4/line/${prefix}_${code}/01/${year}.js`;
-  const text = await fetchThsText(fetchImpl, url, "utf-8", "http://q.10jqka.com.cn", 8000, { signal });
+  const text = await fetchThsText(fetchImpl, url, "utf-8", "https://q.10jqka.com.cn", 8000, { signal });
   const payload = unwrapJsonp(text);
   const raw = String(payload?.data || "");
   if (!raw) return [];

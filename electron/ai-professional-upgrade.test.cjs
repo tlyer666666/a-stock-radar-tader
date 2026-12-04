@@ -310,8 +310,10 @@ test("stock-agent new institutional tools, skills, deep analysisMode, and decisi
   for (const t of [...PREFETCH_TOOLS, ...DEEP_PREFETCH_EXTRA]) {
     assert.ok(prefetchedTools.includes(t), `deep mode should prefetch ${t}`);
   }
-  assert.match(capturedPrompt, /深度投研模式/);
-  assert.match(capturedPrompt, /六维专业评分卡/);
+  assert.match(capturedPrompt, /深度投研/);
+  assert.match(capturedPrompt, /绝不套固定模板/);
+  assert.match(capturedPrompt, /失效条件/);
+  assert.doesNotMatch(capturedPrompt, /六维硬数据评分卡|### 00|判断确定性/);
   assert.equal(deepResult.decisionMeta.analysisMode, "deep");
   assert.ok(deepResult.decisionMeta.rrRatio > 0);
   assert.equal(deepResult.decisionMeta.regime, "进攻");
@@ -418,4 +420,111 @@ test("audit regressions: flat-ATR R:R, date-aligned RS, badRR string guard, trad
   const etfPeer = await tools.runTool("peer_compare", { code: "510300" });
   assert.equal(etfPeer.ok, false);
   assert.match(etfPeer.summary, /etf_rank/);
+});
+
+test("expert roundtable mode, 专家会诊 skill group, and enriched reviewStock output work end-to-end", async () => {
+  assert.equal(skillLib.SKILL_GROUPS[0], "专家会诊");
+  const expertSkills = skillLib.BUILTIN_SKILLS.filter(item => item.group === "专家会诊");
+  assert.equal(expertSkills.length, 6);
+  for (const id of ["expert_roundtable", "nine_dim_deep_research", "bull_bear_debate", "contrarian_audit", "theme_lifecycle_pro", "trade_plan_discipline"]) {
+    assert.ok(expertSkills.some(skill => skill.id === id), `missing expert skill ${id}`);
+  }
+
+  const bars = makeDailyBars({ count: 140, startPrice: 20, dailyDrift: 0.004 });
+  const tools = createStockAgentTools({
+    quote: async () => ({ quote: { code: "600519", name: "贵州茅台", latest: 34.2, changePct: 1.8 } }),
+    kline: async () => bars,
+    fundamentals: async () => ({ name: "贵州茅台", reports: [{ label: "2026Q3", eps: 12, roe: 24, revenueYoy: 15, netProfitYoy: 18 }] }),
+    announcements: async () => [],
+    news: async () => [{ title: "行业产销稳健", date: "2026-12-01" }],
+    sector: async () => ({ name: "白酒", members: [{ code: "600519", name: "贵州茅台", changePct: 1.8, amount: 5e9 }] }),
+    sectorBoard: async () => ({ industries: [{ name: "白酒", returns: { r1: 1.5 }, poolLimitUps: 1 }] }),
+    industry: async () => "白酒",
+    indices: async () => ({ indices: [{ name: "沪深300", close: 4000, ma60: 3800, changePct: 0.8 }] }),
+    fuyao: async () => ({ available: false }),
+    strategies: async () => ({ hits: [] })
+  });
+
+  let capturedPrompt = "";
+  let capturedMaxTokens = 0;
+  const rtResult = await runAgentTurn({
+    ai: {
+      model: () => "roundtable-model",
+      chat: async req => {
+        capturedPrompt = req.system;
+        capturedMaxTokens = req.maxTokens;
+        return {
+          thought: "输出专家圆桌会诊",
+          final: {
+            answer: "**偏多 · 核心结论**\n\n### 01 圆桌综合裁决与立场分布",
+            stance: "偏多",
+            confidence: "高",
+            focus: { code: "600519", name: "贵州茅台" },
+            followUps: ["看估值水位？", "看同业对标？", "看止损红线？"]
+          }
+        };
+      }
+    },
+    tools,
+    question: "请启动专家圆桌会诊分析贵州茅台",
+    focus: { code: "600519", name: "贵州茅台" },
+    prefetch: true,
+    analysisMode: "roundtable",
+    clock: { text: "2026-12-03 15:10 星期四", session: "收盘后" }
+  });
+  const prefetched = rtResult.steps[0].calls.map(c => c.tool);
+  for (const requiredTool of ["peer_compare", "news", "market", "multi_timeframe", "chip_and_rr", "fundamental_audit", "index_overview"]) {
+    assert.ok(prefetched.includes(requiredTool), `roundtable mode should prefetch ${requiredTool}`);
+  }
+  assert.match(capturedPrompt, /多视角深度/);
+  assert.match(capturedPrompt, /绝不套固定模板/);
+  assert.match(capturedPrompt, /失效条件/);
+  assert.doesNotMatch(capturedPrompt, /一句话投资本质|### 00|六维硬数据评分卡/);
+  assert.ok(capturedMaxTokens >= 8000);
+  assert.equal(rtResult.decisionMeta.analysisMode, "roundtable");
+
+  let persisted = null;
+  const svc = createStockAgentService({
+    clientFor: () => ({ chat: async () => ({ final: { answer: "ok", stance: "中性" } }), model: () => "m" }),
+    resolveProfile: () => ({ baseUrl: "https://example.test/v1", model: "m", apiKey: "k" }),
+    tools,
+    store: { read: () => persisted, write: v => { persisted = v; } }
+  });
+  assert.equal(svc.settings({ analysisMode: "roundtable" }).analysisMode, "roundtable");
+  assert.equal(persisted.analysisMode, "roundtable");
+
+  // Enriched reviewStock carries essence, expectationGap and validated expertVotes
+  const sel = createAiSelection({
+    ai: {
+      model: () => "review-model",
+      chat: async () => ({
+        score: 76,
+        rating: "重点关注",
+        role: "趋势中军",
+        essence: "押注行业景气拐点与低估值修复共振",
+        expectationGap: "市场担忧需求放缓，但现金流与毛利率已率先企稳",
+        expertVotes: [
+          { dimension: "技术筹码", stance: "偏多", summary: "周日共振，上方套牢盘仅 12%" },
+          { dimension: "逆向风控", stance: "谨慎", summary: "短期乖离略高，需等回踩 5 日线" },
+          { dimension: "无效项", stance: "随便", summary: "" }
+        ],
+        trend: "周日多头共振",
+        volume: "缩量回踩 AVWAP20",
+        highlights: "RS20 跑赢沪深300",
+        risks: "大盘分化波动",
+        bullCase: "趋势与盈利双改善",
+        bearCase: "成交量尚未放大",
+        falsification: "放量跌破 20 日线",
+        keyLevels: "支撑 20，压力 24",
+        nextDay: "回踩企稳低吸"
+      })
+    }
+  });
+  const stockReview = await sel.reviewStock({
+    profile: { code: "600519", name: "贵州茅台", asOfDate: "2026-12-03", latest: 34.2, changePct: 1.8 }
+  });
+  assert.equal(stockReview.items[0].essence, "押注行业景气拐点与低估值修复共振");
+  assert.equal(stockReview.items[0].expectationGap, "市场担忧需求放缓，但现金流与毛利率已率先企稳");
+  assert.equal(stockReview.items[0].expertVotes.length, 2);
+  assert.equal(stockReview.items[0].expertVotes[0].stance, "偏多");
 });

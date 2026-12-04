@@ -195,3 +195,124 @@ test("cachedMarketReview aligns cache key cleanly across active config and summa
   summaryInstr = "换了自定义总结规则";
   assert.equal(service.cachedMarketReview("2026-11-06"), null);
 });
+
+test("enriched market review validates expertViews, watchTargets grounding, scenarios, keyVariables and mainline stage", () => {
+  const input = review.compactMarketSnapshot(snapshot("2026-12-03"));
+  const validated = review.validateMarketReview({
+    headline: "高位分歧转入结构轮动，主线聚焦人形机器人前排",
+    primaryCall: {
+      verdict: "只做前排低吸",
+      probabilityPct: "72%",
+      mainPath: "炸板升至26%且高度受阻，明日大概率先分歧回踩再由人形机器人前排承接修复，直接普涨加速概率极低。",
+      soleFocus: "人形机器人核心龙头与容量中军分歧低吸",
+      soleTrap: "无题材支撑的高位后排跟风与昨日烂板股",
+      invalidation: "早盘封板率跌破65%且甲股份开盘跌停核按钮"
+    },
+    cycle: { phase: "分歧", reason: "涨停 72 家但炸板 25 家，封板率降至 74%，高度停在 5 板。" },
+    market: "赚钱效应向主线前排集中，后排跟风开始分化。",
+    globalAndMacro: "隔夜纳指小幅收涨，离岸人民币稳定，外围偏中性。",
+    mainlines: [{ name: "人形机器人", stage: "发酵", leaders: "甲股份", comment: "板块分歧转强，梯队完整。" }],
+    ladder: "5板甲股份打开高度，2板晋级率 31%。",
+    indices: "上证站稳20日线，量比1.1。",
+    expertViews: [
+      { role: "短线情绪官", stance: "谨慎", view: "炸板率 26%，次日严控追高。" },
+      { role: "产业主线官", stance: "偏多", view: "机器人涨停占比 12%，仍具发酵空间。" },
+      { role: "趋势风控官", stance: "胡编立场", view: "上证未破 20 日线，维持均衡。" }
+    ],
+    watchTargets: [
+      { name: "甲股份", role: "空间高标", note: "看明日竞价承接与换手，不核按钮则情绪延续。" },
+      { name: "虚构股票", role: "编造", note: "不应通过校验。" }
+    ],
+    scenarios: [
+      { name: "强修复延续", trigger: "早盘封板率回升至80%以上", action: "围绕主线前排分歧低吸", invalidation: "空间板炸板跳水" }
+    ],
+    keyVariables: [
+      { variable: "封板率（当前74%）", threshold: "跌破65%则确认退潮加速" }
+    ],
+    nextDay: { posture: "去弱留强，只盯主线前排", focus: ["甲股份分歧承接"], avoid: ["无板块后排跟风"] },
+    risks: ["炸板率继续走高引发高位补跌"],
+    confidence: "高"
+  }, input);
+  assert.equal(validated.globalAndMacro, "隔夜纳指小幅收涨，离岸人民币稳定，外围偏中性。");
+  assert.equal(validated.primaryCall.verdict, "只做前排低吸");
+  assert.equal(validated.primaryCall.probabilityPct, 72);
+  assert.match(validated.primaryCall.soleFocus, /人形机器人/);
+  assert.match(validated.primaryCall.invalidation, /65%/);
+  const fallbackPrimary = review.validateMarketReview({
+    headline: "测试兜底",
+    primaryCall: { verdict: "中性偏多", probabilityPct: 120, mainPath: "震荡消化", soleFocus: "", soleTrap: "", invalidation: "" },
+    cycle: { phase: "分歧", reason: "r" },
+    market: "m",
+    nextDay: { posture: "控仓", focus: [], avoid: [] },
+    risks: []
+  }, input);
+  assert.equal(fallbackPrimary.primaryCall.verdict, "控仓观望", "hedging verdict must fall back to strict fixed enum");
+  assert.equal(fallbackPrimary.primaryCall.probabilityPct, 99, "probabilityPct must clamp to 1-99");
+  assert.equal(validated.mainlines[0].stage, "发酵");
+  assert.equal(validated.mainlines[0].leaders, "甲股份");
+  assert.equal(validated.expertViews.length, 3);
+  assert.equal(validated.expertViews[2].stance, "均衡", "unknown stance falls back cleanly");
+  assert.deepEqual(validated.watchTargets.map(item => item.name), ["甲股份"], "hallucinated watchTarget must be filtered out");
+  assert.equal(validated.scenarios.length, 1);
+  assert.equal(validated.keyVariables.length, 1);
+
+  const interp = review.validateInterpret({
+    verdict: "只做前排低吸",
+    headline: "主线发酵",
+    soleFocus: "人形机器人核心龙头分歧承接",
+    soleTrap: "高位缩量烂板跟风",
+    summary: "板块强度与涨停家数共振走强。",
+    points: ["机器人领涨"],
+    risks: ["防高位分化"],
+    watch: ["盯早盘量能"]
+  });
+  assert.equal(interp.verdict, "只做前排低吸");
+  assert.equal(interp.soleFocus, "人形机器人核心龙头分歧承接");
+  assert.equal(interp.soleTrap, "高位缩量烂板跟风");
+  assert.equal(interp.summary, "板块强度与涨停家数共振走强。");
+  assert.equal(review.previousForLookback(validated).primaryCall.verdict, "只做前排低吸");
+});
+
+test("marketReview with deepReport: true writes a pure-Markdown institutional review report alongside structured cards", async () => {
+  const events = [];
+  const calls = [];
+  const ai = {
+    model: () => "deep-review-model",
+    chat: async req => {
+      calls.push({ json: req.json, maxTokens: req.maxTokens });
+      if (req.json === true) {
+        return {
+          thought: "输出结构化复盘",
+          final: {
+            headline: "分歧中主线聚焦机器人前排",
+            cycle: { phase: "分歧", reason: "涨停72家、炸板25家" },
+            market: "资金聚焦主线前排，后排明显分化。",
+            mainlines: [{ name: "人形机器人", stage: "发酵", leaders: "甲股份", comment: "板块前排强劲" }],
+            ladder: "最高5板甲股份。",
+            indices: "上证站稳20日线。",
+            expertViews: [{ role: "短线情绪官", stance: "谨慎", view: "炸板率26%，不追后排。" }],
+            nextDay: { posture: "低吸主线前排", focus: ["甲股份承接"], avoid: ["后排杂毛"] },
+            risks: ["炸板率走高"],
+            confidence: "中"
+          }
+        };
+      }
+      const md = "### 01 盘面全景、量能结构与资金风格定性\n\n今日赚钱效应高度集中在人形机器人主线前排。";
+      req.onToken?.(md, md);
+      return md;
+    }
+  };
+  const reviewer = review.createAiReview({ ai });
+  const result = await reviewer.marketReview({
+    snapshot: snapshot("2026-12-03"),
+    deepReport: true,
+    skills: { runSkill: async skill => ({ skill, name: skill, ok: true, summary: "ok", data: {} }) },
+    onProgress: evt => events.push(evt)
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].json, true);
+  assert.equal(calls[1].json, false);
+  assert.ok(calls[1].maxTokens >= 5000);
+  assert.match(result.deepReport, /01 盘面全景/);
+  assert.ok(events.some(e => e.phase === "token" && String(e.text).includes("01 盘面全景")));
+});

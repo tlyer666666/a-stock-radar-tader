@@ -73,6 +73,10 @@ export type QuickPlanTarget = {
   initialBuyHigh?: number | null | undefined;
   initialStopPrice?: number | null | undefined;
   initialTargetPrice?: number | null | undefined;
+  entryLow?: number | null | undefined;
+  entryHigh?: number | null | undefined;
+  stopPrice?: number | null | undefined;
+  targetPrice?: number | null | undefined;
   planSourceLabel?: string | undefined;
 };
 
@@ -148,10 +152,10 @@ export function computeInitialPlanValues(target: QuickPlanTarget): {
   hasPrefill: boolean;
 } {
   const defaults = computeDefaults(target.referencePrice, target.atr);
-  const rawLow = positivePrice(target.initialBuyLow);
-  const rawHigh = positivePrice(target.initialBuyHigh);
-  const rawStop = positivePrice(target.initialStopPrice);
-  const rawTarget = positivePrice(target.initialTargetPrice);
+  const rawLow = positivePrice(target.initialBuyLow ?? target.entryLow);
+  const rawHigh = positivePrice(target.initialBuyHigh ?? target.entryHigh);
+  const rawStop = positivePrice(target.initialStopPrice ?? target.stopPrice);
+  const rawTarget = positivePrice(target.initialTargetPrice ?? target.targetPrice);
 
   let low: number | null = rawLow !== null && rawHigh !== null ? Math.min(rawLow, rawHigh) : (rawLow ?? rawHigh);
   let high: number | null = rawLow !== null && rawHigh !== null ? Math.max(rawLow, rawHigh) : (rawHigh ?? rawLow);
@@ -349,17 +353,20 @@ export function QuickPlanDialogContent({
         if (trimmedNote) mergedFields.note = trimmedNote;
         else delete mergedFields.note;
         const existingChecks = plan.reviewDraft?.checks || {};
+        const preservedEvidence = (plan.candidate.evidence || []).filter(ev => ev.label !== "驾驶舱观察计划");
         return {
           ...plan,
           candidate: {
             ...plan.candidate,
+            stage: "signal",
             evidence: [
               {
                 label: "驾驶舱观察计划",
                 passed: true,
                 value: reason.slice(0, 60),
                 rule: "手动设定入场区间、止损与目标位"
-              }
+              },
+              ...preservedEvidence
             ],
             plan: {
               entryType: plan.candidate.plan?.entryType || "close-confirmation",
@@ -367,7 +374,8 @@ export function QuickPlanDialogContent({
               minEntry: round2(low),
               maxEntry: round2(high),
               maxRiskPercent: riskPct,
-              holdingDays: plan.candidate.plan?.holdingDays || "3~10 个交易日"
+              holdingDays: plan.candidate.plan?.holdingDays || "3~10 个交易日",
+              manualOverride: true
             }
           },
           reviewDraft: {

@@ -116,7 +116,7 @@ export default function FuyaoReviewSection({ data, onOpenStock, actions, extra, 
           {data.limitUp.boardCounts.map((item) => <div key={item.level}><span>{item.label}</span><b>{item.count}</b></div>)}
         </div>
         {!!data.limitUp.leaders.length && <div className="fy-chips">{data.limitUp.leaders.map((row) =>
-          <StockChip key={row.code} stock={row} onOpen={onOpenStock} extra={<em className="fy-up">{row.boardsText || `${row.boards}板`}</em>} />)}</div>}
+          <StockChip key={row.code} stock={row} onOpen={onOpenStock} extra={<em className="fy-up">{row.boardsText || (row.boards ? `${row.boards}板` : "首板")}</em>} />)}</div>}
       </Card> });
   if (latestLadder) sections.push({ id: "ladder", label: "连板天梯", badge: data.limitUp?.maxBoards ? `最高 ${data.limitUp.maxBoards} 板` : undefined, node: <Card icon={Radar} title="连板天梯" subtitle={`${latestLadder.date} · 2 板以上，每档最多 4 只`}>
         <div className="fy-ladder">{latestLadder.tiers.filter((tier) => tier.stocks.length).map((tier) => <div key={tier.level}>
@@ -145,7 +145,7 @@ export default function FuyaoReviewSection({ data, onOpenStock, actions, extra, 
             <td className={tone(row.orgNet)}>{fmtMoney(row.orgNet)}</td>
             <td className={tone(row.hotMoneyNet)}>{fmtMoney(row.hotMoneyNet)}</td>
           </tr>)}</tbody></table>
-        {!!data.dragonTiger.desks.length && <p className="fy-note">活跃游资：{data.dragonTiger.desks.map((desk) => `${desk.name}（${desk.stocks.map((row) => `${row.name}${row.net === null ? "" : ` ${row.net >= 0 ? "+" : "-"}${Math.abs(row.net) >= 1e8 ? `${(Math.abs(row.net) / 1e8).toFixed(2)}亿` : `${Math.round(Math.abs(row.net) / 1e4)}万`}`}`).join("、") || "--"}）`).join("；")}</p>}
+        {!!data.dragonTiger.desks.length && <p className="fy-note">活跃游资：{data.dragonTiger.desks.map((desk) => `${desk.name}（${desk.stocks.map((row) => `${row.name}${typeof row.net !== "number" || !Number.isFinite(row.net) ? "" : ` ${row.net >= 0 ? "+" : "-"}${Math.abs(row.net) >= 1e8 ? `${(Math.abs(row.net) / 1e8).toFixed(2)}亿` : `${Math.round(Math.abs(row.net) / 1e4)}万`}`}`).join("、") || "--"}）`).join("；")}</p>}
       </Card> });
   if (data.anomalies?.length) sections.push({ id: "anomalies", label: "异动解读", badge: `${data.anomalies.length} 条`, node: <Card icon={ScrollText} title="异动解读" subtitle="同花顺当日异动原因（涨停、急涨、跌停等）" wide>
         <ul className="fy-anomalies">{data.anomalies.map((row, index) => <li key={`${row.thscode}-${index}`}>

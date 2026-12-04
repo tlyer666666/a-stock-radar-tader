@@ -28,8 +28,14 @@ const serviceRuntime = createServiceRuntime({ controller: serviceController, now
 
 const chartRuntime = createServiceRuntime({ controller: serviceController, jobOptions: { maxActive: 3, maxQueued: 64 }, now: () => Date.now() });
 
+const { readTencentBatchQuotes } = require("../tencent-batch-quote.cjs");
+let readSectorQuoteFallback = (securities, signal) => readTencentBatchQuotes(securities, { signal });
+
 const sectorFundFlows = require("../sector-fund-flow.cjs").createSectorFundFlowSource({
-  fetchJson: (...args) => fetchJson(...args), runtime: serviceRuntime, identify: member => toSecurity(member)
+  fetchJson: (...args) => fetchJson(...args),
+  readQuoteFallback: (securities, signal) => typeof readSectorQuoteFallback === "function" ? readSectorQuoteFallback(securities, signal) : null,
+  runtime: serviceRuntime,
+  identify: member => toSecurity(member)
 });
 
 const serviceRequests = new Set();

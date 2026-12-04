@@ -2,7 +2,7 @@ import { RefreshCw } from 'lucide-react';
 import { createNumberFormatters } from '../../domain/formatters';
 import { formatShanghaiDateTime } from '../../dateUtils';
 import type { SelectionQuoteEntry } from './useSelectionQuotes';
-const numeric = (value: unknown) => value === null || value === undefined || !Number.isFinite(Number(value)) ? null : Number(value);
+const numeric = (value: unknown) => (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) || !Number.isFinite(Number(value)) ? null : Number(value);
 const { fmt, pct, money, unit } = createNumberFormatters(numeric, { fmtDigits: 2, pctDigits: 2 });
 const clockOf = (value: string | null | undefined) => (formatShanghaiDateTime(value || '').match(/\d{2}:\d{2}:\d{2}/) || [''])[0];
 /** 现价格：第一行现价 + 涨跌幅，第二行时间与选股收盘；行情状态和来源放在悬停提示里，行高更紧凑。 */

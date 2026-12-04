@@ -4,7 +4,8 @@ import { summarizeTStoreForAgent } from "../t-assistant/tStore";
 import { useTAssistant } from "../t-assistant/useTAssistant";
 import { useNotes } from "../notes/useNotes";
 import type { NoteCondition } from "../notes/notesModel";
-import useStockMonitors from "../../useStockMonitors";
+import useStockMonitors, { STOCK_MONITORS_UPDATED_EVENT, loadMonitors } from "../../useStockMonitors";
+import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
 import { MAX_MONITOR_CONDITIONS } from "../../stockMonitorRules";
 import { readTrendPlans } from "../../trendWorkspace";
 import { startVisibleInterval } from "../../visiblePolling";
@@ -31,6 +32,7 @@ type UseWorkspaceCopilotParams = {
   showToast: (message: string) => void;
   onOpenStock: (security: Security, originView?: View, label?: string) => void;
   onNavigateView: (next: View) => void;
+  privacyMask?: boolean | undefined;
 };
 
 export function buildNoteToTConfig(
@@ -69,7 +71,8 @@ export function useWorkspaceCopilot({
   addFavoriteSecurity,
   showToast,
   onOpenStock,
-  onNavigateView
+  onNavigateView,
+  privacyMask = false
 }: UseWorkspaceCopilotParams) {
   const voiceSeenIds = useRef<Set<string>>(new Set());
   const voiceFeedSeeded = useRef(false);
@@ -77,6 +80,22 @@ export function useWorkspaceCopilot({
   const [launchArchive, setLaunchArchive] = useState<ExternalFactorArchiveSummary | null>(null);
   const [copilotOpen, setCopilotOpen] = useState(false);
   const copilotRef = useRef<HTMLDivElement>(null);
+  const [monitorSyncTick, setMonitorSyncTick] = useState(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    const bump = () => setMonitorSyncTick(v => v + 1);
+    window.addEventListener(STOCK_MONITORS_UPDATED_EVENT, bump);
+    window.addEventListener("a-stock-radar:trend-plans-updated", bump);
+    window.addEventListener("storage", bump);
+    return () => {
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener(STOCK_MONITORS_UPDATED_EVENT, bump);
+        window.removeEventListener("a-stock-radar:trend-plans-updated", bump);
+        window.removeEventListener("storage", bump);
+      }
+    };
+  }, []);
 
   const monitorItemsRef = useRef<{ sig: string; list: Security[] }>({ sig: "", list: [] });
   const monitorItems = useMemo(() => {
@@ -87,19 +106,37 @@ export function useWorkspaceCopilot({
       byCode.set(code, {
         code,
         name: String(item?.name || code),
-        secid: String(item?.secid || ""),
-        assetType: item?.assetType === "convertibleBond" ? "convertibleBond" : item?.assetType === "etf" ? "etf" : "stock"
+        secid: String(item?.secid || inferSecid(code)),
+        assetType: item?.assetType === "convertibleBond"
+          ? "convertibleBond"
+          : item?.assetType === "etf"
+            ? "etf"
+            : inferAssetType(code)
       });
     };
     favoriteItems.forEach(append);
     holdings.forEach(append);
     paperSummary.normalized.openPositions.forEach(append);
+    if (typeof window !== "undefined" && window.localStorage) {
+      try {
+        const planRead = readTrendPlans(window.localStorage);
+        for (const p of planRead.plans) {
+          if (!p.archivedAt && p.candidate?.security) append(p.candidate.security);
+        }
+      } catch { /* ignore */ }
+      try {
+        const monitorDoc = loadMonitors();
+        for (const [code, cfg] of Object.entries(monitorDoc.configs || {})) {
+          if (cfg?.enabled) append({ code, name: code });
+        }
+      } catch { /* ignore */ }
+    }
     const next = [...byCode.values()];
     const sig = next.map(item => `${item.code}|${item.name}|${item.secid}|${item.assetType || ""}`).join(";");
     if (sig === monitorItemsRef.current.sig) return monitorItemsRef.current.list;
     monitorItemsRef.current = { sig, list: next };
     return next;
-  }, [favoriteItems, holdings, paperSummary.normalized.openPositions]);
+  }, [favoriteItems, holdings, paperSummary.normalized.openPositions, monitorSyncTick]);
 
   const stockMonitors = useStockMonitors({
     items: monitorItems,
@@ -123,7 +160,7 @@ export function useWorkspaceCopilot({
       }
     }
   });
-  const tAssistant = useTAssistant({ live, holdings, onAlert: message => showToast(message) });
+  const tAssistant = useTAssistant({ live, holdings, privacyMask, onAlert: message => showToast(message) });
   const notes = useNotes();
 
   const toggleNewsVoice = useCallback(async () => {

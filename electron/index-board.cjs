@@ -15,6 +15,7 @@ const TRENDS_URL = "https://push2his.eastmoney.com/api/qt/stock/trends2/get";
 const TENCENT_QUOTE_URL = "https://qt.gtimg.cn/q=";
 const QUOTE_CACHE_MS = 1_000;
 const TREND_CACHE_MS = 60_000;
+const EAST_COOLDOWN_MS = 5 * 60_000;
 const MAX_TREND_POINTS = 121;
 
 const INDEX_BOARD = Object.freeze([
@@ -154,11 +155,14 @@ function parseTencentIndexText(text) {
   });
 }
 
-function createIndexBoard({ fetchJson, fetchText = null, now = () => Date.now() } = {}) {
+function createIndexBoard({ fetchJson, fetchText = null, fetchBreadth = null, now = () => Date.now() } = {}) {
   if (typeof fetchJson !== "function") throw new TypeError("fetchJson is required");
   let quoteCache = null;
   let quotePending = null;
   let lastSource = "东方财富指数行情";
+  let eastmoneyDownUntil = 0;
+  let trendDownUntil = 0;
+  let trendFailures = 0;
   const trendCache = new Map();
 
   async function fetchTencentQuotes(signal) {
@@ -169,7 +173,14 @@ function createIndexBoard({ fetchJson, fetchText = null, now = () => Date.now() 
     return list.some(item => item.latest !== null) ? list : null;
   }
 
-  async function fetchQuotes(signal) {
+  async function fetchQuotes(signal, { skipEastmoney = false } = {}) {
+    if (skipEastmoney && typeof fetchText === "function") {
+      const fallback = await fetchTencentQuotes(signal).catch(() => { signal?.throwIfAborted?.(); return null; });
+      if (fallback) {
+        lastSource = "腾讯证券指数行情（备用通道）";
+        return fallback;
+      }
+    }
     const fields = "f2,f3,f4,f6,f12,f13,f14,f15,f16,f17,f18,f104,f105,f106,f124";
     const url = `${ULIST_URL}?fltt=2&invt=2&fields=${fields}&secids=${INDEX_BOARD.map(item => item.secid).join(",")}`;
     try {
@@ -178,19 +189,22 @@ function createIndexBoard({ fetchJson, fetchText = null, now = () => Date.now() 
       const bySecid = new Map(rows.map(row => [`${row?.f13}.${row?.f12}`, row]));
       const list = INDEX_BOARD.map(meta => normalizeIndexQuote(bySecid.get(meta.secid) || {}, meta));
       if (list.some(item => item.latest !== null)) {
+        eastmoneyDownUntil = 0;
         lastSource = "东方财富指数行情";
         return list;
       }
-      const fallback = await fetchTencentQuotes(signal).catch(() => null);
+      const fallback = await fetchTencentQuotes(signal).catch(() => { signal?.throwIfAborted?.(); return null; });
       if (fallback) {
+        eastmoneyDownUntil = now() + EAST_COOLDOWN_MS;
         lastSource = "腾讯证券指数行情（备用通道）";
         return fallback;
       }
       return list;
     } catch (error) {
       signal?.throwIfAborted?.();
-      const fallback = await fetchTencentQuotes(signal).catch(() => null);
+      const fallback = await fetchTencentQuotes(signal).catch(() => { signal?.throwIfAborted?.(); return null; });
       if (fallback) {
+        eastmoneyDownUntil = now() + EAST_COOLDOWN_MS;
         lastSource = "腾讯证券指数行情（备用通道）";
         return fallback;
       }
@@ -202,8 +216,9 @@ function createIndexBoard({ fetchJson, fetchText = null, now = () => Date.now() 
     signal?.throwIfAborted?.();
     if (!forceRefresh && quoteCache && quoteCache.expiresAt > now()) return quoteCache.value;
     if (!quotePending) {
+      const skipEastmoney = !forceRefresh && eastmoneyDownUntil > now();
       // 共用的这一次请求不带任何调用方的取消信号：否则第一个调用方取消，会连累后面搭车的调用方。
-      quotePending = fetchQuotes(undefined).then(value => {
+      quotePending = fetchQuotes(undefined, { skipEastmoney }).then(value => {
         if (value.some(item => item.latest !== null)) quoteCache = { value, expiresAt: now() + QUOTE_CACHE_MS };
         return value;
       }).finally(() => { quotePending = null; });
@@ -215,14 +230,22 @@ function createIndexBoard({ fetchJson, fetchText = null, now = () => Date.now() 
     signal?.throwIfAborted?.();
     const hit = trendCache.get(meta.secid);
     if (!forceRefresh && hit?.value && hit.expiresAt > now()) return hit.value;
-    let pending = hit?.pending;
+    if (!forceRefresh && trendDownUntil > now()) return hit?.value || null;
+    let pending = !forceRefresh ? hit?.pending : null;
     if (!pending) {
       const url = `${TRENDS_URL}?secid=${meta.secid}&fields1=f1,f2,f8&fields2=f51,f53&iscr=0&ndays=1`;
       // 分时请求同样不绑定单个调用方的取消信号，避免首个调用方取消导致并发调用方分时退化为 null。
-      pending = fetchJson(url, { headers: { Referer: "https://quote.eastmoney.com/" } }, 8000)
+      pending = fetchJson(url, { headers: { Referer: "https://quote.eastmoney.com/" } }, 4500)
         .then(parseTrends)
-        .then(value => { trendCache.set(meta.secid, { value, expiresAt: now() + TREND_CACHE_MS }); return value; })
+        .then(value => {
+          trendFailures = 0;
+          trendDownUntil = 0;
+          trendCache.set(meta.secid, { value, expiresAt: now() + TREND_CACHE_MS });
+          return value;
+        })
         .catch(() => {
+          trendFailures += 1;
+          if (trendFailures >= 3) trendDownUntil = now() + 3 * 60_000;
           const current = trendCache.get(meta.secid);
           if (current?.pending === pending) {
             if (hit?.value) trendCache.set(meta.secid, { value: hit.value, expiresAt: hit.expiresAt });
@@ -254,11 +277,19 @@ function createIndexBoard({ fetchJson, fetchText = null, now = () => Date.now() 
     });
     const tradingDate = merged.map(item => item.date).filter(Boolean).sort().at(-1) || "";
     const missing = merged.filter(item => item.latest === null).map(item => item.name);
+    let totals = marketTotals(merged);
+    // 腾讯备用通道不含两市涨跌家数：若提供了市场宽度源（push2ex 涨跌分布），补齐 totals，让大盘红绿灯与指数条完整工作。
+    if ((!totals || (totals.up === null && totals.down === null)) && typeof fetchBreadth === "function") {
+      const breadth = await fetchBreadth({ signal }).catch(() => { signal?.throwIfAborted?.(); return null; });
+      if (breadth && num(breadth.up) !== null && num(breadth.down) !== null) {
+        totals = { amount: totals?.amount ?? null, up: num(breadth.up), down: num(breadth.down), flat: num(breadth.flat) };
+      }
+    }
     return {
       fetchedAt: new Date(now()).toISOString(),
       tradingDate,
       indices: merged,
-      totals: marketTotals(merged),
+      totals,
       ...(missing.length ? { missing } : {}),
       source: lastSource
     };
@@ -269,21 +300,25 @@ function createIndexBoard({ fetchJson, fetchText = null, now = () => Date.now() 
    * 方便和 SSE 推送合并。交易所指数快照约每 3 秒一次，1 秒轮询一次能在快照出来后 1 秒内拿到。
    */
   async function pollRaw({ signal } = {}) {
-    const fields = "f2,f3,f4,f6,f12,f13,f15,f16,f17,f18,f104,f105,f106,f124";
-    const url = `${ULIST_URL}?fltt=2&invt=2&fields=${fields}&secids=${INDEX_BOARD.map(item => item.secid).join(",")}`;
-    try {
-      const json = await fetchJson(url, { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 3000);
-      const rows = Array.isArray(json?.data?.diff) ? json.data.diff : [];
-      if (rows.length > 0) {
-        return rows.map(row => ({ secid: `${row?.f13}.${row?.f12}`, data: ulistToStockFields(row) }))
-          .filter(item => INDEX_BOARD.some(meta => meta.secid === item.secid));
+    if (!(eastmoneyDownUntil > now() && typeof fetchText === "function")) {
+      const fields = "f2,f3,f4,f6,f12,f13,f15,f16,f17,f18,f104,f105,f106,f124";
+      const url = `${ULIST_URL}?fltt=2&invt=2&fields=${fields}&secids=${INDEX_BOARD.map(item => item.secid).join(",")}`;
+      try {
+        const json = await fetchJson(url, { signal, headers: { Referer: "https://quote.eastmoney.com/" } }, 3000);
+        const rows = Array.isArray(json?.data?.diff) ? json.data.diff : [];
+        if (rows.length > 0) {
+          eastmoneyDownUntil = 0;
+          return rows.map(row => ({ secid: `${row?.f13}.${row?.f12}`, data: ulistToStockFields(row) }))
+            .filter(item => INDEX_BOARD.some(meta => meta.secid === item.secid));
+        }
+      } catch (error) {
+        signal?.throwIfAborted?.();
+        if (typeof fetchText !== "function") throw error;
       }
-    } catch (error) {
-      signal?.throwIfAborted?.();
-      if (typeof fetchText !== "function") throw error;
     }
     const fallback = await fetchTencentQuotes(signal);
     if (!fallback) return [];
+    if (eastmoneyDownUntil <= now()) eastmoneyDownUntil = now() + EAST_COOLDOWN_MS;
     return fallback
       .filter(item => item.latest !== null)
       .map(item => ({
@@ -302,7 +337,18 @@ function createIndexBoard({ fetchJson, fetchText = null, now = () => Date.now() 
       }));
   }
 
-  return { load, pollRaw };
+  return {
+    load,
+    pollRaw,
+    clearCache: () => {
+      quoteCache = null;
+      quotePending = null;
+      eastmoneyDownUntil = 0;
+      trendDownUntil = 0;
+      trendFailures = 0;
+      trendCache.clear();
+    }
+  };
 }
 
 /** ulist 字段 → stock/sse 字段（两者含义相同、编号不同）。缺的字段不放进去，避免把已知值合并成空。 */

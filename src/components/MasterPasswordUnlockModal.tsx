@@ -49,7 +49,7 @@ export function MasterPasswordUnlockModal({ open, onUnlocked }: MasterPasswordUn
     setError("");
     try {
       const res = await window.stockApi.unlockMasterPassword?.({ password });
-      if (res && res.locked) {
+      if (!res || res.locked !== false) {
         setError("密码库仍处于锁定状态，请重试");
         return;
       }

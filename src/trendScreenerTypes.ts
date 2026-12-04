@@ -21,7 +21,7 @@ export type TrendCandidate = {
     close: number; ma20: number; ma60: number; avgAmount20: number; medianAmount20?: number;
     deviationPercent: number; relativeStrength20: number | null; atr14: number;
   };
-  plan: null | { entryType?: "breakout" | "close-confirmation"; stop: number; minEntry?: number; maxEntry: number; maxRiskPercent: number; holdingDays: string };
+  plan: null | { entryType?: "breakout" | "close-confirmation"; stop: number; minEntry?: number; maxEntry: number; maxRiskPercent: number; holdingDays: string; manualOverride?: boolean | undefined };
   strategy?: TrendStrategySnapshot;
   primaryPattern?: "A" | "B" | null;
   quality?: { atr14Previous: number; extensionAtr: number; closeLocation: number; volumeRatio: number; volumeMedian20: number; ma60Rising: boolean; relativeStrengthPositive: boolean; holdingMa20Count: number; stopDistanceAtr: number };

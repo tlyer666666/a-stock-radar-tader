@@ -264,8 +264,8 @@ export function SettingsView({
     maxConsecutiveLossesForStop: Math.round(clampNumber(draft.maxConsecutiveLossesForStop, 2, 12, 4)),
     lossStreakStepPercent: clampNumber(draft.lossStreakStepPercent, 2, 60, 18),
     lossStreakFloorPercent: clampNumber(draft.lossStreakFloorPercent, 10, 80, 30),
-    commissionBps: clampNumber(draft.commissionBps, 0, 40, 7),
-    slippageBps: clampNumber(draft.slippageBps, 0, 40, 2),
+    commissionBps: clampNumber(draft.commissionBps, 0, 60, 7),
+    slippageBps: clampNumber(draft.slippageBps, 0, 60, 2),
     minTurnoverPercent: clampNumber(draft.minTurnoverPercent, 0, 20, 0.4),
     minQuoteAmount: clampNumber(draft.minQuoteAmount, 0, 1_000_000_000, 1200000),
     maxQuoteAgeSeconds: clampNumber(draft.maxQuoteAgeSeconds, 30, 1800, 480),
@@ -796,12 +796,12 @@ export function SettingsView({
           </label>
           <label className="field">
             <span>佣金 BPS <b>{draft.commissionBps}</b></span>
-            <input type="range" min="0" max="40" step="0.1" value={draft.commissionBps ?? 7} onChange={(e) => setDraft({ ...draft, commissionBps: Number(e.target.value) })} />
+            <input type="range" min="0" max="60" step="0.1" value={draft.commissionBps ?? 7} onChange={(e) => setDraft({ ...draft, commissionBps: Number(e.target.value) })} />
             <small>交易成本评估时使用的固定佣金，单位：BPS。</small>
           </label>
           <label className="field">
             <span>滑点 BPS <b>{draft.slippageBps}</b></span>
-            <input type="range" min="0" max="40" step="0.1" value={draft.slippageBps ?? 2} onChange={(e) => setDraft({ ...draft, slippageBps: Number(e.target.value) })} />
+            <input type="range" min="0" max="60" step="0.1" value={draft.slippageBps ?? 2} onChange={(e) => setDraft({ ...draft, slippageBps: Number(e.target.value) })} />
             <small>每次成交的隐含滑点估计，单位：BPS。</small>
           </label>
           <label className="field">

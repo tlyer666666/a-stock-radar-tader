@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {chromium} = require('playwright-core');
+const {launchHeadlessChromium} = require('./chromium-launcher.cjs');
 async function openTrendWorkspace(page) {
  await page.getByRole('button',{name:'策略选股',exact:true}).click();
  await page.waitForFunction(() => document.querySelector('.app-shell')?.getAttribute('data-workspace') === 'signals', undefined, {timeout: 20_000});
@@ -10,7 +10,7 @@ async function openTrendWorkspace(page) {
  await page.locator('.trend-screener').waitFor({timeout: 20_000});
 }
 async function run() {
- const browser = await chromium.launch({executablePath: process.env.QA_CHROMIUM_PATH || process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
+ const browser = await launchHeadlessChromium();
  const page = await browser.newPage({viewport:{width:1480,height:1050},acceptDownloads:true});
  const output = path.resolve('artifacts/strategy-v2-qa');fs.mkdirSync(output,{recursive:true});
  const errors=[];page.on('pageerror', e=>errors.push(e.message));

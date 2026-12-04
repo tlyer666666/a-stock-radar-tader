@@ -156,3 +156,38 @@ test("C-2: review-skills expires stale cache by TTL, clears failed promises, and
   skills.reset();
   assert.equal((await skills.runSkill("sector_members", { name: "保险" })).ok, true);
 });
+
+test("global_context and market_news review skills load live summaries and degrade gracefully when unavailable", async () => {
+  const unavailableSkills = createReviewSkills(sources());
+  const noGlobal = await unavailableSkills.runSkill("global_context");
+  assert.equal(noGlobal.ok, false);
+  assert.match(noGlobal.summary, /暂不可用/);
+  const noNews = await unavailableSkills.runSkill("market_news");
+  assert.equal(noNews.ok, false);
+  assert.match(noNews.summary, /暂不可用/);
+
+  const fullSkills = createReviewSkills(sources({
+    loadGlobalMarkets: async () => ({
+      updatedAt: "2026-12-03 08:30",
+      items: [
+        { name: "纳斯达克", group: "美股", latest: 19200, changePct: 0.85 },
+        { name: "富时A50期指", group: "期货", latest: 13400, changePct: 0.42 }
+      ]
+    }),
+    loadMarketNews: async () => ({
+      items: [
+        { title: "工信部发布人工智能与机器人产业支持细则", source: "财联社", time: "08:15" },
+        { title: "央行开展逆回购维护流动性平稳", source: "新华财经", time: "09:00" }
+      ]
+    })
+  }));
+  const globalRes = await fullSkills.runSkill("global_context");
+  assert.equal(globalRes.ok, true);
+  assert.match(globalRes.summary, /纳斯达克\+0\.85%/);
+  assert.equal(globalRes.data.items.length, 2);
+
+  const newsRes = await fullSkills.runSkill("market_news", { top: 5 });
+  assert.equal(newsRes.ok, true);
+  assert.match(newsRes.summary, /盘面要闻 2 条/);
+  assert.equal(newsRes.data.items.length, 2);
+});

@@ -24,7 +24,6 @@ const { createCustomStrategyStore } = require("./custom-strategy-store.cjs");
 const { createLocalKvStore } = require("./local-kv-sqlite.cjs");
 const { createLocalSecretStorage, createLocalFirstSecretStorage, hasSystemCiphertext } = require("./local-secret-storage.cjs");
 const { migrateLegacyUserData } = require("./user-data-migration.cjs");
-const { resetMarketSourceHealth } = require("./market-source-health.cjs");
 const {
   capItemsPreservingFavorites,
   readJsonWithBackup,
@@ -101,8 +100,10 @@ const {
   getStockTape,
   getStockPeers,
   getDayBigTrades,
+  getHotSectorBoards,
   getHotStocks,
   getMarketBreadth,
+  getMarketFundFlow,
   getFundamentals,
   pollIndexQuotes,
   getBatchQuotes,
@@ -149,6 +150,7 @@ const {
   runBacktest,
   cancelServiceJob,
   cancelServiceOwner,
+  resetMarketSourceHealth,
   shutdownServiceResources
 } = require("./services.cjs");
 const { createShutdownGate } = require("./shutdown-gate.cjs");
@@ -170,6 +172,8 @@ const { createAiClient } = require("./ai-client.cjs");
 const { createStockAgentService, isAgentStore } = require("./stock-agent.cjs");
 const { createBackupService } = require("./data-backup.cjs");
 const { createStockAgentTools } = require("./stock-agent-tools.cjs");
+const { createF10Research } = require("./f10-research.cjs");
+const { fetchJsonWithPolicy } = require("./http-client.cjs");
 const { prepareSingleBacktestRequest } = require("./portfolio-backtest.cjs");
 const { validateIpcPayload } = require("./ipc/contract.cjs");
 const { registerAllIpc } = require("./ipc/register-all.cjs");
@@ -513,11 +517,11 @@ function normalizeWatchlist(value) {
       createdAt,
       note: String(row?.note || "").trim().slice(0, 160),
       limitDate,
-      tradingDaysSince: Number.isFinite(Number(row?.tradingDaysSince))
+      tradingDaysSince: row?.tradingDaysSince !== null && row?.tradingDaysSince !== undefined && row?.tradingDaysSince !== "" && Number.isFinite(Number(row.tradingDaysSince))
         ? Math.max(0, Math.min(100, Math.round(Number(row.tradingDaysSince))))
         : undefined,
       observationNode: String(row?.observationNode || "").trim().slice(0, 24) || undefined,
-      consecutiveBoards: Number.isFinite(Number(row?.consecutiveBoards))
+      consecutiveBoards: row?.consecutiveBoards !== null && row?.consecutiveBoards !== undefined && row?.consecutiveBoards !== "" && Number.isFinite(Number(row.consecutiveBoards))
         ? Math.max(0, Math.min(100, Math.round(Number(row.consecutiveBoards))))
         : undefined,
       autoAdded: row?.autoAdded === true,
@@ -687,8 +691,8 @@ function normalizeSettings(value) {
     maxQuoteAgeSeconds: clampNumber(input.maxQuoteAgeSeconds, 30, 1800, fallback.maxQuoteAgeSeconds),
     maxDailyTrades: Math.round(clampNumber(input.maxDailyTrades, 1, 200, fallback.maxDailyTrades)),
     trailingStopPercent: clampNumber(input.trailingStopPercent, 0, 25, fallback.trailingStopPercent),
-    commissionBps: clampNumber(input.commissionBps, 0, 40, fallback.commissionBps),
-    slippageBps: clampNumber(input.slippageBps, 0, 40, fallback.slippageBps),
+    commissionBps: clampNumber(input.commissionBps, 0, 60, fallback.commissionBps),
+    slippageBps: clampNumber(input.slippageBps, 0, 60, fallback.slippageBps),
     timeDecayPerBarPercent: clampNumber(input.timeDecayPerBarPercent, 0, 1, fallback.timeDecayPerBarPercent),
     maxOpenPositions: Math.round(clampNumber(input.maxOpenPositions, 1, 10, fallback.maxOpenPositions)),
     enabledPaperSim: input.enabledPaperSim !== false,
@@ -1699,9 +1703,13 @@ async function loadAiStockProfiles(securities, { signal, track = factory => fact
     const industryByName = new Map(rankedIndustries.map((row, idx) => [row.name, {
       industryRank: `${idx + 1}/${rankedIndustries.length}`,
       industryRankIndex: idx + 1,
-      changePct: Number.isFinite(Number(row.returns?.r1 ?? row.memberAverageReturn)) ? Number(Number(row.returns?.r1 ?? row.memberAverageReturn).toFixed(2)) : null,
+      changePct: (row.returns?.r1 ?? row.memberAverageReturn) != null && (row.returns?.r1 ?? row.memberAverageReturn) !== "" && Number.isFinite(Number(row.returns?.r1 ?? row.memberAverageReturn))
+        ? Number(Number(row.returns?.r1 ?? row.memberAverageReturn).toFixed(2))
+        : null,
       limitUps: Number.isInteger(row.poolLimitUps ?? row.limitUps) ? (row.poolLimitUps ?? row.limitUps) : null,
-      netInflowYi: Number.isFinite(Number(row.netInflow)) ? Number((Number(row.netInflow) / 1e8).toFixed(2)) : null
+      netInflowYi: row.netInflow != null && row.netInflow !== "" && Number.isFinite(Number(row.netInflow))
+        ? Number((Number(row.netInflow) / 1e8).toFixed(2))
+        : null
     }]));
     const dragonByCode = fuyaoData?.available && fuyaoData?.dragonTiger?.byCode ? fuyaoData.dragonTiger.byCode : {};
     return { benchmarkRows, industryByName, dragonByCode };
@@ -1792,9 +1800,9 @@ async function loadAiStockProfiles(securities, { signal, track = factory => fact
       const secInfo = indName && industryByName.has(indName) ? industryByName.get(indName) : null;
       const rawDragon = dragonByCode[item.code];
       const dragonTiger = rawDragon ? {
-        netYi: Number.isFinite(Number(rawDragon.net)) ? Number((Number(rawDragon.net) / 1e8).toFixed(2)) : null,
-        orgNetYi: Number.isFinite(Number(rawDragon.orgNet)) ? Number((Number(rawDragon.orgNet) / 1e8).toFixed(2)) : null,
-        hotMoneyNetYi: Number.isFinite(Number(rawDragon.hotMoneyNet)) ? Number((Number(rawDragon.hotMoneyNet) / 1e8).toFixed(2)) : null,
+        netYi: rawDragon.net != null && rawDragon.net !== "" && Number.isFinite(Number(rawDragon.net)) ? Number((Number(rawDragon.net) / 1e8).toFixed(2)) : null,
+        orgNetYi: rawDragon.orgNet != null && rawDragon.orgNet !== "" && Number.isFinite(Number(rawDragon.orgNet)) ? Number((Number(rawDragon.orgNet) / 1e8).toFixed(2)) : null,
+        hotMoneyNetYi: rawDragon.hotMoneyNet != null && rawDragon.hotMoneyNet !== "" && Number.isFinite(Number(rawDragon.hotMoneyNet)) ? Number((Number(rawDragon.hotMoneyNet) / 1e8).toFixed(2)) : null,
         reason: String(rawDragon.reason || "").slice(0, 24)
       } : null;
       const profile = buildStockProfile({
@@ -2061,9 +2069,18 @@ function decisionSignals() {
     decisionSignalsInstance = createDecisionSignals({
       store: { read: () => readJson("decision-signals", null, isSignalStore), write: value => writeJson("decision-signals", value, isSignalStore) },
       loadBars: async (security, options = {}) => {
-        // 不复权：建议里的参考价、止损、目标都是当时的实际价格，和前复权 K 线比会在除权后出错。
+        // 不复权：建议里的参考价、止损、目标都是当时的实际价格，和前复权 K 线比会在除权后出错；保留 open / preClose / changePct 供低吸成交价与除权断点识别。
         const chart = await getChart(buildChartSecurity(security.code, security.code, security.assetType), "101", { limit: 80, adjustment: 0 }, { signal: options.signal });
-        return (chart?.rows || []).map(row => ({ date: String(row.date || "").slice(0, 10), close: Number(row.close), high: Number(row.high), low: Number(row.low) }));
+        return (chart?.rows || []).map(row => ({
+          date: String(row.date || "").slice(0, 10),
+          open: row.open != null && row.open !== "" ? Number(row.open) : null,
+          close: Number(row.close),
+          high: Number(row.high),
+          low: Number(row.low),
+          ...(row.preClose != null && row.preClose !== "" ? { preClose: Number(row.preClose) } : {}),
+          ...(row.changePct != null && row.changePct !== "" ? { changePct: Number(row.changePct) } : {}),
+          ...(typeof row.noPriceLimit === "boolean" ? { noPriceLimit: row.noPriceLimit } : {})
+        }));
       }
     });
   }
@@ -2093,6 +2110,11 @@ function stockAgent() {
     }
     return createAgentReviewSkills();
   };
+  const f10ResearchClient = typeof createF10Research === "function" && typeof fetchJsonWithPolicy === "function"
+    ? createF10Research({
+        fetchJson: (url, options, timeoutMs) => fetchJsonWithPolicy(url, options, { timeoutMs, maxResponseBytes: 4 * 1024 * 1024 })
+      })
+    : null;
   const tools = createStockAgentTools({
     search: query => searchSecurities(query),
     quote: security => getQuoteSnapshot(security, settingsForService()),
@@ -2120,6 +2142,10 @@ function stockAgent() {
     etfMarket: () => getEtfMarket(),
     rssNews: (args, lifecycle) => rssFeeds().news({ ...args, signal: lifecycle?.signal }),
     fundamentals: (code, lifecycle) => getFundamentals(code, { signal: lifecycle?.signal }),
+    ...(f10ResearchClient ? { f10Research: (code, lifecycle) => f10ResearchClient.load(code, { signal: lifecycle?.signal }) } : {}),
+    ...(typeof getDayBigTrades === "function" ? { bigTrades: security => getDayBigTrades({ code: security.code }) } : {}),
+    ...(typeof getStockTape === "function" ? { tape: security => getStockTape({ code: security.code }) } : {}),
+    ...(typeof getMarketFundFlow === "function" ? { marketFundFlow: (args, lifecycle) => getMarketFundFlow({ scope: args?.scope || "industry", signal: lifecycle?.signal }) } : {}),
     globalMarkets: lifecycle => getGlobalMarkets({ signal: lifecycle?.signal }),
     globalNews: (args, lifecycle) => getGlobalNews({ hours: args?.hours, limit: args?.limit, signal: lifecycle?.signal }),
     marketNews: lifecycle => getNewsFeed({ scope: "all", limit: 80 }, settingsForService(), { signal: lifecycle?.signal }),
@@ -2152,6 +2178,7 @@ function stockAgent() {
           headline: item.headline,
           cyclePhase: item.cycle?.phase || "",
           softwareRegime: item.softwareRegime || "",
+          ...(item.primaryCall ? { primaryCall: item.primaryCall } : {}),
           posture: item.nextDay?.posture || "",
           focus: item.nextDay?.focus || [],
           avoid: item.nextDay?.avoid || [],
@@ -2167,6 +2194,7 @@ function stockAgent() {
     resolveProfile: id => aiProfiles().resolve(String(id || "")),
     listProfiles: () => aiProfiles().list(),
     tools,
+    multiPass: true,
     onEvent: emitAiStream,
     recordDecision: input => {
       const { normalizePlan, applyRiskReview, ACTION_LABEL, HORIZON_LABEL } = require("./decision-signals.cjs");
@@ -2175,8 +2203,15 @@ function stockAgent() {
       const saved = decisionSignals().record({ ...input, plan: normalized.plan, guardrail: normalized.guardrail, rawAction: normalized.rawAction });
       if (!saved) return null;
       const { signal } = saved;
-      return { id: signal.id, action: signal.action, actionLabel: ACTION_LABEL[signal.action], horizon: signal.horizon, horizonLabel: HORIZON_LABEL[signal.horizon],
+      const isLimitWatch = signal.action === "watch"
+        && !signal.guardrail
+        && signal.entryHigh !== null
+        && signal.stopLoss !== null
+        && signal.stopLoss < (signal.entryLow ?? signal.entryHigh);
+      return { id: signal.id, action: signal.action, actionLabel: isLimitWatch ? "等低吸" : ACTION_LABEL[signal.action], horizon: signal.horizon, horizonLabel: HORIZON_LABEL[signal.horizon],
         entryLow: signal.entryLow, entryHigh: signal.entryHigh, stopLoss: signal.stopLoss, targetPrice: signal.targetPrice, invalidation: signal.invalidation,
+        ...(signal.reason ? { reason: signal.reason } : {}),
+        ...(signal.meta?.rrRatio ? { rrRatio: signal.meta.rrRatio } : {}),
         watch: signal.watch, guardrail: signal.guardrail, expiresAt: signal.expiresAt, created: saved.created };
     },
     adviceReview: code => decisionSignals().review(code),
@@ -2403,8 +2438,10 @@ if (!hasSingleInstanceLock) {
     getStockTape,
     getStockPeers,
     getDayBigTrades,
+    getHotSectorBoards,
     getHotStocks,
     getMarketBreadth,
+    getMarketFundFlow,
     subscribeIndexStream: options => indexStream().subscribe({ active: options?.active !== false }),
     subscribeLimitSeals: input => limitSealStream().subscribe(input),
     alertRules,
@@ -2467,6 +2504,7 @@ if (!hasSingleInstanceLock) {
     frameworkCatalog,
     sameOrigin,
     getProfessionalReview,
+    getGlobalMarkets,
     buildNewsImpactPromptInput,
     getNewsFeed,
     createReviewSkills,

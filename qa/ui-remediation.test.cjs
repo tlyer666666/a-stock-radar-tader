@@ -9,7 +9,7 @@ before(async () => {
   const { createServer } = await import('vite');
   server = await createServer({ server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' });
   await server.listen(); base = `http://127.0.0.1:${server.httpServer.address().port}/qa/ui-remediation-harness.html`;
-  browser = await require('playwright-core').chromium.launch({ executablePath: process.env.QA_CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
+  browser = await require('./chromium-launcher.cjs').launchHeadlessChromium({ ignoreDefaultArgs: ['--hide-scrollbars'] });
   await fs.mkdir(output, { recursive: true });
 });
 after(async () => { await browser?.close(); await server?.close(); });

@@ -18,8 +18,10 @@ function registerMarketIpc({
   getStockTape = async () => { throw new Error("个股盘口暂不可用"); },
   getStockPeers = async () => { throw new Error("同行业排行暂不可用"); },
   getDayBigTrades = async () => { throw new Error("大单数据暂不可用"); },
+  getHotSectorBoards = async () => { throw new Error("热门板块统计暂不可用"); },
   getHotStocks = async () => { throw new Error("热股榜暂不可用"); },
   getMarketBreadth = async () => { throw new Error("涨跌分布暂不可用"); },
+  getMarketFundFlow = async () => { throw new Error("资金流向暂不可用"); },
   subscribeIndexStream = () => ({ active: false, connected: 0, total: 0, lastTickAt: "", quotes: [] }),
   subscribeLimitSeals = () => ({ active: false, items: [] }),
   alertRules = null,
@@ -65,11 +67,22 @@ function registerMarketIpc({
     sectorName: typeof options?.sectorName === "string" ? options.sectorName.slice(0, 20) : "",
     forceRefresh: options?.forceRefresh === true
   }));
+  handleTrustedIpc("market:hot-sector-boards", (_, options = {}) => getHotSectorBoards({
+    category: typeof options?.category === "string" ? options.category.slice(0, 16) : "industry",
+    sort: typeof options?.sort === "string" ? options.sort.slice(0, 16) : "desc",
+    market: typeof options?.market === "string" ? options.market.slice(0, 12) : "all",
+    excludeSt: options?.excludeSt === true,
+    forceRefresh: options?.forceRefresh === true
+  }));
   handleTrustedIpc("market:hot-stocks", (_, options = {}) => getHotStocks({
     period: options?.period === "day" ? "day" : "hour",
     forceRefresh: options?.forceRefresh === true
   }));
   handleTrustedIpc("market:breadth", (_, options = {}) => getMarketBreadth({ forceRefresh: options?.forceRefresh === true }));
+  handleTrustedIpc("market:fund-flow", (_, options = {}) => getMarketFundFlow({
+    scope: typeof options?.scope === "string" ? options.scope.slice(0, 16) : "industry",
+    forceRefresh: options?.forceRefresh === true
+  }));
   handleTrustedIpc("market:anomalies", (_, options = {}) => getMarketAnomalies({
     category: typeof options?.category === "string" ? options.category : "all",
     limit: options?.limit,

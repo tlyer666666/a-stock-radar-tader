@@ -201,10 +201,11 @@ function compileCustomStrategy(strategy, { patternMatchers = new Map(), patternN
     if (!feature) return { ...empty, blockedBy: "行情不足" };
     const legacy = feature.legacyFactors;
     if (!legacy) return { ...empty, blockedBy: "行情不足" };
-    // C2-02：风险否决只对「有涨停事件可比」的样本生效。
-    // watchlist 范围不要求近期涨停，无涨停事件时 legacy.factors.riskVeto 恒为 false，
-    // 旧逻辑会把这类股票一律判「风险否决」，与该范围文案矛盾；此时应交给条件匹配判定。
-    const riskVetoUnavailable = legacy.hasEvent === false && !scopeRequiresLimitEvent(strategy.universe);
+    // C2-02：风险否决只对「有涨停事件可比」且引用了基础因子（factor:*）的样本生效。
+    // watchlist 范围或仅组合已内含独立风控的内置形态（pattern:*，如龙回头/放量大阳）在无涨停事件时，
+    // legacy.factors.riskVeto 恒为 false，不应被一刀切拦截为「风险否决」。
+    const usesLegacyFactor = strategy.conditions.some(item => refs.get(item.ref)?.kind === "factor");
+    const riskVetoUnavailable = legacy.hasEvent === false && (!scopeRequiresLimitEvent(strategy.universe) || !usesLegacyFactor);
     if (legacy.factors?.riskVeto !== true && !riskVetoUnavailable) return { ...empty, blockedBy: "风险否决" };
     const blockedBy = filterFailure(feature, legacy);
     if (blockedBy) return { ...empty, blockedBy };

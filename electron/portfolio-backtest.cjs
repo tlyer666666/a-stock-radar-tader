@@ -117,7 +117,11 @@ function normalizeSample(raw, index, histories, nextMarketDate, cutoffDate, cost
   if (!explicitPending && (!Number.isFinite(callerNetReturn) || callerNetReturn < -100)) {
     throw new TypeError(`samples[${index}] 缺少有效 netReturn（百分比）`);
   }
-  const sampleBps = raw?.roundTripCostBps == null ? null : Number(raw.roundTripCostBps);
+  const rawSampleBps = raw?.roundTripCostBps;
+  if (typeof rawSampleBps === "boolean") throw new TypeError("无效样本成本");
+  const sampleBps = rawSampleBps === null || rawSampleBps === undefined || (typeof rawSampleBps === "string" && rawSampleBps.trim() === "")
+    ? null
+    : Number(rawSampleBps);
   if (sampleBps !== null && (!Number.isFinite(sampleBps) || sampleBps < 0 || sampleBps > 2000)) throw new TypeError("无效样本成本");
   const flatBps = sampleBps ?? roundTripBps();
   // Standalone snapshots may specify a fixed all-in rate. An account run supplies its explicit cost model.

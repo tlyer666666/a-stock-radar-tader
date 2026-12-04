@@ -4,6 +4,7 @@ const {isBseAshareCode}=require('./price-limit-rules.cjs');
 // C2-03：与策略信号、趋势扫描共用同一个 ST/退市名称判定。
 const {isRiskSecurityName}=require('./strategy-intelligence.cjs');
 const {classifySelectionFailure,buildSelectionDiagnostics}=require('./selection-diagnostics.cjs');
+const {buildDailyPlanFromAggregates}=require('./strategy-signal-engine.cjs');
 const SELECTION_HISTORY_BARS=320;
 const MARKET_SESSIONS=120;
 // 全市场选股按批计算：每批的日线读完就交给计算线程，算完即释放，内存与单批耗时都有上限。
@@ -30,6 +31,10 @@ function mergeSelectionReports(reports) {
  const strategies=(Array.isArray(first.strategies)?first.strategies:[]).map(group=>({...group,stocks:[...(Array.isArray(group.stocks)?group.stocks:[])]}));
  const byId=new Map(strategies.map(group=>[group.id,group]));
  const quality={...(first.dataQuality||{}),reasons:{...(first.dataQuality?.reasons||{})}};
+ let hasPlanChunks=Boolean(first.dailyPlanChunk);
+ let marketSum=Number(first.dailyPlanChunk?.marketStats?.sum)||0;
+ let marketSample=Number(first.dailyPlanChunk?.marketStats?.sample)||0;
+ const candidateMetrics={...(first.dailyPlanChunk?.candidateMetrics||{})};
  for(const report of reports.slice(1)){
   for(const group of Array.isArray(report?.strategies)?report.strategies:[]){
    const target=byId.get(group.id);
@@ -40,9 +45,19 @@ function mergeSelectionReports(reports) {
   for(const key of ['requested','processed','invalid','stale','missing','excluded'])quality[key]=(Number(quality[key])||0)+(Number(next[key])||0);
   for(const [reason,count] of Object.entries(next.reasons||{}))quality.reasons[reason]=(quality.reasons[reason]||0)+(Number(count)||0);
   if(next.benchmarkReady===false)quality.benchmarkReady=false;
+  if(report?.dailyPlanChunk){
+   hasPlanChunks=true;
+   marketSum+=Number(report.dailyPlanChunk.marketStats?.sum)||0;
+   marketSample+=Number(report.dailyPlanChunk.marketStats?.sample)||0;
+   Object.assign(candidateMetrics,report.dailyPlanChunk.candidateMetrics||{});
+  }
  }
  for(const group of strategies)group.stocks.sort((left,right)=>(right.matchRate??0)-(left.matchRate??0)||(Number(right.signalStrength)||0)-(Number(left.signalStrength)||0)||String(left.code).localeCompare(String(right.code)));
- return {...first,dataQuality:quality,strategies,qualifiedCount:new Set(strategies.flatMap(group=>group.stocks.map(stock=>stock.code))).size};
+ const {dailyPlanChunk:_unusedChunk,...restFirst}=first;
+ const mergedDailyPlan=hasPlanChunks
+  ?buildDailyPlanFromAggregates(strategies,{sum:marketSum,sample:marketSample},candidateMetrics,first.asOfDate||first.dailyPlanChunk?.asOfDate)
+  :restFirst.dailyPlan;
+ return {...restFirst,...(mergedDailyPlan?{dailyPlan:mergedDailyPlan}:{}),dataQuality:quality,strategies,qualifiedCount:new Set(strategies.flatMap(group=>group.stocks.map(stock=>stock.code))).size};
 }
 function createStrategySelectionService({calendar=createTradingCalendar(),now=()=>new Date(),loadUniverse,prepareHistories=null,loadHistory,runEngine,getDiagnostics=()=>({}),assertActive=()=>{},chunkSize=SELECTION_CHUNK_SIZE}={}) {
  function contextFor(activeCalendar){

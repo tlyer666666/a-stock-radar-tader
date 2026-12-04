@@ -66,14 +66,19 @@ const relativeParameters = Object.freeze({ recentLimitMinAge: 2, recentLimitMaxA
   trueRangePeriod: 14, maxAtrExtension: 2, amountPeriod: 20, minMedianAmount: 200000000 });
 
 /** Price/benchmark observations at i use only dates through i. Amount is capacity, not fund flow. */
-function relativeStrengthAt(history, index, benchmark = []) {
+function relativeStrengthAt(history, index, benchmark = [], precomputed = null) {
   const cfg = relativeParameters;
   if (index < cfg.relativeLongPeriod) return { passed: false, reason: "insufficient_history" };
   const recent = history.slice(index - cfg.relativeLongPeriod, index + 1);
-  const benchmarkByDate = new Map(benchmark.filter(row => rawDate(row) <= history[index].date).map(row => [rawDate(row), row]));
-  const market = recent.map(row => benchmarkByDate.get(row.date));
+  const benchmarkByDate = precomputed?.benchmarkByDate instanceof Map
+    ? precomputed.benchmarkByDate
+    : new Map(benchmark.filter(row => rawDate(row) <= history[index].date).map(row => [rawDate(row), row]));
+  const market = recent.map(row => row.date <= history[index].date ? benchmarkByDate.get(row.date) : undefined);
   if (market.some(row => !row || !validPriceRow(row)) || recent.some(row => !validPriceRow(row) || !positive(row.volume) || !positive(row.amount))) return { passed: false, reason: "incomplete_relative_window" };
-  const closes = history.map(row => Number(row.close)), close = closes[index];
+  const closes = Array.isArray(precomputed?.closes) && precomputed.closes.length === history.length
+    ? precomputed.closes
+    : history.map(row => Number(row.close));
+  const close = closes[index];
   const averageClose = (end, period) => mean(closes.slice(end - period + 1, end + 1));
   const ma20 = averageClose(index, 20), ma60 = averageClose(index, 60), previousMa20 = averageClose(index - 5, 20);
   const marketClose = Number(market.at(-1).close), marketMa60 = mean(market.slice(-60).map(row => Number(row.close)));

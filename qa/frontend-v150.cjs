@@ -63,9 +63,7 @@ async function createPreview() {
     server: { host: '127.0.0.1', port: 0, strictPort: false }, logLevel: 'error'
   });
   await server.listen();
-  const browser = await require('playwright-core').chromium.launch({
-    executablePath: process.env.QA_CHROMIUM_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true
-  });
+  const browser = await require('./chromium-launcher.cjs').launchHeadlessChromium();
   return { server, browser, url: `http://127.0.0.1:${server.httpServer.address().port}/__frontend_v150__`,
     async close() { await browser.close(); await server.close(); } };
 }

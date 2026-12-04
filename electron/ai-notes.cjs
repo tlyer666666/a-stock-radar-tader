@@ -95,8 +95,8 @@ function sanitize(result, { tradingDays = [] } = {}) {
     const op = c.op === "lte" || c.op === "gte" ? c.op : null;
     if (field && op && Number.isFinite(value) && (field === "latest" ? value > 0 && value < 100000 : Math.abs(value) <= 30 && value !== 0)) out.condition = { field, op, value };
   }
-  // 交易时段说法落到非交易日时，模型偶尔会忽略顺延：时间在交易时段内、日期不在交易日列表里，就丢掉日期让用户自己选。
-  if (out.when && tradingDays.length) {
+  // 交易时段说法落到非交易日时，若未明确标注 sessionOnly: false（普通周末日程），丢掉日期让用户确认。
+  if (out.when && out.sessionOnly !== false && tradingDays.length) {
     const [date, hm] = out.when.split(" ");
     const minute = Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3));
     if (minute >= 9 * 60 + 15 && minute <= 15 * 60 + 5 && date <= tradingDays.at(-1) && !tradingDays.includes(date)) out.when = null;

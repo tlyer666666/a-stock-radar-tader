@@ -186,17 +186,16 @@ export function NewsView({
   const currentChangeRef = useRef(payload?.quote?.changePct);
   currentChangeRef.current = payload?.quote?.changePct;
 
+  const collectionsRef = useRef({ limitUps, watchlist, holdings, favorites });
+  collectionsRef.current = { limitUps, watchlist, holdings, favorites };
+
   const feedInput = useMemo(() => ({
     scope: activeScope,
     limit: 160,
-    limitUps,
-    watchlist,
-    holdings,
-    favorites,
     contentType,
     currentStock: payload?.security || null,
     currentSector: payload?.sector?.name || payload?.quote?.industry || ""
-  }), [activeScope, limitUps, watchlist, holdings, favorites, contentType, payload?.security, payload?.sector?.name, payload?.quote?.industry]);
+  }), [activeScope, contentType, payload?.security, payload?.sector?.name, payload?.quote?.industry]);
 
   const loadFeed = useCallback(async (force = false) => {
     const requestId = ++feedRequestId.current;
@@ -204,8 +203,13 @@ export function NewsView({
     setLoading(true);
     setError("");
     const currentChangePct = Number(currentChangeRef.current);
+    const latestCollections = collectionsRef.current;
     const requestInput = {
       ...feedInput,
+      limitUps: latestCollections.limitUps,
+      watchlist: latestCollections.watchlist,
+      holdings: latestCollections.holdings,
+      favorites: latestCollections.favorites,
       liveQuotes: liveQuotesRef.current,
       currentStock: feedInput.currentStock
         ? { ...feedInput.currentStock, ...(Number.isFinite(currentChangePct) ? { changePct: currentChangePct } : {}) }

@@ -41,21 +41,73 @@ function ttmEps(reports) {
 function createFundamentals({ fetchJson, now = () => Date.now() } = {}) {
   if (typeof fetchJson !== "function") throw new TypeError("fetchJson is required");
   const cache = new Map();
+  const inflight = new Map();
+
+  function attachSignal(promise, signal, onCancel) {
+    if (!signal) return promise;
+    if (signal.aborted) {
+      onCancel?.();
+      return Promise.reject(signal.reason || new DOMException("Aborted", "AbortError"));
+    }
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        onCancel?.();
+        reject(signal.reason || new DOMException("Aborted", "AbortError"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        value => { signal.removeEventListener("abort", onAbort); resolve(value); },
+        error => { signal.removeEventListener("abort", onAbort); reject(error); }
+      );
+    });
+  }
+
   async function load(code, { signal } = {}) {
     const key = String(code || "");
     if (!/^\d{6}$/.test(key)) throw new Error("请给出 6 位股票代码");
+    signal?.throwIfAborted?.();
     const hit = cache.get(key);
     if (hit && hit.expiresAt > now()) return hit.value;
-    const url = `${URL_BASE}?reportName=RPT_LICO_FN_CPD&columns=${COLUMNS}&filter=(SECURITY_CODE%3D%22${key}%22)&pageSize=8&pageNumber=1&sortColumns=REPORTDATE&sortTypes=-1`;
-    const json = await fetchJson(url, { signal, headers: { Referer: "https://data.eastmoney.com/" } }, 8000);
-    const rows = Array.isArray(json?.result?.data) ? json.result.data : [];
-    const reports = rows.map(normalizeReport).filter(Boolean).sort((a, b) => b.period.localeCompare(a.period));
-    const value = { code: key, name: String(rows[0]?.SECURITY_NAME_ABBR || ""), reports, ttmEps: ttmEps(reports), fetchedAt: new Date(now()).toISOString(), source: "东方财富业绩报表" };
-    if (reports.length) cache.set(key, { value, expiresAt: now() + CACHE_MS });
-    while (cache.size > 200) cache.delete(cache.keys().next().value);
-    return value;
+
+    let flight = inflight.get(key);
+    if (!flight) {
+      const controller = new AbortController();
+      const promise = (async () => {
+        const url = `${URL_BASE}?reportName=RPT_LICO_FN_CPD&columns=${COLUMNS}&filter=(SECURITY_CODE%3D%22${key}%22)&pageSize=8&pageNumber=1&sortColumns=REPORTDATE&sortTypes=-1`;
+        const json = await fetchJson(url, { signal: controller.signal, headers: { Referer: "https://data.eastmoney.com/" } }, 8000);
+        const rows = Array.isArray(json?.result?.data) ? json.result.data : [];
+        const reports = rows.map(normalizeReport).filter(Boolean).sort((a, b) => b.period.localeCompare(a.period));
+        const value = { code: key, name: String(rows[0]?.SECURITY_NAME_ABBR || ""), reports, ttmEps: ttmEps(reports), fetchedAt: new Date(now()).toISOString(), source: "东方财富业绩报表" };
+        if (reports.length && !controller.signal.aborted) {
+          cache.set(key, { value, expiresAt: now() + CACHE_MS });
+          while (cache.size > 200) cache.delete(cache.keys().next().value);
+        }
+        return value;
+      })().finally(() => {
+        if (inflight.get(key) === flight) inflight.delete(key);
+      });
+      flight = { promise, controller, waiters: 0 };
+      inflight.set(key, flight);
+    }
+
+    flight.waiters += 1;
+    let released = false;
+    const release = abortIfEmpty => {
+      if (released) return;
+      released = true;
+      flight.waiters -= 1;
+      if (abortIfEmpty && flight.waiters <= 0) flight.controller.abort();
+    };
+    try {
+      const value = await attachSignal(flight.promise, signal, () => release(true));
+      release(false);
+      return value;
+    } catch (error) {
+      release(false);
+      throw error;
+    }
   }
-  return { load };
+  return { load, clearCache: () => cache.clear() };
 }
 
 module.exports = { createFundamentals, normalizeReport, ttmEps };

@@ -118,21 +118,54 @@ const fundamentals = createFundamentals({ fetchJson: (url, options, timeoutMs) =
 async function getFundamentals(code, options = {}) {
   return fundamentals.load(code, { signal: options?.signal || serviceSignal() });
 }
-// 驾驶舱指数条（同花顺手机版首页的指数区：上证、深证、创业板、科创50、北证50、沪深300 等）。
-const { createIndexBoard } = require("./index-board.cjs");
-const indexBoard = createIndexBoard({
-  fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs),
-  fetchText: fetchFallbackText
-});
-async function getIndexBoard(options = {}) {
-  return indexBoard.load({ forceRefresh: options?.forceRefresh === true, withTrends: options?.withTrends !== false, signal: options?.signal || serviceSignal() });
-}
 // 同花顺风格盯盘数据：个股五档 + 逐笔、同花顺热股榜、全市场涨跌分布。
 const { createMarketPulseFeeds } = require("./market-pulse-feeds.cjs");
 const marketPulseFeeds = createMarketPulseFeeds({
   fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs),
   fetchText: fetchFallbackText
 });
+// 同花顺手机版风格「热门板块与个股排行」：行业 / 概念 / 风格 / 地域 / 指数 / 个股六维排行（涨幅/涨速/量比/涨停数/净流）。
+const { createHotSectorBoards } = require("./sector-hot-boards.cjs");
+const { getHexinToken } = require("./ths-hexin-v.cjs");
+const hotSectorBoards = createHotSectorBoards({
+  fetchText: fetchFallbackText,
+  fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs),
+  getHexinToken,
+  resolveStockIndustries: codes => resolveStockIndustries(codes)
+});
+async function getHotSectorBoards(options = {}) {
+  return hotSectorBoards.load({
+    category: options?.category,
+    sort: options?.sort,
+    market: options?.market,
+    excludeSt: options?.excludeSt === true,
+    forceRefresh: options?.forceRefresh === true,
+    signal: options?.signal || serviceSignal()
+  });
+}
+// 同花顺资金流向（全 A 四档结构 + 行业/概念/个股净流入与净流出对比）。
+const { createMarketFundFlow } = require("./market-fund-flow.cjs");
+const marketFundFlow = createMarketFundFlow({
+  fetchText: fetchFallbackText,
+  getHexinToken
+});
+async function getMarketFundFlow(options = {}) {
+  return marketFundFlow.load({
+    scope: options?.scope,
+    forceRefresh: options?.forceRefresh === true,
+    signal: options?.signal || serviceSignal()
+  });
+}
+// 驾驶舱指数条（同花顺手机版首页的指数区：上证、深证、创业板、科创50、北证50、沪深300 等）。
+const { createIndexBoard } = require("./index-board.cjs");
+const indexBoard = createIndexBoard({
+  fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs),
+  fetchText: fetchFallbackText,
+  fetchBreadth: ({ signal } = {}) => marketPulseFeeds.marketBreadth({ signal })
+});
+async function getIndexBoard(options = {}) {
+  return indexBoard.load({ forceRefresh: options?.forceRefresh === true, withTrends: options?.withTrends !== false, signal: options?.signal || serviceSignal() });
+}
 async function getStockTape(options = {}) {
   return marketPulseFeeds.stockTape({ code: options?.code, forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
 }
@@ -376,8 +409,10 @@ module.exports = {
   getStockTape,
   getStockPeers,
   getDayBigTrades,
+  getHotSectorBoards,
   getHotStocks,
   getMarketBreadth,
+  getMarketFundFlow,
   getFundamentals,
   pollIndexQuotes,
   getBatchQuotes,
@@ -387,7 +422,15 @@ module.exports = {
   configureDailyBarStore,
   dailyBarStore,
   dailyBarAsOf,
-  resetMarketSourceHealth: () => marketSourceHealth.reset(),
+  resetMarketSourceHealth: () => {
+    hotSectorBoards.clearCache();
+    marketFundFlow.clearCache();
+    indexBoard.clearCache();
+    globalMarket.clearCache();
+    marketAnomalies.clearCache();
+    fundamentals.clearCache();
+    return marketSourceHealth.reset();
+  },
   checkTrendExecution,
   evaluateTrendResearch,
   getDataFederation,

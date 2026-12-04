@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw, Target, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
+import { MessagesSquare, RefreshCw, Target, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
 import { inferSecid } from "../../domain/securityIdentifiers";
 import { useCockpitAdd } from "../../components/CockpitAddButton";
 import type { QuickPlanTarget } from "../../components/QuickPlanModal";
 import { userErrorText } from "../../userErrorText";
+import { canOpenAgent, openAgentWithPrompt } from "./agentModel";
 import {
-  ACTION_LABEL, HORIZON_LABEL, STATUS_LABEL, actionTone, attributionBucketText, outcomeText, planText, shortDate, signalMetaText, summaryText,
+  HORIZON_LABEL, STATUS_LABEL, attributionBucketText, displayActionLabel, displayActionTone, outcomeText, planRrText, planText, shortDate, signalMetaText, summaryText,
   type DecisionSignal, type DecisionSignalList, type MessageDecision, type SignalAction, type SignalStatus
 } from "./decisionSignalModel";
 
@@ -55,10 +56,12 @@ export function DecisionCard({ decision, onOpen, onAddToCockpit, planned }: {
   planned?: boolean | undefined;
 }) {
   const plan = planText(decision);
-  return <div className={`agent-decision tone-${actionTone(decision.action)}`} aria-label="已记入 AI 建议">
-    <b>{decision.actionLabel}</b>
+  const rr = planRrText(decision);
+  return <div className={`agent-decision tone-${displayActionTone(decision)}`} aria-label="已记入 AI 建议">
+    <b>{decision.actionLabel || displayActionLabel(decision)}</b>
     <span>管 {decision.horizonLabel}</span>
     {plan && <span>{plan}</span>}
+    {rr && <span>{rr}</span>}
     {decision.invalidation && <span>失效：{decision.invalidation}</span>}
     {decision.guardrail && <em title="软件的护栏把这条建议降级了">{decision.guardrail}</em>}
     <small>已记入 AI 建议，1/3/5/10 个交易日后自动核对对错
@@ -154,13 +157,24 @@ function SignalRow({ signal, confirmDelete, onRequestDelete, onCancelDelete, onU
   onAddToCockpit?: ((signal: DecisionSignal) => void) | undefined;
 }) {
   const plan = planText(signal);
-  const metaText = signalMetaText(signal.meta);
+  const metaText = signalMetaText(signal.meta) || planRrText(signal);
+  const canAsk = canOpenAgent();
+  const reverifyWithAi = () => {
+    const summaryParts = [
+      `请对 ${signal.name}（${signal.code}）之前记录的「${displayActionLabel(signal)}」计划做最新实盘复核：`,
+      plan ? `原计划：${plan}` : "",
+      signal.invalidation ? `原失效线：${signal.invalidation}` : "",
+      signal.reason ? `原依据：${signal.reason}` : "",
+      "请直接给出唯一高确定性结论：这条低吸/操作计划现在仍然有效、需要上调/下调价位，还是已经证伪应当作废？"
+    ].filter(Boolean).join("\n");
+    openAgentWithPrompt({ code: signal.code, name: signal.name, assetType: signal.assetType }, summaryParts, { title: "建议复核", analysisMode: "deep" });
+  };
   return <tr className={`status-${signal.status}`}>
     <td>{shortDate(signal.createdAt)}{signal.referencePrice !== null && Number.isFinite(signal.referencePrice) && <small>当时 {signal.referencePrice}</small>}</td>
     <td>{onOpenStock
       ? <button type="button" className="bond-identity" onClick={() => onOpenStock({ code: signal.code, name: signal.name, secid: inferSecid(signal.code), assetType: signal.assetType })}><b>{signal.name}</b><code>{signal.code}</code></button>
       : <span className="bond-identity"><b>{signal.name}</b><code>{signal.code}</code></span>}</td>
-    <td><span className={`agent-signal-action tone-${actionTone(signal.action)}`}>{ACTION_LABEL[signal.action]}</span><small>管 {HORIZON_LABEL[signal.horizon]}{signal.confidence ? ` · 把握${signal.confidence}` : ""}</small>{metaText && <small className="agent-signal-meta">{metaText}</small>}</td>
+    <td><span className={`agent-signal-action tone-${displayActionTone(signal)}`}>{displayActionLabel(signal)}</span><small>管 {HORIZON_LABEL[signal.horizon]}{signal.confidence ? ` · 把握${signal.confidence}` : ""}</small>{metaText && <small className="agent-signal-meta">{metaText}</small>}</td>
     <td className="agent-signal-plan" title={[signal.reason, signal.invalidation ? `失效条件：${signal.invalidation}` : "", ...signal.watch.map(item => `盯：${item}`), signal.guardrail].filter(Boolean).join("\n")}>
       {plan || "--"}{signal.invalidation && <small>失效：{signal.invalidation}</small>}{signal.guardrail && <small className="warn">{signal.guardrail}</small>}</td>
     {(["1", "3", "5", "10"] as const).map(days => { const result = outcomeText(signal.outcomes?.[days]); return <td key={days} className={`agent-signal-outcome ${result.tone}`}>{result.text}</td>; })}
@@ -169,6 +183,11 @@ function SignalRow({ signal, confirmDelete, onRequestDelete, onCancelDelete, onU
       {onAddToCockpit && signal.status === "active" && isCockpitEligibleAction(signal.action) && (
         <button type="button" className={`link-btn${planned ? " active" : ""}`} title={planned ? "调整该股在今日驾驶舱的计划" : "按此建议的入场区、止损与目标价加入今日驾驶舱"} onClick={() => onAddToCockpit(signal)}>
           <Target size={13} />{planned ? "调计划" : "+驾驶舱"}
+        </button>
+      )}
+      {canAsk && signal.status === "active" && (
+        <button type="button" className="link-btn" title="带着这条建议的原入场区、止损位跳转 AI 问股复核今天是否仍有效" onClick={reverifyWithAi}>
+          <MessagesSquare size={13} />复核
         </button>
       )}
       <button type="button" className={`link-btn${signal.feedback === "useful" ? " active" : ""}`} aria-label="这条建议有用" aria-pressed={signal.feedback === "useful"} onClick={() => onUpdate({ id: signal.id, feedback: signal.feedback === "useful" ? null : "useful" })}><ThumbsUp size={13} /></button>

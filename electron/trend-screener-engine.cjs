@@ -191,7 +191,12 @@ function limitAt(rows, i, board) {
       : board === "growth" && rowDate && rowDate < CHINEXT_RATE_EFFECTIVE
         ? (isStBar ? 0.05 : 0.1)
         : 0.2;
-  const target = cents(previous.close * (1 + rate));
+  const refPrevClose = (Number.isFinite(Number(row.preClose)) && Number(row.preClose) > 0)
+    ? Number(row.preClose)
+    : (Number.isFinite(Number(row.previousClose)) && Number(row.previousClose) > 0)
+      ? Number(row.previousClose)
+      : previous.close;
+  const target = cents(refPrevClose * (1 + rate));
   if (row.close > target + 0.005) return { invalid: true, limited: false, evidence: "calculated" };
   return { limited: Math.abs(row.close - target) < 0.005, evidence: "calculated" };
 }

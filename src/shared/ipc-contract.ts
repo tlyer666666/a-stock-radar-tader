@@ -94,6 +94,8 @@ export const MAIN_IPC_CHANNELS = [
   "market:analyze-sector",
   "market:anomalies",
   "market:breadth",
+  "market:fund-flow",
+  "market:hot-sector-boards",
   "market:hot-stocks",
   "market:stock-peers",
   "market:stock-tape",
@@ -395,8 +397,94 @@ export type StockPeersSnapshot = { sectorCode: string; sectorName: string; fetch
 export type DayBigTrades = { code: string; fetchedAt: string; pages: number; trades: StockTapeTick[]; summary?: StockTapeSnapshot["tickSummary"]; threshold: number; markerThreshold?: number };
 export type HotStockItem = { rank: number; code: string; name: string; changePct: number | null; heat: number | null; rankChange: number | null; reason: string; detail: string; concepts: string[]; popularity: string };
 export type HotStockList = { period: "hour" | "day"; fetchedAt: string; items: HotStockItem[]; source: string };
+export type HotSectorCategory = "industry" | "concept" | "style" | "region" | "index" | "stock";
+export type HotSectorSort = "desc" | "speed" | "volumeRatio" | "limitUp" | "inflow" | "amount" | "turnoverRate" | "asc";
+export type HotStockMarketFilter = "all" | "sh" | "sz" | "main" | "cyb" | "kcb" | "bj";
+export type HotSectorItem = {
+  code: string;
+  name: string;
+  changePct: number | null;
+  speed: number | null;
+  volumeRatio: number | null;
+  turnoverRate: number | null;
+  limitUpCount: number | null;
+  limitDownCount: number | null;
+  latest: number | null;
+  change: number | null;
+  amount: number | null;
+  netInflow: number | null;
+  rising: number | null;
+  falling: number | null;
+  memberCount: number | null;
+  subGroup: string;
+  tag: string;
+  leaderCode: string;
+  leaderName: string;
+  leaderPrice: number | null;
+  leaderChangePct: number | null;
+};
+export type HotSectorBoardSummary = {
+  total: number;
+  rising: number;
+  falling: number;
+  flat: number;
+  avgChangePct: number | null;
+  topName: string;
+  topChangePct: number | null;
+  bottomName: string;
+  bottomChangePct: number | null;
+  netInflowTotal: number | null;
+  limitUpTotal: number | null;
+  complete: boolean;
+};
+export type HotSectorBoardSnapshot = {
+  category: HotSectorCategory;
+  sort: HotSectorSort;
+  market?: HotStockMarketFilter;
+  excludeSt?: boolean;
+  fetchedAt: string;
+  source: string;
+  items: HotSectorItem[];
+  summary: HotSectorBoardSummary;
+};
 export type MarketBreadthBucket = { id: string; label: string; tone: "up" | "down" | "flat"; count: number };
 export type MarketBreadthSnapshot = { date: string; fetchedAt: string; buckets: MarketBreadthBucket[]; up: number; down: number; flat: number; total: number; limitUp: number; limitDown: number; temperature: number; mood: string; source: string };
+export type MarketFundFlowScope = "industry" | "concept" | "stock";
+export type MarketFundFlowTier = { id: string; label: string; inflow: number | null; outflow: number | null; net: number };
+export type MarketFundFlowStructure = {
+  name: string;
+  updateTime: string;
+  changePct: number | null;
+  totalAmount: number | null;
+  mainInflow: number;
+  mainOutflow: number;
+  mainNet: number;
+  mainInflowRatio: number | null;
+  tiers: MarketFundFlowTier[];
+};
+export type MarketFundFlowItem = {
+  code: string;
+  name: string;
+  latest: number | null;
+  changePct: number | null;
+  inflow: number | null;
+  outflow: number | null;
+  netInflow: number;
+  amount: number | null;
+  turnoverRate: number | null;
+  memberCount: number | null;
+  leaderCode: string;
+  leaderName: string;
+  leaderChangePct: number | null;
+};
+export type MarketFundFlowSnapshot = {
+  scope: MarketFundFlowScope;
+  fetchedAt: string;
+  source: string;
+  market: MarketFundFlowStructure | null;
+  inflows: MarketFundFlowItem[];
+  outflows: MarketFundFlowItem[];
+};
 
 export type StockApi = SectorExplorerApi & {
   search(query: string): Promise<Security[]>;
@@ -413,8 +501,10 @@ export type StockApi = SectorExplorerApi & {
   getDayBigTrades?(options: { code: string; forceRefresh?: boolean }): Promise<DayBigTrades>;
   getStockPeers?(options: { code: string; sectorCode: string; sectorName?: string; forceRefresh?: boolean }): Promise<StockPeersSnapshot>;
   getStockTape?(options: { code: string; forceRefresh?: boolean }): Promise<StockTapeSnapshot>;
+  getHotSectorBoards?(options?: { category?: HotSectorCategory; sort?: HotSectorSort; market?: HotStockMarketFilter; excludeSt?: boolean; forceRefresh?: boolean }): Promise<HotSectorBoardSnapshot>;
   getHotStocks?(options?: { period?: "hour" | "day"; forceRefresh?: boolean }): Promise<HotStockList>;
   getMarketBreadth?(options?: { forceRefresh?: boolean }): Promise<MarketBreadthSnapshot>;
+  getMarketFundFlow?(options?: { scope?: MarketFundFlowScope; forceRefresh?: boolean }): Promise<MarketFundFlowSnapshot>;
   getMarketAnomalies?(options?: { category?: MarketAnomalyCategory; limit?: number; forceRefresh?: boolean }): Promise<MarketAnomalySnapshot>;
   alertRules?(input?: AlertRulesRequest): Promise<AlertRulesState>;
   /** 代码 → 同花顺行业；查不到的代码不出现在结果里。 */
@@ -488,14 +578,14 @@ export type StockApi = SectorExplorerApi & {
         focus?: AgentFocus | null | undefined;
         title?: string | undefined;
         skillIds?: string[] | undefined;
-        analysisMode?: "deep" | "quick" | undefined;
+        analysisMode?: AgentAnalysisMode | undefined;
         userContext?: Record<string, unknown> | undefined;
         allowPersonalContext?: boolean | undefined;
       }): Promise<{ runId: string; conversationId: string }>;
       poll(runId: string): Promise<AgentRun>;
       cancel(runId: string): Promise<AgentRun | null>;
       remove(id: string): Promise<AgentState>;
-      settings(input: { memory?: string; profileId?: string; skillIds?: string[]; analysisMode?: "deep" | "quick" }): Promise<AgentState>;
+      settings(input: { memory?: string; profileId?: string; skillIds?: string[]; analysisMode?: AgentAnalysisMode }): Promise<AgentState>;
       saveSkill?(input: { id?: string | undefined; name: string; method: string; tools: string[] }): Promise<AgentState>;
       removeSkill?(id: string): Promise<AgentState>;
       syncWorkspace?(input: { tItems?: unknown[]; plans?: unknown[]; paperPositions?: unknown[]; notes?: unknown[] }): Promise<{ ok: boolean; updatedAt: string }>;
