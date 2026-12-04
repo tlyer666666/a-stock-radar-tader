@@ -255,7 +255,7 @@ function StrategyBatchBar({
           )}
           {onBatchCompare && (
             <button type="button" className="table-action" onClick={() => onBatchCompare(selectedStocks.map(toSecurity))}>
-              批量+多股同列
+              批量加入多股对比
             </button>
           )}
           {onClearSelection && (
@@ -1155,12 +1155,22 @@ export default function StrategySignalsView({
       {report ? <StrategyStockPanel live={live} quoteRefreshSeconds={quoteRefreshSeconds} key={active.id} group={active} onOpen={onOpen} aiScores={aiScores} dataState={poolDataState} {...quickActionProps} /> : <div className="panel strategy-stock-empty"><Target size={28} /><b>{loading ? "正在选股…" : "尚无选股结果"}</b></div>}
       <StrategySelectionRules key={`${active.id}:rules`} group={active} /></>;
   };
+  const showSummary = Boolean(report && focused.kind !== "trend");
   return <div className="strategy-signals-view strategy-selection-only strategy-selection-workspace">
-    <div className="page-heading"><div><h1>策略选股</h1><p>先选策略，再看按该策略选出的股票；可新建自己的条件组合，保存后立即参与选股。</p></div><div className="heading-actions">
-      {report && <div className="strategy-mode-switch" role="group" aria-label="查看方式"><button className={mode === "strategy" ? "active" : ""} aria-pressed={mode === "strategy"} onClick={() => switchMode("strategy")}>按策略</button><button className={mode === "stock" ? "active" : ""} aria-pressed={mode === "stock"} onClick={() => switchMode("stock")}>按股票汇总</button></div>}
-      {loading && <button className="secondary-btn" onClick={() => { revision.current += 1; void jobs.current.cancelAll(); setLoading(false); setScanProgress(null); setError("本轮选股已取消，点击重新选股可重试。"); }}>取消</button>}
-      <button className="primary-btn" disabled={loading} onClick={() => void load(true)}>{loading ? <LoaderCircle className="spin" size={17} /> : <RefreshCw size={17} />}{loading ? "正在选股" : "重新选股"}</button>
-    </div></div>
+    <div className="hub-toolbar strategy-selection-toolbar">
+      {showSummary && report
+        ? <p className="strategy-picks-summary" role="status" title={`全市场 ${report.universeSize ?? "--"} 只（剔除ST、含北交所），已计算 ${report.processed ?? "--"} 只。表内行情独立刷新，选股依据保持为收盘快照。`}>
+            {previous ? "上轮" : "本轮"}{overallUnavailable ? "历史行情暂不可用，尚不能完成选股判断" : <>选出 <b>{uniqueCount}</b> 只（去重）</>}
+            <span className="muted"> · 数据日 {report.asOfDate || "未提供"} 收盘快照 · 已算 {report.processed ?? "--"} / {report.universeSize ?? "--"} 只{report.failed ? ` · ${report.failed} 只日线读取失败` : ""} · 行情实时刷新，选股依据不变</span>
+          </p>
+        : <p>先在左边选一个策略，右边就是它今天选出的股票；也可以新建自己的条件组合。</p>}
+      <div className="hub-toolbar-actions">
+        {report && <div className="strategy-mode-switch" role="group" aria-label="查看方式"><button className={mode === "strategy" ? "active" : ""} aria-pressed={mode === "strategy"} onClick={() => switchMode("strategy")}>按策略</button><button className={mode === "stock" ? "active" : ""} aria-pressed={mode === "stock"} onClick={() => switchMode("stock")}>按股票汇总</button></div>}
+        {showSummary && !editor && onOpenAiPicks && window.stockApi?.ai && <button type="button" className="secondary-btn strategy-ai-link" onClick={onOpenAiPicks} title={aiRanking ? `已有 AI 打分（${aiRanking.model}），表里的「AI 分」标签可悬停查看点评` : "让 AI 给本轮选出的股票打分点评、写每日复盘"}><Bot size={15} />{aiRanking ? "AI 打分详情" : "让 AI 打分"}<ChevronRight size={14} /></button>}
+        {loading && <button className="secondary-btn" onClick={() => { revision.current += 1; void jobs.current.cancelAll(); setLoading(false); setScanProgress(null); setError("本轮选股已取消，点击重新选股可重试。"); }}>取消</button>}
+        <button className="primary-btn" disabled={loading} onClick={() => void load(true)}>{loading ? <LoaderCircle className="spin" size={17} /> : <RefreshCw size={17} />}{loading ? "正在选股" : "重新选股"}</button>
+      </div>
+    </div>
     {!initialBuildGuard || report ? <DailyPlanCard plan={report?.dailyPlan} journal={report?.dailyPlanJournal} onOpenStock={openDailyPlanStock} onAddPlan={target => setPlanTarget(target)} /> : null}
     {initialBuildGuard && !report && !loading && (
       <section className="panel strategy-initial-build-card" role="region" aria-label="首次建立全市场日线库确认" style={{ padding: 18, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap", marginBottom: 14 }}>
@@ -1188,8 +1198,6 @@ export default function StrategySignalsView({
     {customError && <div className="warning-banner" role="alert"><CircleAlert size={17} />我的策略读取失败：{customError}<button className="secondary-btn" onClick={() => void loadCustom()}>重试</button></div>}
     {notice && <div className="strategy-picks-banner" role="status"><Check size={17} /><span>{notice}</span></div>}
     {report?.warning && focused.kind !== "trend" && <div className="warning-banner"><CircleAlert size={17} />{report.warning}</div>}
-    {report && focused.kind !== "trend" && <div className="strategy-picks-banner" role="status"><Target size={17} /><span>{previous ? "上轮" : "本轮"}{overallUnavailable ? "历史行情暂不可用，尚不能完成选股判断" : <>共选出 <b>{uniqueCount}</b> 只股票（去重）</>} · 数据日 {report.asOfDate || "未提供"}（收盘快照） · 全市场 {report.universeSize ?? "--"} 只（剔除ST、含北交所），已计算 {report.processed ?? "--"} 只{report.failed ? ` · ${report.failed} 只日线读取失败` : ""}。表内行情独立刷新，选股依据保持为上述收盘快照。</span>
-      {!editor && onOpenAiPicks && window.stockApi?.ai && <button type="button" className="secondary-btn strategy-ai-link" onClick={onOpenAiPicks} title={aiRanking ? `已有 AI 打分（${aiRanking.model}），表里的「AI 分」标签可悬停查看点评` : "让 AI 给本轮选出的股票打分点评、写每日复盘"}><Bot size={15} />{aiRanking ? "AI 打分详情" : "AI 选股"}<ChevronRight size={14} /></button>}</div>}
     <div className="terminal-strategy-workspace"><div className="terminal-strategy-primary"><section className="strategy-signal-layout">
       <aside className="panel strategy-signal-tabs"><header><Activity size={18} /><div><b>策略库</b><small>选策略，看它选出的股票</small></div></header>
         <div className="signal-catalog-filter"><input aria-label="搜索信号策略" placeholder="查找策略名称或条件" value={query} onChange={event => setQuery(event.target.value)} /><div><select aria-label="策略家族" value={family} onChange={event => setFamily(event.target.value)}>{familyOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select><select aria-label="策略排序" value={sort} onChange={event => setSort(event.target.value)}><option value="catalog">默认排序</option><option value="picks">按选出股票数</option></select></div>

@@ -90,7 +90,7 @@ async function run() {
       await page.locator("button", { hasText: "连板天梯" }).first().click();
       await page.waitForTimeout(800);
     } });
-    await capture(browser, outputRoot, "strategy-selection.png", { nav: "策略选股", theme: "白天" });
+    await capture(browser, outputRoot, "strategy-selection.png", { nav: "选股", theme: "白天" });
     await capture(browser, outputRoot, "ai-agent.png", { nav: "AI 问股", theme: "白天", async prepare(page) {
       await page.locator(".ai-agent-thread-open").first().click();
       await page.waitForTimeout(1500);

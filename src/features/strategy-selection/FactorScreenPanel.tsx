@@ -132,17 +132,24 @@ export default function FactorScreenPanel({ onOpen }: { onOpen?: ((security: Sec
       if (mountedRef.current && seq === seqRef.current) setBusy(false);
     });
   }, [api, strategyId]);
-  if (typeof api !== "function") return null;
+  if (typeof api !== "function") return <section className="panel factor-screen" aria-label="多因子选股"><div className="strategy-stock-empty"><Filter size={28} /><b>多因子选股需要在桌面版使用</b></div></section>;
   const option = FACTOR_STRATEGY_OPTIONS.find(item => item.id === strategyId);
   return <section className="panel factor-screen" aria-label="多因子选股">
     <header className="etf-rotation-head">
       <b><Filter size={14} /> 多因子选股</b>
-      <small>用最新一期业绩报表、估值和近 60 日量价给全市场打分，和「策略选股」里按形态选的策略互补。每只都写明为什么选它、为什么是现在。</small>
+      <small>用最新一期业绩、估值和近 60 日量价给全市场打分，和按形态选的「策略选股」互补。</small>
       <label>策略<select value={strategyId} disabled={busy} onChange={event => setStrategyId(event.target.value)}>{FACTOR_STRATEGY_OPTIONS.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <span className="factor-screen-hint">{option?.summary}</span>
-      <button type="button" className="secondary-btn" disabled={busy} onClick={run}><Play size={14} />{busy ? "选股中…（首次约半分钟）" : "开始选股"}</button>
+      <button type="button" className="primary-btn" disabled={busy} onClick={run}><Play size={14} />{busy ? "选股中…（首次约半分钟）" : result ? "重新选股" : "开始选股"}</button>
     </header>
     {error && <div className="test-result fail" role="alert"><span />{error}</div>}
+    {!result && !error && (
+      <div className="strategy-stock-empty factor-screen-empty" role="status">
+        <Filter size={28} />
+        <b>{busy ? "正在给全市场打分…" : `选好策略，点「开始选股」`}</b>
+        <p>{busy ? "要读全市场报表和行情，首次约半分钟；可以先去别的页面，回来结果还在。" : `当前策略「${option?.name || "--"}」：${option?.summary || ""}。每只入选股票都会写明为什么选它、为什么是现在。`}</p>
+      </div>
+    )}
     {result && (
       <FactorScreenView
         result={result}

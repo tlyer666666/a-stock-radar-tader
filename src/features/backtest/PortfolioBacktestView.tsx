@@ -747,7 +747,6 @@ export default function PortfolioBacktestView({
   initialSecurities = [],
   onBack,
   backLabel = "返回",
-  onOpenSingle,
   onOpenSecurity,
   onResult
 }: PortfolioBacktestViewProps) {
@@ -1346,15 +1345,10 @@ export default function PortfolioBacktestView({
 
   return (
     <div className="portfolio-backtest-view">
-      <header className="pbt-page-head">
-        <div>
-          <span>STRATEGY BACKTEST</span>
-          <h1>策略回测中心</h1>
-          <p>先选择策略并生成对应股票池，再选择单只、部分或全部股票，回放最近半年信号、成交与账户收益。</p>
-        </div>
-        <div className="pbt-head-actions">
+      <header className="hub-toolbar pbt-page-head">
+        <p>先选策略生成股票池，再选单只、部分或全部股票，共用一笔资金回放最近半年的信号、成交和收益。</p>
+        <div className="hub-toolbar-actions pbt-head-actions">
           {onBack && <button className="secondary-btn" onClick={onBack}><ArrowLeft size={16} />{backLabel}</button>}
-          {onOpenSingle && <button className="secondary-btn" onClick={onOpenSingle}><Activity size={16} />单股明细回放</button>}
           {running && <button className="secondary-btn" onClick={() => { requestId.current += 1; void backtestJobs.current.cancelAll(); setRunning(false); }}>取消回测</button>}
           <button className="primary-btn" disabled={running} onClick={execute}>
             {running ? <LoaderCircle className="spin" size={17} /> : <Play size={17} />}

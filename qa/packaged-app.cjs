@@ -78,7 +78,7 @@ async function run() {
     const chrome = await page.evaluate(() => {
       const nav = document.querySelector(".sidebar nav");
       const navItem = document.querySelector(".sidebar .nav-item");
-      const heading = document.querySelector(".page-heading h1, .trend-header h1, .cockpit-hero-title h1");
+      const heading = document.querySelector(".page-heading h1, .selection-hub-head h1, .trend-header h1, .cockpit-hero-title h1");
       const controls = document.querySelector("[data-window-controls]");
       const controlRect = controls?.getBoundingClientRect();
       return {
@@ -391,7 +391,7 @@ async function run() {
 
     // 「涨停趋势」与「策略信号」已合并为「策略选股」：趋势模型从策略库打开，规则说明折叠在模型内。
     mark("trend-screener");
-    await page.getByRole("button", { name: "策略选股", exact: true }).click();
+    await page.getByRole("button", { name: "选股", exact: true }).click();
     await page.waitForFunction(
       () => document.querySelector(".app-shell")?.getAttribute("data-workspace") === "signals",
       undefined,
@@ -414,7 +414,7 @@ async function run() {
     }
 
     mark("strategy-signals");
-    await page.getByRole("button", { name: "策略选股", exact: true }).click();
+    await page.getByRole("button", { name: "选股", exact: true }).click();
     await page.waitForFunction(
       () => document.querySelector(".app-shell")?.getAttribute("data-workspace") === "signals",
       undefined,

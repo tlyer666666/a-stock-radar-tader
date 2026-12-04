@@ -149,15 +149,25 @@ export default function DailyPlanCard({ plan, journal, onOpenStock, onAddPlan }:
         </p>
       )}
 
-      <div className="daily-plan-rules">
-        <ol>{plan.rule.steps.map(step => <li key={step}>{step}</li>)}</ol>
-        <p className="daily-plan-evidence">
-          <ShieldAlert size={12} aria-hidden="true" />
-          历史回放（{plan.evidence.window}，全A）：{plan.evidence.trades} 笔，胜率 {plan.evidence.winRate}%，平均每笔 {plan.evidence.averageReturn > 0 ? `+${plan.evidence.averageReturn}` : plan.evidence.averageReturn}%，最大回撤 {plan.evidence.maxDrawdown}%。
-          样本不多，一年只有几十次机会；回撤 20% 以上会发生，只用愿意承受这个波动的资金。
-        </p>
-      </div>
-      {journal && <JournalBlock journal={journal} onOpenStock={onOpenStock} />}
+      {/* 规则、历史回放和实盘记录默认收起：先看「明天做哪几只」，想核对依据再展开。 */}
+      <details className="daily-plan-more">
+        <summary>
+          <span>规则、历史回放{journal ? "和实盘记录" : ""}</span>
+          <small className="cockpit-muted">
+            历史 {plan.evidence.trades} 笔 · 胜率 {plan.evidence.winRate}% · 平均每笔 {plan.evidence.averageReturn > 0 ? `+${plan.evidence.averageReturn}` : plan.evidence.averageReturn}%
+            {journal && journal.summary.closed > 0 && journal.summary.winRate !== null ? ` · 实盘已结束 ${journal.summary.closed} 笔，胜率 ${journal.summary.winRate}%` : ""}
+          </small>
+        </summary>
+        <div className="daily-plan-rules">
+          <ol>{plan.rule.steps.map(step => <li key={step}>{step}</li>)}</ol>
+          <p className="daily-plan-evidence">
+            <ShieldAlert size={12} aria-hidden="true" />
+            历史回放（{plan.evidence.window}，全A）：{plan.evidence.trades} 笔，胜率 {plan.evidence.winRate}%，平均每笔 {plan.evidence.averageReturn > 0 ? `+${plan.evidence.averageReturn}` : plan.evidence.averageReturn}%，最大回撤 {plan.evidence.maxDrawdown}%。
+            样本不多，一年只有几十次机会；回撤 20% 以上会发生，只用愿意承受这个波动的资金。
+          </p>
+        </div>
+        {journal && <JournalBlock journal={journal} onOpenStock={onOpenStock} />}
+      </details>
     </section>
   );
 }

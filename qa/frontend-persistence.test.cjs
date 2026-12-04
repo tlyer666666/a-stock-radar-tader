@@ -62,7 +62,7 @@ for (const primary of ['[null,{"code":"bad"}]', '{', '[]']) test('portfolio bask
    const backup=JSON.stringify([{code:'600001',name:'合成备份股票',secid:'1.600001',assetType:'stock'}]);
    localStorage.setItem(key,primary);localStorage.setItem(key+':last-good',backup);window.basketBackup=backup;
   },{key,primary});
-  await ready(p);await openView(p,'backtest','回测中心');await p.getByRole('button',{name:'多股组合回测',exact:true}).click();
+  await ready(p);await openView(p,'backtest','回测验证');await p.getByRole('tablist',{name:'回测方式'}).getByRole('tab',{name:/^组合回测/}).click();
   await p.locator('.portfolio-backtest-view').waitFor();
   await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.equal(await p.evaluate(key=>localStorage.getItem(key),key),primary);
@@ -109,7 +109,7 @@ const groups=[{id:'mock-a',stocks:[stock]},{id:'mock-b',stocks:mode==='two-votes
 const response=mode==='duplicate-group'?{strategies:[groups[0],groups[0],groups[1]]}:mode==='missing-group'?{strategies:groups.slice(0,1)}:{strategies:groups,optimizedPortfolio:{publicationAccepted:true,minimumVotes:mode==='optimized-wrong-threshold'?1:2,selectedStrategies:[{id:'mock-a'},{id:'mock-b'},...(mode==='optimized-superset'?[{id:'mock-c'}]:[])],stocks:[stock]}};
 window.stockApi.scanStrategySignals=()=>new Promise(resolve=>{window.finishPortfolio=()=>resolve(response);});
 },mode);
-await openView(p,'backtest','回测中心');await p.getByRole('button',{name:'多股组合回测',exact:true}).click();await p.locator('.pbt-strategy-grid button').filter({hasText:'Mock B'}).click();await p.locator('.pbt-vote-setting input').fill('2');
+await openView(p,'backtest','回测验证');await p.getByRole('tablist',{name:'回测方式'}).getByRole('tab',{name:/^组合回测/}).click();await p.locator('.pbt-strategy-grid button').filter({hasText:'Mock B'}).click();await p.locator('.pbt-vote-setting input').fill('2');
 await p.getByRole('button',{name:'按所选策略生成股票池',exact:true}).click();await p.waitForFunction(()=>window.finishPortfolio);assert.equal(await p.getByRole('button',{name:'正在复核策略股票池',exact:true}).isDisabled(),true);
 await p.evaluate(()=>window.finishPortfolio());await p.getByRole('button',{name:'按所选策略生成股票池',exact:true}).waitFor();
 assert.equal(await p.getByText('Synthetic selection',{exact:true}).count(),mode==='two-votes'?1:0);
@@ -184,7 +184,7 @@ assert.equal(await p.locator('.favorites-empty').count(),0);
 }finally{await p.close();}});
 for(const mode of ['all-bad','mixed','empty'])test('compare selection recovery preserves usable primary priority: '+mode,async()=>{
 const p=await page();try{await p.addInitScript(mode=>{const key='a-stock-radar:compare-selection';const bad={code:'600001',name:{bad:'object'},secid:'1.600001'};const good={code:'600002',name:'有效主档',secid:'1.600002'};const rows=mode==='all-bad'?[bad]:mode==='mixed'?[good,bad]:[];window.originalCompare=JSON.stringify(rows);localStorage.setItem(key,window.originalCompare);localStorage.setItem(key+':last-good',JSON.stringify([{code:'600003',name:'有效备份',secid:'1.600003'}]));},mode);
-await ready(p);await openView(p,'compare','多股同列');
+await ready(p);await openView(p,'compare','多股对比');
 await p.locator('.compare-selected-chips, .app-crash-fallback').waitFor();
 await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
 assert.equal(await p.locator('.app-crash-fallback').count(),0);
@@ -195,7 +195,7 @@ assert.equal(await p.evaluate(()=>localStorage.getItem('a-stock-radar:compare-se
 
 for (const target of ['compare','portfolio']) test('search candidates belong to current input and wait for IME: '+target,async()=>{
 const p=await page();try{await ready(p);await p.evaluate(()=>{window.calls=[];window.stockApi.search=q=>{window.calls.push(q);return q==='甲甲'?Promise.resolve([{code:'600001',name:'旧查询股票',secid:'1.600001',assetType:'stock'}]):new Promise(resolve=>window.finishNewSearch=()=>resolve([{code:'600002',name:'新查询股票',secid:'1.600002',assetType:'stock'}]));};});
-if(target==='compare')await openView(p,'compare','多股同列');else{await openView(p,'backtest','回测中心');await p.getByRole('button',{name:'多股组合回测',exact:true}).click();}
+if(target==='compare')await openView(p,'compare','多股对比');else{await openView(p,'backtest','回测验证');await p.getByRole('tablist',{name:'回测方式'}).getByRole('tab',{name:/^组合回测/}).click();}
 const input=target==='compare'?p.getByLabel('搜索对比股票',{exact:true}):p.getByPlaceholder('输入股票名称或6位代码添加');const choices=p.locator(target==='compare'?'.compare-candidate-list':'.pbt-stock-suggestions');
 await input.fill('甲甲');await choices.getByText('旧查询股票',{exact:true}).waitFor();await input.fill('乙乙');await p.waitForFunction(()=>window.finishNewSearch);assert.equal(await choices.getByText('旧查询股票',{exact:true}).count(),0);
 await input.dispatchEvent('compositionstart');await input.fill('zhong');await p.evaluate(()=>window.calls=[]);await p.waitForTimeout(300);assert.deepEqual(await p.evaluate(()=>window.calls),[]);

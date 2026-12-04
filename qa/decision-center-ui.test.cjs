@@ -1,11 +1,11 @@
 'use strict';
 
-// 决策中心（v1.7.0）：在真实渲染器里验证 5 个页签、键盘切换、切页保活、1024/1280px 无横向溢出及 AI 问股跨页跳转。
+// 跟踪核对（原决策中心，v1.7.0）：在真实渲染器里验证 4 个页签、键盘切换、切页保活、1024/1280px 无横向溢出及 AI 问股跨页跳转。
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { openView } = require('./frontend-v150.cjs');
 
-describe('决策中心 workspace in the actual renderer', () => {
+describe('跟踪核对 workspace in the actual renderer', () => {
   let server;
   let browser;
   let url;
@@ -336,15 +336,17 @@ describe('决策中心 workspace in the actual renderer', () => {
     }
   }
 
-  test('all 5 tabs render, ArrowRight switches tabs, and keep-alive preserves mounted state', async () => withPage({ width: 1280, height: 900 }, async page => {
-    await openView(page, 'decision', '决策中心');
-    const tablist = page.getByRole('tablist', { name: '决策中心功能' });
+  test('all 4 tabs render, ArrowRight switches tabs, and keep-alive preserves mounted state', async () => withPage({ width: 1280, height: 900 }, async page => {
+    await openView(page, 'decision', '跟踪核对');
+    const tablist = page.getByRole('tablist', { name: '跟踪核对功能' });
     await tablist.waitFor();
 
-    const expectedTabs = ['AI 建议', '指标预警', '多因子选股', 'ETF 轮动', '资讯源'];
+    // 多因子选股属于「找股票」，已挪到「选股」页的页签；跟踪核对只留跟踪、核对、提醒类工具。
+    const expectedTabs = ['AI 建议', '指标预警', 'ETF 轮动', '资讯源'];
     for (const label of expectedTabs) {
       assert.equal(await tablist.getByRole('tab', { name: label, exact: true }).count(), 1, `missing tab ${label}`);
     }
+    assert.equal(await tablist.getByRole('tab', { name: '多因子选股', exact: true }).count(), 0, '多因子选股 no longer lives in 跟踪核对');
 
     // 1. Default tab: AI 建议
     const signalsTab = tablist.getByRole('tab', { name: 'AI 建议', exact: true });
@@ -366,25 +368,16 @@ describe('决策中心 workspace in the actual renderer', () => {
     await page.locator('#decision-panel-alerts .alert-rules-dry').waitFor();
     assert.match(await page.locator('#decision-panel-alerts .alert-rules-dry').innerText(), /试跑命中/);
 
-    // 3. Keyboard ArrowRight -> 多因子选股
+    // 3. Keyboard ArrowRight -> ETF 轮动
     await alertsTab.focus();
     await alertsTab.press('ArrowRight');
-    const factorsTab = tablist.getByRole('tab', { name: '多因子选股', exact: true });
-    assert.equal(await factorsTab.getAttribute('aria-selected'), 'true');
-    await page.locator('#decision-panel-factors').getByRole('button', { name: '开始选股', exact: true }).click();
-    await page.locator('#decision-panel-factors .factor-screen-table tbody tr').first().waitFor();
-    assert.match(await page.locator('#decision-panel-factors .factor-screen-table').innerText(), /贵州茅台/);
-
-    // 4. Keyboard ArrowRight -> ETF 轮动
-    await factorsTab.focus();
-    await factorsTab.press('ArrowRight');
     const rotationTab = tablist.getByRole('tab', { name: 'ETF 轮动', exact: true });
     assert.equal(await rotationTab.getAttribute('aria-selected'), 'true');
     await page.locator('#decision-panel-rotation').getByRole('button', { name: '计算最新信号与回测', exact: true }).click();
     await page.locator('#decision-panel-rotation .etf-rotation-curve').waitFor();
     assert.match(await page.locator('#decision-panel-rotation').innerText(), /纳指ETF/);
 
-    // 5. Keyboard ArrowRight -> 资讯源
+    // 4. Keyboard ArrowRight -> 资讯源
     await rotationTab.focus();
     await rotationTab.press('ArrowRight');
     const feedsTab = tablist.getByRole('tab', { name: '资讯源', exact: true });
@@ -392,24 +385,39 @@ describe('决策中心 workspace in the actual renderer', () => {
     await page.locator('#decision-panel-feeds .alert-rules-list li').first().waitFor();
     assert.match(await page.locator('#decision-panel-feeds').innerText(), /财经精选 RSS/);
 
-    // Keep-alive check within 决策中心: return to 指标预警 -> dry-run result is still mounted & preserved
+    // Keep-alive check within 跟踪核对: return to 指标预警 -> dry-run result is still mounted & preserved
     await alertsTab.click();
     assert.equal(await alertsTab.getAttribute('aria-selected'), 'true');
     assert.equal(await page.locator('#decision-panel-alerts .alert-rules-dry').isVisible(), true, 'keep-alive preserves dry-run panel across tab switches');
 
-    // Switch away to another workspace and return to 决策中心 -> remembers active tab and cached factor/rotation results
+    // Switch away to another workspace and return -> remembers active tab and cached rotation result
     await openView(page, 'dashboard', '涨停监控');
-    await openView(page, 'decision', '决策中心');
-    assert.equal(await page.getByRole('tablist', { name: '决策中心功能' }).getByRole('tab', { name: '指标预警', exact: true }).getAttribute('aria-selected'), 'true', 'remembered active tab survives workspace navigation');
-    await page.getByRole('tablist', { name: '决策中心功能' }).getByRole('tab', { name: '多因子选股', exact: true }).click();
-    assert.equal(await page.locator('#decision-panel-factors .factor-screen-table tbody tr').count(), 1, 'factor screen result stays cached across workspace switch');
-    await page.getByRole('tablist', { name: '决策中心功能' }).getByRole('tab', { name: 'ETF 轮动', exact: true }).click();
+    await openView(page, 'decision', '跟踪核对');
+    assert.equal(await page.getByRole('tablist', { name: '跟踪核对功能' }).getByRole('tab', { name: '指标预警', exact: true }).getAttribute('aria-selected'), 'true', 'remembered active tab survives workspace navigation');
+    await page.getByRole('tablist', { name: '跟踪核对功能' }).getByRole('tab', { name: 'ETF 轮动', exact: true }).click();
     assert.equal(await page.locator('#decision-panel-rotation .etf-rotation-curve').isVisible(), true, 'ETF rotation report stays cached across workspace switch');
   }));
 
+  test('选股 page: 多因子选股 tab runs a screen and keeps its result across workspace switches', async () => withPage({ width: 1280, height: 900 }, async page => {
+    await openView(page, 'factors', '多因子选股');
+    const hubTabs = page.getByRole('tablist', { name: '选股方式' });
+    assert.equal(await hubTabs.getByRole('tab', { name: /^多因子选股/ }).getAttribute('aria-selected'), 'true');
+    // 还没跑时有清楚的空状态，而不是一片空白。
+    await page.locator('.factor-screen-empty').waitFor();
+    await page.locator('.factor-screen').getByRole('button', { name: '开始选股', exact: true }).click();
+    await page.locator('.factor-screen-table tbody tr').first().waitFor();
+    assert.match(await page.locator('.factor-screen-table').innerText(), /贵州茅台/);
+    assert.equal(await page.locator('.workspace-navigation nav button[aria-current="page"]').getAttribute('aria-label'), '选股', 'sub-tab routes highlight the 选股 sidebar entry');
+
+    await openView(page, 'dashboard', '涨停监控');
+    await openView(page, 'factors', '多因子选股');
+    assert.equal(await page.locator('.factor-screen-table tbody tr').count(), 1, 'factor screen result stays cached across workspace switch');
+    assert.equal(await page.locator('.factor-screen').getByRole('button', { name: '重新选股', exact: true }).count(), 1);
+  }));
+
   for (const width of [1024, 1280]) {
-    test(`${width}px: 决策中心 has zero horizontal overflow and unobscured「核对最新结果」button`, async () => withPage({ width, height: 900 }, async page => {
-      await openView(page, 'decision', '决策中心');
+    test(`${width}px: 跟踪核对 has zero horizontal overflow and unobscured「核对最新结果」button`, async () => withPage({ width, height: 900 }, async page => {
+      await openView(page, 'decision', '跟踪核对');
       await page.locator('.agent-signals-table tbody tr').first().waitFor();
       const refreshBtn = page.locator('.main > .page').getByRole('button', { name: '核对最新结果', exact: true });
       await refreshBtn.waitFor();
@@ -451,11 +459,11 @@ describe('决策中心 workspace in the actual renderer', () => {
     }));
   }
 
-  test('clicking「查看全部建议」from AI 问股 navigates to 决策中心 with AI 建议 tab active', async () => withPage({ width: 1280, height: 900 }, async page => {
-    // Move 决策中心 away from AI 建议 first so landing back on AI 建议 proves explicit tab handoff
-    await openView(page, 'decision', '决策中心');
-    await page.getByRole('tablist', { name: '决策中心功能' }).getByRole('tab', { name: '资讯源', exact: true }).click();
-    assert.equal(await page.getByRole('tablist', { name: '决策中心功能' }).getByRole('tab', { name: '资讯源', exact: true }).getAttribute('aria-selected'), 'true');
+  test('clicking「查看全部建议」from AI 问股 navigates to 跟踪核对 with AI 建议 tab active', async () => withPage({ width: 1280, height: 900 }, async page => {
+    // Move 跟踪核对 away from AI 建议 first so landing back on AI 建议 proves explicit tab handoff
+    await openView(page, 'decision', '跟踪核对');
+    await page.getByRole('tablist', { name: '跟踪核对功能' }).getByRole('tab', { name: '资讯源', exact: true }).click();
+    assert.equal(await page.getByRole('tablist', { name: '跟踪核对功能' }).getByRole('tab', { name: '资讯源', exact: true }).getAttribute('aria-selected'), 'true');
 
     await openView(page, 'ai-agent', 'AI 问股');
     const threadBtn = page.locator('.ai-agent-thread-open').filter({ hasText: '贵州茅台' }).first();
@@ -467,7 +475,7 @@ describe('决策中心 workspace in the actual renderer', () => {
     await decisionCard.getByRole('button', { name: '查看全部建议', exact: true }).click();
 
     await page.locator('.app-shell[data-workspace="decision"]').waitFor();
-    const signalsTab = page.getByRole('tablist', { name: '决策中心功能' }).getByRole('tab', { name: 'AI 建议', exact: true });
+    const signalsTab = page.getByRole('tablist', { name: '跟踪核对功能' }).getByRole('tab', { name: 'AI 建议', exact: true });
     await signalsTab.waitFor();
     assert.equal(await signalsTab.getAttribute('aria-selected'), 'true');
     await page.locator('.agent-signals-table tbody tr').first().waitFor();

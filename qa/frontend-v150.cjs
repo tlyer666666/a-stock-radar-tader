@@ -5,11 +5,15 @@ const path = require('node:path');
 
 const views = [
   // 「涨停趋势」与「策略信号」已合并为「策略选股」；趋势模型在其策略库内打开（见 frontend-v150.test.cjs）。
-  ['signals', '策略选股'], ['decision', '决策中心'], ['sectors', '板块强度'],
+  // 2026-12-04：侧栏「选股」一个入口含策略选股 / AI 选股 / 多因子选股三个页签；多股同列→多股对比，决策中心→跟踪核对，回测中心→回测验证。
+  ['signals', '选股'], ['decision', '跟踪核对'], ['sectors', '板块强度'],
   ['dashboard', '涨停监控'], ['beijing', '北交所'], ['watchlist', '观察池'], ['favorites', '自选监控'],
-  ['holdings', '持仓股'], ['review', '专业复盘'], ['compare', '多股同列'],
-  ['backtest', '回测中心'], ['news', '资讯中心'], ['settings', '数据源设置']
+  ['holdings', '持仓股'], ['review', '专业复盘'], ['compare', '多股对比'],
+  ['backtest', '回测验证'], ['news', '资讯中心'], ['settings', '数据源设置']
 ];
+
+/** 「选股」页签下的子路由：先进「选股」，再点页头的页签。 */
+const SELECTION_TABS = { 'ai-picks': 'AI 选股', factors: '多因子选股' };
 
 async function createPreview() {
   const { createServer } = await import('vite');
@@ -76,6 +80,11 @@ async function openView(page,id,label) {
     await page.locator('.app-shell[data-workspace="watchlist"]').waitFor();
     await page.locator('.main > .page').waitFor();
     await page.locator('.main > .page h1').first().waitFor({ timeout: 15000 });
+  } else if (SELECTION_TABS[id]) {
+    await openView(page, 'signals', '选股');
+    await page.getByRole('tablist', { name: '选股方式' }).getByRole('tab', { name: new RegExp(`^${SELECTION_TABS[id]}`) }).click();
+    await page.locator(`.app-shell[data-workspace="${id}"]`).waitFor();
+    await page.locator('.main > .page').waitFor();
   } else {
     const targetBtn = page.getByRole('button',{ name: label, exact: true });
     if (!(await targetBtn.count())) {

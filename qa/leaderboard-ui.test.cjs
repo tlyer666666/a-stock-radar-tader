@@ -1,5 +1,5 @@
 "use strict";
-// 策略实测榜界面：回测中心入口、排行展开与口径文字（2026-11-21）。
+// 策略实测榜界面：回测验证页签入口、排行展开与口径文字（2026-11-21）。
 // 使用 Vite 编程式随机端口（port: 0）替代 spawn("npx") 与写死 5173，兼容 Windows CI 且不与 pnpm dev 冲突。
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -11,10 +11,10 @@ test("leaderboard view opens from backtest center, shows the report and expands 
   const page = await preview.browser.newPage({ viewport: { width: 1280, height: 900 } });
   try {
     await page.goto(preview.url, { waitUntil: "networkidle" });
-    // 侧栏默认只显示核心模块：先切回全部再进回测中心。
+    // 「回测验证」在精简侧栏里也能看到；保险起见仍先切回全部。
     const focusToggle = page.locator(".sidebar-focus-toggle.active");
     if (await focusToggle.count()) await focusToggle.first().click();
-    const backtestBtn = page.locator("aside button").filter({ hasText: /^回测中心$/ });
+    const backtestBtn = page.locator("aside button").filter({ hasText: /^回测验证$/ });
     await backtestBtn.first().waitFor();
     await backtestBtn.first().click();
     await page.locator("[data-backtest-leaderboard-entry]").click();

@@ -34,6 +34,7 @@ import {
   BookOpenCheck,
   Bookmark,
   CircleAlert,
+  Filter,
   Layers3,
   LayoutDashboard,
   Landmark,
@@ -821,13 +822,16 @@ function App() {
     { id: "hsgt" as View, label: "沪深港通", icon: ArrowLeftRight },
     { id: "news" as View, label: "资讯中心", icon: Newspaper },
     { id: "notes" as View, label: "随心记", icon: NotebookPen },
-    { id: "signals" as View, label: "策略选股", icon: TrendingUp },
+    // 「选股」是一个页面三个页签：策略选股（signals）/ AI 选股（ai-picks）/ 多因子选股（factors）。
+    // 侧栏只列「选股」；ai-picks、factors 留在这里给标题栏和命令面板用。
+    { id: "signals" as View, label: "选股", icon: TrendingUp },
     { id: "ai-picks" as View, label: "AI 选股", icon: Bot },
+    { id: "factors" as View, label: "多因子选股", icon: Filter },
     { id: "ai-agent" as View, label: "AI 问股", icon: MessagesSquare },
-    { id: "decision" as View, label: "决策中心", icon: ShieldCheck },
-    { id: "compare" as View, label: "多股同列", icon: BarChart3 },
+    { id: "decision" as View, label: "跟踪核对", icon: ShieldCheck },
+    { id: "compare" as View, label: "多股对比", icon: BarChart3 },
     { id: "review" as View, label: "专业复盘", icon: BookOpenCheck },
-    { id: "backtest" as View, label: "回测中心", icon: LineChart }
+    { id: "backtest" as View, label: "回测验证", icon: LineChart }
   ], []);
 
   const navCounts = useMemo(
@@ -876,7 +880,7 @@ function App() {
       window.dispatchEvent(new CustomEvent("a-stock-radar:compare-selection-updated", { detail: next }));
     }
     navigateTo("compare");
-    showToast(`已将 ${next.length} 只股票送入多股同列`);
+    showToast(`已将 ${next.length} 只股票送入多股对比`);
   }, [showToast]);
 
   const handleSaveMonitor = useCallback(async (config: StockMonitorConfig, security: Security) => {

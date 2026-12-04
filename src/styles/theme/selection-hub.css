@@ -1,0 +1,211 @@
+/*
+ * 选股 / 回测验证 页头与工具条（2026-12-04）
+ * 一行标题 + 页签 + 右侧一句话结论；取代原来三张大卡片的「选股工作流」。
+ * 子页面不再各自放 h1，只留一条轻量工具条（说明 + 操作按钮）。
+ */
+:root .app-shell.terminal-shell .selection-hub-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-lg);
+  margin: 0 0 var(--space-md);
+  padding: 0 0 var(--space-sm);
+  border-bottom: 1px solid var(--line-1);
+}
+
+:root .app-shell.terminal-shell .selection-hub-head h1 {
+  margin: 0;
+  color: var(--ink-1);
+  /* 研究类工作台统一用终端标题字号（18px），和原「策略选股」标题一致。 */
+  font-size: var(--fs-terminal-heading);
+  font-weight: var(--fw-semibold);
+  line-height: 28px;
+}
+
+:root .app-shell.terminal-shell .selection-hub-tabs {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+:root .app-shell.terminal-shell .selection-hub-tabs > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: calc(var(--radius-md) - 2px);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast, .14s) ease, color var(--dur-fast, .14s) ease, box-shadow var(--dur-fast, .14s) ease;
+}
+
+:root .app-shell.terminal-shell .selection-hub-tabs > button small {
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-regular);
+}
+
+:root .app-shell.terminal-shell .selection-hub-tabs > button:hover { color: var(--ink-1); background: var(--hover-bg); }
+
+:root .app-shell.terminal-shell .selection-hub-tabs > button.active {
+  background: var(--surface-1);
+  color: var(--accent);
+  box-shadow: var(--shadow-1);
+}
+
+:root .app-shell.terminal-shell .selection-hub-tabs > button.active small { color: var(--ink-2); }
+
+:root .app-shell.terminal-shell .selection-hub-tabs > button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+:root .app-shell.terminal-shell .selection-hub-best {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-full);
+  background: var(--surface-1);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  max-width: 100%;
+  min-width: 0;
+}
+
+:root .app-shell.terminal-shell .selection-hub-best:hover { border-color: var(--line-3); color: var(--ink-1); }
+:root .app-shell.terminal-shell .selection-hub-best > svg:first-child { color: var(--warn); flex: 0 0 auto; }
+:root .app-shell.terminal-shell .selection-hub-best b { color: var(--ink-1); font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root .app-shell.terminal-shell .selection-hub-best small { color: var(--ink-3); font-size: var(--fs-xs); white-space: nowrap; }
+:root .app-shell.terminal-shell .selection-hub-best em { font-style: normal; }
+:root .app-shell.terminal-shell .selection-hub-best .rise { color: var(--up); }
+:root .app-shell.terminal-shell .selection-hub-best .fall { color: var(--down); }
+
+/* 子页面工具条：左边一句话说明，右边操作按钮。 */
+:root .app-shell.terminal-shell .hub-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-md);
+  margin: 0 0 var(--space-md);
+  padding: 0;
+  border: 0;
+}
+
+:root .app-shell.terminal-shell .hub-toolbar > p {
+  flex: 1 1 260px;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+:root .app-shell.terminal-shell .hub-toolbar > p b { color: var(--ink-1); font-weight: var(--fw-semibold); }
+:root .app-shell.terminal-shell .hub-toolbar > p .muted { color: var(--ink-3); }
+
+:root .app-shell.terminal-shell .hub-toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-xs, 6px);
+}
+
+/* 组合回测原本自带一套大页头样式，这里收成工具条。 */
+:root .app-shell.terminal-shell .portfolio-backtest-view .pbt-page-head.hub-toolbar {
+  display: flex;
+  grid-template-columns: none;
+  padding: 0;
+  border-bottom: 0;
+}
+
+/* 策略库：固定在左侧，自己滚动，不再把整页拉得很长。 */
+:root .app-shell.terminal-shell .strategy-selection-workspace .strategy-signal-tabs {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - var(--titlebar-h, 32px) - var(--topbar-h, 52px) - var(--statusbar-h, 24px) - 32px);
+  min-height: 360px;
+}
+
+:root .app-shell.terminal-shell .strategy-selection-workspace .strategy-signal-tabs .strategy-library-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 选股结果摘要：并入工具条后的一行状态。 */
+:root .app-shell.terminal-shell .strategy-selection-workspace .hub-toolbar .strategy-mode-switch { margin: 0; }
+
+/* 今日操作：规则 / 历史回放 / 实盘记录默认收起。 */
+:root .app-shell.terminal-shell .daily-plan-card .daily-plan-more { border-top: 1px dashed var(--line-1); padding-top: var(--space-xs, 6px); }
+:root .app-shell.terminal-shell .daily-plan-card .daily-plan-more > summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  list-style: none;
+}
+:root .app-shell.terminal-shell .daily-plan-card .daily-plan-more > summary::-webkit-details-marker { display: none; }
+:root .app-shell.terminal-shell .daily-plan-card .daily-plan-more > summary::before { content: "▸"; color: var(--ink-3); transition: transform var(--dur-fast, .14s) ease; }
+:root .app-shell.terminal-shell .daily-plan-card .daily-plan-more[open] > summary::before { transform: rotate(90deg); }
+:root .app-shell.terminal-shell .daily-plan-card .daily-plan-more > summary span { color: var(--ink-1); font-weight: var(--fw-medium); }
+:root .app-shell.terminal-shell .daily-plan-card .daily-plan-more[open] > .daily-plan-rules { margin-top: var(--space-sm); }
+
+/* 跟踪核对：页签条贴着页头，样式和「选股」「回测验证」的页签一致。 */
+:root .app-shell.terminal-shell .decision-center > .page-heading { margin-bottom: 0; }
+:root .app-shell.terminal-shell .decision-center .decision-tabs {
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+:root .app-shell.terminal-shell .decision-center .decision-tabs button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: calc(var(--radius-md) - 2px);
+  background: transparent;
+  font-weight: var(--fw-medium);
+}
+:root .app-shell.terminal-shell .decision-center .decision-tabs button:hover { background: var(--hover-bg); }
+:root .app-shell.terminal-shell .decision-center .decision-tabs button.active {
+  background: var(--surface-1);
+  color: var(--accent);
+  box-shadow: var(--shadow-1);
+  font-weight: var(--fw-medium);
+}
+:root .app-shell.terminal-shell .decision-center .decision-tab-hint { color: var(--ink-3); }
+
+@media (max-width: 1100px) {
+  :root .app-shell.terminal-shell .selection-hub-tabs > button small { display: none; }
+  :root .app-shell.terminal-shell .selection-hub-best { margin-left: 0; }
+  :root .app-shell.terminal-shell .selection-hub-best small { display: none; }
+}
+
+@media (max-width: 760px) {
+  :root .app-shell.terminal-shell .selection-hub-tabs { width: 100%; }
+  :root .app-shell.terminal-shell .selection-hub-tabs > button { flex: 1 1 0; justify-content: center; padding: 0 6px; }
+  :root .app-shell.terminal-shell .strategy-selection-workspace .strategy-signal-tabs { position: static; max-height: none; }
+}

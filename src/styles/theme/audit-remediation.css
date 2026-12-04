@@ -795,34 +795,6 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
 :root .terminal-shell .stock-dragon-panel .rise { color: var(--up); }
 :root .terminal-shell .stock-dragon-panel .fall { color: var(--down); }
 
-/* —— 选股工作流：策略选股 → 决策中心 → 回测中心 —— */
-:root .terminal-shell .selection-workflow { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-sm) var(--space-md); margin-bottom: var(--space-md); }
-:root .terminal-shell .selection-workflow-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
-:root .terminal-shell .selection-workflow-cell { display: flex; align-items: stretch; min-width: 0; }
-:root .terminal-shell .selection-workflow-step { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border: 1px solid var(--line-1); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); text-align: left; cursor: pointer; transition: border-color 0.14s ease, background-color 0.14s ease; }
-:root .terminal-shell .selection-workflow-step:hover { border-color: var(--line-3); }
-:root .terminal-shell .selection-workflow-step.active { border-color: var(--accent); background: var(--accent-soft); }
-:root .terminal-shell .selection-workflow-head { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-1); }
-:root .terminal-shell .selection-workflow-head b { font-size: var(--fs-sm); }
-:root .terminal-shell .selection-workflow-head .n { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--ink-3); color: var(--surface-1); font-size: var(--fs-2xs); font-style: normal; font-weight: var(--fw-semibold); }
-:root .terminal-shell .selection-workflow-step.active .n { background: var(--accent); }
-:root .terminal-shell .selection-workflow-step .what { font-size: var(--fs-2xs); color: var(--ink-3); line-height: 1.5; }
-:root .terminal-shell .selection-workflow-step .result { font-size: var(--fs-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; }
-:root .terminal-shell .selection-workflow-step .result b { color: var(--ink-1); }
-:root .terminal-shell .selection-workflow-arrow { flex: 0 0 auto; align-self: center; margin: 0 6px; color: var(--ink-3); }
-:root .terminal-shell .selection-workflow-proof { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--fs-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; }
-:root .terminal-shell .selection-workflow-proof .label { font-weight: var(--fw-semibold); color: var(--ink-1); }
-:root .terminal-shell .selection-workflow-proof .item b { color: var(--ink-1); font-weight: var(--fw-medium); }
-:root .terminal-shell .selection-workflow-proof .baseline { color: var(--ink-3); }
-:root .terminal-shell .selection-workflow-proof em { font-style: normal; }
-:root .terminal-shell .selection-workflow-proof .rise { color: var(--up); }
-:root .terminal-shell .selection-workflow-proof .fall { color: var(--down); }
-:root .terminal-shell .selection-workflow-proof .link-btn { margin-left: auto; }
-@media (max-width: 1100px) {
-  :root .terminal-shell .selection-workflow-steps { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-  :root .terminal-shell .selection-workflow-arrow { display: none; }
-}
-
 /* —— 今日操作 —— */
 :root .terminal-shell .daily-plan-card { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-md); margin-bottom: var(--space-md); border-left: 3px solid var(--line-3); }
 :root .terminal-shell .daily-plan-card.is-go { border-left-color: var(--up); }

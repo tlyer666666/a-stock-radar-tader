@@ -78,7 +78,8 @@ test("backtest feature keeps the single-stock controls and research context", ()
     onOpenPortfolio: noop
   }));
 
-  for (const marker of ["策略单股回测", "回测条件", "回测股票", "开始回测", "返回涨停池"]) {
+  // 页头「回测验证」和「单股回测 / 组合回测 / 策略实测榜」页签由 BacktestCenterHeader 提供，单股页只留工具条。
+  for (const marker of ["看各个策略在它身上历史买卖的真实盈亏", "回测条件", "回测股票", "开始回测", "返回涨停池"]) {
     assert.ok(markup.includes(marker), `missing backtest marker: ${marker}`);
   }
   assert.equal(overfitRiskLabel("low"), "低");

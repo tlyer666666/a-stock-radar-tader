@@ -81,15 +81,15 @@ const backtestSourceLabel = (sourceView: View, dashboardMode: "pool" | "analysis
   if (sourceView === "favorites") return "自选监控";
   if (sourceView === "holdings") return "持仓板块";
   if (sourceView === "watchlist") return "十日观察池";
-  if (sourceView === "compare") return "多股同列";
+  if (sourceView === "compare") return "多股对比";
   if (sourceView === "review") return "专业复盘";
   if (sourceView === "sectors") return "板块强度";
   if (sourceView === "beijing") return "北交所";
   if (sourceView === "bonds") return "可转债";
   if (sourceView === "news" || sourceView === "announcements") return "资讯中心";
   if (sourceView === "dashboard" && dashboardMode === "analysis") return "个股复盘";
-  if (sourceView === "backtest") return "回测中心";
-  return "回测中心手工选择";
+  if (sourceView === "backtest") return "回测验证";
+  return "回测验证手工选择";
 };
 
 export function useBacktestWorkspace({

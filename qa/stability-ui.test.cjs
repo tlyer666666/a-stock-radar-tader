@@ -107,7 +107,7 @@ test('editing the backtest target cancels the pending lookup intent before it ca
     window.stockApi.search = q => new Promise(resolve => window['resolveSearch' + q] = () => resolve([{ code: q, secid: '1.' + q, name: '旧标的', assetType: 'stock' }]));
     window.stockApi.runBacktest = async security => { window.calls.push({ kind: 'runBacktest', security }); throw Error('隔离捕获'); };
   });
-  await page.getByRole('button', { name: '回测中心', exact: true }).click();
+  await page.getByRole('button', { name: '回测验证', exact: true }).click();
   const input = page.getByPlaceholder('输入股票名称或6位代码，例如 贵州茅台 / 600519');
   await input.fill('600000'); await page.getByRole('button', { name: '从所选日期开始回测', exact: true }).click();
   await page.waitForFunction(() => !!window.resolveSearch600000);
@@ -122,7 +122,7 @@ test('changing a selected backtest target rejects the previous run result when i
     window.stockApi.search = async q => [{ code: q, secid: '1.' + q, name: q === '600000' ? '旧回测标的' : '新回测标的', assetType: 'stock' }];
     window.stockApi.runBacktest = security => new Promise(resolve => { window.finishPreviousBacktest = () => resolve({ security, strategyEngine: 'verified-signal-v2', metrics: {}, rows: [], trades: [], equityCurve: [] }); });
   });
-  await page.getByRole('button', { name: '回测中心', exact: true }).click();
+  await page.getByRole('button', { name: '回测验证', exact: true }).click();
   const input = page.getByPlaceholder('输入股票名称或6位代码，例如 贵州茅台 / 600519');
   await input.fill('600000'); await page.getByRole('button', { name: '从所选日期开始回测', exact: true }).click();
   await page.waitForFunction(() => !!window.finishPreviousBacktest);
@@ -139,7 +139,7 @@ test('editing a backtest target without selecting a suggestion invalidates the p
     window.stockApi.search = async q => [{ code: q, secid: '1.' + q, name: q === '600000' ? '旧回测标的' : '新回测标的', assetType: 'stock' }];
     window.stockApi.runBacktest = security => new Promise(resolve => { window.finishPreviousBacktest = () => resolve({ security, strategyEngine: 'verified-signal-v2', metrics: {}, rows: [], trades: [], equityCurve: [] }); });
   });
-  await page.getByRole('button', { name: '回测中心', exact: true }).click();
+  await page.getByRole('button', { name: '回测验证', exact: true }).click();
   const input = page.getByPlaceholder('输入股票名称或6位代码，例如 贵州茅台 / 600519');
   await input.fill('600000'); await page.getByRole('button', { name: '从所选日期开始回测', exact: true }).click();
   await page.waitForFunction(() => !!window.finishPreviousBacktest);
@@ -193,7 +193,7 @@ test('unmounting holdings stops further quote requests from the removed batch', 
   });
   await page.getByRole('button', { name: '持仓股', exact: true }).click();
   await page.waitForFunction(() => window.calls.filter(x => x.kind === 'batchQuotes').length >= 1, null, { timeout: 10000 });
-  await page.getByRole('button', { name: '策略选股', exact: true }).click();
+  await page.getByRole('button', { name: '选股', exact: true }).click();
   const beforeResolve = await page.evaluate(codes => ({
     batchQuotes: window.calls.filter(x => x.kind === 'batchQuotes').length,
     quote: window.calls.filter(x => x.kind === 'quote' && codes.includes(x.code)).length
@@ -237,7 +237,7 @@ test('unmounting holdings stops remaining fallback quote workers when batch quot
     quote: window.calls.filter(x => x.kind === 'quote' && codes.includes(x.code)).length
   }), holdingCodes);
   assert.deepEqual(beforeUnmount, { batchQuotes: 1, quote: 4 }, '批量失败后 6 只持仓应先并发发起 4 路逐只兜底请求');
-  await page.getByRole('button', { name: '策略选股', exact: true }).click();
+  await page.getByRole('button', { name: '选股', exact: true }).click();
   await page.evaluate(() => window.quoteResolvers.splice(0).forEach(resolve => resolve()));
   await page.waitForTimeout(150);
   const afterResolve = await page.evaluate(codes => ({
@@ -355,15 +355,15 @@ test('StrictMode reports a settings save rejection and allows retrying', async (
 },true));
 
 async function openPortfolio(page) {
-  await page.getByRole('button',{name:'回测中心',exact:true}).click();
-  // BacktestView 是 lazy 加载的，点完导航按钮时「多股组合回测」还没挂载。
+  await page.getByRole('button',{name:'回测验证',exact:true}).click();
+  // 「回测验证」页头的「组合回测」页签切到多股组合回测。
   // 原来用 isVisible() 判断（它不等待、立即返回），几乎必然拿到 false，
   // 于是跳过这次点击，组合回测页永远打不开，四条用例全部超时。
   // 改成显式等待按钮出现再点。
-  const open=page.getByRole('button',{name:'多股组合回测',exact:true});
+  const open=page.getByRole('tablist',{name:'回测方式'}).getByRole('tab',{name:/^组合回测/});
   await open.waitFor({state:'visible',timeout:15000}).catch(()=>{});
   if(await open.isVisible()) await open.click();
-  await page.getByRole('heading',{name:'策略回测中心',exact:true}).waitFor();
+  await page.locator('.portfolio-backtest-view .pbt-page-head').waitFor();
 }
 test('portfolio results completed on another page remain visible when returning', async () => withPage('portfolio', async page => {
   await openPortfolio(page);

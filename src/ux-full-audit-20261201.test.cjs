@@ -352,7 +352,7 @@ test("TodayCockpitView deduplicates badge, surfaces real holdings KPI & quick-ad
   assert.match(compactPulseHtml, /较强方向：半导体（北方华创）/);
 
   const icon = () => null;
-  const ids = ["cockpit", "dashboard", "previous-limit-up-failed", "sectors", "favorites", "holdings", "t-assistant", "signals", "ai-picks", "ai-agent", "decision", "compare", "backtest", "review", "news", "notes", "beijing", "bonds", "etf", "hsgt"];
+  const ids = ["cockpit", "dashboard", "previous-limit-up-failed", "sectors", "favorites", "holdings", "t-assistant", "signals", "ai-agent", "compare", "decision", "backtest", "review", "news", "notes", "beijing", "bonds", "etf", "hsgt"];
   const navHtml = renderToStaticMarkup(React.createElement(WorkspaceNavigation, {
     items: ids.map(id => ({ id, label: id, icon })),
     active: "cockpit",
@@ -363,7 +363,8 @@ test("TodayCockpitView deduplicates badge, surfaces real holdings KPI & quick-ad
     onCollapse() {},
     onNavigate() {}
   }));
-  assert.match(navHtml, /展开更多 8 个工具/);
+  // 选股决策 5 个入口都在精简侧栏里；收起的是板块、炸板和北交所 / 可转债 / ETF / 沪深港通 6 个。
+  assert.match(navHtml, /展开更多 6 个工具/);
 });
 
 test("TodayCockpitView separates review and paper simulation cleanly, surfaces live limit-up ribbon and full sentinel actions", () => {

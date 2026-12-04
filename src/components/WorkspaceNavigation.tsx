@@ -4,17 +4,26 @@ type Item = { id: string; label: string; icon: LucideIcon };
 /**
  * 三组（打包后的布局检查要求恰好三组）：
  * - 盯盘：开盘到收盘一直开着看的页面。
- * - 选股决策：找标的、问 AI、定规则、验证。
+ * - 选股决策：按「找股票 → 问 AI → 横向比 → 跟踪对错 → 回测验证」的顺序排。
+ *   「选股」一个入口含三个页签（策略选股 / AI 选股 / 多因子选股），子页签路由的高亮都归到「选股」。
  * - 复盘与品种：收盘后的复盘、资讯、记录，以及北交所 / 可转债 / ETF / 沪深港通这些单独品种。
  * 「观察池」不再单列：它是「自选监控」页顶部的一个页签（十日涨停跟踪），路由还在，高亮归到自选监控。
  */
 const groups = [
   { label: '盯盘', ids: ['cockpit', 'dashboard', 'previous-limit-up-failed', 'sectors', 'favorites', 'holdings', 't-assistant'] },
-  { label: '选股决策', ids: ['signals', 'ai-picks', 'ai-agent', 'decision', 'compare', 'backtest'] },
+  { label: '选股决策', ids: ['signals', 'ai-agent', 'compare', 'decision', 'backtest'] },
   { label: '复盘与品种', ids: ['review', 'news', 'notes', 'beijing', 'bonds', 'etf', 'hsgt'] }
 ];
 const TOTAL_ENTRIES = groups.reduce((sum, group) => sum + group.ids.length, 0);
-const CORE_IDS = new Set(['cockpit', 'signals', 'ai-picks', 'ai-agent', 'decision', 'dashboard', 't-assistant', 'favorites', 'holdings', 'notes', 'review', 'news']);
+const CORE_IDS = new Set(['cockpit', 'signals', 'ai-agent', 'compare', 'decision', 'backtest', 'dashboard', 't-assistant', 'favorites', 'holdings', 'notes', 'review', 'news']);
+/** 子路由在侧栏上高亮到哪个入口。 */
+const NAV_PARENT: Record<string, string> = {
+  announcements: 'news',
+  'trend-screener': 'signals',
+  'ai-picks': 'signals',
+  factors: 'signals',
+  watchlist: 'favorites'
+};
 const SHORTCUT_HINTS: Record<string, string> = {
   cockpit: '⌘1',
   dashboard: '⌘2',
@@ -31,7 +40,7 @@ export default function WorkspaceNavigation({
   coreOnly?: boolean; onToggleCoreOnly?: (() => void) | undefined;
   onCollapse: () => void; onNavigate: (id: string) => void;
 }) {
-  const selected = active === 'announcements' ? 'news' : active === 'trend-screener' ? 'signals' : active === 'watchlist' ? 'favorites' : active;
+  const selected = NAV_PARENT[active] || active;
   const shownCount = coreOnly
     ? groups.reduce((sum, group) => sum + group.ids.filter(id => (CORE_IDS.has(id) || id === selected) && items.some(item => item.id === id)).length, 0)
     : TOTAL_ENTRIES;
@@ -75,10 +84,10 @@ export default function WorkspaceNavigation({
         type="button"
         className="sidebar-more-modules-btn"
         onClick={onToggleCoreOnly}
-        title="展开板块热度、炸板观察、多股同列、回测验证、ETF、可转债、北交所等全部模块"
+        title="展开板块强度、炸板观察、ETF、可转债、北交所、沪深港通等全部模块"
       >
         <span>展开更多 {hiddenCount} 个工具</span>
-        <small>板块 · 炸板 · 多股同列 · 回测 · ETF</small>
+        <small>板块 · 炸板 · ETF · 可转债 · 北交所</small>
       </button>
     )}</nav>
     <div className="workspace-nav-bottom"><button className={`nav-item ${active === 'settings' ? 'active' : ''}`} title="数据源设置" aria-label="数据源设置" aria-current={active === 'settings' ? 'page' : undefined} onClick={() => onNavigate('settings')}><SettingsIcon size={18} /><span>数据源设置</span></button></div>

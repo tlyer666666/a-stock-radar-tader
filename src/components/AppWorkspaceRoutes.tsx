@@ -1,5 +1,6 @@
 import { lazy, memo, Suspense, useCallback, useRef, type MutableRefObject } from "react";
-import SelectionWorkflowBar, { type SelectionStep } from "../features/strategy-selection/SelectionWorkflowBar";
+import SelectionHubHeader, { type SelectionHubTab } from "../features/strategy-selection/SelectionHubHeader";
+import BacktestCenterHeader from "../features/backtest/BacktestCenterHeader";
 import { openDecisionTab } from "../features/decision/decisionTabs";
 import { LoadingState } from "./terminal/TerminalPrimitives";
 import { WorkspaceErrorBoundary } from "./AppErrorBoundary";
@@ -129,6 +130,7 @@ const AiAgentView = lazy(() => import("../features/ai-agent/AiAgentView"));
 const TAssistantView = lazy(() => import("../features/t-assistant/TAssistantView"));
 const NotesView = lazy(() => import("../features/notes/NotesView"));
 const DecisionCenterView = lazy(() => import("../features/decision/DecisionCenterView"));
+const FactorScreenPanel = lazy(() => import("../features/strategy-selection/FactorScreenPanel"));
 const TodayCockpitView = lazy(() => import("../features/cockpit/TodayCockpitView"));
 const LazyFavoritesView = lazy(() => import("../features/collections/CollectionViews").then(module => ({ default: module.FavoritesView })));
 const LazyHoldingsView = lazy(() => import("../features/collections/CollectionViews").then(module => ({ default: module.HoldingsView })));
@@ -401,13 +403,9 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
   const handleToggleFavoriteSecurity = (stock: Security) => { void toggleFavorite(stock); };
   const handleOpenAiSettings = () => (openSettings ? openSettings("ai") : navigateTo("settings"));
   const returnToSignals = () => navigateTo("signals");
-  // 策略选股 → 决策中心 → 回测中心 三个页面共用的顶部三步条：说明每一步干什么并给出当前结果。
-  const goSelectionStep = (step: SelectionStep) => {
-    if (step === "backtest") { setBacktestCenterMode("single"); openBacktest(); }
-    else navigateTo(step);
-  };
-  const workflowBar = (active: SelectionStep) => (
-    <SelectionWorkflowBar active={active} onNavigate={goSelectionStep} onOpenLeaderboard={() => { openBacktest(); openLeaderboard(); }} />
+  // 「选股」页：策略选股 / AI 选股 / 多因子选股 三个页签共用一个页头，切页签即切路由。
+  const selectionHub = (active: SelectionHubTab) => (
+    <SelectionHubHeader active={active} onSwitch={tab => navigateTo(tab)} onOpenLeaderboard={() => { openBacktest(); openLeaderboard(); }} />
   );
 
   return (
@@ -697,7 +695,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           </Suspense>
         </WorkspaceErrorBoundary>
       )}
-      {researchView && workflowBar("signals")}
+      {researchView && selectionHub("signals")}
       {researchView && (
         <WorkspaceErrorBoundary key="research-signals" label="策略选股" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
@@ -717,6 +715,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           </Suspense>
         </WorkspaceErrorBoundary>
       )}
+      {view === "ai-picks" && selectionHub("ai-picks")}
       {view === "ai-picks" && (
         <WorkspaceErrorBoundary key={view} label="AI 选股" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
@@ -728,8 +727,15 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               onShowToast={showToast}
               onOpenSettings={handleOpenAiSettings}
               onOpen={(stock: Security) => openAnalysis(stock, { view: "ai-picks", label: "返回 AI 选股" })}
-              onOpenStrategies={() => navigateTo("signals")}
             />
+          </Suspense>
+        </WorkspaceErrorBoundary>
+      )}
+      {view === "factors" && selectionHub("factors")}
+      {view === "factors" && (
+        <WorkspaceErrorBoundary key={view} label="多因子选股" onReturnHome={returnToSignals}>
+          <Suspense fallback={<LoadingState />}>
+            <FactorScreenPanel onOpen={(stock: Security) => openAnalysis(stock, { view: "factors", label: "返回多因子选股" })} />
           </Suspense>
         </WorkspaceErrorBoundary>
       )}
@@ -745,11 +751,10 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           </Suspense>
         </WorkspaceErrorBoundary>
       )}
-      {view === "decision" && workflowBar("decision")}
       {view === "decision" && (
-        <WorkspaceErrorBoundary key={view} label="决策中心" onReturnHome={() => navigateTo("signals")}>
+        <WorkspaceErrorBoundary key={view} label="跟踪核对" onReturnHome={() => navigateTo("signals")}>
           <Suspense fallback={<LoadingState />}>
-            <DecisionCenterView onOpenStock={(stock: Security) => openAnalysis(stock, { view: "decision", label: "返回决策中心" })} />
+            <DecisionCenterView onOpenStock={(stock: Security) => openAnalysis(stock, { view: "decision", label: "返回跟踪核对" })} />
           </Suspense>
         </WorkspaceErrorBoundary>
       )}
@@ -824,13 +829,13 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
         </WorkspaceErrorBoundary>
       )}
       {view === "compare" && (
-        <WorkspaceErrorBoundary key={view} label="多股同列" onReturnHome={() => navigateTo("signals")}>
+        <WorkspaceErrorBoundary key={view} label="多股对比" onReturnHome={() => navigateTo("signals")}>
           <Suspense fallback={<LoadingState />}>
             <MultiStockCompareView
               candidates={compareCandidates}
               live={live}
               onOpen={(stock: Security) =>
-                openAnalysis(stock, { view: "compare", label: "返回多股同列" })
+                openAnalysis(stock, { view: "compare", label: "返回多股对比" })
               }
             />
           </Suspense>
@@ -853,7 +858,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           </WorkspaceErrorBoundary>
         </div>
       )}
-      {view === "backtest" && workflowBar("backtest")}
+      {view === "backtest" && <BacktestCenterHeader active={backtestCenterMode} onSwitch={setBacktestCenterMode} />}
       {(portfolioActive || portfolioMounted) && (
         <div hidden={!portfolioActive}>
           <WorkspaceErrorBoundary key="portfolio" label="组合回测" onReturnHome={() => navigateTo("signals")}>
@@ -874,7 +879,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
       {view === "backtest" && backtestCenterMode === "leaderboard" && (
         <WorkspaceErrorBoundary key="leaderboard" label="策略实测榜" onReturnHome={() => navigateTo("signals")}>
           <Suspense fallback={<LoadingState />}>
-            <StrategyLeaderboardView onBack={() => setBacktestCenterMode("single")} backLabel="返回单股回测" />
+            <StrategyLeaderboardView />
           </Suspense>
         </WorkspaceErrorBoundary>
       )}

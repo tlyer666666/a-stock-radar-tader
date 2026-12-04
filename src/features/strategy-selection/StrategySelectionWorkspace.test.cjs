@@ -48,7 +48,7 @@ test('the unified library lists 我的策略, 涨停形态 and 趋势模型 and 
   try {
     h.render(); await h.flush();
     const all = text(h.tree);
-    assert.match(all, /策略选股/); assert.match(all, /我的策略/); assert.match(all, /涨停形态/); assert.match(all, /趋势模型/);
+    assert.match(all, /策略库/); assert.match(all, /我的策略/); assert.match(all, /涨停形态/); assert.match(all, /趋势模型/);
     libraryButton(h.tree, '我的回踩').props.onClick(); h.render();
     const panel = walk(h.tree).find(node => node.props?.group?.id === 'cs_abc12345');
     assert.ok(panel, 'custom strategy results are rendered from its own report group');
@@ -199,9 +199,11 @@ test('strategy menu reports selection status independently of historical verdict
     h.render(); await h.flush();
     assert.match(text(patternButton(h.tree)), /本轮选出 1 只股票/);
     assert.doesNotMatch(text(patternButton(h.tree)), /历史|弱于基线|样本不足/);
-    const banner = find(h.tree, node => node.props?.className === 'strategy-picks-banner' && text(node).includes('2026-10-23'));
+    // 选股摘要并入「选股」页工具条：收盘快照日期就在结果上方可见，完整口径放在悬停提示里。
+    const banner = find(h.tree, node => node.props?.className === 'strategy-picks-summary' && text(node).includes('2026-10-23'));
     assert.match(text(banner), /数据日 2026-10-23.*收盘快照/);
-    assert.match(text(banner), /表内行情独立刷新.*收盘快照/);
+    assert.match(text(banner), /行情实时刷新.*选股依据不变/);
+    assert.match(String(banner.props.title), /表内行情独立刷新.*收盘快照/);
     assert.doesNotMatch(text(h.tree), /秒级/);
   } finally { h.dispose(); }
 });

@@ -5,7 +5,7 @@ const path = require("node:path");
 const { launchHeadlessChromium } = require("./chromium-launcher.cjs");
 
 async function openTrendWorkspace(page) {
-  await page.getByRole("button", { name: "策略选股", exact: true }).click();
+  await page.getByRole("button", { name: "选股", exact: true }).click();
   await page.waitForFunction(
     () => document.querySelector(".app-shell")?.getAttribute("data-workspace") === "signals",
     undefined,
@@ -23,7 +23,7 @@ async function run() {
   try {
     await page.goto(process.env.TREND_QA_URL || "http://127.0.0.1:5173",{waitUntil:"networkidle"});
     await openTrendWorkspace(page);
-    assert.equal(await page.getByRole("button",{name:"策略选股",exact:true}).getAttribute("aria-current"),"page");
+    assert.equal(await page.getByRole("button",{name:"选股",exact:true}).getAttribute("aria-current"),"page");
     assert.equal(await page.locator(".strategy-quick-trigger").count(),0);
     await page.getByText("DEMO / 演示工作台 · 全部证券均为虚构",{exact:true}).waitFor();
     assert.equal(await page.locator(".trend-candidate").count(),3);

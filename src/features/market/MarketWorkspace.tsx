@@ -1050,7 +1050,7 @@ export function Dashboard({
             subtitle={assetLabel
               ? "主动搜索专属，不进入涨停观察池"
               : isGeneralStock
-                ? "手工搜索、自选、持仓与多股同列均可分析"
+                ? "手工搜索、自选、持仓与多股对比均可分析"
                 : "按交易日计算"}
             icon={Target}
           />

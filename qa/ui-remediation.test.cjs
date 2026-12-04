@@ -35,8 +35,8 @@ const nav = async (page, name) => {
   await btn.click();
 };
 // 趋势模型位于「策略选股」策略库中：先进入工作台，再打开第一个趋势模型。
-const openTrend = async page => { await nav(page, '策略选股'); await page.locator('.strategy-library-item.trend').first().click(); await page.locator('.trend-screener').waitFor(); };
-const openPattern = async page => { await nav(page, '策略选股'); await page.locator('.strategy-signal-tab-list > button').first().click(); };
+const openTrend = async page => { await nav(page, '选股'); await page.locator('.strategy-library-item.trend').first().click(); await page.locator('.trend-screener').waitFor(); };
+const openPattern = async page => { await nav(page, '选股'); await page.locator('.strategy-signal-tab-list > button').first().click(); };
 
 test('dense pool defaults to all stocks and supports search, sorting, keyboard navigation, persistent columns and resize', async () => {
   const { page, errors } = await fixture();
@@ -200,7 +200,7 @@ test('signals paginate and clamp a reduced result, and trend preferences flush o
     const query = page.getByRole('textbox', { name: '搜索代码或名称' }); await query.waitFor();
     await query.fill('切页保留'); await nav(page, '持仓股');
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('a-stock-radar:trend-view-preferences:v1')).query), '切页保留');
-    await nav(page, '策略选股'); assert.equal(await query.inputValue(), '切页保留', 'returning to 策略选股 reopens the same trend model with its query');
+    await nav(page, '选股'); assert.equal(await query.inputValue(), '切页保留', 'returning to 选股 reopens the same trend model with its query');
     await openPattern(page); const panel = page.getByRole('region', { name: '策略股票候选' }); await panel.waitFor();
     assert.equal(await panel.locator('tbody tr').count(), 20);
     // 1.5.5 起结果表为语义表格：名称/代码/命中依据三行堆叠。1.6.4x 起加了「日K走势」迷你图（约 75px）和合并的行情列
@@ -223,7 +223,7 @@ test('signals paginate and clamp a reduced result, and trend preferences flush o
 test('six-stock comparison retains MA20 and AVWAP without ellipses', async () => {
   const { page, errors } = await fixture('?compare=1');
   try {
-    await nav(page, '多股同列'); await page.getByText('MA20 121.33', { exact: true }).first().waitFor();
+    await nav(page, '多股对比'); await page.getByText('MA20 121.33', { exact: true }).first().waitFor();
     assert.equal(await page.getByText('MA20 121.33', { exact: true }).count(), 6);
     assert.equal(await page.getByText('AVWAP 120.22', { exact: true }).count(), 6);
     const clipped = await page.locator('.compare-essential-metric').evaluateAll(elements => elements.some(el => el.scrollWidth > el.clientWidth + 1 || getComputedStyle(el).textOverflow === 'ellipsis'));
