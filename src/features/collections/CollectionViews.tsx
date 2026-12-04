@@ -33,6 +33,7 @@ import StockRowActions from "../../components/StockRowActions";
 import { canOpenAgent, openAgentFor, openAgentWithPrompt } from "../ai-agent/agentModel";
 import { useVirtualWindow } from "../../components/useVirtualWindow";
 import useStockMonitors from "../../useStockMonitors";
+import { useSelectionQuotes } from "../strategy-selection/useSelectionQuotes";
 import { startVisibleInterval } from "../../visiblePolling";
 import { fmt, fmtMoney, nullableNumber } from "../../domain/formatters";
 import { inferSecid } from "../../domain/securityIdentifiers";
@@ -84,10 +85,43 @@ function MonitorSubTabs({
   );
 }
 
+export type FavoriteSort = "added" | "gain" | "loss";
+
+/** 一键自选异动模板：盘中涨跌幅 ≥ +3% 或 ≤ -3% 时提醒（30 分钟冷却）。 */
+export function buildQuickVolatilityMonitorConfig(thresholdPct = 3) {
+  const safe = Math.max(1, Math.min(20, Math.abs(thresholdPct)));
+  return {
+    enabled: true,
+    mode: "any" as const,
+    cooldownMinutes: 30,
+    conditions: [
+      { id: `quick-up-${safe}`, field: "changePct" as const, operator: "gte" as const, value: safe },
+      { id: `quick-down-${safe}`, field: "changePct" as const, operator: "lte" as const, value: -safe }
+    ]
+  };
+}
+
+/** 自选排序：涨幅 / 跌幅按当前涨跌幅排，没有行情的股票排在最后，同值保持添加顺序。 */
+export function sortFavoriteItems<T extends { code: string }>(items: T[], sort: FavoriteSort, changeOf: (code: string) => number | null): T[] {
+  if (sort === "added") return items;
+  const direction = sort === "gain" ? -1 : 1;
+  return items
+    .map((item, index) => ({ item, index, change: changeOf(item.code) }))
+    .sort((a, b) => {
+      if (a.change === null && b.change === null) return a.index - b.index;
+      if (a.change === null) return 1;
+      if (b.change === null) return -1;
+      return a.change === b.change ? a.index - b.index : (a.change - b.change) * direction;
+    })
+    .map(row => row.item);
+}
+
 export function FavoritesView({
   items,
   monitors,
   live,
+  quoteRefreshSeconds = 15,
+  onAddFavorite,
   onOpen,
   onRemove,
   onNavigate
@@ -95,13 +129,46 @@ export function FavoritesView({
   items: WatchItem[];
   monitors: ReturnType<typeof useStockMonitors>;
   live: boolean;
+  quoteRefreshSeconds?: number | undefined;
+  onAddFavorite?: ((security: Security) => void) | undefined;
   onOpen: (item: WatchItem) => void;
   onRemove: (item: WatchItem) => void;
   onNavigate?: ((view: WorkspaceView) => void) | undefined;
 }) {
   const [editingCode, setEditingCode] = useState<string | null>(null);
+  const [sort, setSort] = useState<FavoriteSort>("added");
+  const [quickQuery, setQuickQuery] = useState("");
+  const [quickResults, setQuickResults] = useState<Security[]>([]);
+  const [quickSearching, setQuickSearching] = useState(false);
+  const [quickComposing, setQuickComposing] = useState(false);
+  const quickSeqRef = useRef(0);
   const cockpit = useCockpitAdd();
   const listScrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!onAddFavorite || quickComposing || typeof window === "undefined" || typeof window.stockApi?.search !== "function") return;
+    const keyword = quickQuery.trim();
+    if (!keyword) {
+      setQuickResults([]);
+      setQuickSearching(false);
+      return;
+    }
+    const seq = ++quickSeqRef.current;
+    setQuickSearching(true);
+    const timer = window.setTimeout(() => {
+      void window.stockApi.search(keyword)
+        .then(rows => {
+          if (seq !== quickSeqRef.current) return;
+          setQuickResults(Array.isArray(rows) ? rows.slice(0, 6) : []);
+          setQuickSearching(false);
+        })
+        .catch(() => {
+          if (seq !== quickSeqRef.current) return;
+          setQuickResults([]);
+          setQuickSearching(false);
+        });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [onAddFavorite, quickComposing, quickQuery]);
   const virtual = useVirtualWindow({
     itemCount: items.length,
     rowHeight: 164,
@@ -109,9 +176,59 @@ export function FavoritesView({
     threshold: 80,
     containerRef: listScrollRef
   });
-  const visibleItems = virtual.enabled ? items.slice(virtual.startIndex, virtual.endIndex) : items;
+  // 自选首先要看到价格：没设监控条件的股票也取实时行情（监控快照优先，其余走轻量报价，跟随实时刷新开关）。
+  const quoteTargets = useMemo(() => {
+    const scope = virtual.enabled ? items.slice(virtual.startIndex, virtual.endIndex) : items;
+    return scope.filter(item => !monitors.latestQuotes[item.code]?.quote).map(item => ({ code: item.code, name: item.name, secid: item.secid || inferSecid(item.code), assetType: item.assetType || "stock" }));
+  }, [items, monitors.latestQuotes, virtual.enabled, virtual.startIndex, virtual.endIndex]);
+  const lightQuotes = useSelectionQuotes(quoteTargets as Security[], live, quoteRefreshSeconds);
+  const quoteOf = (code: string): { latest: number | null; change: number | null; at: string } => {
+    const snapshot = monitors.latestQuotes[code];
+    if (snapshot?.quote) {
+      const missing = Array.isArray(snapshot.quote.missingFields) ? snapshot.quote.missingFields : [];
+      const latest = typeof snapshot.quote.latest === "number" && Number.isFinite(snapshot.quote.latest) && snapshot.quote.latest > 0 ? snapshot.quote.latest : null;
+      const change = !missing.includes("changePct") && typeof snapshot.quote.changePct === "number" && Number.isFinite(snapshot.quote.changePct) ? snapshot.quote.changePct : null;
+      return { latest, change, at: String(snapshot.updatedAt || "") };
+    }
+    const light = lightQuotes.entries[code]?.quote;
+    return {
+      latest: light && Number.isFinite(light.latest) && light.latest > 0 ? light.latest : null,
+      change: light && typeof light.changePct === "number" && Number.isFinite(light.changePct) ? light.changePct : null,
+      at: light?.quoteAt || light?.fetchedAt || ""
+    };
+  };
+  const orderedItems = sortFavoriteItems(items, sort, code => quoteOf(code).change);
+  const visibleItems = virtual.enabled ? orderedItems.slice(virtual.startIndex, virtual.endIndex) : orderedItems;
+  const quotedChanges = items.map(item => quoteOf(item.code).change).filter((value): value is number => value !== null);
+  const upCount = quotedChanges.filter(value => value > 0).length;
+  const downCount = quotedChanges.filter(value => value < 0).length;
   const configuredCount = items.filter(item => monitors.configs[item.code]).length;
+  const unconfiguredItems = items.filter(item => !monitors.configs[item.code]);
+  const favoriteCodeSet = useMemo(() => new Set(items.map(item => item.code)), [items]);
   const enabledCount = items.filter(item => monitors.configs[item.code]?.enabled).length;
+  const applyQuickMonitor = (code: string, name: string) => {
+    if (typeof monitors.save !== "function") return;
+    if (monitors.save(code, buildQuickVolatilityMonitorConfig(3))) {
+      emitAppToast(`已为 ${name} 开启 ±3% 盘中异动提醒`);
+    }
+  };
+  const applyBatchQuickMonitor = () => {
+    if (typeof monitors.save !== "function" || !unconfiguredItems.length) return;
+    let saved = 0;
+    for (const item of unconfiguredItems) {
+      if (monitors.save(item.code, buildQuickVolatilityMonitorConfig(3))) saved += 1;
+    }
+    if (saved > 0) emitAppToast(`已为 ${saved} 只自选开启 ±3% 盘中异动提醒`);
+  };
+  const selectQuickFavorite = (sec: Security) => {
+    if (!onAddFavorite) return;
+    if (!favoriteCodeSet.has(sec.code)) {
+      onAddFavorite(sec);
+      emitAppToast(`已添加 ${sec.name}（${sec.code}）到自选监控`);
+    }
+    setQuickQuery("");
+    setQuickResults([]);
+  };
   const statusLabels: Record<string, string> = { waiting: "等待行情", stale: "报价待更新", unavailable: "行情待恢复", baseline: "监控中", watching: "监控中", matched: "条件满足", triggered: "已提醒", cooldown: "冷却中", disabled: "已暂停" };
   const openAlertStock = (alert: { code: string; name: string }) => {
     const matched = items.find(entry => entry.code === alert.code);
@@ -125,10 +242,95 @@ export function FavoritesView({
   };
   return (
     <div className="personal-workspace">
-      <PageHeading eyebrow="PERSONAL MONITOR BOARD" title="自选监控" description="为每只自选股设置独立条件，应用开启且实时刷新时持续监测。" />
+      <PageHeading
+        title="自选监控"
+        description="实时跟踪自选涨跌，并为重点标的设置盘中价格、涨跌幅、换手或成交额提醒。"
+        actions={
+          <>
+            {onAddFavorite && (
+              <div className="favorites-quick-add">
+                <label className="favorites-quick-add-input">
+                  <Search size={14} />
+                  <input
+                    aria-label="搜索股票加入自选"
+                    placeholder="添加自选：代码 / 名称 / 拼音"
+                    value={quickQuery}
+                    onChange={event => {
+                      const next = event.target.value;
+                      quickSeqRef.current += 1;
+                      if (!next.trim()) {
+                        setQuickResults([]);
+                        setQuickSearching(false);
+                      }
+                      setQuickQuery(next);
+                    }}
+                    onCompositionStart={() => setQuickComposing(true)}
+                    onCompositionEnd={() => setQuickComposing(false)}
+                    onKeyDown={event => {
+                      if (event.key === "Escape") {
+                        setQuickQuery("");
+                        setQuickResults([]);
+                      } else if (event.key === "Enter" && !quickComposing && !event.nativeEvent.isComposing) {
+                        const first = quickResults.find(row => !favoriteCodeSet.has(row.code)) || quickResults[0];
+                        if (first) {
+                          event.preventDefault();
+                          selectQuickFavorite(first);
+                        }
+                      }
+                    }}
+                  />
+                  {quickSearching && <LoaderCircle size={13} className="spin" />}
+                  {quickQuery && (
+                    <button
+                      type="button"
+                      className="favorites-quick-clear"
+                      aria-label="清空添加自选输入"
+                      onClick={() => { quickSeqRef.current += 1; setQuickQuery(""); setQuickResults([]); setQuickSearching(false); }}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </label>
+                {quickQuery.trim() !== "" && !quickSearching && (
+                  <div className="favorites-quick-dropdown" role="listbox" aria-label="添加自选候选列表">
+                    {quickResults.length > 0 ? quickResults.map(sec => {
+                      const exists = favoriteCodeSet.has(sec.code);
+                      return (
+                        <button
+                          key={sec.code}
+                          type="button"
+                          disabled={exists}
+                          onClick={() => selectQuickFavorite(sec)}
+                        >
+                          <span><b>{sec.name}</b> <small>{sec.code}</small></span>
+                          <em>{exists ? "已在自选" : "+ 加自选"}</em>
+                        </button>
+                      );
+                    }) : <small className="favorites-quick-empty">未找到匹配证券</small>}
+                  </div>
+                )}
+              </div>
+            )}
+            <button type="button" className="secondary-btn" onClick={() => lightQuotes.refresh()} disabled={lightQuotes.loading || monitors.refreshing}>
+              {lightQuotes.loading || monitors.refreshing ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
+              刷新行情
+            </button>
+          </>
+        }
+      />
       <MonitorSubTabs active="favorites" onNavigate={onNavigate} />
       <section className="panel personal-monitor-panel">
-        <header className="personal-monitor-heading"><div><Star size={18} /><h3>我的监控</h3><span>{items.length} 只自选</span></div><div><span>{configuredCount} 只已配置</span><b>{live ? `${enabledCount} 只监控中` : "实时监控已暂停"}</b>{monitors.refreshing && <LoaderCircle size={15} className="spin" />}</div></header>
+        <header className="personal-monitor-heading"><div><Star size={18} /><h3>我的监控</h3><span>{items.length} 只自选</span>{quotedChanges.length > 0 && <span className="favorites-breadth" aria-label="自选涨跌家数"><em className="up">涨 {upCount}</em> · <em className="down">跌 {downCount}</em></span>}</div><div>
+          {items.length > 1 && <span className="favorites-sort" role="group" aria-label="自选排序">{([["added", "添加顺序"], ["gain", "涨幅"], ["loss", "跌幅"]] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={sort === id} className={sort === id ? "active" : ""} onClick={() => setSort(id)}>{label}</button>)}</span>}
+          <span>{configuredCount} 只已配置</span><b>{live ? `${enabledCount} 只监控中` : "实时监控已暂停"}</b>{(monitors.refreshing || lightQuotes.loading) && <LoaderCircle size={15} className="spin" />}</div></header>
+        {items.length > 0 && unconfiguredItems.length > 0 && typeof monitors.save === "function" && (
+          <div className="holdings-quick-bar favorites-quick-bar">
+            <span>还有 <b>{unconfiguredItems.length}</b> 只自选仅看行情、未设盘中提醒，可一键开启 ±3% 异动预警。</span>
+            <button type="button" className="secondary-btn" onClick={applyBatchQuickMonitor}>
+              <Bell size={13} />一键开 ±3% 异动提醒
+            </button>
+          </div>
+        )}
         {monitors.storageError && <p className="monitor-storage-error" role="alert">{monitors.storageError}</p>}
         {items.length ? (
           <div
@@ -142,25 +344,25 @@ export function FavoritesView({
             <div className="personal-monitor-grid">{visibleItems.map(item => {
               const config = monitors.configs[item.code];
               const evaluation = monitors.runtimes[item.code];
-              const snapshot = monitors.latestQuotes[item.code];
-              const latest = snapshot?.quote?.latest;
-              const change = snapshot?.quote?.changePct;
-              const missingFields = Array.isArray(snapshot?.quote?.missingFields) ? snapshot.quote.missingFields : [];
-              const lastSampleAt = evaluation?.runtime?.lastSampleAt ?? snapshot?.updatedAt;
+              const rowQuote = quoteOf(item.code);
+              const latest = rowQuote.latest;
+              const change = rowQuote.change;
+              const lastSampleAt = evaluation?.runtime?.lastSampleAt ?? (rowQuote.at || undefined);
               const status = !config ? "未配置" : !config.enabled || !live ? "已暂停" : statusLabels[evaluation?.status || "waiting"];
               const statusDetail = !config ? "添加价格、涨跌幅、换手率或成交额条件" : !config.enabled || !live ? "恢复后从新行情开始监控" : evaluation?.detail || "等待获取有效行情";
               return <article key={item.code} className={`personal-monitor-card ${editingCode === item.code ? "is-editing" : ""}`}>
                 <header><button className="monitor-stock-name" onClick={() => onOpen(item)}><strong>{item.name}</strong><span>{item.code} · {item.thscode?.split(".")[1] || "A"}</span></button><button className="monitor-remove-stock" title="移出自选" aria-label={`移出自选${item.name}`} onClick={() => onRemove(item)}><X size={16} /></button></header>
-                <div className="monitor-card-quote"><strong>{typeof latest === "number" && Number.isFinite(latest) && latest > 0 ? fmt(latest) : "—"}</strong>{!missingFields.includes("changePct") && typeof change === "number" && Number.isFinite(change) && <span className={change >= 0 ? "up" : "down"}>{change >= 0 ? "+" : ""}{fmt(change)}%</span>}<span className={`monitor-status ${config?.enabled && live ? "is-on" : ""}`}>{status}</span></div>
+                <div className="monitor-card-quote"><strong className={change === null ? "" : change > 0 ? "up" : change < 0 ? "down" : ""}>{latest !== null ? fmt(latest) : "—"}</strong>{change !== null && <span className={change > 0 ? "up" : change < 0 ? "down" : "flat"}>{change > 0 ? "+" : ""}{fmt(change)}%</span>}<span className={`monitor-status ${config?.enabled && live ? "is-on" : ""}`}>{status}</span></div>
                 <p className="monitor-rule-summary">{config ? summarizeStockMonitor(config) : "尚未设置监控条件"}</p>
                 <div className="monitor-card-detail"><span>{statusDetail}</span>{lastSampleAt != null && lastSampleAt !== "" && <time>最近获取 {formatShanghaiTime(lastSampleAt)}</time>}</div>
                 <footer>
                   <button className="monitor-configure" onClick={() => setEditingCode(editingCode === item.code ? null : item.code)}><SlidersHorizontal size={14} />{config ? "编辑条件" : "设置条件"}</button>
+                  {!config && typeof monitors.save === "function" && <button type="button" onClick={() => applyQuickMonitor(item.code, item.name)} title="一键开启涨跌幅 ±3% 盘中异动提醒">±3%异动</button>}
                   {config && <button onClick={() => { if (monitors.save(item.code, { ...config, enabled: !config.enabled })) setEditingCode(null); }}>{config.enabled ? "暂停监控" : "启用监控"}</button>}
                   <CockpitAddTrigger
                     security={{ code: item.code, name: item.name, secid: item.secid || inferSecid(item.code) }}
                     source="自选监控"
-                    referencePrice={typeof latest === "number" && Number.isFinite(latest) && latest > 0 ? latest : null}
+                    referencePrice={latest}
                     defaultNote={config ? summarizeStockMonitor(config) : undefined}
                     planned={cockpit.plannedCodes.has(item.code)}
                     onOpen={cockpit.open}
@@ -321,7 +523,7 @@ export function HoldingsView({
   const [pasteText, setPasteText] = useState("");
   const [batchMessage, setBatchMessage] = useState("");
   const [editingMonitorCode, setEditingMonitorCode] = useState<string | null>(null);
-  const [holdingSort, setHoldingSort] = useState<{ key: "marketValue" | "profit" | "profitPercent"; dir: "desc" | "asc" } | null>(null);
+  const [holdingSort, setHoldingSort] = useState<{ key: "marketValue" | "profit" | "profitPercent" | "changePct" | "dayProfit"; dir: "desc" | "asc" } | null>(null);
   const [tradeRecords, setTradeRecords] = useState<HoldingTradeRecord[]>(() => loadHoldingTrades());
   const [clearTradesConfirm, setClearTradesConfirm] = useState<ConfirmDialogRequest | null>(null);
   const [quotes, setQuotes] = useState<Record<string, { quote: Record<string, unknown> | null; updatedAt: string; failed: boolean }>>({});
@@ -485,10 +687,17 @@ export function HoldingsView({
     const costValue = item.costPrice * item.shares;
     const profit = quoteAvailable ? marketValue - costValue : Number.NaN;
     const profitPercent = quoteAvailable && costValue > 0 ? profit / costValue * 100 : Number.NaN;
-    const dayProfit = quoteAvailable && Number.isFinite(preClose) && preClose > 0
-      ? (latest - preClose) * item.shares
+    const dayBase = quoteAvailable
+      ? (Number.isFinite(preClose) && preClose > 0
+          ? preClose
+          : Number.isFinite(changePct) && changePct > -100
+            ? latest / (1 + changePct / 100)
+            : Number.NaN)
       : Number.NaN;
-    return { item, quote, latest, changePct, quoteAvailable, quoteFailed: snapshot?.failed || false, quoteUpdatedAt: snapshot?.updatedAt || "", marketValue, costValue, profit, profitPercent, dayProfit };
+    const dayProfit = Number.isFinite(dayBase) && dayBase > 0
+      ? (latest - dayBase) * item.shares
+      : Number.NaN;
+    return { item, quote, latest, changePct, quoteAvailable, quoteFailed: snapshot?.failed || false, quoteUpdatedAt: snapshot?.updatedAt || "", marketValue, costValue, profit, profitPercent, dayProfit, dayBaseValue: Number.isFinite(dayBase) ? dayBase * item.shares : Number.NaN };
   }), [items, quotes]);
   const summary = useMemo(() => {
     const priced = rows.filter((row) => row.quoteAvailable && !row.quoteFailed);
@@ -497,6 +706,7 @@ export function HoldingsView({
     const profit = marketValue - costValue;
     const dayPriced = priced.filter((row) => Number.isFinite(row.dayProfit));
     const dayProfit = dayPriced.reduce((sum, row) => sum + row.dayProfit, 0);
+    const dayBaseValue = dayPriced.reduce((sum, row) => sum + (Number.isFinite(row.dayBaseValue) ? row.dayBaseValue : 0), 0);
     return {
       pricedCount: priced.length,
       referenceCount: rows.filter((row) => row.quoteAvailable && row.quoteFailed).length,
@@ -505,7 +715,8 @@ export function HoldingsView({
       costValue,
       profit,
       profitPercent: costValue > 0 ? profit / costValue * 100 : Number.NaN,
-      dayProfit
+      dayProfit,
+      dayProfitPercent: dayBaseValue > 0 ? dayProfit / dayBaseValue * 100 : Number.NaN
     };
   }, [rows]);
 
@@ -635,7 +846,7 @@ export function HoldingsView({
     });
   }, [rows, holdingSort]);
 
-  const toggleHoldingSort = (key: "marketValue" | "profit" | "profitPercent") => {
+  const toggleHoldingSort = (key: "marketValue" | "profit" | "profitPercent" | "changePct" | "dayProfit") => {
     setHoldingSort(prev => (prev && prev.key === key ? { key, dir: prev.dir === "desc" ? "asc" : "desc" } : { key, dir: "desc" }));
   };
 
@@ -831,7 +1042,6 @@ export function HoldingsView({
   return (
     <div className="holdings-workspace">
       <PageHeading
-        eyebrow="PERSONAL HOLDINGS BOARD"
         title="持仓股"
         description="持仓数据仅保存在本机；支持单只录入、买卖加减仓自动摊薄成本、多行粘贴导入及一键止损盯盘。"
         actions={<button className="secondary-btn" onClick={() => { void refreshQuotes(); if (ledgerTab === "paper") void onRefreshPaperPositions?.(); }} disabled={refreshing}>{refreshing ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}刷新行情</button>}
@@ -926,13 +1136,12 @@ export function HoldingsView({
             tone={summary.pricedCount && summary.profit !== 0 ? summary.profit > 0 ? 'up' : 'down' : ''}
           />
           <Fact
-            label="按昨收估算今日盈亏"
-            value={summary.dayPricedCount ? maskSensitiveText(signedMoney(summary.dayProfit), privacyMask) : "--"}
+            label="今日盈亏"
+            value={summary.dayPricedCount ? `${maskSensitiveText(signedMoney(summary.dayProfit), privacyMask)}${Number.isFinite(summary.dayProfitPercent) ? `（${signedPercent(summary.dayProfitPercent)}）` : ""}` : "--"}
             tone={summary.dayPricedCount && summary.dayProfit !== 0 ? summary.dayProfit > 0 ? 'up' : 'down' : ''}
           />
         </div>
       </section>
-      <HoldingsRiskBoard holdings={items} quotes={riskQuotes} />
       <div className="holdings-workspace-grid">
       <section className="panel holdings-entry-panel">
         <PanelTitle title="录入或更新持仓" subtitle="支持单笔覆盖保存、按买卖成交自动重算摊薄成本，或直接从券商/表格粘贴批量导入。" icon={BookmarkCheck} />
@@ -1094,7 +1303,15 @@ export function HoldingsView({
             <div className="th tr" role="row">
               <span role="columnheader">股票 / 备注</span>
               <span role="columnheader">持仓 / 成本 / 止损</span>
-              <span role="columnheader">行情 / 更新时间</span>
+              <span role="columnheader" aria-sort={holdingSort?.key === "changePct" || holdingSort?.key === "dayProfit" ? (holdingSort.dir === "desc" ? "descending" : "ascending") : "none"}>
+                <button type="button" className={`column-sort-button${holdingSort?.key === "changePct" ? " active" : ""}`} onClick={() => toggleHoldingSort("changePct")}>
+                  今日涨跌{holdingSort?.key === "changePct" ? (holdingSort.dir === "desc" ? " ▾" : " ▴") : ""}
+                </button>
+                {" / "}
+                <button type="button" className={`column-sort-button${holdingSort?.key === "dayProfit" ? " active" : ""}`} onClick={() => toggleHoldingSort("dayProfit")}>
+                  今日盈亏{holdingSort?.key === "dayProfit" ? (holdingSort.dir === "desc" ? " ▾" : " ▴") : ""}
+                </button>
+              </span>
               <span role="columnheader" aria-sort={holdingSort?.key === "marketValue" ? (holdingSort.dir === "desc" ? "descending" : "ascending") : "none"}>
                 <button type="button" className={`column-sort-button${holdingSort?.key === "marketValue" ? " active" : ""}`} onClick={() => toggleHoldingSort("marketValue")}>
                   市值{holdingSort?.key === "marketValue" ? (holdingSort.dir === "desc" ? " ▾" : " ▴") : ""}
@@ -1147,7 +1364,7 @@ export function HoldingsView({
                         : "未设止损预警"}
                   </small>
                 </span>
-                <span role="cell">{row.quoteAvailable ? <><b>{fmt(row.latest)} 元</b><small className={Number.isFinite(row.changePct) ? row.changePct >= 0 ? "holding-pnl up" : "holding-pnl down" : ""}>{Number.isFinite(row.changePct) ? signedPercent(row.changePct) : "--"}</small><small>{row.quoteFailed ? "上次报价" : "报价更新"} {formatShanghaiDateTime(row.quoteUpdatedAt)}{row.quoteFailed ? " · 刷新失败" : ""}</small></> : <small>{row.quoteFailed ? "刷新失败，报价待恢复" : "等待报价"}</small>}</span>
+                <span role="cell">{row.quoteAvailable ? <><b>{fmt(row.latest)} 元</b><small className={Number.isFinite(row.changePct) ? row.changePct >= 0 ? "holding-pnl up" : "holding-pnl down" : ""}>{Number.isFinite(row.changePct) ? signedPercent(row.changePct) : "--"}</small>{Number.isFinite(row.dayProfit) ? <small className={row.dayProfit >= 0 ? "holding-pnl up" : "holding-pnl down"}>今日 {maskSensitiveText(signedMoney(row.dayProfit), privacyMask)}</small> : null}<small>{row.quoteFailed ? "上次报价" : "报价更新"} {formatShanghaiDateTime(row.quoteUpdatedAt)}{row.quoteFailed ? " · 刷新失败" : ""}</small></> : <small>{row.quoteFailed ? "刷新失败，报价待恢复" : "等待报价"}</small>}</span>
                 <span role="cell">{row.quoteAvailable ? <>{maskSensitiveText(fmtMoney(row.marketValue), privacyMask)}{row.quoteFailed && <small>参考市值</small>}</> : "--"}</span>
                 <span role="cell" className={row.quoteAvailable && Number.isFinite(row.profit) ? (row.profit >= 0 ? "holding-pnl up" : "holding-pnl down") : ""}>{row.quoteAvailable ? <><b>{maskSensitiveText(signedMoney(row.profit), privacyMask)}</b><small>{signedPercent(row.profitPercent)}{row.quoteFailed ? " · 参考盈亏" : ""}</small></> : "--"}</span>
                 <span role="cell" className="holdings-row-actions">
@@ -1194,6 +1411,7 @@ export function HoldingsView({
         )}
       </section>
       </div>
+      <HoldingsRiskBoard holdings={items} quotes={riskQuotes} />
       {holdingAlerts.length > 0 && (
         <section className="panel monitor-alert-panel holdings-alert-panel">
           <header>

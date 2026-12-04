@@ -340,6 +340,57 @@ test("M6: FavoritesView displays live sample freshness from evaluation.runtime.l
   assert.match(markup, /最近获取 10:15:30/, "must display runtime.lastSampleAt rather than frozen snapshot.updatedAt (09:30:00)");
 });
 
+test("watch-desk upgrade: sortFavoriteItems, buildQuickVolatilityMonitorConfig, inline quick-add, and LimitUpPool slices work end-to-end", () => {
+  const { sortFavoriteItems, buildQuickVolatilityMonitorConfig } = require("./CollectionViews.tsx");
+  const { normalizeStockMonitorConfig } = require("../../stockMonitorRules.ts");
+  const { filterLimitPoolSlice } = require("../dashboard/LimitUpPool.tsx");
+  const LimitUpPool = require("../dashboard/LimitUpPool.tsx").default;
+
+  const cfg = normalizeStockMonitorConfig(buildQuickVolatilityMonitorConfig(3));
+  assert.ok(cfg && cfg.enabled && cfg.mode === "any");
+  assert.equal(cfg.conditions.length, 2);
+
+  const items = [{ code: "600519", name: "甲" }, { code: "300750", name: "乙" }, { code: "002594", name: "丙" }];
+  const changes = { "600519": -1.2, "300750": 4.5, "002594": null };
+  assert.deepEqual(sortFavoriteItems(items, "gain", c => changes[c]).map(x => x.code), ["300750", "600519", "002594"]);
+  assert.deepEqual(sortFavoriteItems(items, "loss", c => changes[c]).map(x => x.code), ["600519", "300750", "002594"]);
+
+  const favMarkup = renderToStaticMarkup(React.createElement(FavoritesView, {
+    items: [{ code: "600519", name: "贵州茅台", thscode: "600519.SH", createdAt: "2026-10-17T00:00:00.000Z" }],
+    monitors: { configs: {}, runtimes: {}, latestQuotes: {}, refreshing: false, storageError: "", save: () => true, alerts: [] },
+    live: true,
+    onAddFavorite: noop,
+    onOpen: noop,
+    onRemove: noop
+  }));
+  assert.match(favMarkup, /搜索股票加入自选/);
+  assert.match(favMarkup, /一键开 ±3% 异动提醒/);
+  assert.match(favMarkup, /±3%异动/);
+  assert.match(favMarkup, /刷新行情/);
+
+  const poolSample = [
+    { code: "600519", name: "甲", consecutiveBoards: 0, openBoardCount: 0, liveSealStatus: "broken", latest: 10, changePct: 5 },
+    { code: "300750", name: "乙", consecutiveBoards: 1, openBoardCount: 0, latest: 20, changePct: 20 },
+    { code: "000158", name: "丙", consecutiveBoards: 4, openBoardCount: 2, latest: 30, changePct: 10 },
+    { code: "920304", name: "丁", consecutiveBoards: 2, openBoardCount: 0, latest: 15, changePct: 30 }
+  ];
+  assert.deepEqual(filterLimitPoolSlice(poolSample, "multi").map(x => x.code), ["000158", "920304"]);
+  assert.deepEqual(filterLimitPoolSlice(poolSample, "first").map(x => x.code), ["300750"]);
+  assert.deepEqual(filterLimitPoolSlice(poolSample, "elastic").map(x => x.code), ["300750", "920304"]);
+  assert.deepEqual(filterLimitPoolSlice(poolSample, "diverged").map(x => x.code), ["600519", "000158"]);
+
+  const poolMarkup = renderToStaticMarkup(React.createElement(LimitUpPool, {
+    items: poolSample,
+    live: false,
+    onOpen: noop,
+    onAdd: noop
+  }));
+  assert.doesNotMatch(poolMarkup, />0板</, "0 consecutiveBoards must never render as 0板");
+  assert.match(poolMarkup, /涨停池快捷筛选/);
+  assert.match(poolMarkup, /20\/30cm/);
+  assert.match(poolMarkup, /分歧\/炸板/);
+});
+
 after(() => {
   restoreTypeScript?.();
   if (previousCssLoader) require.extensions[".css"] = previousCssLoader;
