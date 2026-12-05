@@ -506,7 +506,7 @@ export function SettingsView({
           </label>
           <label className="switch-row">
             <span><b>只提醒精确节点</b><small>仅在 T+3 / T+5 / T+7 / T+9 触发。</small></span>
-            <input type="checkbox" checked={draft.exactNodesOnly} onChange={(e) => setDraft({ ...draft, exactNodesOnly: e.target.checked })} />
+            <input type="checkbox" checked={draft.exactNodesOnly === true} onChange={(e) => setDraft({ ...draft, exactNodesOnly: e.target.checked })} />
             <i />
           </label>
           <div className="field">
@@ -746,7 +746,7 @@ export function SettingsView({
           </label>
           <label className="field">
             <span>最小预期净收益 <b>{draft.minProjectedNetEdgePercent ?? 0.2}%</b></span>
-            <input type="range" min="-2" max="3" step="0.05" value={draft.minProjectedNetEdgePercent ?? 0.2} onChange={(e) => setDraft({ ...draft, minProjectedNetEdgePercent: Number(e.target.value) })} />
+            <input type="range" min="-2" max="10" step="0.05" value={draft.minProjectedNetEdgePercent ?? 0.2} onChange={(e) => setDraft({ ...draft, minProjectedNetEdgePercent: Number(e.target.value) })} />
             <small>低于该净收益的信号会在执行前自动挂起。</small>
           </label>
           <label className="field">
@@ -756,12 +756,12 @@ export function SettingsView({
           </label>
           <label className="field">
             <span>单日连续亏损停手 <b>{draft.maxConsecutiveLossesForStop ?? 4}</b></span>
-            <input type="range" min="2" max="10" step="1" value={draft.maxConsecutiveLossesForStop ?? 4} onChange={(e) => setDraft({ ...draft, maxConsecutiveLossesForStop: Number(e.target.value) })} />
+            <input type="range" min="2" max="12" step="1" value={draft.maxConsecutiveLossesForStop ?? 4} onChange={(e) => setDraft({ ...draft, maxConsecutiveLossesForStop: Number(e.target.value) })} />
             <small>连续亏损达到上限后，今日禁止新开仓。</small>
           </label>
           <label className="field">
             <span>减仓步幅 % <b>{draft.lossStreakStepPercent ?? 18}%</b></span>
-            <input type="range" min="2" max="30" step="1" value={draft.lossStreakStepPercent ?? 18} onChange={(e) => setDraft({ ...draft, lossStreakStepPercent: Number(e.target.value) })} />
+            <input type="range" min="2" max="60" step="1" value={draft.lossStreakStepPercent ?? 18} onChange={(e) => setDraft({ ...draft, lossStreakStepPercent: Number(e.target.value) })} />
             <small>每多一笔连续亏损，仓位将按步幅下调。</small>
           </label>
           <label className="field">
@@ -816,12 +816,12 @@ export function SettingsView({
           </label>
           <label className="field">
             <span>最低成交额 <b>{draft.minQuoteAmount ?? 1200000}</b></span>
-            <input type="range" min="0" max="8000000" step="100000" value={draft.minQuoteAmount ?? 1200000} onChange={(e) => setDraft({ ...draft, minQuoteAmount: Number(e.target.value) })} />
+            <input type="range" min="0" max={Math.max(50_000_000, draft.minQuoteAmount ?? 0)} step="100000" value={draft.minQuoteAmount ?? 1200000} onChange={(e) => setDraft({ ...draft, minQuoteAmount: Number(e.target.value) })} />
             <small>成交额低于阈值视为流动性不足，默认按「元」计。</small>
           </label>
           <label className="field">
             <span>最低换手率 <b>{draft.minTurnoverPercent ?? 0.4}%</b></span>
-            <input type="range" min="0" max="10" step="0.05" value={draft.minTurnoverPercent ?? 0.4} onChange={(e) => setDraft({ ...draft, minTurnoverPercent: Number(e.target.value) })} />
+            <input type="range" min="0" max="20" step="0.05" value={draft.minTurnoverPercent ?? 0.4} onChange={(e) => setDraft({ ...draft, minTurnoverPercent: Number(e.target.value) })} />
             <small>换手率低于阈值时不允许快速放量开仓。</small>
           </label>
           <label className="field">
@@ -831,7 +831,7 @@ export function SettingsView({
           </label>
           <label className="switch-row">
             <span><b>严格闸门</b><small>开启后需同时满足历史/策略拟合与市值通过条件才出信号。</small></span>
-            <input type="checkbox" checked={draft.strictGate !== false} onChange={(e) => setDraft({ ...draft, strictGate: e.target.checked })} />
+            <input type="checkbox" checked={draft.strictGate === true} onChange={(e) => setDraft({ ...draft, strictGate: e.target.checked })} />
             <i />
           </label>
           <label className="switch-row">

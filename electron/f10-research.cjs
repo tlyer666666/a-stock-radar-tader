@@ -268,9 +268,11 @@ function normalizeShareholders(shRaw, nowMs = Date.now()) {
     if (/ETF|基金/.test(h.name) || /基金/.test(h.type)) instTags.add("公募/ETF");
   }
 
+  const todayShanghai = new Date(nowMs + 8 * 3600_000).toISOString().slice(0, 10);
+  const todayUtcMs = Date.parse(`${todayShanghai}T00:00:00Z`);
   const unlockSchedule = take(shRaw.xsjj, 4).map(item => {
     const date = String(item?.LIFT_DATE || "").slice(0, 10);
-    const daysAway = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Math.round((Date.parse(`${date}T00:00:00Z`) - nowMs) / 86400_000) : null;
+    const daysAway = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Math.round((Date.parse(`${date}T00:00:00Z`) - todayUtcMs) / 86400_000) : null;
     return {
       date,
       daysAway,
@@ -339,15 +341,19 @@ function createF10Research({ fetchJson, now = () => Date.now() } = {}) {
   const f10Inflight = new Map();
   const marginInflight = new Map();
 
-  const prune = (map) => {
+  const prune = (map, nowMs = now()) => {
+    for (const [k, v] of map) {
+      if (v.expiresAt <= nowMs) map.delete(k);
+    }
     while (map.size > MAX_CACHE_ENTRIES) map.delete(map.keys().next().value);
   };
 
-  async function safeFetch(url, headers, signal) {
+  async function safeFetch(url, headers, signal, tracker = null) {
     try {
       return await fetchJson(url, { signal, headers }, 8000);
     } catch (error) {
       if (error?.name === "AbortError" || signal?.aborted) throw error;
+      if (tracker) tracker.failed += 1;
       return null;
     }
   }
@@ -379,22 +385,27 @@ function createF10Research({ fetchJson, now = () => Date.now() } = {}) {
     );
   }
 
-  async function loadF10Core(code, { signal } = {}) {
+  async function loadF10Core(code, { signal, forceRefresh = false } = {}) {
     const key = String(code || "").trim();
     const secCode = toEmSecCode(key);
     if (!secCode) throw new Error("请给出 6 位 A 股代码");
-    const hit = f10Cache.get(key);
-    if (hit && hit.expiresAt > now()) return hit.value;
+    const hit = !forceRefresh ? f10Cache.get(key) : null;
+    if (hit && hit.expiresAt > now()) {
+      f10Cache.delete(key);
+      f10Cache.set(key, hit);
+      return hit.value;
+    }
 
     return runDeduplicated(f10Inflight, key, signal, async sharedSignal => {
+      const status = { failed: 0 };
       const [surveyRaw, bizRaw, finRaw, shRaw, themeRaw, forecastRaw, indRaw] = await Promise.all([
-        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/PageAjax?code=${secCode}`, EM_HEADERS, sharedSignal),
-        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/BusinessAnalysis/PageAjax?code=${secCode}`, EM_HEADERS, sharedSignal),
-        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/ZYZBAjaxNew?type=0&code=${secCode}`, EM_HEADERS, sharedSignal),
-        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/ShareholderResearch/PageAjax?code=${secCode}`, EM_HEADERS, sharedSignal),
-        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/CoreConception/PageAjax?code=${secCode}`, EM_HEADERS, sharedSignal),
-        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/ProfitForecast/PageAjax?code=${secCode}`, EM_HEADERS, sharedSignal),
-        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/IndustryAnalysis/PageAjax?code=${secCode}`, EM_HEADERS, sharedSignal)
+        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/PageAjax?code=${secCode}`, EM_HEADERS, sharedSignal, status),
+        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/BusinessAnalysis/PageAjax?code=${secCode}`, EM_HEADERS, sharedSignal, status),
+        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/ZYZBAjaxNew?type=0&code=${secCode}`, EM_HEADERS, sharedSignal, status),
+        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/ShareholderResearch/PageAjax?code=${secCode}`, EM_HEADERS, sharedSignal, status),
+        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/CoreConception/PageAjax?code=${secCode}`, EM_HEADERS, sharedSignal, status),
+        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/ProfitForecast/PageAjax?code=${secCode}`, EM_HEADERS, sharedSignal, status),
+        safeFetch(`https://emweb.securities.eastmoney.com/PC_HSF10/IndustryAnalysis/PageAjax?code=${secCode}`, EM_HEADERS, sharedSignal, status)
       ]);
 
       const jbzl = Array.isArray(surveyRaw?.jbzl) ? surveyRaw.jbzl[0] : null;
@@ -425,18 +436,23 @@ function createF10Research({ fetchJson, now = () => Date.now() } = {}) {
       };
       const hasAny = Boolean(value.company || value.business || value.finance || value.forecast || value.industryCompare || value.shareholders);
       if (hasAny && !sharedSignal.aborted) {
-        f10Cache.set(key, { value, expiresAt: now() + F10_CACHE_MS });
-        prune(f10Cache);
+        const ttl = status.failed === 0 ? F10_CACHE_MS : 20_000;
+        f10Cache.set(key, { value, expiresAt: now() + ttl });
+        prune(f10Cache, now());
       }
       return value;
     });
   }
 
-  async function loadMargin(code, { signal } = {}) {
+  async function loadMargin(code, { signal, forceRefresh = false } = {}) {
     const key = String(code || "").trim();
     if (!toEmSecCode(key)) return null;
-    const hit = marginCache.get(key);
-    if (hit && hit.expiresAt > now()) return hit.value;
+    const hit = !forceRefresh ? marginCache.get(key) : null;
+    if (hit && hit.expiresAt > now()) {
+      marginCache.delete(key);
+      marginCache.set(key, hit);
+      return hit.value;
+    }
     return runDeduplicated(marginInflight, key, signal, async sharedSignal => {
       const url = `https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPTA_WEB_RZRQ_GGMX&columns=ALL&filter=(SCODE%3D%22${key}%22)&pageSize=3&pageNumber=1&sortColumns=DATE&sortTypes=-1`;
       const raw = await safeFetch(url, DC_HEADERS, sharedSignal);

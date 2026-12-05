@@ -628,7 +628,7 @@ function EquityCurve({ points, startingCapital }: { points: EquityPoint[]; start
   const linePath = points.map((item, index) => `${index ? "L" : "M"}${xAt(index).toFixed(2)},${yAt(item.equity).toFixed(2)}`).join(" ");
   const areaPath = `${linePath} L${xAt(points.length - 1)},${bounds.top + plotHeight} L${xAt(0)},${bounds.top + plotHeight} Z`;
   const start = points[0]?.equity ?? startingCapital ?? 0;
-  const finish = points.at(-1)?.equity || start;
+  const finish = points.at(-1)?.equity ?? start;
   const rising = finish >= start;
   const areaGradientId = `pbt-equity-area-${useId().replace(/:/g, "")}`;
   const active = Math.min(points.length - 1, Math.max(0, hoverIndex ?? points.length - 1));
@@ -795,8 +795,13 @@ export default function PortfolioBacktestView({
   const lookbackBars = HALF_YEAR_LOOKBACK_BARS;
   const [searchText, setSearchText] = useState("");
   const [searching, setSearching] = useState(false);
-  const [suggestions, setSuggestions] = useState<Security[]>([]);
+  const [rawSuggestions, setRawSuggestions] = useState<Security[]>([]);
   const [suggestionQuery, setSuggestionQuery] = useState("");
+  const basketCodeSet = useMemo(() => new Set(basket.map((item) => item.code)), [basket]);
+  const suggestions = useMemo(
+    () => rawSuggestions.filter((item) => !basketCodeSet.has(item.code)).slice(0, 8),
+    [rawSuggestions, basketCodeSet]
+  );
   const [searchComposing, setSearchComposing] = useState(false);
   const searchGeneration = useRef(0);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
@@ -902,12 +907,12 @@ export default function PortfolioBacktestView({
     if (!active || searchComposing) {
       setSearching(false);
       setSuggestionsOpen(false);
-      setSuggestions([]);
+      setRawSuggestions([]);
       return;
     }
     const keyword = searchText.trim();
     if (keyword.length < 2) {
-      setSuggestions([]);
+      setRawSuggestions([]);
       setSearching(false);
       return;
     }
@@ -917,14 +922,13 @@ export default function PortfolioBacktestView({
       try {
         const rows = uniqueSecurities(await window.stockApi.search(keyword));
         if (!current || generation !== searchGeneration.current) return;
-        const existing = new Set(basket.map((item) => item.code));
-        setSuggestions(rows.filter((item) => !existing.has(item.code)).slice(0, 8));
+        setRawSuggestions(rows);
         setSuggestionQuery(keyword);
         setSuggestionsOpen(true);
         setSearchError("");
       } catch {
         if (current && generation === searchGeneration.current) {
-          setSuggestions([]);
+          setRawSuggestions([]);
           setSearchError("股票搜索暂不可用，请稍后重试");
         }
       } finally {
@@ -935,7 +939,7 @@ export default function PortfolioBacktestView({
       current = false;
       window.clearTimeout(timer);
     };
-  }, [active, searchText, searchComposing, basket.map((item) => item.code).join(",")]);
+  }, [active, searchText, searchComposing]);
 
   useEffect(() => () => {
     requestId.current += 1; void backtestJobs.current.cancelAll();
@@ -986,7 +990,7 @@ export default function PortfolioBacktestView({
     setBasketSource("manual");
     setStrategyUniverseMeta(null);
     setSearchText("");
-    setSuggestions([]);
+    setRawSuggestions([]);
     setSuggestionsOpen(false);
     setSearchError("");
   };
@@ -1470,13 +1474,13 @@ export default function PortfolioBacktestView({
               value={searchText}
               onChange={(event) => {
                 searchGeneration.current += 1;
-                setSuggestions([]);
+                setRawSuggestions([]);
                 setSearching(false);
                 setSearchText(event.target.value);
                 setSearchError("");
                 setSuggestionsOpen(true);
               }}
-              onCompositionStart={() => { searchGeneration.current += 1; setSearchComposing(true); setSuggestions([]); setSuggestionsOpen(false); setSearching(false); }}
+              onCompositionStart={() => { searchGeneration.current += 1; setSearchComposing(true); setRawSuggestions([]); setSuggestionsOpen(false); setSearching(false); }}
               onCompositionEnd={() => setSearchComposing(false)}
               onKeyDown={(event) => { if (event.key === "Enter" && (searchComposing || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }}
               onFocus={() => setSuggestionsOpen(Boolean(suggestions.length))}

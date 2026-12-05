@@ -122,6 +122,13 @@ function sanitizeStore(name, value, { stripFeedSecrets = true } = {}) {
   }
   if (name === "ai-selection" && stripFeedSecrets && isRecord(value)) {
     const copy = { ...value };
+    if (Array.isArray(copy.entries)) {
+      copy.entries = copy.entries.map(entry => (
+        isRecord(entry) && isRecord(entry.value) && typeof entry.value.baseUrl === "string" && entry.value.baseUrl
+          ? { ...entry, value: { ...entry.value, baseUrl: sanitizeFeedUrlForBackup(entry.value.baseUrl) } }
+          : entry
+      ));
+    }
     if (isRecord(copy.picks) && typeof copy.picks.baseUrl === "string" && copy.picks.baseUrl) {
       copy.picks = { ...copy.picks, baseUrl: sanitizeFeedUrlForBackup(copy.picks.baseUrl) };
     }

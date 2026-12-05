@@ -338,7 +338,7 @@ function summarizeFundamentals(raw, latestPrice = null, announcements = []) {
   if (riskNotices.length) redFlags.push(`近期重大风险公告(${riskNotices.length}条)`);
 
   let qualityGrade = "中";
-  if (redFlags.length >= 2 || (ttmEps !== null && ttmEps <= 0 && (profYoy ?? 0) <= -30)) qualityGrade = "风险";
+  if (riskNotices.length > 0 || redFlags.length >= 2 || (ttmEps !== null && ttmEps <= 0 && (profYoy ?? 0) <= -30)) qualityGrade = "风险";
   else if (redFlags.length === 1) qualityGrade = "弱";
   else if ((roePct ?? 0) >= 12 && (profYoy ?? 0) >= 15 && (revYoy ?? 0) >= 10 && (cashflowRatio === null || cashflowRatio >= 0.6)) qualityGrade = "优";
   else if ((roePct ?? 0) >= 6 && (profYoy ?? -99) >= 0) qualityGrade = "良";
@@ -372,11 +372,14 @@ function classifyStockRole(profile, sectorInfo = null, dragonTiger = null) {
   const bull = profile?.alignment === "多头排列" || profile?.alignment === "短期多头排列";
   const bear = profile?.alignment === "空头排列";
   const rankIdx = sectorInfo?.rankInSector ? finite(String(sectorInfo.rankInSector).split("/")[0]) : null;
-  const inStrongSector = sectorInfo && (
-    (sectorInfo.industryRankIndex !== null && sectorInfo.industryRankIndex <= 10)
-    || (sectorInfo.changePct !== null && sectorInfo.changePct >= 2)
-    || (sectorInfo.limitUps !== null && sectorInfo.limitUps >= 3)
-  );
+  const indRank = finite(sectorInfo?.industryRankIndex);
+  const secChange = finite(sectorInfo?.changePct);
+  const secLimits = finite(sectorInfo?.limitUps);
+  const inStrongSector = Boolean(sectorInfo && (
+    (indRank !== null && indRank >= 1 && indRank <= 10)
+    || (secChange !== null && secChange >= 2)
+    || (secLimits !== null && secLimits >= 3)
+  ));
   if (boards >= 3) return "空间龙头";
   if (boards >= 1 && inStrongSector) return "主线领涨";
   if (bull && avgAmt >= 8 && (rs20 === null || rs20 >= 3)) return "趋势中军";
@@ -392,7 +395,7 @@ function classifyStockRole(profile, sectorInfo = null, dragonTiger = null) {
  * @param {{ code: string, name?: string, industry?: string, rows: Array<object>, benchmarkRows?: Array<object>, benchName?: string, fundamentals?: object, sectorInfo?: object, dragonTiger?: object }} input
  * @returns 体检数据；日线不足 2 根时返回 null。
  */
-function buildStockProfile({ code, name = "", industry = "", rows, benchmarkRows = null, benchName = "沪深300", fundamentals = null, sectorInfo = null, dragonTiger = null } = {}) {
+function buildStockProfile({ code, name = "", industry = "", rows, benchmarkRows = null, benchName = "沪深300", fundamentals = null, announcements = null, sectorInfo = null, dragonTiger = null } = {}) {
   const bars = cleanRows(rows);
   if (!/^\d{6}$/.test(String(code || "")) || bars.length < 2) return null;
   const last = bars.at(-1);
@@ -431,14 +434,16 @@ function buildStockProfile({ code, name = "", industry = "", rows, benchmarkRows
 
   // 技术指标：MACD(12,26,9)、RSI(6/14)、5日线乖离、均线排列、近 20 根内未回补的跳空缺口。
   const closes = bars.map(row => row.close);
-  const macdLines = macd(closes);
+  const macdLines = bars.length >= 26 ? macd(closes) : { dif: [], dea: [], histogram: [] };
   const at = (series, back = 0) => { const value = series[series.length - 1 - back]; return Number.isFinite(value) ? value : null; };
   const dif = at(macdLines.dif), dea = at(macdLines.dea), hist = at(macdLines.histogram), histPrev = at(macdLines.histogram, 1);
   let crossDays = null, cross = "";
   for (let back = 0; back < Math.min(5, bars.length - 1); back += 1) {
-    const nowDiff = at(macdLines.dif, back) - at(macdLines.dea, back);
-    const beforeDiff = at(macdLines.dif, back + 1) - at(macdLines.dea, back + 1);
-    if (!Number.isFinite(nowDiff) || !Number.isFinite(beforeDiff)) break;
+    const difNow = at(macdLines.dif, back), deaNow = at(macdLines.dea, back);
+    const difBefore = at(macdLines.dif, back + 1), deaBefore = at(macdLines.dea, back + 1);
+    if (difNow === null || deaNow === null || difBefore === null || deaBefore === null) break;
+    const nowDiff = difNow - deaNow;
+    const beforeDiff = difBefore - deaBefore;
     if (beforeDiff <= 0 && nowDiff > 0) { cross = "金叉"; crossDays = back; break; }
     if (beforeDiff >= 0 && nowDiff < 0) { cross = "死叉"; crossDays = back; break; }
   }
@@ -467,7 +472,10 @@ function buildStockProfile({ code, name = "", industry = "", rows, benchmarkRows
   const chip = buildChipProfile(bars);
   const riskReward = buildRiskReward(bars, support, resistance);
   const relativeStrength = benchmarkRows ? buildRelativeStrength(bars, benchmarkRows, benchName) : null;
-  const fundamentalSummary = fundamentals ? summarizeFundamentals(fundamentals, last.close) : null;
+  const normalizedNotices = Array.isArray(announcements)
+    ? (announcements.every(a => a && typeof a.risk === "number") ? announcements : summarizeAnnouncements(announcements, last.date))
+    : [];
+  const fundamentalSummary = fundamentals ? summarizeFundamentals(fundamentals, last.close, normalizedNotices) : null;
 
   const baseProfile = {
     code: String(code), name: String(name || code).slice(0, 12), industry: String(industry || "").slice(0, 12),

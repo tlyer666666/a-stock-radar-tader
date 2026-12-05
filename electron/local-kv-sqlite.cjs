@@ -229,8 +229,13 @@ function createLocalKvStore({
           "SELECT COUNT(*) AS count, COALESCE(SUM(LENGTH(CAST(value AS BLOB))), 0) AS totalBytes FROM kv_store"
         )
       };
+      const statsRow = stmts.stmtStats.get() || { count: 0, totalBytes: 0 };
+      const initialStats = {
+        count: Number(statsRow.count) || 0,
+        totalBytes: Number(statsRow.totalBytes) || 0
+      };
       tightenDbFiles(resolvedPath);
-      return { db: instance, ...stmts };
+      return { db: instance, ...stmts, initialStats };
     } catch (error) {
       let corruptTag = null;
       let presavedCompanions = null;
@@ -277,7 +282,7 @@ function createLocalKvStore({
     }
   }
 
-  const { db, stmtGet, stmtGetSize, stmtSet, stmtRemove, stmtKeys, stmtStats } = opened;
+  const { db, stmtGet, stmtGetSize, stmtSet, stmtRemove, stmtKeys, stmtStats, initialStats } = opened;
   const readDbStats = () => {
     const row = stmtStats.get() || { count: 0, totalBytes: 0 };
     return {
@@ -285,7 +290,14 @@ function createLocalKvStore({
       totalBytes: Number(row.totalBytes) || 0
     };
   };
-  let cachedStats = readDbStats();
+  const refreshCachedStatsBestEffort = () => {
+    try {
+      cachedStats = readDbStats();
+    } catch {
+      // Preserve last known stats if DB is unreadable.
+    }
+  };
+  let cachedStats = initialStats;
   let sidecarsTightened = false;
 
   function ensureOpen() {
@@ -328,7 +340,12 @@ function createLocalKvStore({
       if (nextTotalBytes > effectiveMaxTotalBytes) {
         throw fail(RangeError, "KV_QUOTA_EXCEEDED", "本地键值库总容量超过上限");
       }
-      stmtSet.run(validKey, validValue, currentTimestamp());
+      try {
+        stmtSet.run(validKey, validValue, currentTimestamp());
+      } catch (error) {
+        refreshCachedStatsBestEffort();
+        throw error;
+      }
       cachedStats = { count: nextCount, totalBytes: nextTotalBytes };
       if (!sidecarsTightened) {
         tightenDbFiles(resolvedPath);
@@ -362,6 +379,7 @@ function createLocalKvStore({
         db.exec("COMMIT");
       } catch (error) {
         try { db.exec("ROLLBACK"); } catch { /* ignore */ }
+        refreshCachedStatsBestEffort();
         throw error;
       }
       cachedStats = nextStats || readDbStats();
@@ -374,13 +392,23 @@ function createLocalKvStore({
       const validKey = validateKey(key);
       const existingRow = stmtGetSize.get(validKey);
       const existingBytes = existingRow ? Number(existingRow.bytes) || 0 : 0;
-      const result = stmtRemove.run(validKey);
+      let result;
+      try {
+        result = stmtRemove.run(validKey);
+      } catch (error) {
+        refreshCachedStatsBestEffort();
+        throw error;
+      }
       const removed = Number(result?.changes || 0) > 0;
       if (removed) {
         cachedStats = {
           count: Math.max(0, cachedStats.count - 1),
           totalBytes: Math.max(0, cachedStats.totalBytes - existingBytes)
         };
+      }
+      if (!sidecarsTightened) {
+        tightenDbFiles(resolvedPath);
+        sidecarsTightened = true;
       }
       return removed;
     },

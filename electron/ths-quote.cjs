@@ -431,11 +431,11 @@ async function fetchThsYearlyHistory(fetchImpl, code, year, { market = "bk", sig
 /** 取最近若干年的日线（默认 2 年，够算 1/3/5 日超额与 20 日均量） */
 async function fetchThsMultiYearHistory(fetchImpl, code, { years = 2, market = "bk", signal } = {}) {
   signal?.throwIfAborted();
-  const current = new Date();
-  const startYear = current.getUTCFullYear() - years + 1;
+  const currentShanghaiYear = new Date(Date.now() + 8 * 3600_000).getUTCFullYear();
+  const startYear = currentShanghaiYear - years + 1;
   const all = [];
   const seen = new Set();
-  for (let year = startYear; year <= current.getUTCFullYear(); year += 1) {
+  for (let year = startYear; year <= currentShanghaiYear; year += 1) {
     signal?.throwIfAborted();
     try {
       const rows = await fetchThsYearlyHistory(fetchImpl, code, year, { market, signal });

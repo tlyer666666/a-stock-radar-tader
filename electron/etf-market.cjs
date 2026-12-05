@@ -159,23 +159,9 @@ function topThemes(items, limit = 5) {
     .map(({ code, name, secid, changePct, amount }) => ({ code, name, secid, changePct, amount }));
 }
 
-function waitWithSignal(promise, signal) {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason || new DOMException("Aborted", "AbortError"));
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason || new DOMException("Aborted", "AbortError"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    Promise.resolve(promise).then(
-      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
-      error => { signal.removeEventListener("abort", onAbort); reject(error); }
-    );
-  });
-}
-
 function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), concurrency = 3 } = {}) {
   if (typeof fetchJson !== "function") throw new TypeError("fetchJson is required");
   let cached = null;
-  let pending = null;
   let generation = 0;
   let eastmoneyDownUntil = 0;
 
@@ -188,14 +174,21 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
     const total = Math.max(0, Number(first?.data?.total) || 0);
     const rows = Array.isArray(first?.data?.diff) ? [...first.data.diff] : [];
     const pages = Math.min(MAX_PAGES, Math.ceil(total / PAGE_SIZE));
+    let partialError = null;
     for (let page = 2; page <= pages; page += 1) {
       signal?.throwIfAborted?.();
-      const next = await fetchJson(pageUrl(group.bucket, page), { signal }, 15000);
-      const diff = Array.isArray(next?.data?.diff) ? next.data.diff : [];
-      if (!diff.length) break;
-      rows.push(...diff);
+      try {
+        const next = await fetchJson(pageUrl(group.bucket, page), { signal }, 15000);
+        const diff = Array.isArray(next?.data?.diff) ? next.data.diff : [];
+        if (!diff.length) break;
+        rows.push(...diff);
+      } catch (error) {
+        signal?.throwIfAborted?.();
+        partialError = error;
+        break;
+      }
     }
-    return rows.map(raw => normalizeRow(raw, group.bucket)).filter(Boolean);
+    return { items: rows.map(raw => normalizeRow(raw, group.bucket)).filter(Boolean), partialError };
   }
 
   async function readSinaFallback(signal) {
@@ -292,50 +285,69 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
   async function build(signal, { skipEastmoney = false } = {}) {
     const byCode = new Map();
     const warnings = [];
+    let coreEquityMissing = false;
     if (!skipEastmoney) {
       const results = new Array(GROUPS.length);
       let cursor = 0;
       const worker = async () => {
         while (cursor < GROUPS.length) {
           const index = cursor++;
-          try { results[index] = { ok: true, items: await readGroup(GROUPS[index], signal) }; }
-          catch (error) { signal?.throwIfAborted?.(); results[index] = { ok: false, error }; }
+          try {
+            const { items, partialError } = await readGroup(GROUPS[index], signal);
+            results[index] = { ok: true, items, partialError };
+          } catch (error) {
+            signal?.throwIfAborted?.();
+            results[index] = { ok: false, error };
+          }
         }
       };
       await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, GROUPS.length)) }, worker));
       results.forEach((result, index) => {
-        if (!result.ok) { warnings.push(`${GROUPS[index].label} ETF 本轮没读到（${String(result.error?.message || result.error).slice(0, 40)}），稍后自动重试`); return; }
+        if (!result.ok) {
+          warnings.push(`${GROUPS[index].label} ETF 本轮没读到（${String(result.error?.message || result.error).slice(0, 40)}），稍后自动重试`);
+          if (index === 0) coreEquityMissing = true;
+          return;
+        }
+        if (result.partialError) {
+          warnings.push(`${GROUPS[index].label} ETF 分页未读全（${String(result.partialError?.message || result.partialError).slice(0, 40)}），稍后自动重试`);
+        }
+        if (index === 0 && result.items.length === 0) coreEquityMissing = true;
         for (const item of result.items) if (!byCode.has(item.code)) byCode.set(item.code, item);
       });
     }
 
-    if (byCode.size === 0) {
-      if (!skipEastmoney) eastmoneyDownUntil = now() + EAST_COOLDOWN_MS;
+    if (byCode.size === 0 || coreEquityMissing) {
+      if (byCode.size === 0 && !skipEastmoney) eastmoneyDownUntil = now() + EAST_COOLDOWN_MS;
       try {
         const sinaResult = await readSinaFallback(signal);
         const sinaItems = sinaResult.items;
         const sinaFailedPages = sinaResult.failedPages;
         if (sinaItems.length > 0) {
           const enriched = await enrichFromTencent(sinaItems, signal).catch(() => { signal?.throwIfAborted?.(); return 0; });
-          const sinaWarnings = [enriched > 0
-            ? `东方财富列表通道暂不可用，已自动切换新浪财经 ETF 行情；溢价率与量比由腾讯实时净值补齐（${enriched}/${sinaItems.length} 只）`
-            : "东方财富列表通道暂不可用，已自动切换新浪财经 ETF 实时行情（暂不含盘中 IOPV 溢价率与量比）"];
-          if (sinaFailedPages > 0) sinaWarnings.push(`新浪备用通道有 ${sinaFailedPages} 页读取失败，当前 ETF 列表可能不完整`);
-          return {
-            fetchedAt: new Date(now()).toISOString(),
-            items: sinaItems,
-            summary: summarize(sinaItems),
-            topThemes: topThemes(sinaItems),
-            highPremiumPercent: HIGH_PREMIUM_PERCENT,
-            complete: sinaFailedPages === 0,
-            source: enriched > 0 ? "新浪财经 ETF 行情 + 腾讯实时净值（备用通道）" : "新浪财经 ETF 实时行情（备用通道）",
-            warnings: sinaWarnings
-          };
+          if (byCode.size === 0) {
+            const sinaWarnings = [enriched > 0
+              ? `东方财富列表通道暂不可用，已自动切换新浪财经 ETF 行情；溢价率与量比由腾讯实时净值补齐（${enriched}/${sinaItems.length} 只）`
+              : "东方财富列表通道暂不可用，已自动切换新浪财经 ETF 实时行情（暂不含盘中 IOPV 溢价率与量比）"];
+            if (sinaFailedPages > 0) sinaWarnings.push(`新浪备用通道有 ${sinaFailedPages} 页读取失败，当前 ETF 列表可能不完整`);
+            return {
+              fetchedAt: new Date(now()).toISOString(),
+              items: sinaItems,
+              summary: summarize(sinaItems),
+              topThemes: topThemes(sinaItems),
+              highPremiumPercent: HIGH_PREMIUM_PERCENT,
+              complete: sinaFailedPages === 0,
+              source: enriched > 0 ? "新浪财经 ETF 行情 + 腾讯实时净值（备用通道）" : "新浪财经 ETF 实时行情（备用通道）",
+              warnings: sinaWarnings
+            };
+          }
+          for (const item of sinaItems) {
+            if (!byCode.has(item.code)) byCode.set(item.code, item);
+          }
         }
       } catch {
         signal?.throwIfAborted?.();
       }
-    } else {
+    } else if (warnings.length === 0) {
       eastmoneyDownUntil = 0;
     }
 
@@ -352,21 +364,62 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
     };
   }
 
+  let activeFlight = null;
+
+  function attachFlightSignal(flight, signal) {
+    if (!signal) {
+      const token = {};
+      flight.waiters.add(token);
+      return flight.promise.finally(() => flight.waiters.delete(token));
+    }
+    signal.throwIfAborted?.();
+    return new Promise((resolve, reject) => {
+      const token = {};
+      flight.waiters.add(token);
+      const cleanup = () => {
+        flight.waiters.delete(token);
+        signal.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        if (flight.waiters.size === 0) flight.controller.abort(signal.reason);
+        reject(signal.reason || new DOMException("Aborted", "AbortError"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      flight.promise.then(
+        value => { cleanup(); resolve(value); },
+        error => { cleanup(); reject(error); }
+      );
+    });
+  }
+
   return {
     async load({ forceRefresh = false, signal } = {}) {
       signal?.throwIfAborted?.();
       if (!forceRefresh && cached && cached.expiresAt > now()) return cached.value;
-      if (!forceRefresh && pending) return waitWithSignal(pending, signal);
+      if (!forceRefresh && activeFlight) return attachFlightSignal(activeFlight, signal);
       const currentGen = ++generation;
       const skipEastmoney = !forceRefresh && eastmoneyDownUntil > now();
-      const flight = build(undefined, { skipEastmoney }).then(value => {
-        if (currentGen === generation && value.items.length) cached = { value, expiresAt: now() + (value.complete ? CACHE_MS : 10_000) };
+      const controller = new AbortController();
+      const flightObj = { controller, waiters: new Set(), promise: null };
+      const promise = build(controller.signal, { skipEastmoney }).then(value => {
+        const keepPrevComplete = cached?.value?.complete
+          && !value.complete
+          && value.items.length < cached.value.items.length * 0.5
+          && (now() - Date.parse(cached.value.fetchedAt || "") <= 5 * 60_000);
+        if (currentGen === generation && !controller.signal.aborted && value.items.length && !keepPrevComplete) {
+          cached = { value, expiresAt: now() + (value.complete ? CACHE_MS : 10_000) };
+        }
         return value;
       }).finally(() => {
-        if (pending === flight) pending = null;
+        if (activeFlight === flightObj) {
+          activeFlight = null;
+        }
       });
-      pending = flight;
-      return waitWithSignal(flight, signal);
+      promise.catch(() => {});
+      flightObj.promise = promise;
+      activeFlight = flightObj;
+      return attachFlightSignal(flightObj, signal);
     }
   };
 }

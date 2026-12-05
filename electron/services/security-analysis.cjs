@@ -3,6 +3,7 @@
 // services.cjs 通过顶部解构回本模块并继续按原契约 re-export，勿在这里引入
 // 对 services.cjs 的反向依赖。
 const { priceLimitRate, upperLimitPrice, isLimitUpBar } = require("../price-limit-rules.cjs");
+const { tradingDateStatus } = require("../market-time-rules.cjs");
 const { priceBasisIssueAt } = require("../quant-history-safety.cjs");
 const { DEFAULT_COSTS, roundTripBps } = require("../backtest-costs.cjs");
 const { anchoredVwap } = require("../market-history-rules.cjs");
@@ -389,14 +390,16 @@ function analyzeHistory(
       const cnNow = new Date(Date.now() + 8 * 3600_000);
       const todayCn = cnNow.toISOString().slice(0, 10);
       if (String(latest?.date || "") !== todayCn) return 1;
+      if (tradingDateStatus(todayCn) === false) return 1;
+      const day = cnNow.getUTCDay();
+      if (day === 0 || day === 6) return 1;
       const minutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes();
-      if (minutes < 9 * 60 + 15 || minutes >= 15 * 60) return 1;
-      // 连续竞价：09:30-11:30（120 分钟）+ 13:00-15:00（120 分钟），全天 240 分钟；集合竞价及首分钟按 5% 下限保护
-      const traded = minutes <= 9 * 60 + 30 ? 0
-        : minutes <= 11 * 60 + 30 ? minutes - (9 * 60 + 30)
+      // 09:15-09:30 集合竞价尚未进入连续竞价 240 分钟线性成交区间，不做 20 倍线性放大以免误触发 2x 放量硬否决
+      if (minutes <= 9 * 60 + 30 || minutes >= 15 * 60) return 1;
+      const traded = minutes <= 11 * 60 + 30 ? minutes - (9 * 60 + 30)
         : minutes < 13 * 60 ? 120
         : 120 + (minutes - 13 * 60);
-      return Math.max(0.05, traded / 240);
+      return Math.max(0.08, traded / 240);
     } catch { return 1; }
   })();
   const volumeRatio = avgVol5 ? comparableVolume(latest) / (sessionVolumeFraction * avgVol5) : 0;
@@ -1082,7 +1085,9 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
     }, 0);
     const assetRangeWindow = indicatorHistory.slice(-20);
     const assetWindowHigh = Math.max(...assetRangeWindow.map((item) => Number(item.high || 0)));
-    const assetWindowLow = Math.min(...assetRangeWindow.map((item) => Number(item.low || 0)));
+    const validAssetLows = assetRangeWindow.map((item) => Number(item.low)).filter((v) => Number.isFinite(v) && v > 0);
+    const assetWindowLow = validAssetLows.length ? Math.min(...validAssetLows) : NaN;
+    const lastAssetClose = finiteOrNull(indicatorHistory.at(-1)?.close);
     analysis.assetType = security.assetType;
     analysis.assetLabel = assetLabel;
     analysis.isSearchOnlyAsset = true;
@@ -1096,7 +1101,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
     analysis.isLowFirstBoard = false;
     analysis.platformHigh = 0;
     analysis.platformRange = 0;
-    analysis.avwap = assetVolume ? assetWeightedPrice / assetVolume : 0;
+    analysis.avwap = assetVolume > 0 ? assetWeightedPrice / assetVolume : null;
     analysis.maxDrawdown =
       assetWindowHigh > 0 && Number.isFinite(assetWindowLow)
         ? ((assetWindowHigh - assetWindowLow) / assetWindowHigh) * 100
@@ -1104,7 +1109,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
     analysis.structureScore = clampScore(
       (analysis.maBull ? 35 : 10) +
         (analysis.slopesUp ? 25 : 5) +
-        (Number(indicatorHistory.at(-1)?.close || 0) > Number(analysis.ma5 || 0) ? 20 : 0) +
+        (analysis.ma5 !== null && lastAssetClose !== null && lastAssetClose > analysis.ma5 ? 20 : 0) +
         (volumePassed ? 10 : 3) +
         (Number(analysis.closePosition || 0) >= 0.5 ? 10 : 3)
     );
@@ -1252,7 +1257,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
       const day = cnNow.getUTCDay();
       const minutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes();
       const todayCn = cnNow.toISOString().slice(0, 10);
-      if (day >= 1 && day <= 5 && minutes >= 9 * 60 + 15 && minutes < 15 * 60 && String(safeReplayHistory.at(-1)?.date || "").slice(0, 10) === todayCn) {
+      if (day >= 1 && day <= 5 && tradingDateStatus(todayCn) !== false && minutes >= 9 * 60 + 15 && minutes < 15 * 60 + 5 && String(safeReplayHistory.at(-1)?.date || "").slice(0, 10) === todayCn) {
         return safeReplayHistory.slice(0, -1);
       }
     } catch { /* ignore */ }

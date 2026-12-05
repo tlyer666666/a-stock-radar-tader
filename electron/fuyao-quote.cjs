@@ -41,6 +41,16 @@ function inTradingSession(ms) {
   return (minutes >= 9 * 60 + 30 && minutes <= 11 * 60 + 30) || (minutes >= 13 * 60 && minutes <= 15 * 60);
 }
 
+function sessionLagSeconds(nowMs, quoteMs) {
+  if (!Number.isFinite(quoteMs)) return null;
+  const raw = Math.max(0, Math.round((nowMs - quoteMs) / 1000));
+  const nowP = shanghaiParts(nowMs);
+  const quoteP = shanghaiParts(quoteMs);
+  if (nowP.date === quoteP.date && quoteP.minutes <= 11 * 60 + 30 && nowP.minutes >= 13 * 60) {
+    return Math.max(0, raw - 90 * 60);
+  }
+  return raw;
+}
 /** 仅沪深A股走扶摇（北交所、可转债、ETF、指数仍走原链路）。 */
 function fuyaoQuoteSupports(security) {
   const code = String(security?.code || "");
@@ -171,8 +181,9 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
     const latest = Number(snap.latest);
     if (!(latest > 0)) throw quoteError("同花顺扶摇快照没有有效现价", "FUYAO_EMPTY");
     const quoteMs = Date.parse(snap.quoteAt || "");
-    if (inTradingSession(now()) && (!Number.isFinite(quoteMs) || (now() - quoteMs) / 1000 > staleSeconds)) {
-      throw quoteError(`同花顺扶摇行情盘中已 ${Number.isFinite(quoteMs) ? Math.round((now() - quoteMs) / 1000) : "--"} 秒未更新`, "FUYAO_STALE");
+    const lagSeconds = sessionLagSeconds(now(), quoteMs);
+    if (inTradingSession(now()) && (lagSeconds === null || lagSeconds > staleSeconds)) {
+      throw quoteError(`同花顺扶摇行情盘中已 ${lagSeconds !== null ? lagSeconds : "--"} 秒未更新`, "FUYAO_STALE");
     }
     const callerName = security.name && String(security.name).trim() !== code ? String(security.name).trim() : "";
     const profileName = String(profile?.name || "").trim();

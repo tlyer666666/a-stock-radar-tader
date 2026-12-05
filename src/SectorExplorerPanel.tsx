@@ -4,6 +4,7 @@ import type { SectorExplorerApi, SectorExplorerCatalog, SectorExplorerDetail, Se
 import { eligibleSignalTestStocks } from './signalTestRequest';
 import { whenVisible } from './visiblePolling';
 import { userErrorText } from "./userErrorText";
+import { inferExchange, inferSecurityMeta } from "./domain/securityIdentifiers";
 type Filter = 'all' | SectorExplorerEntry['kind'];
 const tabs: {
     id: Filter;
@@ -11,7 +12,7 @@ const tabs: {
 }[] = [{ id: 'all', label: '全部' }, { id: 'classification', label: '行业分类' }, { id: 'industry', label: '行业行情' }, { id: 'concept', label: '概念板块' }];
 const statusName = { ready: '已获取', partial: '部分资料', unavailable: '来源不可用', stale: '旧资料' };
 const numberText = (value: number | null, suffix = '') => value !== null && Number.isFinite(value) ? `${value.toFixed(2)}${suffix}` : '—';
-const amountText = (value: number | null) => value === null ? '—' : value >= 1e8 ? `${(value / 1e8).toFixed(2)} 亿` : `${(value / 1e4).toFixed(2)} 万`;
+const amountText = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) ? '—' : value >= 1e8 ? `${(value / 1e8).toFixed(2)} 亿` : `${(value / 1e4).toFixed(2)} 万`;
 const signedPercent = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
 const toneOf = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) || value === 0 ? '' : value > 0 ? 'rise' : 'fall';
 const flowText = (value: number | null | undefined) => {
@@ -67,7 +68,16 @@ function openSource(url: string) {
     if (!target || typeof window === 'undefined') return;
     void Promise.resolve(window.stockApi?.openExternal?.(target)).catch(() => {});
 }
-function toSecurity(member: SectorExplorerMember): Security { return { code: member.code, name: member.name, secid: member.secid, thscode: `${member.code}.${member.secid.startsWith('1.') ? 'SH' : /^[489]/.test(member.code) ? 'BJ' : 'SZ'}`, assetType: 'stock' }; }
+function toSecurity(member: SectorExplorerMember): Security {
+    const meta = inferSecurityMeta(member.code);
+    return {
+        code: member.code,
+        name: member.name,
+        secid: member.secid || meta.secid,
+        thscode: `${member.code}.${member.secid?.startsWith('1.') ? 'SH' : inferExchange(member.code)}`,
+        assetType: meta.assetType || 'stock'
+    };
+}
 export function filterSectorEntries(entries: SectorExplorerEntry[], query: string, kind: Filter) {
     const needle = query.trim().toLowerCase();
     const order = { classification: 0, industry: 1, concept: 2, research: 3 };

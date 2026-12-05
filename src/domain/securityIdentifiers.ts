@@ -11,7 +11,7 @@ export function cleanSecurityCode(code: string): string {
 
 export function isExchangeFundCode(code: string): boolean {
   const clean = cleanSecurityCode(code);
-  return /^(?:5(?:0|1|2|6|8)\d{4}|159\d{3}|16\d{4}|184\d{3})$/.test(clean);
+  return /^(?:5\d{5}|15\d{4}|16\d{4}|18[04]\d{3})$/.test(clean);
 }
 
 export function inferAssetType(code: string): NonNullable<Security["assetType"]> {

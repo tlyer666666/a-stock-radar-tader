@@ -138,17 +138,24 @@ export default function MarketAnomalyRadar({
     const pending: string[] = [];
     for (const item of items) {
       if (/^\d{6}$/.test(item.code) && !resolvedCodesRef.current.has(item.code)) {
-        resolvedCodesRef.current.add(item.code);
         pending.push(item.code);
+        if (pending.length >= 80) break;
       }
     }
     if (!pending.length) return;
-    void Promise.resolve(api.getStockIndustries(pending.slice(0, 80)))
+    pending.forEach(c => resolvedCodesRef.current.add(c));
+    void Promise.resolve(api.getStockIndustries(pending))
       .then(map => {
-        if (!map || typeof map !== "object") return;
-        const entries = Object.entries(map).filter(([, name]) => typeof name === "string" && name.trim());
-        if (!entries.length) return;
-        setIndustries(prev => ({ ...prev, ...Object.fromEntries(entries) }));
+        const resolved = new Set<string>();
+        const entries = map && typeof map === "object"
+          ? Object.entries(map).filter(([code, name]) => {
+              const ok = typeof name === "string" && Boolean(name.trim());
+              if (ok) resolved.add(code);
+              return ok;
+            })
+          : [];
+        pending.forEach(c => { if (!resolved.has(c)) resolvedCodesRef.current.delete(c); });
+        if (entries.length) setIndustries(prev => ({ ...prev, ...Object.fromEntries(entries) }));
       })
       .catch(() => {
         pending.forEach(c => resolvedCodesRef.current.delete(c));

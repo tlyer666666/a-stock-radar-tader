@@ -287,13 +287,15 @@ function trendAnchorShape(raw, prices, t0) {
     bRange, bContracted, bBreakout, bVolume, b };
 }
 
-function evaluateTrendStock({ security, rawRows, adjustedRows, benchmarkRows, asOf } = {}, { anchorPolicy = "latest" } = {}) {
+function evaluateTrendStock({ security, rawRows, adjustedRows, benchmarkRows, asOf } = {}, { anchorPolicy = "latest", alignedSeries = null } = {}) {
   if (!isoDate(asOf)) return unavailable("截止日期无效");
   const gate = gateTrendSecurity(security);
   if (gate.error) return gate.error;
   const { code, name, board } = gate;
 
-  const prepared = prepareAlignedTrendSeries({ rawRows, adjustedRows, benchmarkRows, asOf });
+  const prepared = typeof alignedSeries === "function"
+    ? alignedSeries()
+    : (alignedSeries || prepareAlignedTrendSeries({ rawRows, adjustedRows, benchmarkRows, asOf }));
   if (prepared.kind !== "prepared") return prepared;
   const { raw, prices } = prepared;
   const series = gateTrendSeries({ raw, benchmarkRows: prepared.benchmark, asOf });
@@ -472,12 +474,14 @@ function prefilterTrendStock({ security, rawRows, benchmarkRows, asOf } = {}, { 
  * 和近20日平均成交额≥2亿元，不要求近期涨停。若最近15日内有收盘涨停且此后收盘未跌破涨停日最低价，
  * 记下涨停日供止损参考（止损取涨停日最低价与前低减0.5ATR的较高者）。
  */
-function evaluateTrendBase({ security, rawRows, adjustedRows, benchmarkRows, asOf } = {}) {
+function evaluateTrendBase({ security, rawRows, adjustedRows, benchmarkRows, asOf } = {}, { alignedSeries = null } = {}) {
   if (!isoDate(asOf)) return unavailable("截止日期无效");
   const gate = gateTrendSecurity(security);
   if (gate.error) return gate.error;
   const { code, name, board } = gate;
-  const prepared = prepareAlignedTrendSeries({ rawRows, adjustedRows, benchmarkRows, asOf });
+  const prepared = typeof alignedSeries === "function"
+    ? alignedSeries()
+    : (alignedSeries || prepareAlignedTrendSeries({ rawRows, adjustedRows, benchmarkRows, asOf }));
   if (prepared.kind !== "prepared") return prepared;
   const { raw, prices } = prepared;
   const series = gateTrendSeries({ raw, benchmarkRows: prepared.benchmark, asOf });

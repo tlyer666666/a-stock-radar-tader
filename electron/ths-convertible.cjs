@@ -453,12 +453,22 @@ function createConvertibleSource({
 
   let activeRun = null;
 
-  function attachCallerSignal(promise, signal, run) {
+  function attachCallerSignal(promise, signal, run, { keepBackgroundOnResolve = false } = {}) {
     const targetRun = run;
     if (!signal) {
       const token = {};
       targetRun?.waiters.add(token);
-      return promise.finally(() => targetRun?.waiters.delete(token));
+      return promise.then(
+        (value) => {
+          if (keepBackgroundOnResolve && targetRun) targetRun.detachedBackground = true;
+          targetRun?.waiters.delete(token);
+          return value;
+        },
+        (error) => {
+          targetRun?.waiters.delete(token);
+          throw error;
+        }
+      );
     }
     signal.throwIfAborted();
     return new Promise((resolve, reject) => {
@@ -470,14 +480,18 @@ function createConvertibleSource({
       };
       const onAbort = () => {
         cleanup();
-        if (targetRun && targetRun.waiters.size === 0) {
+        if (targetRun && targetRun.waiters.size === 0 && !targetRun.detachedBackground) {
           targetRun.controller.abort(signal.reason);
         }
         reject(signal.reason || new DOMException("Aborted", "AbortError"));
       };
       signal.addEventListener("abort", onAbort, { once: true });
       promise.then(
-        (value) => { cleanup(); resolve(value); },
+        (value) => {
+          if (keepBackgroundOnResolve && targetRun) targetRun.detachedBackground = true;
+          cleanup();
+          resolve(value);
+        },
         (error) => { cleanup(); reject(error); }
       );
     });
@@ -491,10 +505,10 @@ function createConvertibleSource({
         cached = null;
         return load({ forceRefresh: true, signal, waitForQuotes });
       }
-      return attachCallerSignal(waitForQuotes ? pending : progress ? Promise.resolve(progress) : (pendingFirst || pending), signal, activeRun);
+      return attachCallerSignal(waitForQuotes ? pending : progress ? Promise.resolve(progress) : (pendingFirst || pending), signal, activeRun, { keepBackgroundOnResolve: !waitForQuotes });
     }
     if (!forceRefresh && cached && cached.expiresAt > now()) return cached.value;
-    const run = { controller: new AbortController(), waiters: new Set() };
+    const run = { controller: new AbortController(), waiters: new Set(), detachedBackground: false };
     activeRun = run;
     const bounded = AbortSignal.any([run.controller.signal, AbortSignal.timeout(timeoutMs)]);
     progress = null;
@@ -514,7 +528,7 @@ function createConvertibleSource({
       () => { if (pending === request) { pending = null; pendingForced = false; activeRun = null; } }
     );
     request.then(resolveFirst, () => {});
-    return attachCallerSignal(waitForQuotes ? request : pendingFirst, signal, run);
+    return attachCallerSignal(waitForQuotes ? request : pendingFirst, signal, run, { keepBackgroundOnResolve: !waitForQuotes });
   }
 
   return { load };

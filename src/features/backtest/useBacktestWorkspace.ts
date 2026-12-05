@@ -108,7 +108,16 @@ export function useBacktestWorkspace({
   const [backtestCenterMode, setBacktestCenterMode] = useState<"portfolio" | "single" | "leaderboard">("single");
   const [portfolioMounted, setPortfolioMounted] = useState(false);
   const portfolioActive = view === "backtest" && backtestCenterMode === "portfolio";
-  const openLeaderboard = () => setBacktestCenterMode("leaderboard");
+  const openLeaderboard = () => {
+    setBacktestCenterMode("leaderboard");
+    if (view !== "backtest") {
+      setBacktestReturnMode(view === "dashboard" && dashboardMode === "analysis" ? "analysis" : "pool");
+      onEnterBacktest({
+        ...originForView(view),
+        dashboardMode: view === "dashboard" ? dashboardMode : "pool"
+      });
+    }
+  };
 
   const [backtestDraft, setBacktestDraft] = useState<BacktestDraft>({
     securityCode: "",
@@ -708,15 +717,30 @@ export function useBacktestWorkspace({
       minTurnoverPercent?: number;
     } | null
   ) => {
+    const visiblePayloadSecurity =
+      view === "dashboard" && dashboardMode === "analysis"
+        ? payload?.security || null
+        : null;
+    const hasExistingSession =
+      backtestCenterMode !== "single" ||
+      backtestLoading ||
+      Boolean(backtestRunRecord) ||
+      Boolean(backtestDraft.securityCode) ||
+      Boolean(backtestEntryContext);
+    if (!security && !strategyRequest && !draftOverrides && !visiblePayloadSecurity && hasExistingSession) {
+      const returnMode = view === "dashboard" && dashboardMode === "analysis" ? "analysis" : "pool";
+      setBacktestReturnMode(returnMode);
+      onEnterBacktest({
+        ...originForView(view),
+        dashboardMode: view === "dashboard" ? dashboardMode : "pool"
+      });
+      return;
+    }
     invalidateBacktests();
     const safeSettings = normalizeSettings(settings);
     setBacktestCenterMode(strategyRequest?.securities?.length ||
       (strategyRequest?.source === "optimized_portfolio" && !security && !strategyRequest.security) ? "portfolio" : "single");
     const strategyContext = normalizeBacktestStrategyContext(strategyRequest);
-    const visiblePayloadSecurity =
-      view === "dashboard" && dashboardMode === "analysis"
-        ? payload?.security || null
-        : null;
     const upstreamSecurity =
       security && typeof security === "object"
         ? security

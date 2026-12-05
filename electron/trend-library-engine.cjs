@@ -17,9 +17,9 @@ const entryById = new Map(catalog.map(item => [item.id, item]));
 // The facade evaluates the limit-free trend base once (evaluateTrendBase).
 // Its candidate establishes the shared universe/trend/liquidity gates; technical
 // triggers remain independent of classic A/B entry qualification and of any limit-up.
-function prepareTrendLibrary(input, base) {
+function prepareTrendLibrary(input, base, getAligned = null) {
   if (base.kind !== "candidate") return { result: base };
-  const prepared = prepareAlignedTrendSeries(input);
+  const prepared = typeof getAligned === "function" ? getAligned() : prepareAlignedTrendSeries(input);
   if (prepared.kind !== "prepared") return { result: prepared };
   const { raw, adjusted, prices, factor, benchmark } = prepared;
   if (!benchmark) return { result: { kind: "unavailable", reason: "缺少基准交易日历，无法核对80日窗口" } };

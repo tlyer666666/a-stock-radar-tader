@@ -15,6 +15,7 @@ class BoundedCache extends Map {
     this.staleTtlMs = Math.max(0, Number(staleTtlMs) || 0);
     this.now = now;
     this.entryBytes = new Map();
+    this.valueByteMemo = new WeakMap();
     this.accountedBytes = 0;
     this.completedEntries = 0;
     this.nextExpiryAt = Infinity;
@@ -58,7 +59,29 @@ class BoundedCache extends Map {
     this.delete(key);
     let bytes = 0;
     if (!value?.promise) {
-      try { bytes = Buffer.byteLength(JSON.stringify([key, value]), 'utf8'); }
+      try {
+        const wrappedPayload = value !== null
+          && typeof value === 'object'
+          && Object.hasOwn(value, 'value')
+          && Object.hasOwn(value, 'expiresAt')
+          && typeof value.toJSON !== 'function'
+          && value.value !== null
+          && typeof value.value === 'object'
+          && Object.isFrozen(value.value)
+          ? value.value
+          : null;
+        if (wrappedPayload) {
+          let payloadBytes = this.valueByteMemo.get(wrappedPayload);
+          if (payloadBytes === undefined) {
+            payloadBytes = Buffer.byteLength(JSON.stringify(wrappedPayload), 'utf8');
+            this.valueByteMemo.set(wrappedPayload, payloadBytes);
+          }
+          const envelopeBytes = Buffer.byteLength(JSON.stringify([key, { ...value, value: 0 }]), 'utf8');
+          bytes = envelopeBytes - 1 + payloadBytes;
+        } else {
+          bytes = Buffer.byteLength(JSON.stringify([key, value]), 'utf8');
+        }
+      }
       catch {
         // E-05: 无法计量（循环引用 / getter 抛错）时不入缓存，直接返回 this。
         // prune() 自身若再抛错，不能让它逃逸出 set —— 否则一次异常值写入会让

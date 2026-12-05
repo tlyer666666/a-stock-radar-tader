@@ -9,6 +9,7 @@ import type { AnalysisPayload } from "../market/analysisTypes";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
 import { canOpenAgent, openAgentFor, openAgentForMarket, openAgentForSector } from "../ai-agent/agentModel";
 import { userErrorText } from "../../userErrorText";
+import { nullableNumber } from "../../numericValue";
 
 const EMPTY_FAVORITES: Array<string | { code?: string; name?: string; industry?: string }> = [];
 type NewsQuoteMap = Record<string, { code?: string; name?: string | undefined; changePct?: number; price?: number | undefined }>;
@@ -202,7 +203,7 @@ export function NewsView({
     let failed = false;
     setLoading(true);
     setError("");
-    const currentChangePct = Number(currentChangeRef.current);
+    const currentChangePct = nullableNumber(currentChangeRef.current);
     const latestCollections = collectionsRef.current;
     const requestInput = {
       ...feedInput,
@@ -212,7 +213,7 @@ export function NewsView({
       favorites: latestCollections.favorites,
       liveQuotes: liveQuotesRef.current,
       currentStock: feedInput.currentStock
-        ? { ...feedInput.currentStock, ...(Number.isFinite(currentChangePct) ? { changePct: currentChangePct } : {}) }
+        ? { ...feedInput.currentStock, ...(currentChangePct !== null ? { changePct: currentChangePct } : {}) }
         : null
     };
     try {
@@ -525,7 +526,7 @@ export function NewsView({
                       <em key={badge} className={badge === "持仓" ? "direction negative" : "direction positive"}>{badge}</em>
                     ))}
                     <em className={`direction ${directionKey}`}>{directionName[directionKey] || directionKey}</em>
-                    <time>{newsTimeText(item.publishedAt)} · {ageText(item.ageMinutes || 0)}</time>
+                    <time>{newsTimeText(item.publishedAt)}{typeof item.ageMinutes === "number" ? ` · ${ageText(item.ageMinutes)}` : ""}</time>
                     <span>{item.source}</span>
                   </div>
                   <h4>{item.title}</h4>
@@ -569,7 +570,7 @@ export function NewsView({
               </div>
               <div className="news-card-body">
                 <div className="news-card-meta">
-                  <time>{newsTimeText(item.publishedAt)} · {ageText(item.ageMinutes || 0)}</time>
+                  <time>{newsTimeText(item.publishedAt)}{typeof item.ageMinutes === "number" ? ` · ${ageText(item.ageMinutes)}` : ""}</time>
                   <span>{item.source}</span>
                   <em className={`direction ${directionKey}`}>{directionName[directionKey] || directionKey}</em>
                   <em>{item.eventType}</em>

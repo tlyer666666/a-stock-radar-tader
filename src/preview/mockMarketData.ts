@@ -1155,7 +1155,7 @@ export function createPreviewMarketMethods(): PreviewMarketApi {
           volume: (index + 1) * 1e6, turnover: 2 + index, amplitude: 1.1, high: latest * 1.01, low: latest * 0.99, quoteAt: new Date().toISOString(), quoteStatus: "ready" as const,
           remainingYears: 3 + index, secid: `${sh ? 1 : 0}.${code}`, thscode: `${code}.${sh ? "SH" : "SZ"}` };
       });
-      return { source: "DEMO 虚构可转债，仅演示界面", fetchedAt: new Date().toISOString(), asOf: new Date().toISOString().slice(0, 10), members,
+      return { source: "DEMO 虚构可转债，仅演示界面", fetchedAt: new Date().toISOString(), asOf: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10), members,
         upcoming: [{ code: "127120", name: "演示新券", stockCode: "002550", stockName: "演示正股", listingDate: "", expireDate: "2032-10-27" }],
         summary: { count: 5, quoted: 5, rising: 2, falling: 2, flat: 1, medianChangePct: 0, amount: 1.8e9 },
         quoteCoverage: { loaded: 5, total: 5, pending: false, complete: true },

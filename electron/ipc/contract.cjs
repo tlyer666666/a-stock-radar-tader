@@ -166,7 +166,7 @@ const IPC_EVENT_CHANNELS = Object.freeze([
 
 const ALL_IPC_CHANNELS = Object.freeze([...MAIN_IPC_CHANNELS, ...REVIEW_IPC_CHANNELS]);
 
-const isPlainObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const isPlainObject = value => Boolean(value) && typeof value === "object" && !ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === "[object Object]";
 const isOptionalPlainObject = value => value === undefined || value === null || isPlainObject(value);
 const isSecurityOrText = value => typeof value === "string" || isPlainObject(value);
 const isOptionalText = value => value === undefined || value === null || typeof value === "string";

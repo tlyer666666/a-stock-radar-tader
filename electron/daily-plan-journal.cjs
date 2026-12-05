@@ -11,7 +11,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { isOnePriceLimitUpEntry, isClosingLimitDownExit, priceLimitRate } = require("./price-limit-rules.cjs");
+const { isOnePriceLimitUpEntry, isOpeningLimitUpEntry, isClosingLimitDownExit, priceLimitRate } = require("./price-limit-rules.cjs");
 const { intervalPriceBasisIssue } = require("./quant-history-safety.cjs");
 
 const COST_PERCENT = 0.25;
@@ -34,9 +34,14 @@ function isLockedLimitDownAtOpen(previousClose, bar, code, name = "") {
   return Math.abs(high - low) < 0.001 && isClosingLimitDownExit(previousClose, bar, code, name);
 }
 
+function isZeroVolumeBar(row) {
+  return row?.volume !== undefined && row?.volume !== null && row?.volume !== "" && !(Number(row.volume) > 0);
+}
+
 /** 按日线核对一只计划股票。rows 为该股完整日线（升序），signalDate 为计划生成日（收盘后）。 */
 function settlePick(pick, rows, signalDate, holdDays) {
-  const days = Math.max(1, Math.round(Number(holdDays) || 5));
+  // A 股 T+1 制度：次日（index + 1）开盘买入后当天不可卖出，至少第 2 个持仓交易日（index + 2）收盘才能卖出。
+  const days = Math.max(2, Math.round(Number(holdDays) || 5));
   const index = rows.findIndex(row => String(row?.date || "").slice(0, 10) === signalDate);
   if (index < 0) return { status: "pending", note: "本机日线还没有信号日" };
   const signal = rows[index];
@@ -52,12 +57,17 @@ function settlePick(pick, rows, signalDate, holdDays) {
   if (hasVerifiedBasisIssue(rows, index + 1, pick.code, pick.name || "")) {
     return { status: "skipped", reason: "次日存在除权除息未复权跳变，跳过失真核对", entryDate: entry.date };
   }
+  if (isZeroVolumeBar(entry)) {
+    return { status: "skipped", reason: "次日停牌无成交，无法买入", entryDate: entry.date };
+  }
+  const noLimitEntry = entry.noPriceLimit === true || /^[NC]/i.test(String(pick.name || "").trim());
   const limitUp = signalClose * (1 + limitRateFor(pick.code, pick.name || "", entry.date)) * 0.998;
   if (
+    isOpeningLimitUpEntry(signalClose, entry, pick.code, pick.name || "") ||
     isOnePriceLimitUpEntry(signalClose, entry, pick.code, pick.name || "") ||
-    (Number.isFinite(entryHigh) && Number.isFinite(entryLow) && open === entryHigh && entryLow === entryHigh && open >= limitUp)
+    (!noLimitEntry && Number.isFinite(entryHigh) && Number.isFinite(entryLow) && open === entryHigh && entryLow === entryHigh && open >= limitUp)
   ) {
-    return { status: "skipped", reason: "次日一字涨停，买不到", entryDate: entry.date };
+    return { status: "skipped", reason: "次日一字涨停或开盘涨停，买不到", entryDate: entry.date };
   }
   if (Number.isFinite(pick.maxBuyPrice) && pick.maxBuyPrice > 0 && open > pick.maxBuyPrice) {
     return { status: "skipped", reason: `次日高开到 ${open.toFixed(2)}，超过最高买入价 ${pick.maxBuyPrice.toFixed(2)}，按规则不追`, entryDate: entry.date };
@@ -76,9 +86,9 @@ function settlePick(pick, rows, signalDate, holdDays) {
     if (k > 0 && hasVerifiedBasisIssue(rows, barIndex, pick.code, pick.name || "")) {
       return { status: "skipped", reason: "持仓期内发生除权除息未复权跳变，不按失真原价结算", entryDate: entry.date };
     }
-    if (k < days - 1 && Number.isFinite(pick.stopPrice) && pick.stopPrice > 0 && close < pick.stopPrice) {
+    if (k < days - 1 && !isZeroVolumeBar(row) && Number.isFinite(pick.stopPrice) && pick.stopPrice > 0 && close < pick.stopPrice) {
       let exitIdx = barIndex + 1;
-      while (rows[exitIdx] && isLockedLimitDownAtOpen(rows[exitIdx - 1]?.close, rows[exitIdx], pick.code, pick.name || "")) {
+      while (rows[exitIdx] && (isZeroVolumeBar(rows[exitIdx]) || isLockedLimitDownAtOpen(rows[exitIdx - 1]?.close, rows[exitIdx], pick.code, pick.name || ""))) {
         if (hasVerifiedBasisIssue(rows, exitIdx, pick.code, pick.name || "")) {
           return { status: "skipped", reason: "止损离场前发生除权除息未复权跳变，不按失真原价结算", entryDate: entry.date };
         }
@@ -106,7 +116,7 @@ function settlePick(pick, rows, signalDate, holdDays) {
     }
     if (k === days - 1) {
       let exitIdx = barIndex;
-      while (rows[exitIdx] && isClosingLimitDownExit(rows[exitIdx - 1]?.close, rows[exitIdx], pick.code, pick.name || "")) {
+      while (rows[exitIdx] && (isZeroVolumeBar(rows[exitIdx]) || isClosingLimitDownExit(rows[exitIdx - 1]?.close, rows[exitIdx], pick.code, pick.name || ""))) {
         exitIdx += 1;
         if (!rows[exitIdx]) {
           const lockedClose = Number(rows[exitIdx - 1]?.close);

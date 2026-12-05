@@ -86,9 +86,10 @@ async function openView(page,id,label) {
     await page.locator(`.app-shell[data-workspace="${id}"]`).waitFor();
     await page.locator('.main > .page').waitFor();
   } else {
-    const targetBtn = page.getByRole('button',{ name: label, exact: true });
+    const navScope = page.locator('.workspace-navigation');
+    const targetBtn = navScope.getByRole('button', { name: label, exact: true });
     if (!(await targetBtn.count())) {
-      const expandBtn = page.getByRole('button', { name: '显示全部模块', exact: true });
+      const expandBtn = navScope.getByRole('button', { name: '显示全部模块', exact: true });
       if (await expandBtn.count() && await expandBtn.first().isVisible()) {
         await expandBtn.first().click();
       }

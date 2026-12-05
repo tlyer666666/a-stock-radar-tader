@@ -532,7 +532,8 @@ function featureSnapshot(
   code,
   name,
   limitIndicesThroughCurrent = null,
-  combinationTimeline = null
+  combinationTimeline = null,
+  rangeHasBasisIssue = null
 ) {
   const current = history[index];
   if (!current || index < 1) return null;
@@ -550,7 +551,10 @@ function featureSnapshot(
   // compare prices across a known basis break in either consumed window.
   const priceWindowStart = Math.max(1, Math.min(index - 79,
     Number.isInteger(eventIndex) ? eventIndex - selectionRules.LOW_POSITION.lookback + 1 : index));
-  if (intervalPriceBasisIssue(history, priceWindowStart, index, code, name)) return null;
+  const hasIssue = typeof rangeHasBasisIssue === "function"
+    ? rangeHasBasisIssue(priceWindowStart, index)
+    : Boolean(intervalPriceBasisIssue(history, priceWindowStart, index, code, name));
+  if (hasIssue) return null;
   const event = Number.isInteger(eventIndex) ? history[eventIndex] : null;
   const daysSinceLimit = Number.isInteger(eventIndex) ? index - eventIndex : null;
   const preLimitRows = event
@@ -950,13 +954,16 @@ function withLegacyFactors(feature, history, index, code, name) {
  * visible limit-up index list grows with the day, so a snapshot can never see
  * a future limit-up event while the full history is being prepared up front.
  */
-function priceSafeCombinationTimeline(history, code, name, benchmark = []) {
+function priceSafeCombinationTimeline(history, code, name, benchmark = [], precomputedIssues = null) {
   const timeline = [];
   let start = 0;
   // EMA/SMA and cumulative OBV otherwise retain pre-break prices indefinitely.
   // Restart at the new basis, retaining the same periods and warm-up gates.
   for (let index = 1; index <= history.length; index++) {
-    if (index < history.length && !priceBasisIssueAt(history, index, code, name)) continue;
+    const issue = index < history.length
+      ? (precomputedIssues ? precomputedIssues[index] : priceBasisIssueAt(history, index, code, name))
+      : null;
+    if (index < history.length && !issue) continue;
     timeline.push(...signalCombinations.prepareCombinationTimeline(history.slice(start, index), code, name, benchmark));
     start = index;
   }
@@ -964,12 +971,30 @@ function priceSafeCombinationTimeline(history, code, name, benchmark = []) {
 }
 
 function buildFeatureTimeline(history, code, name, benchmark = []) {
-  const timeline = new Array(history.length).fill(null);
-  const combinationTimeline = priceSafeCombinationTimeline(history, code, name, benchmark);
+  const len = history.length;
+  const timeline = new Array(len).fill(null);
+  const issues = new Array(len).fill(null);
+  for (let i = 1; i < len; i += 1) {
+    issues[i] = priceBasisIssueAt(history, i, code, name);
+  }
+  const nextIssueIndex = new Int32Array(len).fill(-1);
+  let nextIdx = -1;
+  for (let i = len - 1; i >= 1; i -= 1) {
+    if (issues[i]) nextIdx = i;
+    nextIssueIndex[i] = nextIdx;
+  }
+  const rangeHasBasisIssue = (start, end) => {
+    const s = Math.max(1, start);
+    const e = Math.min(len - 1, end);
+    if (s > e) return false;
+    const hit = nextIssueIndex[s];
+    return hit !== -1 && hit <= e;
+  };
+  const combinationTimeline = priceSafeCombinationTimeline(history, code, name, benchmark, issues);
   const allLimitIndices = detectLimitIndices(history, code, name);
   const visibleLimitIndices = [];
   let limitCursor = 0;
-  for (let index = 0; index < history.length; index += 1) {
+  for (let index = 0; index < len; index += 1) {
     while (
       limitCursor < allLimitIndices.length &&
       allLimitIndices[limitCursor] <= index
@@ -983,7 +1008,8 @@ function buildFeatureTimeline(history, code, name, benchmark = []) {
       code,
       name,
       visibleLimitIndices,
-      combinationTimeline
+      combinationTimeline,
+      rangeHasBasisIssue
     );
   }
   return timeline;

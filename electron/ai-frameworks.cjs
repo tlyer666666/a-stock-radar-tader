@@ -336,9 +336,10 @@ const DIMENSIONS = {
         score -= 12;
         notes.push(p.ecologicalRole);
       }
-      if (sec?.industryRankIndex !== null && sec?.industryRankIndex !== undefined) {
-        if (sec.industryRankIndex <= 10) score += 8;
-        else if (sec.industryRankIndex >= 40) score -= 6;
+      const indRankIdx = num(sec?.industryRankIndex);
+      if (indRankIdx !== null && indRankIdx >= 1) {
+        if (indRankIdx <= 10) score += 8;
+        else if (indRankIdx >= 40) score -= 6;
       }
       return { score: clamp(score), note: notes.slice(0, 2).join("，") || "相对强度中性" };
     }
@@ -393,7 +394,8 @@ const DIMENSIONS = {
       if (peg !== null && peg <= 1.2) { score += 8; notes.push(`PEG ${fmt(peg, 2)}`); }
       else if (pe !== null && pe > 0 && pe <= 25) score += 6;
       else if (pe !== null && pe > 80) { score -= 12; notes.push(`PE偏高(${fmt(pe, 0)})`); }
-      if (Array.isArray(f.redFlags) && f.redFlags.length >= 2) score -= 12;
+      if (f.qualityGrade === "风险") { score -= 22; notes.unshift("基本面/公告风险"); }
+      else if (Array.isArray(f.redFlags) && f.redFlags.length >= 2) score -= 12;
       return { score: clamp(score), note: notes.slice(0, 2).join("，") || `${f.label || "财报"}质量${f.qualityGrade || "中性"}` };
     }
   }

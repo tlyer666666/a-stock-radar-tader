@@ -298,7 +298,7 @@ function securityExchangeFromCode(code = "", assetType = "stock") {
   }
   if (assetType === "etf") {
     if (/^5\d{5}$/.test(normalizedCode)) return "SH";
-    if (/^159\d{3}$/.test(normalizedCode)) return "SZ";
+    if (/^(?:159\d{3}|16\d{4}|18[04]\d{3})$/.test(normalizedCode)) return "SZ";
     return "";
   }
   if (assetType === "convertibleBond" && isConvertibleBondCode(normalizedCode)) {

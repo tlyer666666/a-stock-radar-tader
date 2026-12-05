@@ -12,7 +12,15 @@ export const DECISION_TABS: Array<{ id: DecisionTab; label: string; hint: string
 
 // 记住上次停在哪个页签：从这里点开个股再返回，或从 AI 问股跳过来时，不用重新找。
 let remembered: DecisionTab = "signals";
+const listeners = new Set<(tab: DecisionTab) => void>();
 export const rememberedDecisionTab = (): DecisionTab => remembered;
 export function rememberDecisionTab(tab: DecisionTab) { remembered = tab; }
 /** 其他页面跳到跟踪核对前调用，指定要打开的页签。 */
-export function openDecisionTab(tab: DecisionTab) { remembered = tab; }
+export function openDecisionTab(tab: DecisionTab) {
+  remembered = tab;
+  listeners.forEach(fn => fn(tab));
+}
+export function subscribeDecisionTab(listener: (tab: DecisionTab) => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}

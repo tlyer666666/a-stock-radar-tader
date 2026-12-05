@@ -453,8 +453,8 @@ export function Dashboard({
   const minPaperRiskRewardRatio = clampNumber(settings.minPaperRiskRewardRatio ?? 1.15, 1, 3, 1.15);
   const executionRiskProfile = normalizeRiskProfile(executionPolicy.riskProfile);
   const executionRiskProfileLabel = riskProfileLabel(executionRiskProfile);
-  const quoteAmount = Number(quote.amount);
-  const turnoverPercent = Number(quote.turnover);
+  const quoteAmount = nullableNumber(quote.amount);
+  const turnoverPercent = nullableNumber(quote.turnover);
   const updatedAtSeconds = Number.isFinite(Date.parse(payload.updatedAt))
     ? Math.max(0, Math.round((Date.now() - Date.parse(payload.updatedAt)) / 1000))
     : null;
@@ -476,13 +476,13 @@ export function Dashboard({
     },
     {
       name: "成交额门槛",
-      ok: Number.isFinite(quoteAmount) ? quoteAmount >= marketReadinessPolicy.minQuoteAmount : false,
-      value: `${Number.isFinite(quoteAmount) ? fmtMoney(quoteAmount) : "未知"} / 阈值 ${fmtMoney(marketReadinessPolicy.minQuoteAmount)}`
+      ok: quoteAmount !== null && quoteAmount >= 0 ? quoteAmount >= marketReadinessPolicy.minQuoteAmount : false,
+      value: `${quoteAmount !== null && quoteAmount >= 0 ? fmtMoney(quoteAmount) : "未知"} / 阈值 ${fmtMoney(marketReadinessPolicy.minQuoteAmount)}`
     },
     {
       name: "换手率门槛",
-      ok: Number.isFinite(turnoverPercent) ? turnoverPercent >= marketReadinessPolicy.minTurnoverPercent : false,
-      value: `${Number.isFinite(turnoverPercent) ? `${turnoverPercent.toFixed(2)}%` : "未知"} / 阈值 ${marketReadinessPolicy.minTurnoverPercent}%`
+      ok: turnoverPercent !== null && turnoverPercent >= 0 ? turnoverPercent >= marketReadinessPolicy.minTurnoverPercent : false,
+      value: `${turnoverPercent !== null && turnoverPercent >= 0 ? `${turnoverPercent.toFixed(2)}%` : "未知"} / 阈值 ${marketReadinessPolicy.minTurnoverPercent}%`
     },
     {
       name: "历史边界",
@@ -1129,7 +1129,21 @@ export function Dashboard({
         ) : isGeneralStock ? (
           <SignalCard icon={ShieldCheck} label="涨停事件" value="近60日未识别" detail="仅跳过涨停事件因子，不影响通用行情分析" good />
         ) : (
-          <SignalCard icon={ShieldCheck} label="关键位防守" value={a.heldSupport ? "支撑有效" : "支撑失效"} detail={`观察期最低价 ${a.limitEvent ? fmt(Math.min(...history.filter((x) => String(x.date || "") >= String(a.limitEvent?.date || "")).map((x) => Number(x.low ?? Infinity)))) : "--"}`} good={Boolean(a.heldSupport)} />
+          <SignalCard
+            icon={ShieldCheck}
+            label="关键位防守"
+            value={a.heldSupport ? "支撑有效" : "支撑失效"}
+            detail={(() => {
+              const lows = a.limitEvent
+                ? history
+                    .filter((x) => String(x.date || "") >= String(a.limitEvent?.date || ""))
+                    .map((x) => nullableNumber(x.low))
+                    .filter((v): v is number => v !== null && v > 0)
+                : [];
+              return `观察期最低价 ${lows.length ? fmt(Math.min(...lows)) : "--"}`;
+            })()}
+            good={Boolean(a.heldSupport)}
+          />
         )}
         <SignalCard icon={Activity} label="量价状态" value={(a.volumeRatio ?? 0) < 0.8 ? "缩量整理" : (a.volumeRatio ?? 0) < 1.5 ? "量能温和" : "量能放大"} detail={`量能倍数 ${fmt(a.volumeRatio)} · 相对换手 ${fmt(a.relativeTurnover)}`} good={(a.volumeRatio ?? 0) < 1.5} />
         <SignalCard icon={TrendingUp} label="均线趋势" value={a.trendLabel || "--"} detail={`MA5-MA20 发散 ${fmt(a.divergence)}%`} good={Boolean(a.maBull && a.slopesUp)} />
@@ -1858,10 +1872,12 @@ const TrendChartPanel = memo(function TrendChartPanel({
     setBigSummary(null);
     if (!isTimeShare || !showBigTrades || security.assetType === "convertibleBond" || typeof window === "undefined" || typeof window.stockApi?.getDayBigTrades !== "function") return undefined;
     let alive = true;
+    let seq = 0;
     const code = security.code;
     const run = () => {
+      const reqId = ++seq;
       void window.stockApi!.getDayBigTrades!({ code }).then(value => {
-        if (!alive) return;
+        if (!alive || reqId !== seq) return;
         setBigTrades(value.trades);
         setBigSummary(value.summary ? { buyCount: value.summary.bigBuyCount, sellCount: value.summary.bigSellCount, buyAmount: value.summary.bigBuyAmount, sellAmount: value.summary.bigSellAmount, markerThreshold: value.markerThreshold ?? value.threshold } : null);
       }).catch(() => undefined);
@@ -2369,27 +2385,36 @@ function PriceChart({
   const bollUpper = useMemo(() => fullBollBands.upper.slice(startIndex, endIndex), [fullBollBands.upper, startIndex, endIndex]);
   const bollLower = useMemo(() => fullBollBands.lower.slice(startIndex, endIndex), [fullBollBands.lower, startIndex, endIndex]);
 
+  const supportVal = (() => {
+    const n = nullableNumber(support);
+    return n !== null && n > 0 ? n : null;
+  })();
+
   const scale = useMemo(() => {
     let rawMin = Infinity;
     let rawMax = -Infinity;
-    const includeScaleValue = (value: number) => {
-      if (!Number.isFinite(value)) return;
+    const includeScaleValue = (value: number | null) => {
+      if (value === null || !Number.isFinite(value) || value <= 0) return;
       rawMin = Math.min(rawMin, value);
       rawMax = Math.max(rawMax, value);
     };
-    data.forEach((item) => { includeScaleValue(Number(item.high)); includeScaleValue(Number(item.low)); });
+    data.forEach((item) => { includeScaleValue(nullableNumber(item.high)); includeScaleValue(nullableNumber(item.low)); });
     if (showBoll) {
       bollUpper.forEach(includeScaleValue);
       bollLower.forEach(includeScaleValue);
     }
-    const supportInScale = Number.isFinite(Number(support)) &&
-      Number(support) >= rawMin * 0.85 &&
-      Number(support) <= rawMax * 1.15;
-    const min = Math.min(rawMin, supportInScale ? Number(support) : Infinity) * 0.997;
-    const max = Math.max(rawMax, supportInScale ? Number(support) : -Infinity) * 1.003;
+    if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax)) {
+      rawMin = 1;
+      rawMax = 1;
+    }
+    const supportInScale = supportVal !== null &&
+      supportVal >= rawMin * 0.85 &&
+      supportVal <= rawMax * 1.15;
+    const min = Math.min(rawMin, supportInScale && supportVal !== null ? supportVal : Infinity) * 0.997;
+    const max = Math.max(rawMax, supportInScale && supportVal !== null ? supportVal : -Infinity) * 1.003;
     const axisValues = [0, 0.25, 0.5, 0.75, 1].map((ratio) => max - (max - min) * ratio);
     return { rawMin, rawMax, supportInScale, min, max, axisValues };
-  }, [data, showBoll, bollUpper, bollLower, support]);
+  }, [data, showBoll, bollUpper, bollLower, supportVal]);
 
   const eventIndexes = useMemo(() => {
     const exact = data
@@ -2469,15 +2494,15 @@ function PriceChart({
     <div className="chart-wrap">
       <div className="chart-ohlc-strip">
         <b>{selected?.date || "--"}</b>
-        <span>开 <em>{fmt(Number(selected?.open))}</em></span>
-        <span>高 <em className="red">{fmt(Number(selected?.high))}</em></span>
-        <span>低 <em className="green">{fmt(Number(selected?.low))}</em></span>
-        <span>收 <em>{fmt(Number(selected?.close))}</em></span>
+        <span>开 <em>{fmt(nullableNumber(selected?.open))}</em></span>
+        <span>高 <em className="red">{fmt(nullableNumber(selected?.high))}</em></span>
+        <span>低 <em className="green">{fmt(nullableNumber(selected?.low))}</em></span>
+        <span>收 <em>{fmt(nullableNumber(selected?.close))}</em></span>
         <span>涨跌 {selectedChangePct !== null
           ? <em className={selectedChangePct >= 0 ? "red" : "green"}>{selectedChangePct >= 0 ? "+" : ""}{fmt(selectedChangePct)}%</em>
           : <em>--</em>}</span>
-        <span>量 <em>{fmtMoney(Number(selected?.volume || 0))}</em></span>
-        <span>额 <em>{fmtMoney(Number(selected?.amount || 0))}</em></span>
+        <span>量 <em>{fmtMoney(nullableNumber(selected?.volume))}</em></span>
+        <span>额 <em>{fmtMoney(nullableNumber(selected?.amount))}</em></span>
         <span>换手 <em>{selectedTurnover !== null ? `${fmt(selectedTurnover)}%` : "--"}</em></span>
       </div>
       <svg
@@ -2518,9 +2543,9 @@ function PriceChart({
           )}
         </g>
       </svg>
-      {!supportInScale && Number.isFinite(Number(support)) && (
-        <div className={`support-offscale ${Number(support) < rawMin ? "below" : "above"}`}>
-          涨停支撑 {fmt(Number(support))} {Number(support) < rawMin ? "↓" : "↑"}
+      {!supportInScale && supportVal !== null && (
+        <div className={`support-offscale ${supportVal < rawMin ? "below" : "above"}`}>
+          涨停支撑 {fmt(supportVal)} {supportVal < rawMin ? "↓" : "↑"}
         </div>
       )}
       <div className="chart-labels">

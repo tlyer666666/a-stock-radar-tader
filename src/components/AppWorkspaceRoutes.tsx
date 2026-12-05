@@ -403,9 +403,12 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
   const handleToggleFavoriteSecurity = (stock: Security) => { void toggleFavorite(stock); };
   const handleOpenAiSettings = () => (openSettings ? openSettings("ai") : navigateTo("settings"));
   const returnToSignals = () => navigateTo("signals");
+  const watchlistQuotes = view === "watchlist"
+    ? Object.fromEntries(Object.entries(newsLiveQuotes).map(([code, q]) => [code, { latest: q.price, changePct: q.changePct }]))
+    : {};
   // 「选股」页：策略选股 / AI 选股 / 多因子选股 三个页签共用一个页头，切页签即切路由。
   const selectionHub = (active: SelectionHubTab) => (
-    <SelectionHubHeader active={active} onSwitch={tab => navigateTo(tab)} onOpenLeaderboard={() => { openBacktest(); openLeaderboard(); }} />
+    <SelectionHubHeader active={active} onSwitch={tab => navigateTo(tab)} onOpenLeaderboard={openLeaderboard} />
   );
 
   return (
@@ -572,9 +575,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               items={observationItems}
               activeNode={watchlistNode}
               onNodeChange={setWatchlistNode}
-              quotes={Object.fromEntries(
-                Object.entries(newsLiveQuotes).map(([code, q]) => [code, { latest: q.price, changePct: q.changePct }])
-              )}
+              quotes={watchlistQuotes}
               live={live}
               favoriteCodes={favoriteCodes}
               onAddFavorite={(item) => { void addFavoriteSecurity(item); }}
@@ -697,7 +698,8 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           </Suspense>
         </WorkspaceErrorBoundary>
       )}
-      {researchView && selectionHub("signals")}
+      {(researchView || view === "ai-picks" || view === "factors") &&
+        selectionHub(view === "ai-picks" ? "ai-picks" : view === "factors" ? "factors" : "signals")}
       {researchView && (
         <WorkspaceErrorBoundary key="research-signals" label="策略选股" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
@@ -717,7 +719,6 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           </Suspense>
         </WorkspaceErrorBoundary>
       )}
-      {view === "ai-picks" && selectionHub("ai-picks")}
       {view === "ai-picks" && (
         <WorkspaceErrorBoundary key={view} label="AI 选股" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
@@ -733,7 +734,6 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           </Suspense>
         </WorkspaceErrorBoundary>
       )}
-      {view === "factors" && selectionHub("factors")}
       {view === "factors" && (
         <WorkspaceErrorBoundary key={view} label="多因子选股" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>

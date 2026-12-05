@@ -12,15 +12,24 @@ export function MarketBreadthCard({ live }: { live: boolean }) {
   const [data, setData] = useState<MarketBreadthSnapshot | null>(null);
   const [failed, setFailed] = useState(false);
   const lastRef = useRef(0);
+  const seqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const load = useCallback(async (forceRefresh = false) => {
     const api = typeof window !== "undefined" ? window.stockApi : undefined;
     if (typeof api?.getMarketBreadth !== "function") return;
+    const seq = ++seqRef.current;
     lastRef.current = Date.now();
     try {
-      setData(await api.getMarketBreadth({ forceRefresh }));
+      const next = await api.getMarketBreadth({ forceRefresh });
+      if (!mountedRef.current || seq !== seqRef.current) return;
+      setData(next);
       setFailed(false);
     } catch {
-      setFailed(true);
+      if (mountedRef.current && seq === seqRef.current) setFailed(true);
     }
   }, []);
   useEffect(() => { void load(false); }, [load]);

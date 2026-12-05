@@ -499,11 +499,12 @@ export function stockReviewFromPayload(
   const stockReturn3 =
     nullableNumber(analysis.stockReturn3) ?? diagnostics.return3;
   const stockReturn5 = diagnostics.return5;
+  const hasValidLatest = latest > 0;
   const momentumScore = clamp(
     50 +
       number(stockReturn3) * 4 +
       number(stockReturn5) * 2 +
-      (latest >= number(analysis.ma5) ? 10 : -10)
+      (hasValidLatest && number(analysis.ma5) > 0 ? (latest >= number(analysis.ma5) ? 10 : -10) : 0)
   );
   const volumeAvailable = number(analysis.volumeRatio) > 0;
   const volumePassed =
@@ -577,7 +578,7 @@ export function stockReviewFromPayload(
     qualification.riskVetoPassed !== false && risks.length === 0;
   const supportPassed = isSearchOnlyAsset
     ? true
-    : support
+    : support && hasValidLatest
       ? latest >= support
       : Boolean(analysis.heldSupport);
   const federation = payload?.dataFederation || {};
@@ -627,26 +628,26 @@ export function stockReviewFromPayload(
       name: "关键位防守",
       score: supportPassed ? 100 : 20,
       passed: supportPassed,
-      available: !isSearchOnlyAsset && Boolean(support),
+      available: !isSearchOnlyAsset && Boolean(support && hasValidLatest),
       weight: 8,
       source: quoteSource,
       detail: isSearchOnlyAsset
         ? `${assetLabel} 不适用涨停日低点锚定`
-        : support
+        : support && hasValidLatest
         ? `涨停日低点 ${fmt(support, 2)}，现价距离 ${fmt(((latest / support) - 1) * 100)}%`
-        : "近期未识别到可用涨停锚点"
+        : "近期未识别到可用涨停锚点或有效现价"
     }),
     factor({
       id: "avwap",
       name: isSearchOnlyAsset ? "近期均价" : "资金成本",
-      score: avwap ? (latest >= avwap ? 90 : 30) : 45,
-      passed: Boolean(avwap && latest >= avwap),
-      available: Boolean(avwap),
+      score: avwap && hasValidLatest ? (latest >= avwap ? 90 : 30) : 45,
+      passed: Boolean(avwap && hasValidLatest && latest >= avwap),
+      available: Boolean(avwap && hasValidLatest),
       weight: 6,
       source: quoteSource,
-      detail: avwap
+      detail: avwap && hasValidLatest
         ? `${isSearchOnlyAsset ? "近10日成交均价" : "涨停锚定均价"} ${fmt(avwap, 2)}，现价 ${latest >= avwap ? "位于上方" : "位于下方"}`
-        : "锚定均价暂不可用"
+        : "锚定均价或有效现价暂不可用"
     }),
     factor({
       id: "trend",
@@ -1136,10 +1137,10 @@ export function resolveStockReviewPlanRows(data: StockReviewSnapshot | null | un
   try {
     const matched = readTrendPlans(window.localStorage).plans.filter((item) => item.candidate?.security?.code === code);
     if (!matched.length) return [];
-    const latest = Number(data?.quote?.latest ?? data?.analysis?.quote?.latest);
-    const changePct = Number(data?.quote?.changePct);
-    const quotes = Number.isFinite(latest) && latest > 0
-      ? { [code]: { code, name: data?.quote?.name || data?.security?.name || code, latest, changePct: Number.isFinite(changePct) ? changePct : null } }
+    const latest = nullableNumber(data?.quote?.latest ?? data?.analysis?.quote?.latest);
+    const changePct = nullableNumber(data?.quote?.changePct);
+    const quotes = latest !== null && latest > 0
+      ? { [code]: { code, name: data?.quote?.name || data?.security?.name || code, latest, changePct } }
       : {};
     return reconcilePlansAfterClose(matched, quotes);
   } catch {
@@ -2049,6 +2050,21 @@ function StockReview({
       return {};
     }
   });
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    const sync = () => {
+      try { setMonitorConfigs(loadMonitors().configs); } catch { /* ignore */ }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === STOCK_MONITOR_STORAGE_KEY) sync();
+    };
+    window.addEventListener(STOCK_MONITORS_UPDATED_EVENT, sync);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(STOCK_MONITORS_UPDATED_EVENT, sync);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
   const [quickPlanOpen, setQuickPlanOpen] = useState(false);
   const [planEntryInput, setPlanEntryInput] = useState("");
   const [planStopInput, setPlanStopInput] = useState("");
@@ -2119,6 +2135,13 @@ function StockReview({
       return;
     }
     const round2 = (v: number) => Math.round(v * 100) / 100;
+    const minEntry = round2(Math.max(stop + 0.01, entry * 0.99));
+    const maxEntry = round2(Math.max(minEntry, entry * 1.01));
+    const maxRiskPercent = Math.max(0.5, round2(((maxEntry - stop) / maxEntry) * 100));
+    if (maxRiskPercent > 35) {
+      setPlanDialogError("止损距离超过 35% 上限，请上移止损价后重试");
+      return;
+    }
     const trimmedNote = planNoteInput.trim().slice(0, 120) || "专业复盘转入次日观察";
     const stopPercent = Math.max(1.5, Math.min(20, ((entry - stop) / entry) * 100));
     const res = saveQuickObservationPlan(window.localStorage, {
@@ -2137,13 +2160,6 @@ function StockReview({
     }
     const read = readTrendPlans(window.localStorage);
     if (!read.error && read.plans.length > 0) {
-      const minEntry = round2(Math.max(stop + 0.01, entry * 0.99));
-      const maxEntry = round2(Math.max(minEntry, entry * 1.01));
-      const maxRiskPercent = Math.max(0.5, round2(((maxEntry - stop) / maxEntry) * 100));
-      if (maxRiskPercent > 35) {
-        setPlanDialogError("止损距离超过 35% 上限，请上移止损价后重试");
-        return;
-      }
       const updated = read.plans.map(plan => {
         if (plan.id !== res.plan.id) return plan;
         const preservedEvidence = (plan.candidate.evidence || []).filter(ev => ev.label !== "驾驶舱观察计划");
@@ -2262,7 +2278,7 @@ function StockReview({
                   {monitorConfigs[stockCode]?.enabled ? "自定义盯盘（已开）" : "自定义盯盘"}
                 </button>
               )}
-              {onAddToT && /^\d{6}$/.test(stockCode) && (
+              {onAddToT && /^\d{6}$/.test(stockCode) && data.security?.assetType !== "convertibleBond" && !/^(?:11[0138]|12[35678]|900|200)\d{3}$/.test(stockCode) && (
                 <button type="button" className="review-link-btn" onClick={() => onAddToT(stockSecurity)}>
                   加入做T助手
                 </button>

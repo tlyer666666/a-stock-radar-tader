@@ -333,18 +333,48 @@ export default function MultiStockCompareView({
     const refreshQuotes = async () => {
       if (busy) return;
       busy = true;
+      const positivePriceKeys = new Set(["latest", "price", "preClose", "open", "high", "low"]);
+      const toFinite = (val: unknown): number | null => {
+        if (typeof val === "number" && Number.isFinite(val)) return val;
+        if (typeof val === "string" && val.trim() !== "" && Number.isFinite(Number(val))) return Number(val);
+        return null;
+      };
       try {
-        await Promise.allSettled(selected.map(async (security) => {
-          const snapshot = await window.stockApi.getQuoteSnapshot(security);
-          if (!active) return;
-          setResults((current) => {
-            const existing = current[security.code];
-            if (!active || !existing?.payload) return current;
+        const settled = await Promise.allSettled(
+          selected.map(async (security) => ({ code: security.code, snapshot: await window.stockApi.getQuoteSnapshot(security) }))
+        );
+        if (!active) return;
+        setResults((current) => {
+          let changed = false;
+          const next = { ...current };
+          for (const entry of settled) {
+            if (entry.status !== "fulfilled") continue;
+            const { code, snapshot } = entry.value;
+            const existing = current[code];
+            if (!existing?.payload) continue;
             const incomingQuote = snapshot?.quote && typeof snapshot.quote === "object" ? snapshot.quote : null;
             const mergedQuote = { ...existing.payload.quote };
             if (incomingQuote) {
+              const incomingLatest = toFinite((incomingQuote as Record<string, unknown>).latest);
+              const hasValidIncomingPrice = incomingLatest !== null && incomingLatest > 0;
+              const missing = new Set(
+                Array.isArray((incomingQuote as { missingFields?: unknown[] }).missingFields)
+                  ? ((incomingQuote as { missingFields?: unknown[] }).missingFields || []).map(String)
+                  : []
+              );
               for (const [k, v] of Object.entries(incomingQuote)) {
-                if (v === null || v === undefined) continue;
+                if (positivePriceKeys.has(k)) {
+                  const numVal = toFinite(v);
+                  if (numVal === null || numVal <= 0 || missing.has(k)) continue;
+                  (mergedQuote as Record<string, unknown>)[k] = numVal;
+                  continue;
+                }
+                if (v === null || v === undefined || missing.has(k)) {
+                  if (hasValidIncomingPrice && (k === "changePct" || k === "change")) {
+                    (mergedQuote as Record<string, unknown>)[k] = null;
+                  }
+                  continue;
+                }
                 if (k === "industry") {
                   const text = String(v).trim();
                   if (!text || text === "未分类") continue;
@@ -352,20 +382,19 @@ export default function MultiStockCompareView({
                 (mergedQuote as Record<string, unknown>)[k] = v;
               }
             }
-            return {
-              ...current,
-              [security.code]: {
-                ...existing,
-                payload: {
-                  ...existing.payload,
-                  quote: mergedQuote,
-                  actualProvider: snapshot?.actualProvider || existing.payload.actualProvider || "",
-                  updatedAt: snapshot?.updatedAt || new Date().toISOString()
-                }
+            changed = true;
+            next[code] = {
+              ...existing,
+              payload: {
+                ...existing.payload,
+                quote: mergedQuote,
+                actualProvider: snapshot?.actualProvider || existing.payload.actualProvider || "",
+                updatedAt: snapshot?.updatedAt || new Date().toISOString()
               }
             };
-          });
-        }));
+          }
+          return changed ? next : current;
+        });
       } finally {
         busy = false;
       }

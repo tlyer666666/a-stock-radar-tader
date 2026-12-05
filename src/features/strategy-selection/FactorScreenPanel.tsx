@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Filter, MessagesSquare, Play } from "lucide-react";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
 import type { QuickPlanTarget } from "../../components/QuickPlanModal";
@@ -101,47 +101,58 @@ function PickRow({
 
 /** 多因子选股面板：点按钮才计算（要读全市场报表和行情，首次约 10–30 秒）。 */
 /** 选股一次要十几秒：结果留在模块里，点开个股再返回、或切走再回来时不用重跑。 */
-const factorCache: { strategyId: string; result: FactorScreenResult | null } = { strategyId: "quality_value", result: null };
+type FactorStore = { strategyId: string; result: FactorScreenResult | null; busy: boolean; error: string; seq: number };
+const factorCache: FactorStore = { strategyId: "quality_value", result: null, busy: false, error: "", seq: 0 };
+const factorListeners = new Set<() => void>();
+const notifyFactorListeners = () => { factorListeners.forEach(fn => fn()); };
 
 export default function FactorScreenPanel({ onOpen }: { onOpen?: ((security: Security) => void) | undefined }) {
   const api = typeof window === "undefined" ? undefined : window.stockApi?.screenFactors;
   const cockpit = useCockpitAdd();
-  const [strategyId, setStrategyIdState] = useState<string>(factorCache.strategyId);
-  const [result, setResultState] = useState<FactorScreenResult | null>(factorCache.result);
-  const setStrategyId = (value: string) => { factorCache.strategyId = value; setStrategyIdState(value); };
-  const setResult = (value: FactorScreenResult | null) => { factorCache.result = value; setResultState(value); };
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const mountedRef = useRef(true);
-  const seqRef = useRef(0);
+  const [, bump] = useState(0);
   useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    const sync = () => bump(v => v + 1);
+    factorListeners.add(sync);
+    return () => { factorListeners.delete(sync); };
   }, []);
+  const { strategyId, result, busy, error } = factorCache;
+  const setStrategyId = (value: string) => { factorCache.strategyId = value; notifyFactorListeners(); };
   const run = useCallback(() => {
     if (typeof api !== "function") return;
-    const seq = ++seqRef.current;
-    setBusy(true); setError("");
-    void api({ strategyId, top: 20 }).then(next => {
-      if (!mountedRef.current || seq !== seqRef.current) return;
-      setResult(next);
+    const seq = ++factorCache.seq;
+    const targetStrategy = factorCache.strategyId;
+    factorCache.busy = true;
+    factorCache.error = "";
+    notifyFactorListeners();
+    void api({ strategyId: targetStrategy, top: 20 }).then(next => {
+      if (seq !== factorCache.seq) return;
+      factorCache.result = next;
     }).catch(reason => {
-      if (!mountedRef.current || seq !== seqRef.current) return;
-      setError(userErrorText(reason, "多因子选股失败"));
+      if (seq !== factorCache.seq) return;
+      factorCache.error = userErrorText(reason, "多因子选股失败");
     }).finally(() => {
-      if (mountedRef.current && seq === seqRef.current) setBusy(false);
+      if (seq === factorCache.seq) {
+        factorCache.busy = false;
+        notifyFactorListeners();
+      }
     });
-  }, [api, strategyId]);
+  }, [api]);
   if (typeof api !== "function") return <section className="panel factor-screen" aria-label="多因子选股"><div className="strategy-stock-empty"><Filter size={28} /><b>多因子选股需要在桌面版使用</b></div></section>;
   const option = FACTOR_STRATEGY_OPTIONS.find(item => item.id === strategyId);
+  const showingStaleStrategy = Boolean(result && result.strategy?.id && result.strategy.id !== strategyId);
   return <section className="panel factor-screen" aria-label="多因子选股">
     <header className="etf-rotation-head">
       <b><Filter size={14} /> 多因子选股</b>
       <small>用最新一期业绩、估值和近 60 日量价给全市场打分，和按形态选的「策略选股」互补。</small>
       <label>策略<select value={strategyId} disabled={busy} onChange={event => setStrategyId(event.target.value)}>{FACTOR_STRATEGY_OPTIONS.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <span className="factor-screen-hint">{option?.summary}</span>
-      <button type="button" className="primary-btn" disabled={busy} onClick={run}><Play size={14} />{busy ? "选股中…（首次约半分钟）" : result ? "重新选股" : "开始选股"}</button>
+      <button type="button" className="primary-btn" disabled={busy} onClick={run}><Play size={14} />{busy ? "选股中…（首次约半分钟）" : result && !showingStaleStrategy ? "重新选股" : "开始选股"}</button>
     </header>
+    {showingStaleStrategy && !busy && (
+      <div className="holdings-quick-bar" role="status">
+        <span>当前下方仍是「<b>{result!.strategy.name}</b>」的上次结果，点右上角「开始选股」计算「<b>{option?.name || strategyId}</b>」。</span>
+      </div>
+    )}
     {error && <div className="test-result fail" role="alert"><span />{error}</div>}
     {!result && !error && (
       <div className="strategy-stock-empty factor-screen-empty" role="status">

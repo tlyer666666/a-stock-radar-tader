@@ -108,7 +108,9 @@ function prepareDataset(dataset, to) {
       }
       return { security, rawRows, adjustedRows, statusHistory,
         priceLimitsVerified: dataset.sourceClass === "synthetic" || dataset.priceLimitEvidence === "official",
-        rawByDate: new Map(rawRows.map(row => [row.date, row])), adjustedByDate: new Map(adjustedRows.map(row => [row.date, row])) };
+        rawByDate: new Map(rawRows.map(row => [row.date, row])),
+        adjustedByDate: new Map(adjustedRows.map(row => [row.date, row])),
+        adjustedIndexByDate: new Map(adjustedRows.map((row, idx) => [row.date, idx])) };
     };
     let cutoff = to; let invalidFrom = null; let invalidReason = null;
     for (;;) {
@@ -127,7 +129,7 @@ function prepareDataset(dataset, to) {
         if (!previous || previous >= cutoff) {
           dataErrors.push({ code: security.code, date: invalidFrom, reason: invalidReason });
           return { security, rawRows: [], adjustedRows: [], statusHistory: [], invalidFrom,
-            priceLimitsVerified: false, rawByDate: new Map(), adjustedByDate: new Map() };
+            priceLimitsVerified: false, rawByDate: new Map(), adjustedByDate: new Map(), adjustedIndexByDate: new Map() };
         }
         cutoff = previous;
       }
@@ -242,9 +244,15 @@ function evaluateSample(stock, candidate, signalIndex, calendar, execution) {
     }
     worst = Math.min(worst, (row.low / entryPrice - 1) * 100);
     sample.maxAdverseExcursionPercent = round(worst);
-    const currentIndex = stock.adjustedRows.findIndex(bar => bar.date === date);
-    const recent = stock.adjustedRows.slice(currentIndex - 19, currentIndex + 1);
-    const ma20 = recent.length === 20 ? recent.reduce((sum, bar) => sum + bar.close, 0) / 20 * factor : null;
+    const currentIndex = stock.adjustedIndexByDate
+      ? (stock.adjustedIndexByDate.get(date) ?? -1)
+      : stock.adjustedRows.findIndex(bar => bar.date === date);
+    let ma20 = null;
+    if (currentIndex >= 19) {
+      let sum = 0;
+      for (let k = currentIndex - 19; k <= currentIndex; k++) sum += stock.adjustedRows[k].close;
+      ma20 = (sum / 20) * factor;
+    }
     if (!ma20) return finish("unresolved", "missing_exit_ma20", date);
     const below = row.close < ma20;
     if (row.close < plan.stop) exitReason ||= "close_below_frozen_stop";
@@ -276,6 +284,9 @@ function evaluatePeriod(prepared, from, to, options, execution, account) {
   const calendar = prepared.calendar.filter(date => date <= to);
   const lookback = STRATEGY_LIBRARY.find(entry => entry.id === options.strategyId)?.marketCalendarLookback ?? 65;
   const benchmarkDates = new Set(prepared.benchmarkRows.map(row => row.date));
+  const rawCursors = new Int32Array(prepared.securities.length);
+  const adjCursors = new Int32Array(prepared.securities.length);
+  let benchCursor = 0;
   const samples = []; const accountSamples = []; const coverage = { evaluations: 0, candidates: 0, watch: 0, excluded: 0, unavailable: 0, reasons: {} };
   for (let index = 0; index < calendar.length; index++) {
     const asOf = calendar[index]; if (asOf < from) continue;
@@ -283,18 +294,31 @@ function evaluatePeriod(prepared, from, to, options, execution, account) {
     // is insufficient: the supplied market calendar is the independent clock.
     const recentSessions = calendar.slice(Math.max(0, index - lookback + 1), index + 1);
     const benchmarkGap = recentSessions.length < lookback || recentSessions.some(date => !benchmarkDates.has(date));
-    const benchmarkRows = prepared.benchmarkRows.filter(row => row.date <= asOf);
-    for (const stock of prepared.securities) {
+    while (benchCursor < prepared.benchmarkRows.length && prepared.benchmarkRows[benchCursor].date <= asOf) benchCursor++;
+    const benchmarkRows = prepared.benchmarkRows.slice(0, benchCursor);
+    for (let sIdx = 0; sIdx < prepared.securities.length; sIdx++) {
+      const stock = prepared.securities[sIdx];
       coverage.evaluations++;
       const identity = identityAt(stock, asOf);
       const calendarGap = benchmarkGap || recentSessions.some(date => !stock.rawByDate.has(date) || !stock.adjustedByDate.has(date));
       const alignedSessions = options.strategyId === "classic-v1" ? [] : calendar.slice(Math.max(0, index - 249), index + 1);
       const alignedGap = alignedSessions.some(date => !stock.rawByDate.has(date) || !stock.adjustedByDate.has(date));
-      const outcome = stock.invalidFrom && asOf >= stock.invalidFrom ? { kind: "unavailable", reason: "invalid_security_data" } :
-        identity.listed === false ? { kind: "excluded", reason: "Not listed at signal date" } :
-        calendarGap ? { kind: "unavailable", reason: "market_calendar_gap" } :
-        alignedGap ? { kind: "unavailable", reason: "aligned_market_calendar_gap" } : evaluateTrendStrategy({ security: identity,
-        rawRows: stock.rawRows.filter(row => row.date <= asOf), adjustedRows: stock.adjustedRows.filter(row => row.date <= asOf), benchmarkRows, asOf }, options);
+      let outcome;
+      if (stock.invalidFrom && asOf >= stock.invalidFrom) outcome = { kind: "unavailable", reason: "invalid_security_data" };
+      else if (identity.listed === false) outcome = { kind: "excluded", reason: "Not listed at signal date" };
+      else if (calendarGap) outcome = { kind: "unavailable", reason: "market_calendar_gap" };
+      else if (alignedGap) outcome = { kind: "unavailable", reason: "aligned_market_calendar_gap" };
+      else {
+        while (rawCursors[sIdx] < stock.rawRows.length && stock.rawRows[rawCursors[sIdx]].date <= asOf) rawCursors[sIdx]++;
+        while (adjCursors[sIdx] < stock.adjustedRows.length && stock.adjustedRows[adjCursors[sIdx]].date <= asOf) adjCursors[sIdx]++;
+        outcome = evaluateTrendStrategy({
+          security: identity,
+          rawRows: stock.rawRows.slice(0, rawCursors[sIdx]),
+          adjustedRows: stock.adjustedRows.slice(0, adjCursors[sIdx]),
+          benchmarkRows,
+          asOf
+        }, options);
+      }
       if (outcome.kind !== "candidate") {
         coverage[outcome.kind === "excluded" ? "excluded" : "unavailable"]++;
         coverage.reasons[outcome.reason] = (coverage.reasons[outcome.reason] || 0) + 1;

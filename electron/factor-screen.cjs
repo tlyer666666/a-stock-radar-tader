@@ -15,6 +15,7 @@
  * 这是筛选，不是买卖建议；因子权重是经验设定，没有在本机做过历史回测。
  */
 
+const { intervalPriceBasisIssue } = require("./quant-history-safety.cjs");
 const REPORT_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get";
 const REPORT_COLUMNS = "SECURITY_CODE,SECURITY_NAME_ABBR,REPORTDATE,DATATYPE,BASIC_EPS,YSTZ,SJLTZ,WEIGHTAVG_ROE,XSMLL,BPS,MGJYXJJE,PUBLISHNAME,NOTICE_DATE";
 const REPORT_CACHE_MS = 12 * 3600_000;
@@ -81,17 +82,28 @@ function rawFactors(report, quote) {
 }
 
 /** 量价因子：需要至少 61 根已收盘日线。 */
-function barFactors(rows) {
-  const bars = (Array.isArray(rows) ? rows : []).map(row => ({ date: String(row?.date || "").slice(0, 10), close: num(row?.close), high: num(row?.high) })).filter(row => row.date && row.close !== null && row.close > 0)
-    .sort((a, b) => a.date.localeCompare(b.date));
+function barFactors(rows, code = "", name = "") {
+  const byDate = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const date = String(row?.date || "").slice(0, 10);
+    const close = num(row?.close);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || close === null || close <= 0) continue;
+    byDate.set(date, { ...row, date, close, high: num(row?.high) });
+  }
+  const bars = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
   if (bars.length < 61) return null;
-  const last = bars.at(-1).close;
   const window = bars.slice(-61);
-  const returns = window.slice(-21).slice(1).map((row, index) => row.close / window.slice(-21)[index].close - 1);
+  for (let i = 1; i < window.length; i += 1) {
+    const issue = intervalPriceBasisIssue(window, i, i, code, name);
+    if (issue && issue.source !== "unexplained_price_discontinuity") return null;
+  }
+  const last = window.at(-1).close;
+  const tail21 = window.slice(-21);
+  const returns = tail21.slice(1).map((row, index) => row.close / tail21[index].close - 1);
   const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
   const vol = Math.sqrt(returns.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, returns.length - 1)) * 100;
   const high = Math.max(...window.map(row => (row.high !== null && row.high > 0 ? row.high : row.close)));
-  return { momentum60: (last / window[0].close - 1) * 100, lowVol: vol, oversold: (last / high - 1) * 100, asOf: bars.at(-1).date };
+  return { momentum60: (last / window[0].close - 1) * 100, lowVol: vol, oversold: (last / high - 1) * 100, asOf: window.at(-1).date };
 }
 
 /** 百分位打分：返回 code → { 因子: 0–100 }。并列取平均名次；单样本统一给 50 分避免方向不对称。 */
@@ -232,7 +244,7 @@ async function runScreen({ universe, strategy, top = 20, loadBars, nowMs = null,
       if (signal?.aborted) break;
       const item = queue.shift();
       let facts = null;
-      try { facts = barFactors(await loadBars(item)); } catch (error) { if (signal?.aborted || error?.name === "AbortError") break; facts = null; }
+      try { facts = barFactors(await loadBars(item), item.code, item.name); } catch (error) { if (signal?.aborted || error?.name === "AbortError") break; facts = null; }
       if (facts) { Object.assign(item.factors, { momentum60: facts.momentum60, lowVol: facts.lowVol, oversold: facts.oversold }); item.barsAsOf = facts.asOf; }
       else barsFailed += 1;
     }
@@ -355,7 +367,7 @@ function createFactorScreen({ fetchJson, readQuotes, loadBars, now = () => Date.
           const byCode = new Map();
           for (const row of rows) {
             const code = String(row?.SECURITY_CODE || "");
-            if (!/^(?:00|30|60|68|43|83|87|92)\d{4}$/.test(code)) continue;
+            if (!/^(?:00|30|60|68|43|83|87|88|92)\d{4}$/.test(code)) continue;
             if (!byCode.has(code)) byCode.set(code, row);
           }
           const usable = [...byCode.values()];

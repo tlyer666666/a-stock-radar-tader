@@ -123,10 +123,14 @@ export default function NotesView({
   </div>;
 }
 
-function useStockLookup(code: string | null) {
+function useStockLookup(code: string | null, knownName?: string) {
   const [stock, setStock] = useState<NoteStock | null>(null);
   useEffect(() => {
     if (!code) { setStock(null); return; }
+    if (knownName && knownName !== code) {
+      setStock({ code, name: knownName, secid: secidOf(code) });
+      return;
+    }
     let cancelled = false;
     setStock({ code, name: code, secid: secidOf(code) });
     void window.stockApi?.search?.(code).then(rows => {
@@ -134,8 +138,10 @@ function useStockLookup(code: string | null) {
       if (!cancelled && hit) setStock({ code, name: hit.name || code, secid: hit.secid || secidOf(code) });
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [code]);
-  return code ? stock?.code === code ? stock : { code, name: code, secid: secidOf(code) } : null;
+  }, [code, knownName]);
+  if (!code) return null;
+  if (knownName && knownName !== code) return { code, name: knownName, secid: secidOf(code) };
+  return stock?.code === code ? stock : { code, name: code, secid: secidOf(code) };
 }
 
 const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
@@ -206,9 +212,8 @@ function Composer({ api, now, knownStocks }: {
   const presets = useMemo(() => presetTimes(now), [now]);
   const codes = ai ? ai.code ? [ai.code] : [] : mentionedStockCodes(text, knownStocks);
   const code = stockChoice ?? (codes.length === 1 ? codes[0]! : "");
-  const stock = useStockLookup(code || null);
   const knownName = knownStocks.find(item => item.code === code && item.name !== code)?.name;
-  const linkedStock = stock && knownName && stock.name === stock.code ? { ...stock, name: knownName } : stock;
+  const linkedStock = useStockLookup(code || null, knownName);
   const localConditions = useMemo(() => parseConditions(text), [text]);
   const conditions = ai ? ai.condition ? [ai.condition] : [] : localConditions;
   const condition = linkedStock ? conditions[conditionChoice ?? (conditions.length === 1 ? 0 : -1)] ?? null : null;

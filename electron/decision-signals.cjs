@@ -15,6 +15,7 @@
  */
 
 const { intervalPriceBasisIssue } = require("./quant-history-safety.cjs");
+const { isOnePriceLimitUpEntry } = require("./price-limit-rules.cjs");
 const ACTIONS = Object.freeze(["buy", "add", "hold", "reduce", "sell", "watch", "avoid"]);
 const ACTION_LABEL = Object.freeze({ buy: "买入", add: "加仓", hold: "持有", reduce: "减仓", sell: "卖出", watch: "观望", avoid: "回避" });
 const BULLISH = new Set(["buy", "add", "hold"]);
@@ -97,8 +98,13 @@ function expiryOf(createdMs, horizon) {
  * 返回 { [天数]: outcome }，前向 K 线不够的天数不返回（下次再评）。
  */
 function evaluateSignal(signal, bars) {
-  const rows = (Array.isArray(bars) ? bars : []).filter(row => row && typeof row.date === "string" && finite(row.close) !== null && row.close > 0)
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const byDate = new Map();
+  for (const row of Array.isArray(bars) ? bars : []) {
+    const date = typeof row?.date === "string" ? row.date.slice(0, 10) : "";
+    if (!date || finite(row.close) === null || row.close <= 0) continue;
+    byDate.set(date, { ...row, date });
+  }
+  const rows = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
   const createdMs = Date.parse(signal.createdAt);
   const created = cnDate(createdMs);
   if (!created) return {};
@@ -141,7 +147,14 @@ function evaluateSignal(signal, bars) {
         out[days] = { status: "unable", reason: "验证期内发生除权除息未复权跳变" };
         continue;
       }
-      const fillIndex = window.findIndex(row => finite(row.low) !== null && row.low > 0 && row.low <= entryHigh);
+      const fillIndex = window.findIndex(row => {
+        if (finite(row.low) === null || !(row.low > 0) || row.low > entryHigh) return false;
+        if (row.volume !== undefined && row.volume !== null && row.volume !== "" && !(finite(row.volume) > 0)) return false;
+        const rowIdx = rows.indexOf(row);
+        const prevClose = rowIdx > 0 ? finite(rows[rowIdx - 1]?.close) : null;
+        if (prevClose !== null && isOnePriceLimitUpEntry(prevClose, row, signal.code || "", signal.name || "")) return false;
+        return true;
+      });
       if (fillIndex === -1) {
         out[days] = { status: "unable", reason: "未回踩到低吸区" };
         continue;
