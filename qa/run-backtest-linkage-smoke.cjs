@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { runBacktest } = require("../electron/services.cjs");
+const { runBacktest, shutdownServiceResources } = require("../electron/services.cjs");
 
 async function main() {
   const startDate = "2025-01-01";
@@ -68,7 +68,9 @@ async function main() {
   }, null, 2)}\n`);
 }
 
-main().catch((error) => {
-  process.stderr.write(`${error?.stack || error}\n`);
-  process.exitCode = 1;
-});
+main()
+  .catch((error) => {
+    process.stderr.write(`${error?.stack || error}\n`);
+    process.exitCode = 1;
+  })
+  .finally(() => shutdownServiceResources());

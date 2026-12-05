@@ -85,6 +85,7 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
   const verified = new Map();
   const activeTempFiles = new Set();
   let writeSequence = 0;
+  let ensuredDir = null;
   let prepared = { asOf: "", quotes: new Map() };
   const stats = { hits: 0, appended: 0, downloads: 0, writeFailures: 0 };
 
@@ -166,7 +167,11 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
     const temp = `${file}.${process.pid}.${++writeSequence}.tmp`;
     activeTempFiles.add(temp);
     try {
-      await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+      const targetDir = path.dirname(file);
+      if (ensuredDir !== targetDir) {
+        await fs.promises.mkdir(targetDir, { recursive: true, mode: 0o700 });
+        ensuredDir = targetDir;
+      }
       await fs.promises.writeFile(
         temp,
         JSON.stringify({
@@ -181,7 +186,17 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
         { mode: 0o600 }
       );
       await renameWithRetryAsync(temp, file);
+      const stat = await fs.promises.stat(file).catch(() => null);
+      if (stat) {
+        rememberVerified(code, {
+          size: stat.size,
+          mtimeMs: stat.mtimeMs,
+          ctimeMs: stat.ctimeMs,
+          lastDate: entry.rows.at(-1)?.date || null
+        });
+      }
     } catch {
+      ensuredDir = null;
       stats.writeFailures += 1;
       await fs.promises.rm(temp, { force: true }).catch(() => {});
     } finally {
@@ -451,6 +466,7 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
   async function clearAllBars() {
     memory.clear();
     verified.clear();
+    ensuredDir = null;
     prepared = { asOf: "", quotes: new Map() };
     stats.hits = 0;
     stats.appended = 0;

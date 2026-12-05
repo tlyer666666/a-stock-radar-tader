@@ -39,23 +39,28 @@ if (process.env.A_STOCK_E2E_USER_DATA) {
   fs.mkdirSync(isolatedUserData, { recursive: true });
   app.setPath("userData", isolatedUserData);
   app.setPath("sessionData", path.join(isolatedUserData, "session"));
-} else {
-  try {
-    migrateLegacyUserData({ userDataDir: app.getPath("userData") });
-  } catch (error) {
-    process.stderr.write(`[userData-migration] ${error instanceof Error ? error.message : String(error)}\n`);
-  }
 }
-try {
-  tightenUserDataPermissions(app.getPath("userData"));
-} catch {
-  // Permission tightening is best-effort and must never block startup.
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (hasSingleInstanceLock) {
+  if (!process.env.A_STOCK_E2E_USER_DATA) {
+    try {
+      migrateLegacyUserData({ userDataDir: app.getPath("userData") });
+    } catch (error) {
+      process.stderr.write(`[userData-migration] ${error instanceof Error ? error.message : String(error)}\n`);
+    }
+  }
+  try {
+    tightenUserDataPermissions(app.getPath("userData"));
+  } catch {
+    // Permission tightening is best-effort and must never block startup.
+  }
 }
 
 // 1.6.49：不再使用 macOS 钥匙串（每次更新重新签名后都会弹登录密码）。
 // 只有本机设置里还留着 1.6.48 写入的钥匙串密文时，这一次启动才访问钥匙串把它们迁回本机加密；
 // 迁完之后的启动都用 Chromium 的模拟钥匙串，不再碰系统钥匙串。
 const keychainMigrationPending = (() => {
+  if (!hasSingleInstanceLock) return false;
   try {
     // 主文件和 .last-good 备份都检查：主文件损坏时会从备份恢复，备份里的钥匙串密文也要能迁回。
     return [
@@ -2305,8 +2310,6 @@ function handleDefaultSessionDownload(event, item, webContents) {
   if (isTrustedSender && url.startsWith("blob:")) return;
   event?.preventDefault?.();
 }
-
-const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
 if (!hasSingleInstanceLock) {
   app.quit();

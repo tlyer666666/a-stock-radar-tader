@@ -67,12 +67,12 @@ export function CockpitAddTrigger({
  * 列表宿主共用一份已加入状态和一个弹窗：每页只读一次计划存储、只注册一组监听，
  * 行内只渲染 CockpitAddTrigger，避免每行各挂一套 usePlannedCodes + QuickPlanModal。
  */
-export function useCockpitAdd(onShowToast?: (message: string) => void): {
+export function useCockpitAdd(onShowToast?: (message: string) => void, active = true): {
   plannedCodes: Set<string>;
   open: (target: QuickPlanTarget) => void;
   modal: ReactNode;
 } {
-  const [plannedCodes, setPlannedCodes] = usePlannedCodes();
+  const [plannedCodes, setPlannedCodes] = usePlannedCodes(active);
   const [target, setTarget] = useState<QuickPlanTarget | null>(null);
   const open = useCallback((next: QuickPlanTarget) => setTarget(next), []);
   const modal = <QuickPlanModal

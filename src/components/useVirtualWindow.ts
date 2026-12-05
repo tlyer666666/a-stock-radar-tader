@@ -40,7 +40,7 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
   const safeThreshold = Math.max(0, Math.floor(Number.isFinite(threshold) ? threshold : 80));
   const enabled = safeCount > safeThreshold;
 
-  const [scrollTop, setScrollTop] = useState(0);
+  const [topRowIndex, setTopRowIndex] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT);
   const [atBottom, setAtBottom] = useState(false);
   const prevCountRef = useRef(safeCount);
@@ -53,13 +53,13 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
     if (node) {
       node.scrollTop = 0;
     }
-    setScrollTop(0);
+    setTopRowIndex(0);
     setAtBottom(false);
   }, [resetKey, containerRef]);
 
   useEffect(() => {
     if (!enabled) {
-      setScrollTop(0);
+      setTopRowIndex(0);
       setAtBottom(false);
       return undefined;
     }
@@ -70,7 +70,8 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
       const nextHeight = node.clientHeight > 0 ? node.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
       setViewportHeight(prev => (prev === nextHeight ? prev : nextHeight));
       const nextTop = Math.max(0, node.scrollTop || 0);
-      setScrollTop(prev => (prev === nextTop ? prev : nextTop));
+      const nextRow = Math.floor(nextTop / safeRowHeight);
+      setTopRowIndex(prev => (prev === nextRow ? prev : nextRow));
       const nextBottom = node.scrollHeight > nextHeight + 2 && nextTop + nextHeight >= node.scrollHeight - 2;
       setAtBottom(prev => (prev === nextBottom ? prev : nextBottom));
     };
@@ -80,7 +81,7 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [enabled, containerRef]);
+  }, [enabled, containerRef, safeRowHeight]);
 
   useEffect(() => {
     const prevCount = prevCountRef.current;
@@ -98,7 +99,8 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
       const nextHeight = node.clientHeight > 0 ? node.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
       setViewportHeight(prev => (prev === nextHeight ? prev : nextHeight));
       const nextTop = Math.max(0, node.scrollTop || 0);
-      setScrollTop(prev => (prev === nextTop ? prev : nextTop));
+      const nextRow = Math.floor(nextTop / safeRowHeight);
+      setTopRowIndex(prev => (prev === nextRow ? prev : nextRow));
       const nextBottom = node.scrollHeight > nextHeight + 2 && nextTop + nextHeight >= node.scrollHeight - 2;
       setAtBottom(prev => (prev === nextBottom ? prev : nextBottom));
     };
@@ -113,19 +115,21 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
     const nextHeight = node.clientHeight > 0 ? node.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
     setViewportHeight(prev => (prev === nextHeight ? prev : nextHeight));
     const nextTop = Math.max(0, node.scrollTop || 0);
-    setScrollTop(prev => (prev === nextTop ? prev : nextTop));
+    const nextRow = Math.floor(nextTop / safeRowHeight);
+    setTopRowIndex(prev => (prev === nextRow ? prev : nextRow));
     return undefined;
-  }, [enabled, safeCount, containerRef]);
+  }, [enabled, safeCount, containerRef, safeRowHeight]);
 
   const onScroll = useCallback((event: UIEvent<HTMLElement>) => {
     const target = event.currentTarget;
     const nextTop = Math.max(0, target.scrollTop || 0);
     const nextHeight = target.clientHeight > 0 ? target.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
+    const nextRow = Math.floor(nextTop / safeRowHeight);
     const nextBottom = target.scrollHeight > nextHeight + 2 && nextTop + nextHeight >= target.scrollHeight - 2;
-    setScrollTop(prev => (prev === nextTop ? prev : nextTop));
+    setTopRowIndex(prev => (prev === nextRow ? prev : nextRow));
     setViewportHeight(prev => (prev === nextHeight ? prev : nextHeight));
     setAtBottom(prev => (prev === nextBottom ? prev : nextBottom));
-  }, []);
+  }, [safeRowHeight]);
 
   const totalHeight = safeCount * safeRowHeight;
   if (!enabled) {
@@ -142,17 +146,17 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
 
   const countChanged = prevCountRef.current !== safeCount;
   const resetChanged = prevResetKeyRef.current !== resetKey;
-  const maxScrollTop = Math.max(0, totalHeight - viewportHeight);
-  const effectiveScrollTop = resetChanged ? 0 : Math.min(scrollTop, maxScrollTop);
+  const maxTopRow = Math.floor(Math.max(0, totalHeight - viewportHeight) / safeRowHeight);
+  const effectiveTopRow = resetChanged ? 0 : Math.min(topRowIndex, maxTopRow);
   const effectiveAtBottom = countChanged || resetChanged ? false : atBottom;
   const visibleRows = Math.max(1, Math.ceil(viewportHeight / safeRowHeight));
   const rawStart = effectiveAtBottom
     ? safeCount - visibleRows - safeOverscan
-    : Math.floor(effectiveScrollTop / safeRowHeight) - safeOverscan;
+    : effectiveTopRow - safeOverscan;
   const startIndex = Math.max(0, Math.min(safeCount, rawStart));
   const rawEnd = effectiveAtBottom
     ? safeCount
-    : Math.floor(effectiveScrollTop / safeRowHeight) + visibleRows + safeOverscan;
+    : effectiveTopRow + visibleRows + safeOverscan;
   const endIndex = Math.max(startIndex, Math.min(safeCount, rawEnd));
 
   return {

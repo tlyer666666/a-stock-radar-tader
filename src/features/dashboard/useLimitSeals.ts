@@ -33,6 +33,7 @@ export function useLimitSeals(codes: string[], { owner, enabled = true, withHist
       setLastTickAt(Number(tick.atMs) || Date.now());
     });
     const renew = (first: boolean) => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void api.subscribeLimitSeals!({ owner, codes: list, withHistory: first && withHistory }).then(result => {
         if (!alive || !first) return;
         const items = Array.isArray(result?.items) ? result.items.filter(item => wanted.has(item.code)) : [];
@@ -60,10 +61,24 @@ export function useLimitSeals(codes: string[], { owner, enabled = true, withHist
         if (items.length) setLastTickAt(Date.now());
       }).catch(() => undefined);
     };
-    renew(true);
-    const stop = startVisibleInterval(() => renew(false), 10_000, { resumeOnVisible: true });
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && document.hidden) {
+        void api.subscribeLimitSeals!({ owner, active: false }).catch(() => undefined);
+      }
+    };
+    const canListenVis = typeof document !== "undefined" && typeof document.addEventListener === "function";
+    if (canListenVis) document.addEventListener("visibilitychange", onVisibility);
+    let initialLoaded = false;
+    const ensureInitialOrRenew = () => {
+      const first = !initialLoaded;
+      initialLoaded = true;
+      renew(first);
+    };
+    if (typeof document === "undefined" || !document.hidden) ensureInitialOrRenew();
+    const stop = startVisibleInterval(ensureInitialOrRenew, 10_000, { resumeOnVisible: true });
     return () => {
       alive = false;
+      if (canListenVis) document.removeEventListener("visibilitychange", onVisibility);
       unlisten();
       stop();
       void api.subscribeLimitSeals!({ owner, active: false }).catch(() => undefined);

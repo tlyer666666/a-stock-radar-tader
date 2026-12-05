@@ -216,8 +216,7 @@ export function useMarketWorkspaceFeed({
         trigger === "auto" &&
         prev.dataDate === nextMeta.dataDate &&
         prev.count === nextMeta.count &&
-        prev.providers.join(",") === nextMeta.providers.join(",") &&
-        (!responseFetchedAt || prev.fetchedAt === responseFetchedAt)
+        prev.providers.join(",") === nextMeta.providers.join(",")
       ) {
         return prev;
       }

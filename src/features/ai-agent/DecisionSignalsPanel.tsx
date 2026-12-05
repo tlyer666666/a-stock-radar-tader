@@ -223,13 +223,19 @@ export function resetDecisionSignalsCache() {
 }
 
 /** AI 建议页：读取建议池，点进个股再返回直接恢复筛选与列表，60 秒内不重复做全量事后核对（手动点「核对最新结果」始终核对）。 */
-export default function DecisionSignalsPanel({ onOpenStock }: { onOpenStock?: ((security: Security) => void) | undefined }) {
+export default function DecisionSignalsPanel({
+  onOpenStock,
+  active = true
+}: {
+  onOpenStock?: ((security: Security) => void) | undefined;
+  active?: boolean | undefined;
+}) {
   const api = typeof window === "undefined" ? undefined : window.stockApi?.ai?.agent;
   const [data, setDataState] = useState<DecisionSignalList>(() => signalsCache.data);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [filter, setFilterState] = useState<"" | SignalStatus>(() => signalsCache.filter);
-  const cockpit = useCockpitAdd();
+  const cockpit = useCockpitAdd(undefined, active);
   const mountedRef = useRef(true);
   const seqRef = useRef(0);
   // 操作（反馈、关闭、删除）用自己的计数：不能让它把正在进行的「核对」判成过期，否则按钮会一直停在「核对中…」。

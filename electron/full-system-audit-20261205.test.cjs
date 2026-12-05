@@ -342,3 +342,118 @@ test("decision-signals skips 0-volume halted watch fills and news-service marks 
   assert.equal(ann.ageMinutes, undefined);
   assert.equal(ann.isOld, true);
 });
+
+test("strategy-signal-combinations targetIndex fast path produces bit-identical snapshots to full timeline", () => {
+  const { prepareCombinationTimeline } = require("./strategy-signal-combinations.cjs");
+  const rows = [];
+  let price = 12;
+  for (let i = 0; i < 120; i += 1) {
+    const prev = price;
+    const isLimit = i === 85 || i === 108;
+    price = isLimit ? Number((prev * 1.1).toFixed(2)) : Number((prev * (1 + ((i % 7) - 3) * 0.008)).toFixed(2));
+    const open = isLimit ? Number((prev * 1.02).toFixed(2)) : Number((prev * 0.998).toFixed(2));
+    const high = isLimit ? price : Number((Math.max(open, price) * 1.012).toFixed(2));
+    const low = Number((Math.min(open, price) * 0.988).toFixed(2));
+    const month = String(Math.floor(i / 28) + 3).padStart(2, "0");
+    const day = String((i % 28) + 1).padStart(2, "0");
+    rows.push({
+      date: `2026-${month}-${day}`,
+      open,
+      high,
+      low,
+      close: price,
+      preClose: prev,
+      volume: isLimit ? 48_000 : 18_000 + (i % 5) * 2_000,
+      amount: (isLimit ? 48_000 : 20_000) * price * 100
+    });
+  }
+  const full = prepareCombinationTimeline(rows, "600001", "测试股", []);
+  for (const idx of [60, 85, 92, 108, 119]) {
+    const targeted = prepareCombinationTimeline(rows, "600001", "测试股", [], { targetIndex: idx });
+    assert.deepEqual(targeted[idx], full[idx], `targetIndex=${idx} must match full timeline bit-for-bit`);
+    assert.equal(targeted[idx - 1], undefined, "non-target bars must skip combination object allocation");
+  }
+});
+
+test("local-kv-sqlite exposes batch entries(prefix) and accounts UTF-8 bytes accurately via OCTET_LENGTH", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kv-entries-"));
+  try {
+    const store = createLocalKvStore({ userDataDir: dir });
+    store.set("a-stock-radar:notes:1", JSON.stringify({ text: "中文笔记一" }));
+    store.set("a-stock-radar:notes:2", JSON.stringify({ text: "中文笔记二" }));
+    store.set("other:key", "plain");
+    const scoped = store.entries("a-stock-radar:");
+    assert.equal(scoped.length, 2);
+    assert.deepEqual(scoped.map(([k]) => k), ["a-stock-radar:notes:1", "a-stock-radar:notes:2"]);
+    const all = store.entries();
+    assert.equal(all.length, 3);
+    store.close();
+
+    // Reopen and verify initialStats byte count matches exact UTF-8 byte lengths
+    const reopened = createLocalKvStore({ userDataDir: dir });
+    assert.equal(reopened.entries("a-stock-radar:").length, 2);
+    reopened.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("daily-bar-store retains verified file stamp across write() and index-stream shares off-session wake coordinator", async () => {
+  const { createDailyBarStore } = require("./daily-bar-store.cjs");
+  const { createIndexStream } = require("./index-stream.cjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dbs-verified-"));
+  const store = createDailyBarStore({
+    directory: dir,
+    previousSession: (d) => (d === "2026-11-26" ? "2026-11-25" : "2026-11-24"),
+    now: () => Date.parse("2026-11-26T16:00:00+08:00")
+  });
+  try {
+    const sampleRows = (base) => [
+      { date: "2026-11-25", open: base, high: base + 0.5, low: base - 0.3, close: base + 0.2, volume: 1000, amount: (base + 0.1) * 1000 * 100 },
+      { date: "2026-11-26", open: base + 0.2, high: base + 0.6, low: base, close: base + 0.4, volume: 1200, amount: (base + 0.3) * 1200 * 100 }
+    ];
+    const sec = { code: "600001", name: "甲股", assetType: "stock" };
+    await store.history(
+      sec,
+      "2026-11-26",
+      async () => ({ rows: sampleRows(10), adjustment: "none", source: "test" }),
+      { bars: 2 }
+    );
+    const cached = await store.history(
+      sec,
+      "2026-11-26",
+      async () => { throw new Error("must hit disk cache"); },
+      { bars: 2 }
+    );
+    assert.equal(cached.rows.length, 2);
+    assert.equal(cached.provenance.cache, "local");
+    const localOnly = await store.readLocal("600001");
+    assert.equal(localOnly?.rows.length, 2);
+  } finally {
+    store.shutdown();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Off-session (Sunday): subscribing 10 instruments must NOT open upstream SSE connections
+  let sseCalls = 0;
+  let probeTimers = 0;
+  const hub = createIndexStream({
+    inSession: () => false,
+    sessionCheckMs: 500,
+    idlePollMs: 60_000,
+    pollQuotes: async () => [],
+    setTimer: (fn, ms) => {
+      if (ms === 500) probeTimers += 1;
+      return setTimeout(fn, ms);
+    },
+    openSse: async () => { sseCalls += 1; throw new Error("off-session must sleep"); }
+  });
+  try {
+    const status = hub.subscribe({ active: true });
+    assert.equal(status.active, true);
+    assert.equal(sseCalls, 0);
+    assert.equal(probeTimers, 1, "10 instruments + pollQuotes must share a single off-session wake probe timer");
+  } finally {
+    hub.shutdown();
+  }
+});

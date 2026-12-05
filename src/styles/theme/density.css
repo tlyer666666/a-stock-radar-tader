@@ -52,10 +52,13 @@
 :root .terminal-shell .limit-analysis-row { display: grid; align-items: center; height: var(--terminal-row-h); min-height: var(--terminal-row-h); border-bottom: 1px solid var(--line-1); }
 /* Grid rows can skip offscreen paint. Native table rows keep their shared
    column layout: per-row containment can misalign cells after scrolling. */
-:root .terminal-shell .compact-limit-grid > .limit-analysis-row:not(.limit-analysis-head):not([aria-selected="true"]),
-:root .terminal-shell .holdings-table .tr:not(.th) {
+:root .terminal-shell .compact-limit-grid > .limit-analysis-row:not(.limit-analysis-head):not([aria-selected="true"]) {
   content-visibility: auto;
   contain-intrinsic-size: auto var(--terminal-row-h);
+}
+:root .terminal-shell .holdings-table .tr:not(.th) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }
 :root .terminal-shell .limit-analysis-row > div { min-width: 0; padding: 2px 7px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 :root .terminal-shell .limit-analysis-row > .num { text-align: right; }
@@ -115,7 +118,8 @@
 :root .terminal-shell .strategy-stock-pagination > span { margin-right: auto; color: var(--ink-2); }
 :root .terminal-shell .strategy-stock-pagination > button { min-height: 26px; font-size: var(--fs-xs); }
 
-body[data-standalone-review] { margin: 0; padding: 12px; color: var(--ink-1); background: var(--page); font-family: var(--font-sans); }
+html body[data-standalone-review],
+body[data-standalone-review] { margin: 0; min-width: 0; min-height: 0; padding: 12px; color: var(--ink-1); background: var(--page); font-family: var(--font-sans); }
 body[data-standalone-review] #root { min-height: calc(100dvh - 24px); }
 
 /* Rule selection uses quote columns only; keep dates visible at compact widths. */

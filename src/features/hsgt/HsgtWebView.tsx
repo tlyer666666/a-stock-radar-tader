@@ -175,7 +175,7 @@ export default function HsgtWebView({ onOpenStock }: { onOpenStock?: ((code: str
     <p className="empty-inline">沪深港通网页只在桌面版里打开（浏览器预览不嵌入同花顺网页）。</p>
   </div>;
 
-  const detectedStockCode = (state as (ThsWebState & { detectedStockCode?: string | null }) | null)?.detectedStockCode || "";
+  const detectedStockCode = state?.detectedStockCode || "";
 
   return <div className="hsgt-workspace">
     <div className="page-heading">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownRight, ArrowLeftRight, ArrowUpRight, MessagesSquare, Plus, RefreshCw } from "lucide-react";
 import type {
   MarketFundFlowItem,
@@ -42,7 +42,7 @@ function sourceBadgeLabel(source: string | undefined): string {
 }
 
 /** 同花顺风格「资金流向」：全 A 超大/大/中/小单主力结构 + 行业/概念/个股净流入与净流出双栏对比。 */
-export default function MarketFundFlowCard({
+function MarketFundFlowCard({
   live,
   syncNonce = 0,
   holdingCodes,
@@ -387,3 +387,5 @@ export default function MarketFundFlowCard({
     </section>
   );
 }
+
+export default memo(MarketFundFlowCard);

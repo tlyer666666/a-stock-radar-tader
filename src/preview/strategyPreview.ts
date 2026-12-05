@@ -474,7 +474,7 @@ export function createPreviewStrategyMethods(): PreviewStrategyApi {
     },
     async getStrategyLeaderboard(options?: { refresh?: boolean; statusOnly?: boolean; cachedOnly?: boolean }) {
       if (options?.statusOnly === true) {
-        return { statusOnly: true, progress: { active: false } } as never;
+        return { statusOnly: true, progress: { active: false }, horizons: [5, 10, 20], strategies: [] };
       }
       const rows = [
         ["weak_to_strong", "弱转强修复", "repair", false, [[247, 138, 78.5, 4.82, 3.88, 1.36], [230, 118, 71.3, 6.9, 5.4, 1.02], [198, 96, 66.4, 8.2, 6.1, 0.88]], "strong"],

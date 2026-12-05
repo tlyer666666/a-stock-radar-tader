@@ -66,7 +66,22 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
   const lessonsCache = new Map();    // beforeDate → { at, value }：错题教训只取决于日期，与模型无关，一轮打分只算一次
   const lessonsInFlight = new Map(); // beforeDate → { gen, promise }：并发请求复用同一次后验计算
   let lessonsGeneration = 0;
-  const invalidateLessonsCache = () => {
+  const invalidateLessonsCache = (writtenAsOfDate = "") => {
+    const written = String(writtenAsOfDate || "");
+    if (/^\d{4}-\d{2}-\d{2}$/.test(written)) {
+      let evictedInFlight = false;
+      for (const cacheKey of [...lessonsCache.keys()]) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(cacheKey) || written < cacheKey) lessonsCache.delete(cacheKey);
+      }
+      for (const cacheKey of [...lessonsInFlight.keys()]) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(cacheKey) || written < cacheKey) {
+          lessonsInFlight.delete(cacheKey);
+          evictedInFlight = true;
+        }
+      }
+      if (evictedInFlight) lessonsGeneration += 1;
+      return;
+    }
     lessonsGeneration += 1;
     lessonsCache.clear();
     lessonsInFlight.clear();
@@ -81,7 +96,7 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
     runtime.checkpoint();
     const entries = [{ key, kind, savedAt: new Date(now()).toISOString(), value }, ...readEntries().filter(entry => entry.key !== key)].slice(0, MAX_CACHE_ENTRIES);
     memo = entries;
-    if (kind === "rank" || kind === "custom") invalidateLessonsCache();
+    if (kind === "rank" || kind === "custom") invalidateLessonsCache(value?.asOfDate);
     try { store?.write?.({ version: 1, entries }); } catch { /* 缓存写失败不影响本次结果 */ }
   };
   // 当前分析框架（短线涨停 / 技术面综合 / 自定义）；打分、点评都按它先算基础分。
@@ -114,32 +129,59 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
   };
 
   const marketWaitMs = Math.max(10, Number(marketTimeoutMs) || 8000);
+  const MARKET_CONTEXT_TTL_MS = 15_000;
+  let marketContextCache = { at: 0, value: null };
+  let marketContextFlight = null;
+  function loadSharedMarketContext() {
+    const currentMs = now();
+    if (marketContextCache.value && currentMs - marketContextCache.at >= 0 && currentMs - marketContextCache.at < MARKET_CONTEXT_TTL_MS) {
+      return Promise.resolve(marketContextCache.value);
+    }
+    if (marketContextFlight) return marketContextFlight;
+    const childController = new AbortController();
+    let timer;
+    const pending = Promise.race([
+      Promise.resolve().then(() => sharedRuntime.track(() => loadMarket({ signal: childController.signal }))),
+      new Promise(resolve => {
+        timer = setTimeout(() => {
+          childController.abort(Object.assign(new Error("市场背景读取超时"), { name: "TimeoutError", code: "ETIMEDOUT" }));
+          resolve(null);
+        }, marketWaitMs);
+        timer.unref?.();
+      })
+    ]).then(value => {
+      if (value) marketContextCache = { at: now(), value };
+      return value ?? null;
+    }, () => null).finally(() => {
+      clearTimeout(timer);
+      if (marketContextFlight === pending) marketContextFlight = null;
+    });
+    marketContextFlight = pending;
+    return pending;
+  }
   async function marketContext() {
     const parentSignal = runtime.signal();
-    const childController = new AbortController();
-    const onParentAbort = () => childController.abort(parentSignal?.reason ?? new DOMException("任务已取消", "AbortError"));
-    if (parentSignal) {
-      if (parentSignal.aborted) onParentAbort();
-      else parentSignal.addEventListener("abort", onParentAbort, { once: true });
+    if (parentSignal?.aborted) {
+      runtime.checkpoint();
+      return null;
     }
-    let timer;
+    let removeAbort = null;
     try {
-      const load = runtime.track(() => loadMarket({ signal: childController.signal }));
-      load.catch(() => {});
-      return await Promise.race([
-        load,
-        new Promise(resolve => {
-          timer = setTimeout(() => {
-            childController.abort(Object.assign(new Error("市场背景读取超时"), { name: "TimeoutError", code: "ETIMEDOUT" }));
-            resolve(null);
-          }, marketWaitMs);
-          timer.unref?.();
+      const value = await Promise.race([
+        loadSharedMarketContext(),
+        new Promise((_, reject) => {
+          if (!parentSignal) return;
+          const onAbort = () => reject(parentSignal.reason ?? new DOMException("任务已取消", "AbortError"));
+          parentSignal.addEventListener("abort", onAbort, { once: true });
+          removeAbort = () => parentSignal.removeEventListener("abort", onAbort);
         })
       ]);
-    } catch { runtime.checkpoint(); return null; }
-    finally {
-      clearTimeout(timer);
-      parentSignal?.removeEventListener("abort", onParentAbort);
+      return value;
+    } catch {
+      runtime.checkpoint();
+      return null;
+    } finally {
+      removeAbort?.();
     }
   }
 
@@ -889,7 +931,11 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
       });
     };
   }
-  service.shutdown = reason => Promise.allSettled([runtime.shutdown(reason), sharedRuntime.shutdown(reason)]).then(() => undefined);
+  service.shutdown = reason => {
+    marketContextCache = { at: 0, value: null };
+    marketContextFlight = null;
+    return Promise.allSettled([runtime.shutdown(reason), sharedRuntime.shutdown(reason)]).then(() => undefined);
+  };
   return service;
 }
 

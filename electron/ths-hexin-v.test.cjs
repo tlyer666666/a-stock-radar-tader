@@ -150,7 +150,8 @@ test("★ 榜单评分不得写死为 null：必须用真实公式算", () => {
   // 兜底行（多源均不可用）保留 score: null 是正确的 —— 那时确实没有数据可评分。
   const start = src.indexOf("if (publicTable?.length)");
   const end = src.indexOf("for (const [industry, stocks] of", start);
-  const boardBlock = src.slice(start, end > 0 ? end : start + 6000);
+  assert.ok(start >= 0 && end > start, "sectors.cjs 主榜单锚点必须存在");
+  const boardBlock = src.slice(start, end);
   assert.doesNotMatch(boardBlock, /score:\s*null/, "主榜单行不得写死 score: null");
 });
 

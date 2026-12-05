@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Flame, MessagesSquare, Plus, RefreshCw, Thermometer } from "lucide-react";
 import type { HotStockList, MarketBreadthSnapshot } from "../../shared/ipc-contract";
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
@@ -8,7 +8,7 @@ import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
 import type { QuickPlanTarget } from "../../components/QuickPlanModal";
 
 /** 同花顺「市场温度」：全市场涨跌分布柱状图 + 赚钱效应。 */
-export function MarketBreadthCard({ live }: { live: boolean }) {
+export const MarketBreadthCard = memo(function MarketBreadthCard({ live }: { live: boolean }) {
   const [data, setData] = useState<MarketBreadthSnapshot | null>(null);
   const [failed, setFailed] = useState(false);
   const lastRef = useRef(0);
@@ -78,10 +78,10 @@ export function MarketBreadthCard({ live }: { live: boolean }) {
       </div>
     </section>
   );
-}
+});
 
 /** 同花顺 App「热榜」：1 小时 / 24 小时人气榜，带上榜原因与连板标签。 */
-export function HotStocksCard({ live, onOpenStock, onAddToPlan, holdingCodes }: {
+export const HotStocksCard = memo(function HotStocksCard({ live, onOpenStock, onAddToPlan, holdingCodes }: {
   live: boolean;
   onOpenStock: (security: Security, originLabel?: string) => void;
   onAddToPlan: (target: QuickPlanTarget) => void;
@@ -192,4 +192,4 @@ export function HotStocksCard({ live, onOpenStock, onAddToPlan, holdingCodes }: 
       )}
     </section>
   );
-}
+});

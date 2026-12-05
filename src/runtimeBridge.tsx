@@ -1,5 +1,16 @@
 const previewApis = new WeakSet<object>();
 
+export function redactRendererErrorText(raw: unknown, maxLen = 1000): string {
+  const text = String(raw || "")
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]")
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "sk-[REDACTED]")
+    .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, "AIza[REDACTED]")
+    .replace(/\b(fuyao_key\s*=\s*)[^\s&"']+/gi, "$1[REDACTED]")
+    .replace(/([?&](?:token|key|apikey|api_key|fuyao_key|secret|password|refresh_token)=)[^&\s]+/gi, "$1[REDACTED]")
+    .replace(/(["']?(?:api[-_]?key|x-[a-z0-9-]+-key|authorization|token|secret|password)["']?\s*:\s*["'])(?:\\.|[^"'])*(["'])/gi, "$1[REDACTED]$2");
+  return text.slice(0, maxLen);
+}
+
 export function isPreviewStockApi(): boolean {
   return typeof window !== "undefined" && !!window.stockApi && previewApis.has(window.stockApi);
 }

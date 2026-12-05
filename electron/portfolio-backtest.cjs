@@ -35,11 +35,22 @@ function standardDeviation(values) {
   return Math.sqrt(variance);
 }
 
+const MONTH_MAX_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const cmpAscii = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
+
 function isIsoDate(value) {
   const text = String(value || "");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
-  const date = new Date(`${text}T00:00:00.000Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text;
+  if (text.length !== 10 || text.charCodeAt(4) !== 45 || text.charCodeAt(7) !== 45) return false;
+  for (const idx of [0, 1, 2, 3, 5, 6, 8, 9]) {
+    const c = text.charCodeAt(idx);
+    if (c < 48 || c > 57) return false;
+  }
+  const year = (text.charCodeAt(0) - 48) * 1000 + (text.charCodeAt(1) - 48) * 100 + (text.charCodeAt(2) - 48) * 10 + (text.charCodeAt(3) - 48);
+  const month = (text.charCodeAt(5) - 48) * 10 + (text.charCodeAt(6) - 48);
+  const day = (text.charCodeAt(8) - 48) * 10 + (text.charCodeAt(9) - 48);
+  if (month < 1 || month > 12 || day < 1) return false;
+  const maxDay = month === 2 && ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0) ? 29 : MONTH_MAX_DAYS[month];
+  return day <= maxDay;
 }
 
 function historyEntries(historiesByCode) {
@@ -67,7 +78,7 @@ function normalizeHistory(code, rawRows) {
       throw new TypeError(`股票 ${code} ${date} 的开盘价或收盘价无效`);
     }
     return { ...raw, date, open, close };
-  }).sort((left, right) => left.date.localeCompare(right.date));
+  }).sort((left, right) => cmpAscii(left.date, right.date));
   for (let index = 1; index < rows.length; index += 1) {
     if (rows[index].date === rows[index - 1].date) {
       throw new TypeError(`股票 ${code} 历史行情存在重复日期 ${rows[index].date}`);
@@ -106,7 +117,11 @@ function normalizeSample(raw, index, histories, nextMarketDate, cutoffDate, cost
   if (entryDate !== expectedEntry) {
     throw new TypeError(`samples[${index}] 的入场日必须是信号日后的首个交易日（应为 ${expectedEntry || "无可用交易日"}）`);
   }
-  const observationEnd = history.rows.findLastIndex(row => row.date <= cutoffDate);
+  if (history._observationEndCutoff !== cutoffDate) {
+    history._observationEndCutoff = cutoffDate;
+    history._observationEndIndex = history.rows.findLastIndex(row => row.date <= cutoffDate);
+  }
+  const observationEnd = history._observationEndIndex;
   let exitRow = requestedExitDate && requestedExitDate <= cutoffDate ? history.byDate.get(requestedExitDate) : null;
   if (!explicitPending && requestedExitDate <= cutoffDate && !exitRow) {
     throw new TypeError(`samples[${index}] 的退出日 ${requestedExitDate} 不在 ${code} 历史行情中`);
@@ -478,13 +493,14 @@ function simulateStrategyPortfolio(
   let maximumDrawdown = 0;
   let maxPositionsObserved = 0;
   const active = new Map();
+  const exitsByDate = new Map();
   const equityCurve = [];
   const trades = [];
   const rejections = [];
   let valuationComplete = true;
 
   for (const date of calendar) {
-    const candidates = (entryGroups.get(date) || []).sort(compareSignals);
+    const candidates = entryGroups.get(date) || [];
     const freeSlotsAtOpen = maxPositions - active.size;
     const allocationPerFreeSlot = freeSlotsAtOpen > 0
       ? Math.min(
@@ -577,7 +593,7 @@ function simulateStrategyPortfolio(
         continue;
       }
       cash -= allocation + entryCost;
-      active.set(sample.code, {
+      const openedPosition = {
         ...sample,
         allocation,
         entryCost,
@@ -585,16 +601,26 @@ function simulateStrategyPortfolio(
         lastMarkPrice: sample.entryPrice,
         markDate: sample.entryDate,
         valuationComplete: true
-      });
+      };
+      active.set(sample.code, openedPosition);
+      if (openedPosition.exitDate) {
+        let bucket = exitsByDate.get(openedPosition.exitDate);
+        if (!bucket) {
+          bucket = [];
+          exitsByDate.set(openedPosition.exitDate, bucket);
+        }
+        bucket.push(openedPosition);
+      }
       openedToday += 1;
       maxPositionsObserved = Math.max(maxPositionsObserved, active.size);
     }
 
-    const closing = [...active.values()]
-      .filter((position) => position.exitDate === date)
+    const closing = (exitsByDate.get(date) || [])
+      .filter((position) => active.get(position.code) === position)
       .sort((left, right) =>
-        left.code.localeCompare(right.code) || left.sampleId.localeCompare(right.sampleId)
+        cmpAscii(left.code, right.code) || cmpAscii(left.sampleId, right.sampleId)
       );
+    exitsByDate.delete(date);
     for (const position of closing) {
       const exitValue = position.shares * position.exitPrice;
       const exitCost = sideCost(exitValue, "sell", position);

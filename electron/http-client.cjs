@@ -82,8 +82,15 @@ function declaredLength(response) {
   return Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-async function readLimitedBody(response, limit) {
-  if (!response.body || typeof response.body.getReader !== "function") return response;
+async function readBoundedBytes(response, limit) {
+  if (!response?.body || typeof response.body.getReader !== "function") {
+    if (typeof response?.arrayBuffer === "function") {
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.byteLength > limit) throw responseTooLargeError(limit);
+      return bytes;
+    }
+    return null;
+  }
   const reader = response.body.getReader();
   const chunks = [];
   let total = 0;
@@ -102,11 +109,7 @@ async function readLimitedBody(response, limit) {
   } finally {
     try { reader.releaseLock(); } catch { /* already released */ }
   }
-  return new Response(Buffer.concat(chunks), {
-    status: response.status,
-    statusText: response.statusText,
-    headers: response.headers
-  });
+  return chunks.length === 1 && Buffer.isBuffer(chunks[0]) ? chunks[0] : Buffer.concat(chunks);
 }
 
 /**
@@ -121,8 +124,8 @@ async function readResponseBytesWithinLimit(response, limit = DEFAULT_MAX_RESPON
     try { await response?.body?.cancel?.(); } catch { /* keep the size error */ }
     throw responseTooLargeError(ceiling);
   }
-  const limited = await readLimitedBody(response, ceiling);
-  const bytes = Buffer.from(await limited.arrayBuffer());
+  const bytes = await readBoundedBytes(response, ceiling);
+  if (!bytes) return Buffer.alloc(0);
   if (bytes.byteLength > ceiling) throw responseTooLargeError(ceiling);
   return bytes;
 }
@@ -300,7 +303,7 @@ async function runWithPolicy(url, options = {}, policy = {}, consume = null) {
           rawOwned = true;
           return value;
         }
-        const value = await consume(await readLimitedBody(response, maxResponseBytes));
+        const value = await consume(response, maxResponseBytes);
         throwIfAborted(signal);
         return value;
       }
@@ -341,11 +344,23 @@ async function fetchJsonWithPolicy(url, options = {}, policy = {}) {
   const { headers: policyHeaders = {}, ...restPolicy } = policy;
   const headers = new Headers({ Accept: "application/json, text/plain, */*" });
   new Headers(policyHeaders).forEach((value, name) => headers.set(name, value));
-  return runWithPolicy(url, options, { ...restPolicy, headers }, (response) => response.json());
+  return runWithPolicy(url, options, { ...restPolicy, headers }, async (response, limit) => {
+    if (!response?.body || typeof response.body.getReader !== "function") {
+      return response.json();
+    }
+    const bytes = await readBoundedBytes(response, limit);
+    return JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""));
+  });
 }
 
 async function fetchArrayBufferWithPolicy(url, options = {}, policy = {}) {
-  return runWithPolicy(url, options, policy, (response) => response.arrayBuffer());
+  return runWithPolicy(url, options, policy, async (response, limit) => {
+    if (!response?.body || typeof response.body.getReader !== "function") {
+      return response.arrayBuffer();
+    }
+    const bytes = await readBoundedBytes(response, limit);
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  });
 }
 
 module.exports = {

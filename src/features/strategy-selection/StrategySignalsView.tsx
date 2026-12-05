@@ -355,8 +355,9 @@ export const StrategyStockPanel = memo(function StrategyStockPanel({
 }) {
   const stocks = group.stocks;
   const { page, totalPages, go } = usePage(`strategy:${group.id}`, stocks.length);
-  const pageStocks = stocks.slice((page - 1) * 20, page * 20);
-  const quotes = useSelectionQuotes(pageStocks.map(toSecurity), live, quoteRefreshSeconds);
+  const pageStocks = useMemo(() => stocks.slice((page - 1) * 20, page * 20), [stocks, page]);
+  const pageSecurities = useMemo(() => pageStocks.map(toSecurity), [pageStocks]);
+  const quotes = useSelectionQuotes(pageSecurities, live, quoteRefreshSeconds);
   const stockQueue = useMemo(() => stocks.map(toSecurity), [stocks]);
   const livePrices = useMemo(() => {
     const map: Record<string, number | null> = {};
@@ -481,8 +482,9 @@ export const StrategyStockSummaryPanel = memo(function StrategyStockSummaryPanel
   const baseRows = useMemo(() => summarizeStocksAcrossStrategies(shownGroups), [shownGroups]);
   const rows = useMemo(() => hasAi && aiSort && aiScores ? sortByAiScore(baseRows, aiScores) : baseRows, [baseRows, hasAi, aiSort, aiScores]);
   const { page, totalPages, go } = usePage("summary", rows.length);
-  const pageStocks = rows.slice((page - 1) * 20, page * 20);
-  const quotes = useSelectionQuotes(pageStocks.map(toSecurity), live, quoteRefreshSeconds);
+  const pageStocks = useMemo(() => rows.slice((page - 1) * 20, page * 20), [rows, page]);
+  const pageSecurities = useMemo(() => pageStocks.map(toSecurity), [pageStocks]);
+  const quotes = useSelectionQuotes(pageSecurities, live, quoteRefreshSeconds);
   const rowQueue = useMemo(() => rows.map(toSecurity), [rows]);
   const livePrices = useMemo(() => {
     const map: Record<string, number | null> = {};
@@ -900,7 +902,7 @@ export default function StrategySignalsView({
       try {
         const [statusRes, backupRes] = await Promise.all([
           typeof window.stockApi?.scanStrategySignals === "function"
-            ? Promise.resolve(window.stockApi.scanStrategySignals({ statusOnly: true } as never)).catch(() => null)
+            ? Promise.resolve(window.stockApi.scanStrategySignals({ statusOnly: true })).catch(() => null)
             : Promise.resolve(null),
           typeof window.stockApi?.backup?.status === "function"
             ? Promise.resolve(window.stockApi.backup.status()).catch(() => null)
@@ -957,7 +959,7 @@ export default function StrategySignalsView({
       if (!statusBusy && now - lastStatusPollAt >= 1500 && typeof window.stockApi?.scanStrategySignals === "function") {
         statusBusy = true;
         lastStatusPollAt = now;
-        void Promise.resolve(window.stockApi.scanStrategySignals({ statusOnly: true } as never))
+        void Promise.resolve(window.stockApi.scanStrategySignals({ statusOnly: true }))
           .then(res => {
             if (!mounted.current || revision.current !== activeRev) return;
             const prog = res && typeof res === "object" && !Array.isArray(res) && "progress" in res

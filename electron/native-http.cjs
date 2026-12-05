@@ -94,6 +94,10 @@ function createPublicLookup(lookupFn = dns.lookup) {
   };
 }
 
+const DEFAULT_PUBLIC_LOOKUP = createPublicLookup(dns.lookup);
+const pooledHttpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 15_000, maxSockets: 32, maxFreeSockets: 16, timeout: 30_000 });
+const pooledHttpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15_000, maxSockets: 32, maxFreeSockets: 16, timeout: 30_000 });
+
 // Electron 44's embedded fetch can emit an unhandled error before returning a
 // Response for excessive content-encodings (GHSA-xjj6-f33q-929c). Use only Node's
 // public HTTP APIs on affected versions. All callers retain http-client policy.
@@ -154,8 +158,10 @@ async function fetchNative(input, options = {}, limit = 32 * 1024 * 1024, depth 
     });
     const abort = () => fail(aborted(signal));
     const customLookup = typeof options.lookup === 'function' ? options.lookup : undefined;
-    const lookup = options.publicOnly ? createPublicLookup(customLookup || dns.lookup) : customLookup;
-    const reqOptions = { method, headers: Object.fromEntries(headers), signal, ...(lookup ? { lookup } : {}) };
+    const lookup = options.publicOnly ? (customLookup ? createPublicLookup(customLookup) : DEFAULT_PUBLIC_LOOKUP) : customLookup;
+    const defaultAgent = options.streamResponse === true ? false : (url.protocol === 'https:' ? pooledHttpsAgent : pooledHttpAgent);
+    const agent = options.agent !== undefined ? options.agent : defaultAgent;
+    const reqOptions = { method, headers: Object.fromEntries(headers), signal, agent, ...(lookup ? { lookup } : {}) };
     const request = (url.protocol === 'https:' ? https : http).request(url, reqOptions, incoming => {
       response = incoming;
       const onIncomingError = error => fail(error);

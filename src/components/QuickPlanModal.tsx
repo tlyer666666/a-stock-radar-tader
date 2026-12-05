@@ -38,7 +38,9 @@ export function usePlannedCodes(enabled = true) {
   const [plannedCodes, setPlannedCodes] = useState<Set<string>>(() => (enabled ? readPlannedCodeSet() : new Set()));
 
   useEffect(() => {
-    if (!enabled || typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    if (!enabled) return undefined;
+    setPlannedCodes(readPlannedCodeSet());
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
     const sync = (event?: Event) => {
       if (event && "key" in event) {
         const storageEvent = event as StorageEvent;

@@ -213,9 +213,15 @@ function createLocalKvStore({
           updated_at INTEGER NOT NULL
         );
       `);
+      let byteLenExpr = "OCTET_LENGTH(value)";
+      try {
+        instance.prepare("SELECT OCTET_LENGTH('')").get();
+      } catch {
+        byteLenExpr = "LENGTH(CAST(value AS BLOB))";
+      }
       const stmts = {
         stmtGet: instance.prepare("SELECT value FROM kv_store WHERE key = ?"),
-        stmtGetSize: instance.prepare("SELECT LENGTH(CAST(value AS BLOB)) AS bytes FROM kv_store WHERE key = ?"),
+        stmtGetSize: instance.prepare(`SELECT ${byteLenExpr} AS bytes FROM kv_store WHERE key = ?`),
         stmtSet: instance.prepare(`
           INSERT INTO kv_store (key, value, updated_at)
           VALUES (?, ?, ?)
@@ -225,8 +231,9 @@ function createLocalKvStore({
         `),
         stmtRemove: instance.prepare("DELETE FROM kv_store WHERE key = ?"),
         stmtKeys: instance.prepare("SELECT key FROM kv_store ORDER BY key ASC"),
+        stmtEntriesAll: instance.prepare("SELECT key, value FROM kv_store ORDER BY key ASC"),
         stmtStats: instance.prepare(
-          "SELECT COUNT(*) AS count, COALESCE(SUM(LENGTH(CAST(value AS BLOB))), 0) AS totalBytes FROM kv_store"
+          `SELECT COUNT(*) AS count, COALESCE(SUM(${byteLenExpr}), 0) AS totalBytes FROM kv_store`
         )
       };
       const statsRow = stmts.stmtStats.get() || { count: 0, totalBytes: 0 };
@@ -282,7 +289,7 @@ function createLocalKvStore({
     }
   }
 
-  const { db, stmtGet, stmtGetSize, stmtSet, stmtRemove, stmtKeys, stmtStats, initialStats } = opened;
+  const { db, stmtGet, stmtGetSize, stmtSet, stmtRemove, stmtKeys, stmtEntriesAll, stmtStats, initialStats } = opened;
   const readDbStats = () => {
     const row = stmtStats.get() || { count: 0, totalBytes: 0 };
     return {
@@ -415,6 +422,19 @@ function createLocalKvStore({
     keys() {
       ensureOpen();
       return stmtKeys.all().map((row) => String(row.key));
+    },
+    entries(prefix = "") {
+      ensureOpen();
+      const wanted = typeof prefix === "string" ? prefix : "";
+      const rows = stmtEntriesAll.all();
+      const result = [];
+      for (let i = 0; i < rows.length; i += 1) {
+        const k = String(rows[i].key);
+        if (!wanted || k.startsWith(wanted)) {
+          result.push([k, String(rows[i].value)]);
+        }
+      }
+      return result;
     },
     stats() {
       ensureOpen();

@@ -166,16 +166,25 @@ function createLimitSealStream({
   function enrich(code, record, referenceMs = null) {
     const history = historyOf(code);
     const sameSideBuy = isBuySealStatus(record.status);
-    const buyAmounts = history.filter(point => isBuySealStatus(point.status)).map(point => point.amount).filter(finite);
     const trackedPeak = peaks.get(code);
-    const historyPeak = buyAmounts.length ? Math.max(...buyAmounts) : null;
+    const t = finite(referenceMs) ? referenceMs : (Date.parse(record.quoteAt) || now());
+    const cutoff = t - 60_000;
+    let historyPeak = null;
+    let ago = null;
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const point = history[i];
+      if (sameSideBuy && isBuySealStatus(point.status) && finite(point.amount)) {
+        if (historyPeak === null || point.amount > historyPeak) historyPeak = point.amount;
+      }
+      if (!ago && point.t <= cutoff && (sameSideBuy ? isBuySealStatus(point.status) : point.status === record.status)) {
+        ago = point;
+      }
+    }
     const peakAmount = sameSideBuy
       ? (trackedPeak && trackedPeak.date === record.quoteDate
           ? (historyPeak === null ? trackedPeak.amount : Math.max(trackedPeak.amount, historyPeak))
           : historyPeak)
       : null;
-    const t = finite(referenceMs) ? referenceMs : (Date.parse(record.quoteAt) || now());
-    const ago = [...history].reverse().find(point => point.t <= t - 60_000 && (sameSideBuy ? isBuySealStatus(point.status) : point.status === record.status));
     const change1mAmount = finite(record.sealAmount) && ago && finite(ago.amount) ? record.sealAmount - ago.amount : null;
     return {
       ...record,

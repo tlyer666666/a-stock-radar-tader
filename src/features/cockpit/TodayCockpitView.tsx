@@ -60,7 +60,7 @@ import IndexBoard from "./IndexBoard";
 import HotSectorBoardCard from "./HotSectorBoardCard";
 import StockLeaderboardCard from "./StockLeaderboardCard";
 import MarketFundFlowCard from "./MarketFundFlowCard";
-import MarketAnomalyRadar from "./MarketAnomalyRadar";
+import { MemoMarketAnomalyRadar as MarketAnomalyRadar } from "./MarketAnomalyRadar";
 import { HotStocksCard, MarketBreadthCard } from "./MarketHeatCards";
 import { applyIndexTick, inMarketStreamWindow, mergeIndexSnapshot, type IndexBoardSnapshot } from "./indexBoardModel";
 import { canOpenAgent, openAgentFor, openAgentForMarket, openAgentWithPrompt } from "../ai-agent/agentModel";
@@ -637,10 +637,18 @@ export default function TodayCockpitView({
       setIndexBoard(prev => applyIndexTick(prev, tick));
     }) : () => {};
     const renew = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       if (canStream && inMarketStreamWindow(Date.now())) {
         void api!.subscribeIndexStream!({ active: true }).catch(() => undefined);
       }
     };
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && document.hidden && canStream) {
+        void api!.subscribeIndexStream!({ active: false }).catch(() => undefined);
+      }
+    };
+    const canListenVis = typeof document !== "undefined" && typeof document.addEventListener === "function";
+    if (canListenVis) document.addEventListener("visibilitychange", onVisibility);
     renew();
     const stopRenew = startVisibleInterval(renew, 10_000, { resumeOnVisible: true });
     const stopFallback = startVisibleInterval(() => {
@@ -660,6 +668,7 @@ export default function TodayCockpitView({
       if (pushQuiet || at - indexFullRef.current > 60_000) void loadIndexBoard(false);
     }, 2_000, { resumeOnVisible: true });
     return () => {
+      if (canListenVis) document.removeEventListener("visibilitychange", onVisibility);
       unlisten();
       stopRenew();
       stopFallback();
@@ -671,6 +680,18 @@ export default function TodayCockpitView({
     () => Object.fromEntries((marketPulse?.indices || []).filter(item => item.trend).map(item => [item.name, item.trend])),
     [marketPulse]
   );
+
+  const cockpitCallbacksRef = useRef({ onOpenStock, onNavigate, loadIndexBoard, loadMarketPulse });
+  cockpitCallbacksRef.current = { onOpenStock, onNavigate, loadIndexBoard, loadMarketPulse };
+  const handleIndexRetry = useCallback(() => { void cockpitCallbacksRef.current.loadIndexBoard(true); }, []);
+  const handlePulseRetry = useCallback(() => { void cockpitCallbacksRef.current.loadMarketPulse(true); }, []);
+  const handleOpenReview = useCallback(() => cockpitCallbacksRef.current.onNavigate("review"), []);
+  const handleAskAiMarket = useCallback(() => { void openAgentForMarket(); }, []);
+  const handleStableOpenStock = useCallback((security: Security, originLabel?: string) =>
+    cockpitCallbacksRef.current.onOpenStock(security, originLabel), []);
+  const handleStableNavigate = useCallback((next: WorkspaceView) =>
+    cockpitCallbacksRef.current.onNavigate(next), []);
+  const handleAddToPlan = useCallback((target: QuickPlanTarget) => setAdjustTarget(target), []);
 
   useEffect(() => {
     void loadMarketPulse(false);
@@ -715,19 +736,21 @@ export default function TodayCockpitView({
 
   const sentinels = useMemo(
     () =>
-      buildUnifiedSentinels({
-        holdings,
-        favorites,
-        openPaperPositions: [],
-        plans: activePlans,
-        tItems: tAssistant.store.items,
-        tRuntimes: tAssistant.runtimes,
-        monitorConfigs: stockMonitors.configs,
-        monitorRuntimes: stockMonitors.runtimes,
-        monitorQuotes: stockMonitors.latestQuotes,
-        liveQuotes: mergedQuotes
-      }),
-    [holdings, favorites, activePlans, tAssistant.store.items, tAssistant.runtimes, stockMonitors.configs, stockMonitors.runtimes, stockMonitors.latestQuotes, mergedQuotes]
+      mode !== "intraday"
+        ? []
+        : buildUnifiedSentinels({
+            holdings,
+            favorites,
+            openPaperPositions: [],
+            plans: activePlans,
+            tItems: tAssistant.store.items,
+            tRuntimes: tAssistant.runtimes,
+            monitorConfigs: stockMonitors.configs,
+            monitorRuntimes: stockMonitors.runtimes,
+            monitorQuotes: stockMonitors.latestQuotes,
+            liveQuotes: mergedQuotes
+          }),
+    [mode, holdings, favorites, activePlans, tAssistant.store.items, tAssistant.runtimes, stockMonitors.configs, stockMonitors.runtimes, stockMonitors.latestQuotes, mergedQuotes]
   );
 
   const holdingsByCode = useMemo(
@@ -739,6 +762,7 @@ export default function TodayCockpitView({
   const planCodeSet = useMemo(() => new Set(activePlans.map(p => p.candidate.security.code)), [activePlans]);
 
   const holdingLiveRows = useMemo(() => {
+    if (mode !== "preopen") return [];
     return holdings
       .filter(h => /^\d{6}$/.test(h.code))
       .map(h => {
@@ -765,7 +789,7 @@ export default function TodayCockpitView({
           (r.triggered ? 100 : 0) + (!r.hasMonitor ? 20 : 0) + (r.pnlPct !== null && r.pnlPct <= -5 ? 30 : 0) + Math.abs(r.changePct ?? 0);
         return score(b) - score(a);
       });
-  }, [holdings, mergedQuotes, stockMonitors.configs, stockMonitors.runtimes]);
+  }, [mode, holdings, mergedQuotes, stockMonitors.configs, stockMonitors.runtimes]);
 
   const limitUpRibbon = useMemo(() => {
     const valid = (Array.isArray(limitUps) ? limitUps : [])
@@ -829,13 +853,15 @@ export default function TodayCockpitView({
 
   const preopenRows = useMemo(
     () =>
-      buildPreopenAuctionRows({
-        holdings,
-        plans: activePlans,
-        monitorConfigs: stockMonitors.configs,
-        quotes: mergedQuotes
-      }),
-    [holdings, activePlans, stockMonitors.configs, mergedQuotes]
+      mode !== "preopen"
+        ? []
+        : buildPreopenAuctionRows({
+            holdings,
+            plans: activePlans,
+            monitorConfigs: stockMonitors.configs,
+            quotes: mergedQuotes
+          }),
+    [mode, holdings, activePlans, stockMonitors.configs, mergedQuotes]
   );
 
   const morningPriorities = useMemo(
@@ -1989,8 +2015,8 @@ export default function TodayCockpitView({
           trendByName={indexTrendByName}
           tickAt={live ? indexTickAt : 0}
           defaultCompact
-          onRetry={() => void loadIndexBoard(true)}
-          onAskAi={canOpenAgent() ? () => { void openAgentForMarket(); } : undefined}
+          onRetry={handleIndexRetry}
+          onAskAi={canOpenAgent() ? handleAskAiMarket : undefined}
         />
       </section>
 
@@ -2000,16 +2026,16 @@ export default function TodayCockpitView({
         <HotSectorBoardCard
           live={live}
           syncNonce={marketSyncNonce}
-          onOpenStock={onOpenStock}
-          onNavigate={onNavigate}
+          onOpenStock={handleStableOpenStock}
+          onNavigate={handleStableNavigate}
         />
         <StockLeaderboardCard
           live={live}
           syncNonce={marketSyncNonce}
           holdingCodes={holdingCodeSet}
-          onOpenStock={onOpenStock}
-          onAddToPlan={target => setAdjustTarget(target)}
-          onNavigate={onNavigate}
+          onOpenStock={handleStableOpenStock}
+          onAddToPlan={handleAddToPlan}
+          onNavigate={handleStableNavigate}
         />
       </div>
 
@@ -2017,9 +2043,9 @@ export default function TodayCockpitView({
         live={live}
         syncNonce={marketSyncNonce}
         holdingCodes={holdingCodeSet}
-        onOpenStock={onOpenStock}
-        onAddToPlan={target => setAdjustTarget(target)}
-        onNavigate={onNavigate}
+        onOpenStock={handleStableOpenStock}
+        onAddToPlan={handleAddToPlan}
+        onNavigate={handleStableNavigate}
       />
 
       <section className={`panel cockpit-pulse${indexBoard ? " is-compact" : ""}`} aria-label="今日大盘">
@@ -2028,9 +2054,9 @@ export default function TodayCockpitView({
           compact={Boolean(indexBoard)}
           pulse={marketPulse}
           state={pulseState}
-          onRetry={() => void loadMarketPulse(true)}
-          onOpenReview={() => onNavigate("review")}
-          onAskAi={canOpenAgent() ? () => { void openAgentForMarket(); } : undefined}
+          onRetry={handlePulseRetry}
+          onOpenReview={handleOpenReview}
+          onAskAi={canOpenAgent() ? handleAskAiMarket : undefined}
         />
       </section>
 
@@ -2069,8 +2095,8 @@ export default function TodayCockpitView({
         holdingCodes={holdingCodeSet}
         favoriteCodes={favoriteCodeSet}
         planCodes={planCodeSet}
-        onOpenStock={onOpenStock}
-        onAddToPlan={target => setAdjustTarget(target)}
+        onOpenStock={handleStableOpenStock}
+        onAddToPlan={handleAddToPlan}
       />
 
       <div className="cockpit-heat-grid">
@@ -2078,8 +2104,8 @@ export default function TodayCockpitView({
         <HotStocksCard
           live={live}
           holdingCodes={holdingCodeSet}
-          onOpenStock={onOpenStock}
-          onAddToPlan={target => setAdjustTarget(target)}
+          onOpenStock={handleStableOpenStock}
+          onAddToPlan={handleAddToPlan}
         />
       </div>
 

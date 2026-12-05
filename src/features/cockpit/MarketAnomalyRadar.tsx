@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Flame,
@@ -650,3 +650,5 @@ export default function MarketAnomalyRadar({
     </section>
   );
 }
+
+export const MemoMarketAnomalyRadar = memo(MarketAnomalyRadar);

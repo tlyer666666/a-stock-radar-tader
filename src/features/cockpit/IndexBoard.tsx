@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import {
   formatAmount,
@@ -93,7 +93,7 @@ function updatedText(fetchedAt: string): string {
  * 驾驶舱指数条：对照同花顺手机版首页的指数区，一屏看全上证、深证、创业板、科创50、北证50 等主要指数。
  * 红涨绿跌；迷你分时以昨收为中线；上证、深证卡片上的涨跌家数是沪市、深市全市场口径。
  */
-export default function IndexBoard({ snapshot, state, today, trendByName, tickAt = 0, defaultCompact = false, onRetry, onAskAi }: {
+function IndexBoard({ snapshot, state, today, trendByName, tickAt = 0, defaultCompact = false, onRetry, onAskAi }: {
   snapshot: IndexBoardSnapshot | null;
   /** 最近一次收到实时推送的时间（毫秒）；0 表示没有推送（休市或推送不可用）。 */
   tickAt?: number;
@@ -212,3 +212,5 @@ export default function IndexBoard({ snapshot, state, today, trendByName, tickAt
     </div>
   );
 }
+
+export default memo(IndexBoard);

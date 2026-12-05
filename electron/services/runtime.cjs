@@ -22,7 +22,11 @@ const fuyao = createFuyaoClient({ getApiKey: () => fuyaoApiKeyProvider() });
 
 const serviceController = new AbortController();
 
-const workerRunner = createWorkerRunner();
+const os = require("node:os");
+const workerRunner = createWorkerRunner({
+  maxConcurrent: Math.min(4, Math.max(2, (typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length) - 2)),
+  maxQueued: 16
+});
 
 const serviceRuntime = createServiceRuntime({ controller: serviceController, now: () => Date.now() });
 
