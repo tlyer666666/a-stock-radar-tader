@@ -586,10 +586,16 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
         const mergedLocal = {};
         if (localMirror) {
           try {
-            for (const key of localMirror.keys()) {
-              if (!isAppLocalKey(key)) continue;
-              const value = localMirror.get(key);
-              if (typeof value === "string") mergedLocal[key] = value;
+            if (typeof localMirror.entries === "function") {
+              for (const [key, value] of localMirror.entries("astock:")) {
+                if (isAppLocalKey(key) && typeof value === "string") mergedLocal[key] = value;
+              }
+            } else {
+              for (const key of localMirror.keys()) {
+                if (!isAppLocalKey(key)) continue;
+                const value = localMirror.get(key);
+                if (typeof value === "string") mergedLocal[key] = value;
+              }
             }
           } catch {
             // 读取 SQLite 镜像失败时降级使用渲染进程传入的 local，不阻塞备份
@@ -608,7 +614,8 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
         }
         const backup = buildBackup({ stores, local: mergedLocal, appVersion, now: now(), encrypted: Boolean(password) });
         const content = await encodeBackup(backup, password);
-        if (Buffer.byteLength(content) > MAX_FILE_BYTES) throw fail("BACKUP_TOO_LARGE", "备份超过 64MB，请先清理 AI 对话或回测历史");
+        const contentBytes = Buffer.byteLength(content);
+        if (contentBytes > MAX_FILE_BYTES) throw fail("BACKUP_TOO_LARGE", "备份超过 64MB，请先清理 AI 对话或回测历史");
         const name = resolveUniqueBackupName(fsApi, current.folder, backupFileName(now()));
         const file = path.join(current.folder, name);
         const temp = path.join(current.folder, `.${name}.${process.pid}.${crypto.randomUUID()}.part`);
@@ -627,7 +634,7 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
         }
         const latest = config();
         writeConfig({ ...latest, lastBackupAt: new Date(now()).toISOString(), lastError: "" });
-        return { name, size: Buffer.byteLength(content), reason, status: status() };
+        return { name, size: contentBytes, reason, status: status() };
       } catch (error) {
         if (error?.code !== "SECRET_STORAGE_LOCKED") {
           try {

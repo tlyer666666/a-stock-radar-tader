@@ -3,7 +3,8 @@ const {
   analyzeSector,
   discoverLimitUps,
   getDataFederation,
-  getLimitUpSectorBoard
+  getLimitUpSectorBoard,
+  shutdownServiceResources
 } = require("../electron/services.cjs");
 
 async function main() {
@@ -87,7 +88,9 @@ async function main() {
   }, null, 2));
 }
 
-main().catch((error) => {
-  console.error(error?.stack || error);
-  process.exitCode = 1;
-});
+main()
+  .catch((error) => {
+    console.error(error?.stack || error);
+    process.exitCode = 1;
+  })
+  .finally(() => shutdownServiceResources());

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, BarChart3, MessagesSquare, Plus, RefreshCw } from "lucide-react";
 import type {
   HotSectorBoardSnapshot,
@@ -107,7 +107,7 @@ function renderDynamicMetric(item: HotSectorItem, sort: StockRankSort) {
 }
 
 /** 同花顺手机版「股票排行」：支持沪深/主板/创业板/科创板/北交所过滤 + 去ST，以及涨幅榜/跌幅榜/快速涨幅/成交额/主力净流/量比/换手/涨停池实时排行。 */
-export default function StockLeaderboardCard({
+function StockLeaderboardCard({
   live,
   syncNonce = 0,
   holdingCodes,
@@ -409,3 +409,5 @@ export default function StockLeaderboardCard({
     </section>
   );
 }
+
+export default memo(StockLeaderboardCard);

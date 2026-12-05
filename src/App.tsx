@@ -60,7 +60,7 @@ import { useWorkspaceCollections } from "./features/collections/useWorkspaceColl
 import { useAutoBackup } from "./features/backup/backupClient";
 import { NoteReminderStack } from "./features/notes/NoteReminderStack";
 import { WorkspaceErrorBoundary } from "./components/AppErrorBoundary";
-import WorkspaceNavigation from "./components/WorkspaceNavigation";
+import { MemoWorkspaceNavigation as WorkspaceNavigation } from "./components/WorkspaceNavigation";
 import { QuickMonitorModal } from "./components/QuickMonitorModal";
 import type { StockMonitorConfig } from "./stockMonitorRules";
 import { MasterPasswordUnlockModal } from "./components/MasterPasswordUnlockModal";
@@ -867,13 +867,16 @@ function App() {
     ? `当前 ${actualProviderLabel} · ${new Date(payload.updatedAt).toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}`
     : `主线 ${requestedProviderLabel} · 涨停池 ${limitUps.length} 只`;
 
-  // 组合回测视图的回调与入参保持引用稳定，配合 memo 避免轮询时整页重渲染。
-  const navigationRef = useRef({ openAnalysis, returnFromAnalysis });
-  navigationRef.current = { openAnalysis, returnFromAnalysis };
+  // 组合回测与侧边导航视图的回调保持引用稳定，配合 memo 避免轮询时整页重渲染。
+  const navigationRef = useRef({ openAnalysis, returnFromAnalysis, navigateTo, openBacktest });
+  navigationRef.current = { openAnalysis, returnFromAnalysis, navigateTo, openBacktest };
   const portfolioBack = useCallback(() => navigationRef.current.returnFromAnalysis(), []);
   const portfolioOpenSingle = useCallback(() => setBacktestCenterMode("single"), []);
   const portfolioOpenSecurity = useCallback((security: Security) =>
     navigationRef.current.openAnalysis(security, { view: "backtest", label: "返回组合回测" }), []);
+  const handleNavCollapse = useCallback(() => setNavigationCollapsed(value => !value), []);
+  const handleNavSelect = useCallback((id: string) =>
+    id === "backtest" ? navigationRef.current.openBacktest() : navigationRef.current.navigateTo(id as View), []);
 
   const handleBatchCompare = useCallback((securities: Security[]) => {
     const next = uniqueSecurities(securities).slice(0, 6);
@@ -904,8 +907,8 @@ function App() {
         collapsed={navigationCollapsed}
         coreOnly={sidebarCoreOnly}
         onToggleCoreOnly={toggleSidebarCoreOnly}
-        onCollapse={() => setNavigationCollapsed(value => !value)}
-        onNavigate={id => id === "backtest" ? openBacktest() : navigateTo(id as View)}
+        onCollapse={handleNavCollapse}
+        onNavigate={handleNavSelect}
       />
 
       <main className="main">

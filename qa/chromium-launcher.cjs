@@ -137,7 +137,7 @@ function resolveChromiumExecutablePath({
   const systemHit = systemBrowserCandidates(platform).find((candidate) => fsImpl.existsSync(candidate));
   if (systemHit) return systemHit;
 
-  return envCandidates[0] || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  return envCandidates[0] || systemBrowserCandidates(platform)[0] || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 }
 
 function launchHeadlessChromium(options = {}) {

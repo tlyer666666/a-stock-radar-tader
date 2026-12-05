@@ -34,13 +34,15 @@ function parseArgs(args) {
 
 function captureSourceManifest(root = ROOT) {
   const files = ['package.json'];
-  for (const directory of ['electron', 'config']) {
-    for (const name of fs.readdirSync(path.join(root, directory)).sort()) {
-      if ((directory === 'electron' ? name.endsWith('.cjs') && !name.endsWith('.test.cjs') : name.endsWith('.json'))) {
-        files.push(`${directory}/${name}`);
-      }
+  const collectDir = (relDir, predicate) => {
+    for (const entry of fs.readdirSync(path.join(root, relDir), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const childRel = `${relDir}/${entry.name}`;
+      if (entry.isDirectory()) collectDir(childRel, predicate);
+      else if (predicate(entry.name)) files.push(childRel);
     }
-  }
+  };
+  collectDir('electron', name => name.endsWith('.cjs') && !name.endsWith('.test.cjs'));
+  collectDir('config', name => name.endsWith('.json'));
   files.push('qa/run-stability-soak.cjs');
   const manifest = files.sort().map(file => ({ path: file,
     sha256: createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex') }));

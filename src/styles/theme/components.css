@@ -123,9 +123,10 @@
 :root .terminal-shell :is(button, input, select, textarea, summary, a, [tabindex]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+  box-shadow: none;
 }
 
-:root .terminal-shell :is(.search-box input, .signal-test-input input, .ai-custom-search input):focus-visible {
+:root .terminal-shell :is(.search-box input, .signal-test-input input, .ai-custom-search input, .quick-palette-head input, .compare-selector-head input, .limit-pool-search input):focus-visible {
   outline: none;
 }
 
@@ -4199,7 +4200,7 @@ html .terminal-shell .member-row.no-funds {
   color: var(--ink-3);
 }
 
-@media (max-width: 1279px) {
+@media (max-width: 1280px) {
   .cockpit-pulse-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -5095,7 +5096,7 @@ html .terminal-shell .member-row.no-funds {
 .quick-palette-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: var(--z-modal);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -5403,7 +5404,7 @@ html .terminal-shell .member-row.no-funds {
   right: 16px;
   bottom: 44px;
   width: min(470px, calc(100vw - 32px));
-  z-index: 42;
+  z-index: calc(var(--z-modal) - 50);
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -7372,7 +7373,7 @@ html .terminal-shell .member-row.no-funds {
   color: var(--ink-3);
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1280px) {
   .index-board-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 

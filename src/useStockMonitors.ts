@@ -92,8 +92,7 @@ const sameRuntimeEvaluation = (a: StockMonitorEvaluation | undefined, b: StockMo
     && a.runtime.configSignature === b.runtime.configSignature
     && a.runtime.initialized === b.runtime.initialized
     && a.runtime.matched === b.runtime.matched
-    && a.runtime.lastAlertAt === b.runtime.lastAlertAt
-    && a.runtime.lastSampleAt === b.runtime.lastSampleAt;
+    && a.runtime.lastAlertAt === b.runtime.lastAlertAt;
 };
 
 const sameMissingFields = (a: unknown, b: unknown): boolean => {

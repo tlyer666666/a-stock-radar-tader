@@ -95,6 +95,22 @@ function standardDeviation(values) {
   return Math.sqrt(variance);
 }
 
+const MONTH_MAX_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+function isStrictIsoDate(text) {
+  if (typeof text !== "string" || text.length !== 10 || text.charCodeAt(4) !== 45 || text.charCodeAt(7) !== 45) return false;
+  for (const idx of [0, 1, 2, 3, 5, 6, 8, 9]) {
+    const c = text.charCodeAt(idx);
+    if (c < 48 || c > 57) return false;
+  }
+  const year = (text.charCodeAt(0) - 48) * 1000 + (text.charCodeAt(1) - 48) * 100 + (text.charCodeAt(2) - 48) * 10 + (text.charCodeAt(3) - 48);
+  const month = (text.charCodeAt(5) - 48) * 10 + (text.charCodeAt(6) - 48);
+  const day = (text.charCodeAt(8) - 48) * 10 + (text.charCodeAt(9) - 48);
+  if (month < 1 || month > 12 || day < 1) return false;
+  const maxDay = month === 2 && ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0) ? 29 : MONTH_MAX_DAYS[month];
+  return day <= maxDay;
+}
+const cmpAscii = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
+
 function dailyPortfolioReturns(samples) {
   const grouped = new Map();
   for (const sample of samples) {
@@ -124,22 +140,38 @@ function dailyPortfolioReturns(samples) {
       if (!cohort.end || exit > cohort.end) cohort.end = exit;
     }
   }
-  const cohorts = [...grouped.values()].sort((left, right) => left.date.localeCompare(right.date));
-  const spanned = cohorts.filter(item => item.hasSpan);
+  const cohorts = [...grouped.values()].sort((left, right) => cmpAscii(left.date, right.date));
+  const spanned = cohorts.filter(item => item.hasSpan).sort((left, right) => cmpAscii(left.start, right.start));
+  const spannedLen = spanned.length;
+  const concurrentAtStart = new Int32Array(spannedLen);
+  if (spannedLen > 0) {
+    const sortedEnds = spanned.map(item => item.end).sort(cmpAscii);
+    let started = 0;
+    let ended = 0;
+    for (let i = 0; i < spannedLen; i += 1) {
+      const probeStart = spanned[i].start;
+      while (started < spannedLen && spanned[started].start <= probeStart) started += 1;
+      while (ended < spannedLen && sortedEnds[ended] < probeStart) ended += 1;
+      concurrentAtStart[i] = started - ended;
+    }
+  }
   return cohorts.map(cohort => {
     const trancheMean = average(cohort.trancheValues);
     const rawMean = average(cohort.rawValues);
     if (!cohort.hasSpan) {
       return { date: cohort.date, return: trancheMean, activeReturn: rawMean, stockCount: cohort.rawValues.length };
     }
+    let lo = 0;
+    let hi = spannedLen;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (spanned[mid].start < cohort.start) lo = mid + 1;
+      else hi = mid;
+    }
     let peakConcurrency = 1;
-    for (const probe of spanned) {
-      if (probe.start < cohort.start || probe.start > cohort.end) continue;
-      let active = 0;
-      for (const other of spanned) {
-        if (other.start <= probe.start && other.end >= probe.start) active += 1;
-      }
-      if (active > peakConcurrency) peakConcurrency = active;
+    for (let p = lo; p < spannedLen; p += 1) {
+      if (spanned[p].start > cohort.end) break;
+      if (concurrentAtStart[p] > peakConcurrency) peakConcurrency = concurrentAtStart[p];
     }
     const scale = Math.min(cohort.maxHorizon, Math.max(1, peakConcurrency));
     return {
@@ -162,9 +194,17 @@ function replayQuality() {
   return { invalidRows: 0, duplicateDates: 0, insufficientHistories: 0, unknownStRows: 0, validRows: 0, missingCodes: 0 };
 }
 
+const OPTIONAL_HISTORY_KEYS = [
+  "changePct", "changePercent", "pctChange", "preClose", "previousClose",
+  "adjustmentFactor", "adjFactor", "corporateActionUnresolved", "lowerLimit",
+  "upperLimit", "noPriceLimit", "isST"
+];
+
 function normalizeHistory(input, quality, through = "") {
   if (!Array.isArray(input)) return [];
   const byDate = new Map();
+  let sortedInput = true;
+  let lastAcceptedDate = "";
   for (const raw of input) {
     const date = normalizeDate(raw?.date ?? raw?.tradeDate ?? raw?.time);
     const open = numberOrNull(raw?.open);
@@ -173,14 +213,19 @@ function normalizeHistory(input, quality, through = "") {
     const close = numberOrNull(raw?.close);
     if (through && date > through) continue;
     if (!date || !open || !high || !low || !close || (quality && (
-      !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date ||
+      !isStrictIsoDate(date) ||
       Math.min(open, high, low, close) <= 0 || high < Math.max(open, close) || low > Math.min(open, close)
     ))) {
       if (quality) quality.invalidRows++;
       continue;
     }
-    if (quality && byDate.has(date)) quality.duplicateDates++;
-    byDate.set(date, {
+    if (byDate.has(date)) {
+      if (quality) quality.duplicateDates++;
+    } else if (lastAcceptedDate && date < lastAcceptedDate) {
+      sortedInput = false;
+    }
+    lastAcceptedDate = date;
+    const normalized = {
       date,
       open,
       high,
@@ -188,17 +233,23 @@ function normalizeHistory(input, quality, through = "") {
       close,
       volume: numberOrNull(raw?.volume, raw?.vol),
       amount: numberOrNull(raw?.amount),
-      turnover: numberOrNull(raw?.turnover, raw?.turnoverRate),
-      ...Object.fromEntries(["changePct", "changePercent", "pctChange", "preClose", "previousClose", "adjustmentFactor", "adjFactor", "corporateActionUnresolved", "lowerLimit"].filter(key => Object.hasOwn(raw, key)).map(key => [key, raw[key]])),
-      ...(Object.hasOwn(raw, "upperLimit") ? { upperLimit: raw.upperLimit } : {}),
-      ...(Object.hasOwn(raw, "noPriceLimit") ? { noPriceLimit: raw.noPriceLimit } : {}),
-      ...(Object.hasOwn(raw, "isST") ? { isST: raw.isST } : {})
-    });
+      turnover: numberOrNull(raw?.turnover, raw?.turnoverRate)
+    };
+    for (let k = 0; k < OPTIONAL_HISTORY_KEYS.length; k += 1) {
+      const key = OPTIONAL_HISTORY_KEYS[k];
+      if (Object.hasOwn(raw, key)) normalized[key] = raw[key];
+    }
+    byDate.set(date, normalized);
   }
-  const rows = [...byDate.values()].sort((left, right) => left.date.localeCompare(right.date));
+  const rows = [...byDate.values()];
+  if (!sortedInput) rows.sort((left, right) => cmpAscii(left.date, right.date));
   if (quality) {
     quality.validRows += rows.length;
-    quality.unknownStRows += rows.filter(row => typeof row.isST !== "boolean").length;
+    let unknownSt = 0;
+    for (let i = 0; i < rows.length; i += 1) {
+      if (typeof rows[i].isST !== "boolean") unknownSt += 1;
+    }
+    quality.unknownStRows += unknownSt;
   }
   return rows;
 }
@@ -954,7 +1005,23 @@ function withLegacyFactors(feature, history, index, code, name) {
  * visible limit-up index list grows with the day, so a snapshot can never see
  * a future limit-up event while the full history is being prepared up front.
  */
-function priceSafeCombinationTimeline(history, code, name, benchmark = [], precomputedIssues = null) {
+function priceSafeCombinationTimeline(history, code, name, benchmark = [], precomputedIssues = null, options = null) {
+  const targetIndex = Number.isInteger(options?.targetIndex) ? options.targetIndex : null;
+  if (targetIndex !== null && targetIndex >= 0 && targetIndex < history.length) {
+    let segStart = 0;
+    for (let index = targetIndex; index >= 1; index -= 1) {
+      const issue = precomputedIssues ? precomputedIssues[index] : priceBasisIssueAt(history, index, code, name);
+      if (issue) { segStart = index; break; }
+    }
+    const timeline = new Array(history.length);
+    const segment = history.slice(segStart, targetIndex + 1);
+    const preparedSeg = signalCombinations.prepareCombinationTimeline(segment, code, name, benchmark, {
+      ...options,
+      targetIndex: targetIndex - segStart
+    });
+    timeline[targetIndex] = preparedSeg[targetIndex - segStart];
+    return timeline;
+  }
   const timeline = [];
   let start = 0;
   // EMA/SMA and cumulative OBV otherwise retain pre-break prices indefinitely.
@@ -964,7 +1031,7 @@ function priceSafeCombinationTimeline(history, code, name, benchmark = [], preco
       ? (precomputedIssues ? precomputedIssues[index] : priceBasisIssueAt(history, index, code, name))
       : null;
     if (index < history.length && !issue) continue;
-    timeline.push(...signalCombinations.prepareCombinationTimeline(history.slice(start, index), code, name, benchmark));
+    timeline.push(...signalCombinations.prepareCombinationTimeline(history.slice(start, index), code, name, benchmark, options || undefined));
     start = index;
   }
   return timeline;
@@ -1973,11 +2040,15 @@ function replayStrategy(
   let lastSignalIndex = -Infinity;
   let lastOccupiedExitIndex = -Infinity;
   const startIndex = Math.max(20, 1);
-  for (let index = startIndex; index < history.length; index += 1) {
+  const minimalSample = executionPolicy.minimalSample === true;
+  const prematched = Array.isArray(executionPolicy.matchedIndices) ? executionPolicy.matchedIndices : null;
+  const candidateCount = prematched ? prematched.length : Math.max(0, history.length - startIndex);
+  for (let step = 0; step < candidateCount; step += 1) {
+    const index = prematched ? prematched[step] : startIndex + step;
     const feature = featureTimeline
       ? featureTimeline[index]
       : featureSnapshot(history, index, code, name);
-    if (history[index].isST === true || !feature || !definition.matches(feature)) continue;
+    if (!prematched && (history[index].isST === true || !feature || !definition.matches(feature))) continue;
     if (index - lastSignalIndex <= options.cooldownDays) continue;
     if (index < lastOccupiedExitIndex) continue;
     const signal = history[index];
@@ -1987,14 +2058,18 @@ function replayStrategy(
     ) {
       continue;
     }
-    const signalBase = replaySignalBase(
-      definition,
-      code,
-      name,
-      signal,
-      feature
-    );
-    signalBase.historicalStStatus = signal.isST === false ? "ordinary" : "unknown";
+    const signalBase = minimalSample
+      ? { signalDate: signal.date }
+      : replaySignalBase(
+        definition,
+        code,
+        name,
+        signal,
+        feature
+      );
+    if (!minimalSample) {
+      signalBase.historicalStStatus = signal.isST === false ? "ordinary" : "unknown";
+    }
     const entryIndex = index + 1;
     let exitIndex = entryIndex + Math.max(2, options.horizonDays) - 1;
     const entry = entryIndex <= observationEndIndex ? history[entryIndex] : undefined;
@@ -2148,10 +2223,15 @@ function replayStrategy(
     lastOccupiedExitIndex = Math.max(lastOccupiedExitIndex, exitIndex);
     const grossReturn = ((exitPrice / entryPrice) - 1) * 100;
     const netReturn = grossReturn - options.roundTripCostBps / 100;
-    const holdingRows = history.slice(entryIndex, exitIndex + 1);
-    const maxAdverseExcursion = Math.min(
-      ...holdingRows.map((row) => ((Number(row.low) / entryPrice) - 1) * 100)
-    );
+    let maxAdverseExcursion = null;
+    if (!minimalSample) {
+      let minLow = Infinity;
+      for (let h = entryIndex; h <= exitIndex; h += 1) {
+        const lowVal = Number(history[h].low);
+        if (lowVal < minLow) minLow = lowVal;
+      }
+      maxAdverseExcursion = ((minLow / entryPrice) - 1) * 100;
+    }
     const benchmarkEntry = benchmarkByDate.get(entry.date);
     const benchmarkExit = benchmarkByDate.get(exitRow.date);
     const benchmarkReturn =
@@ -2191,7 +2271,7 @@ function replayStrategy(
 
 function temporalSplit(samples, outOfSampleRatio) {
   const ordered = [...samples].sort((left, right) =>
-    `${left.signalDate}:${left.code}`.localeCompare(`${right.signalDate}:${right.code}`)
+    cmpAscii(left.signalDate, right.signalDate) || cmpAscii(left.code, right.code)
   );
   const signalDates = [...new Set(ordered.map((sample) => sample.signalDate))].sort();
   if (ordered.length < 2 || signalDates.length < 2) {
@@ -3562,11 +3642,35 @@ function buildStrategyLeaderboardChunk(candidates = [], historiesByCode = {}, be
     if (history.length < 80) { dataQuality.insufficientHistories++; continue; }
     stockCount += 1;
     const featureTimeline = buildFeatureTimeline(history, identity.code, identity.name, benchmark);
-    const policy = { featureTimeline, requireNextMarketDay: marketDates.length > 0, nextMarketDateByDate, entryGapRule: true };
+    const basePolicy = {
+      featureTimeline,
+      requireNextMarketDay: marketDates.length > 0,
+      nextMarketDateByDate,
+      entryGapRule: true,
+      minimalSample: true
+    };
+    const startIdx = Math.max(20, 1);
+    const matchedByDef = definitions.map(definition => {
+      const indices = [];
+      for (let idx = startIdx; idx < history.length; idx += 1) {
+        const feat = featureTimeline[idx];
+        if (history[idx].isST !== true && feat && definition.matches(feat)) indices.push(idx);
+      }
+      return indices;
+    });
+    const baselineMatched = [];
+    for (let idx = startIdx; idx < history.length; idx += 1) {
+      const feat = featureTimeline[idx];
+      if (history[idx].isST !== true && feat && baselineDefinition.matches(feat)) baselineMatched.push(idx);
+    }
     horizonOptions.forEach((options, horizonIndex) => {
       const bucket = horizons[String(LEADERBOARD_HORIZONS[horizonIndex])];
-      for (const definition of definitions) {
-        const replay = replayStrategy(definition, identity.code, identity.name, history, benchmarkByDate, options, policy);
+      for (let dIdx = 0; dIdx < definitions.length; dIdx += 1) {
+        const definition = definitions[dIdx];
+        const replay = replayStrategy(definition, identity.code, identity.name, history, benchmarkByDate, options, {
+          ...basePolicy,
+          matchedIndices: matchedByDef[dIdx]
+        });
         const entry = bucket.strategies[definition.id];
         for (const sample of replay.samples) {
           entry.samples.push([sample.signalDate, compact(sample.netReturn), finite(sample.excessReturn) ? compact(sample.excessReturn) : null]);
@@ -3577,7 +3681,10 @@ function buildStrategyLeaderboardChunk(candidates = [], historiesByCode = {}, be
         entry.onePrice += replay.untradeableReasons.nextDayOnePriceLimitUp;
         entry.gapSkipped += replay.untradeableReasons.entryGapOutOfRange || 0;
       }
-      const baselineReplay = replayStrategy(baselineDefinition, identity.code, identity.name, history, benchmarkByDate, options, policy);
+      const baselineReplay = replayStrategy(baselineDefinition, identity.code, identity.name, history, benchmarkByDate, options, {
+        ...basePolicy,
+        matchedIndices: baselineMatched
+      });
       for (const sample of baselineReplay.samples) bucket.baseline.push([sample.signalDate, compact(sample.netReturn)]);
     });
   }
@@ -3807,7 +3914,9 @@ function buildStrategySelectionReport(candidates = [], historiesByCode = {}, ben
     const history = normalizeHistory(prepared.rows);
     if (history.at(-1)?.isST === true) { dataQuality.excluded++; countIssue("risk_security"); continue; }
     // Combination indicators need their causal timeline; base features need only the latest snapshot.
-    const combinationTimeline = priceSafeCombinationTimeline(history, identity.code, identity.name, benchmark);
+    const combinationTimeline = priceSafeCombinationTimeline(history, identity.code, identity.name, benchmark, null, {
+      targetIndex: history.length - 1
+    });
     const baseFeature = featureSnapshot(history, history.length - 1, identity.code, identity.name, null, combinationTimeline);
     if (!baseFeature) { dataQuality.invalid++; countIssue("unresolved_price_basis"); continue; }
     dataQuality.processed++;
@@ -3845,7 +3954,7 @@ function buildStrategySelectionReport(candidates = [], historiesByCode = {}, ben
   }
   for (const strategy of strategies) {
     // Custom strategies rank by how many of the user's own conditions hold first.
-    strategy.stocks.sort((left, right) => (right.matchRate ?? 0) - (left.matchRate ?? 0) || right.signalStrength - left.signalStrength || left.code.localeCompare(right.code));
+    strategy.stocks.sort((left, right) => (right.matchRate ?? 0) - (left.matchRate ?? 0) || right.signalStrength - left.signalStrength || cmpAscii(left.code, right.code));
   }
   strategies.push(...custom.errors);
   let historicalReview = null;

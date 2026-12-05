@@ -91,18 +91,22 @@ test("a dropped connection reconnects, an oversized event is rejected, and the l
     openSse: async (_url, { signal }) => { const stream = fakeStream(signal); opened.push({ stream, signal }); return stream; },
     emit: () => {}
   });
+  let renew;
   try {
     hub.subscribe();
-    const renew = setInterval(() => hub.subscribe(), 40); // 页面在、按时续租
+    renew = setInterval(() => hub.subscribe(), 40); // 页面在、按时续租
     await until(() => opened.length === 1);
     opened[0].stream.close(); // 服务端断开
     await until(() => opened.length === 2, 3000);
     opened[1].stream.push(`data: {"rc":0,"data":{"f43":1,"pad":"${"x".repeat(400)}`); // 没有结尾的超大事件
     await until(() => opened[1].signal.aborted, 1000);
-    clearInterval(renew); // 页面关了，不再续租
+    clearInterval(renew); renew = undefined; // 页面关了，不再续租
     await until(() => !hub.status().active, 2000);
     assert.equal(hub.status().active, false, "no renewal within the lease stops the streams");
-  } finally { hub.shutdown(); }
+  } finally {
+    if (renew) clearInterval(renew);
+    hub.shutdown();
+  }
 });
 
 test("idle connections are recycled and unsubscribe / shutdown abort at once", async () => {

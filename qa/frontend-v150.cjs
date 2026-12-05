@@ -67,9 +67,15 @@ async function createPreview() {
     server: { host: '127.0.0.1', port: 0, strictPort: false }, logLevel: 'error'
   });
   await server.listen();
-  const browser = await require('./chromium-launcher.cjs').launchHeadlessChromium();
+  let browser;
+  try {
+    browser = await require('./chromium-launcher.cjs').launchHeadlessChromium();
+  } catch (error) {
+    await server.close().catch(() => {});
+    throw error;
+  }
   return { server, browser, url: `http://127.0.0.1:${server.httpServer.address().port}/__frontend_v150__`,
-    async close() { await browser.close(); await server.close(); } };
+    async close() { await Promise.allSettled([browser?.close(), server?.close()]); } };
 }
 
 async function openView(page,id,label) {
@@ -141,7 +147,14 @@ async function capture(phase = 'before', widths = [1480], ids = views.map(view=>
       await page.setViewportSize({width,height:960});
       for (const [id,label] of views.filter(view=>ids.includes(view[0]))) {
         await openView(page,id,label);
-        if(populated&&id==='sectors') {await page.locator('.sector-explorer-entry').first().click();await page.locator('.sector-explorer-detail').waitFor();}
+        if(populated&&id==='sectors') {
+          if(!(await page.locator('.sector-legacy-details').evaluate(el=>el.open))) {
+            await page.locator('.sector-legacy-details > summary').click();
+            await page.locator('.sector-legacy-details[open]').waitFor();
+          }
+          await page.locator('.sector-explorer-entry').first().click();
+          await page.locator('.sector-explorer-detail').waitFor();
+        }
         // Let the deterministic preview promises finish before recording page contents.
         await page.waitForTimeout(100);
         for (const appearance of ['light','dark']) {

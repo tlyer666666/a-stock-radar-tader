@@ -6,8 +6,20 @@ const indicators = require("./trend-indicators.cjs");
 const selectionRules = require("./strategy-selection-rules.cjs");
 const { priceLimitRate, isBseAshareCode, upperLimitPrice } = require("./price-limit-rules.cjs");
 const finite = value => typeof value === "number" && Number.isFinite(value);
-const iso = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-  Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+const MONTH_MAX_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+function iso(value) {
+  if (typeof value !== "string" || value.length !== 10 || value.charCodeAt(4) !== 45 || value.charCodeAt(7) !== 45) return false;
+  for (const idx of [0, 1, 2, 3, 5, 6, 8, 9]) {
+    const c = value.charCodeAt(idx);
+    if (c < 48 || c > 57) return false;
+  }
+  const year = (value.charCodeAt(0) - 48) * 1000 + (value.charCodeAt(1) - 48) * 100 + (value.charCodeAt(2) - 48) * 10 + (value.charCodeAt(3) - 48);
+  const month = (value.charCodeAt(5) - 48) * 10 + (value.charCodeAt(6) - 48);
+  const day = (value.charCodeAt(8) - 48) * 10 + (value.charCodeAt(9) - 48);
+  if (month < 1 || month > 12 || day < 1) return false;
+  const maxDay = month === 2 && ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0) ? 29 : MONTH_MAX_DAYS[month];
+  return day <= maxDay;
+}
 const median = values => {
   const sorted = [...values].sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
@@ -95,7 +107,12 @@ function prepareCombinationTimeline(history, code, name, benchmark = [], options
   let calendarEnd = -1, invalidPricePrefix = 0, validTradeStreak = 0, lastStIndex = -Infinity, calendarAlignStreak = 0;
   const nonStName = !/ST|退/i.test(String(name));
   const limitEvents = [];
-  return history.map((row, index) => {
+  const targetIndex = Number.isInteger(options?.targetIndex) ? options.targetIndex : null;
+  const obvLookback = cfg("obv_breakout").breakoutPeriod;
+  const endLimit = targetIndex !== null ? Math.min(history.length - 1, targetIndex) : history.length - 1;
+  const output = new Array(history.length);
+  for (let index = 0; index <= endLimit; index += 1) {
+    const row = history[index];
     if (!iso(row.date) || (index && row.date <= history[index - 1].date) ||
         ![row.open, row.high, row.low, row.close].every(value => finite(value) && value > 0) ||
         row.high < Math.max(row.open, row.close) || row.low > Math.min(row.open, row.close)) invalidPricePrefix++;
@@ -110,10 +127,12 @@ function prepareCombinationTimeline(history, code, name, benchmark = [], options
     }
     validTradeStreak = finite(row.volume) && row.volume > 0 && finite(row.amount) && row.amount > 0 ? validTradeStreak + 1 : 0;
     if (row.isST === true) lastStIndex = index;
-    const calendarComplete = calendarAlignStreak >= common.marketCalendarLookback;
-    const dataValid = invalidPricePrefix === 0 && index + 1 >= common.marketCalendarLookback && validTradeStreak >= common.marketCalendarLookback;
     const event = limitEvidenceAt(history, index, code, name);
     if (event) limitEvents.push({ index, event });
+    if (targetIndex !== null && index !== targetIndex) continue;
+
+    const calendarComplete = calendarAlignStreak >= common.marketCalendarLookback;
+    const dataValid = invalidPricePrefix === 0 && index + 1 >= common.marketCalendarLookback && validTradeStreak >= common.marketCalendarLookback;
     const latest = limitEvents.at(-1);
     const limit = latest && index - latest.index < common.recentLimitSessions ? latest.event : null;
     const relativeLimit = latest && index - latest.index <= selectionRules.relativeDefinition.parameters.recentLimitMaxAge ? latest.event : null;
@@ -123,9 +142,13 @@ function prepareCombinationTimeline(history, code, name, benchmark = [], options
       ma[common.maTrend][index] > ma[common.maTrend][index - common.maFast] && row.close / ma[common.maTrend][index] <= 1 + common.maxMa20ExtensionPercent / 100;
     const widths = boll.width.slice(Math.max(0, index - b.widthLookback), index);
     const widthMedian = widths.length === b.widthLookback && widths.every(finite) ? median(widths) : null;
-    const closeHigh = Math.max(...closes.slice(Math.max(0, index - cfg("obv_breakout").breakoutPeriod), index));
-    const obvHigh = Math.max(...obv.slice(Math.max(0, index - cfg("obv_breakout").breakoutPeriod), index));
-    const values = {
+    let closeHigh = -Infinity;
+    let obvHigh = -Infinity;
+    for (let j = Math.max(0, index - obvLookback); j < index; j += 1) {
+      if (closes[j] > closeHigh) closeHigh = closes[j];
+      if (obv[j] > obvHigh) obvHigh = obv[j];
+    }
+    const rawIndicators = {
       ma5: ma[common.maFast][index], ma10: ma[common.maMiddle][index], ma20: ma[common.maTrend][index], ma60: ma[common.maLong][index],
       dif: macd.dif[index], dea: macd.dea[index], macdHistogram: macd.histogram[index],
       bollUpperPrevious: boll.upper[index - 1], bollWidthPrevious: boll.width[index - 1], bollWidthMedian: widthMedian,
@@ -134,17 +157,21 @@ function prepareCombinationTimeline(history, code, name, benchmark = [], options
       k: kdj.k[index], d: kdj.d[index], previousHigh: history[index - 1]?.high,
       rsi: rsi[index], cci: cci[index], roc: roc[index], emv: emv[index], mfi: mfi[index], donchianUpper: channel.upper[index]
     };
+    const filteredIndicators = {};
+    for (const key in rawIndicators) {
+      if (finite(rawIndicators[key])) filteredIndicators[key] = rawIndicators[key];
+    }
     const rsiStrength = strength(rsi, index, cfg("rsi_pullback").rsiThreshold, cfg("rsi_pullback").maxRsi);
     const mfiStrength = strength(mfi, index, cfg("mfi_pullback").mfiThreshold, cfg("mfi_pullback").maxMfi);
     const rocStrength = strength(roc, index, 0);
-    return { eligible, dataValid, calendarComplete, trend, limit, relativeLimit,
+    output[index] = { eligible, dataValid, calendarComplete, trend, limit, relativeLimit,
       relativeStrength: selectionRules.relativeStrengthAt(history, index, benchmark, relativePrecomputed),
-      indicators: Object.fromEntries(Object.entries(values).filter(([, value]) => finite(value))),
+      indicators: filteredIndicators,
       confirmations: {
         limit_macd_pullback_resonance: [macd.dif[index], macd.dea[index], macd.histogram[index], macd.histogram[index - 1]].every(finite) && macd.dif[index] > macd.dea[index] && macd.dea[index] > 0 && macd.histogram[index] > macd.histogram[index - 1],
         limit_boll_breakout_resonance: [widthMedian, boll.width[index - 1], boll.upper[index - 1], history[index - 1]?.close].every(finite) && boll.width[index - 1] <= widthMedian &&
           history[index - 1]?.close <= boll.upper[index - 1] && row.close > boll.upper[index - 1],
-        limit_obv_breakout_resonance: index >= cfg("obv_breakout").breakoutPeriod && [row.close, closeHigh, obv[index], obvHigh].every(finite) && row.close > closeHigh && obv[index] > obvHigh,
+        limit_obv_breakout_resonance: index >= obvLookback && [row.close, closeHigh, obv[index], obvHigh].every(finite) && row.close > closeHigh && obv[index] > obvHigh,
         limit_dmi_reclaim_resonance: finite(dmi.pdi[index]) && finite(dmi.mdi[index]) && finite(dmi.adx[index]) && finite(dmi.adx[index - 1]) &&
           dmi.pdi[index] > dmi.mdi[index] && dmi.adx[index] >= d.adxThreshold && dmi.adx[index] > dmi.adx[index - 1],
         limit_kdj_dryup_resonance: finite(kdj.rsv[index]) && indicators.crossedAbove(kdj.k[index - 1], kdj.d[index - 1], kdj.k[index], kdj.d[index]) &&
@@ -160,7 +187,8 @@ function prepareCombinationTimeline(history, code, name, benchmark = [], options
         limit_cci_roc_resonance: strength(dualCci, index, cfg("cci_roc").cciThreshold) && strength(dualRoc, index, 0)
       }
     };
-  });
+  }
+  return output;
 }
 
 function attachCombinationEvidence(feature, prepared) {
@@ -189,14 +217,19 @@ function attachCombinationEvidence(feature, prepared) {
     limit_rsi_mfi_resonance: feature.volumeDryupRebound,
     limit_cci_roc_resonance: feature.maReclaimAfterLimit
   };
-  return { ...feature, relativeStrength: { ...prepared.relativeStrength,
-    passed: Boolean(relativeCommon && prepared.relativeStrength?.passed) }, signalCombinations: { common: Boolean(common), limit: prepared.limit,
-    dataValid: prepared.dataValid, calendarComplete: prepared.calendarComplete, indicators: prepared.indicators,
-    matches: Object.fromEntries(catalog.map(entry => [entry.id, {
+  const matches = {};
+  for (let i = 0; i < catalog.length; i += 1) {
+    const entry = catalog[i];
+    matches[entry.id] = {
       shape: shapes[entry.id] === true,
       confirmation: prepared.confirmations[entry.id] === true && (entry.id !== "limit_gap_ma_resonance" ||
         (finite(feature.volumeRatio) && feature.volumeRatio >= entry.parameters.minVolumeRatio && feature.volumeRatio <= entry.parameters.maxVolumeRatio))
-    }])) } };
+    };
+  }
+  return { ...feature, relativeStrength: { ...prepared.relativeStrength,
+    passed: Boolean(relativeCommon && prepared.relativeStrength?.passed) }, signalCombinations: { common: Boolean(common), limit: prepared.limit,
+    dataValid: prepared.dataValid, calendarComplete: prepared.calendarComplete, indicators: prepared.indicators,
+    matches } };
 }
 
 const definitions = catalog.map(entry => ({

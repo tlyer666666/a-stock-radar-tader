@@ -22,7 +22,8 @@ module.exports = defineConfig({
   base: "./",
   define: {
     "process.env.NODE_ENV": JSON.stringify("production"),
-    __APP_VERSION__: JSON.stringify(packageJson.version)
+    __APP_VERSION__: JSON.stringify(packageJson.version),
+    __ENABLE_PREVIEW__: JSON.stringify(false)
   },
   build: {
     outDir: "dist/review",

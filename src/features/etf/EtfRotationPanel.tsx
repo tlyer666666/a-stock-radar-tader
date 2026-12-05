@@ -152,9 +152,15 @@ export function resetEtfRotationCache() {
   rotationCache.report = null;
 }
 
-export default function EtfRotationPanel({ onOpen }: { onOpen?: ((security: Security) => void) | undefined } = {}) {
+export default function EtfRotationPanel({
+  onOpen,
+  active = true
+}: {
+  onOpen?: ((security: Security) => void) | undefined;
+  active?: boolean | undefined;
+} = {}) {
   const api = typeof window === "undefined" ? undefined : window.stockApi?.getEtfRotation;
-  const cockpit = useCockpitAdd();
+  const cockpit = useCockpitAdd(undefined, active);
   const [report, setReportState] = useState<EtfRotationReport | null>(() => rotationCache.report);
   const setReport = (value: EtfRotationReport | null) => { rotationCache.report = value; setReportState(value); };
   const [busy, setBusy] = useState(false);

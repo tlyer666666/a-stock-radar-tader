@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { PanelLeftClose, PanelLeftOpen, Settings as SettingsIcon, Star, type LucideIcon } from 'lucide-react';
 
 type Item = { id: string; label: string; icon: LucideIcon };
@@ -92,3 +93,5 @@ export default function WorkspaceNavigation({
     <div className="workspace-nav-bottom"><button className={`nav-item ${active === 'settings' ? 'active' : ''}`} title="数据源设置" aria-label="数据源设置" aria-current={active === 'settings' ? 'page' : undefined} onClick={() => onNavigate('settings')}><SettingsIcon size={18} /><span>数据源设置</span></button></div>
   </aside>;
 }
+
+export const MemoWorkspaceNavigation = memo(WorkspaceNavigation);

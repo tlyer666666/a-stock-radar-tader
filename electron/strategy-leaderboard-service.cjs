@@ -108,9 +108,16 @@ function createStrategyLeaderboardService({
       const chunks = [];
       let dataThrough = "";
       let readable = 0;
+      let nextReadPromise = candidates.length > 0 ? readChunk(candidates.slice(0, chunkSize)) : null;
       for (let offset = 0; offset < candidates.length; offset += chunkSize) {
         assertActive();
-        const { histories, usable, latest } = await readChunk(candidates.slice(offset, offset + chunkSize));
+        const nextOffset = offset + chunkSize;
+        const currentBatch = await nextReadPromise;
+        nextReadPromise = nextOffset < candidates.length
+          ? readChunk(candidates.slice(nextOffset, nextOffset + chunkSize))
+          : null;
+        nextReadPromise?.catch(() => null);
+        const { histories, usable, latest } = currentBatch;
         if (latest > dataThrough) dataThrough = latest;
         readable += usable.length;
         if (usable.length) {

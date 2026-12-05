@@ -86,10 +86,13 @@ function createIndexStream({
   if (typeof openSse !== "function") throw new TypeError("openSse is required");
   const fields = new Map();      // secid → 合并后的原始字段
   const connected = new Set();   // 当前已收到过数据的连接
+  const instrumentBySecid = new Map(instruments.map(item => [item.secid, item]));
   let controller = null;
   let leaseUntil = 0;
   let leaseTimer = null;
   let flushTimer = null;
+  let wakeProbeTimer = null;
+  const wakeWaiters = new Set();
   const pending = new Set();
   let lastTickAt = 0;
   let stopped = false;
@@ -134,8 +137,20 @@ function createIndexStream({
     if (!flushTimer) flushTimer = setTimer(flush, 0);
   }
 
+  const ensureWakeProbe = () => {
+    if (wakeProbeTimer !== null || !wakeWaiters.size || stopped || !controller) return;
+    const stepMs = Math.max(20, Math.min(1000, Number(sessionCheckMs) || 1000));
+    const tick = () => {
+      wakeProbeTimer = null;
+      if (stopped || !controller || !wakeWaiters.size) return;
+      for (const waiter of [...wakeWaiters]) waiter();
+      if (wakeWaiters.size && !stopped && controller) wakeProbeTimer = setTimer(tick, stepMs);
+    };
+    wakeProbeTimer = setTimer(tick, stepMs);
+  };
+
   /** 可被取消的等待。 */
-  // wakeIf 给了之后每秒检查一次，满足就提前醒（盘外等待开盘用：开盘一秒内就连，不等完整个休止间隔）。
+  // wakeIf 给了之后由共享探活器定期检查，满足就提前醒（盘外等待开盘用：10 条协程共用 1 个定时器，避免休市期每秒 11 次空转唤醒）。
   const sleep = (ms, signal, wakeIf = null) => {
     if (signal?.aborted) return Promise.resolve();
     const checkWake = () => {
@@ -146,24 +161,29 @@ function createIndexStream({
     return new Promise(resolve => {
       let settled = false;
       let timer = null;
-      let probe = null;
+      let onWakeProbe = null;
       const finish = () => {
         if (settled) return;
         settled = true;
         if (timer !== null) clearTimer(timer);
-        if (probe !== null) clearTimer(probe);
+        if (onWakeProbe) {
+          wakeWaiters.delete(onWakeProbe);
+          if (!wakeWaiters.size && wakeProbeTimer !== null) {
+            clearTimer(wakeProbeTimer);
+            wakeProbeTimer = null;
+          }
+        }
         signal?.removeEventListener("abort", finish);
         resolve();
       };
       timer = setTimer(finish, ms);
       if (!settled && typeof wakeIf === "function") {
-        const check = () => {
-          probe = null;
+        onWakeProbe = () => {
           if (settled || signal?.aborted) { finish(); return; }
           if (checkWake()) finish();
-          else if (!settled) probe = setTimer(check, 1000);
         };
-        probe = setTimer(check, 1000);
+        wakeWaiters.add(onWakeProbe);
+        ensureWakeProbe();
       }
       if (!settled) signal?.addEventListener("abort", finish, { once: true });
     });
@@ -261,7 +281,7 @@ function createIndexStream({
         const rows = await pollQuotes({ signal });
         if (signal.aborted || controller?.signal !== signal) break;
         for (const row of Array.isArray(rows) ? rows : []) {
-          const meta = instruments.find(item => item.secid === row?.secid);
+          const meta = instrumentBySecid.get(row?.secid);
           if (meta && row.data && typeof row.data === "object") accept(meta, { rc: 0, data: row.data }, { fromStream: false });
         }
         polled = true;
@@ -285,6 +305,8 @@ function createIndexStream({
   function stop(reason = "stopped") {
     if (leaseTimer) { clearTimer(leaseTimer); leaseTimer = null; }
     if (flushTimer) { clearTimer(flushTimer); flushTimer = null; }
+    if (wakeProbeTimer) { clearTimer(wakeProbeTimer); wakeProbeTimer = null; }
+    wakeWaiters.clear();
     pending.clear();
     if (controller) { controller.abort(new Error(reason)); controller = null; }
     connected.clear();

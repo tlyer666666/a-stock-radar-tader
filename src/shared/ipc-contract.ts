@@ -204,6 +204,8 @@ export type ThsWebBridgeState = {
   loading: boolean;
   canGoBack: boolean;
   error: string;
+  crashed?: boolean | undefined;
+  detectedStockCode?: string | null | undefined;
 };
 
 export type QuoteSnapshotPayload = {
@@ -314,6 +316,19 @@ export type StrategyLeaderboardReport = {
 };
 
 export type StrategySignalScanResult = Record<string, unknown> & {
+  statusOnly?: boolean | undefined;
+  dailyBarsCount?: number | undefined;
+  estimatedCoverageRatio?: number | undefined;
+  progress?: {
+    active?: boolean;
+    processed?: number;
+    total?: number;
+    hits?: number;
+    fetched?: number;
+    startedAt?: string | null;
+    etaSeconds?: number | null;
+    [key: string]: unknown;
+  } | undefined;
   strategies?: Array<Record<string, unknown>>;
   optimizedPortfolio?: {
     selectedStrategies?: Array<Record<string, unknown>>;
@@ -723,6 +738,8 @@ export type StockApi = SectorExplorerApi & {
     minWalkForwardFoldSamples?: number;
     walkForwardFolds?: number;
     refresh?: boolean;
+    statusOnly?: boolean;
+    cachedOnly?: boolean;
   }): Promise<StrategySignalScanResult>;
   startTrendScan(options?: TrendScanRequest): Promise<TrendScanStatus>;
   evaluateTrendResearch(options: {

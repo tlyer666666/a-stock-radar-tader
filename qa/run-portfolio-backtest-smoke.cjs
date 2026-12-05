@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { runPortfolioBacktest } = require("../electron/services.cjs");
+const { runPortfolioBacktest, shutdownServiceResources } = require("../electron/services.cjs");
 
 async function main() {
   const result = await runPortfolioBacktest(
@@ -61,7 +61,9 @@ async function main() {
   }, null, 2));
 }
 
-main().catch((error) => {
-  console.error(error?.stack || error);
-  process.exitCode = 1;
-});
+main()
+  .catch((error) => {
+    console.error(error?.stack || error);
+    process.exitCode = 1;
+  })
+  .finally(() => shutdownServiceResources());

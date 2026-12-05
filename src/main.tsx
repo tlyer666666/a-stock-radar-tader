@@ -4,25 +4,18 @@ import App from "./App";
 import { HsgtOverlayProvider } from "./features/hsgt/overlayContext";
 import AppErrorBoundary from "./components/AppErrorBoundary";
 import "./styles/index.css";
-import { DataBridgeFailure, initializeStockApi } from "./runtimeBridge";
+import { DataBridgeFailure, initializeStockApi, redactRendererErrorText } from "./runtimeBridge";
 import { allowPreviewRuntime } from "./runtimePreview";
 
 let globalErrorHandlersInstalled = false;
-function redactErrorText(raw: unknown, maxLen = 1000): string {
-  const text = String(raw || "")
-    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]")
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "sk-[REDACTED]")
-    .replace(/([?&](?:token|key|apikey|api_key|secret|password|refresh_token)=)[^&\s]+/gi, "$1[REDACTED]");
-  return text.slice(0, maxLen);
-}
 function reportGlobalRendererError(source: string, message: unknown, stack?: unknown) {
   try {
     const reporter = window.stockApi?.reportRendererError;
     if (typeof reporter !== "function") return;
-    const stackText = stack ? redactErrorText(stack, 2000) : "";
+    const stackText = stack ? redactRendererErrorText(stack, 2000) : "";
     const maybePromise = reporter({
       source,
-      message: redactErrorText(message || "Unknown renderer error", 500),
+      message: redactRendererErrorText(message || "Unknown renderer error", 500),
       ...(stackText ? { stack: stackText } : {})
     });
     if (maybePromise && typeof maybePromise.catch === "function") {
@@ -67,7 +60,7 @@ const renderRoot = (apiAvailable: boolean) => {
 
 if (window.stockApi) {
   renderRoot(true);
-} else if (allowPreviewRuntime()) {
+} else if ((typeof __ENABLE_PREVIEW__ === "undefined" || __ENABLE_PREVIEW__) && allowPreviewRuntime()) {
   void import("./previewApi")
     .then(({ createPreviewApi }) => renderRoot(initializeStockApi(true, createPreviewApi)))
     .catch(() => renderRoot(initializeStockApi(false)));

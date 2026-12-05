@@ -61,6 +61,15 @@
     gap: var(--space-sm);
   }
 
+  :root .app-shell.terminal-shell .top-actions {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  :root .app-shell.terminal-shell .top-actions::-webkit-scrollbar {
+    display: none;
+  }
+
   :root .app-shell.terminal-shell .main > .page {
     padding: var(--content-pad) var(--content-pad) var(--space-xl);
   }

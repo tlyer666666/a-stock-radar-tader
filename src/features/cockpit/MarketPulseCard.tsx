@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { RefreshCw } from "lucide-react";
 import type { MarketPulse } from "./cockpitModel";
 
@@ -7,7 +8,7 @@ function pulseUpdatedAt(generatedAt: string): string {
   return new Date(ms).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Shanghai" });
 }
 
-export default function MarketPulseCard({
+function MarketPulseCard({
   pulse,
   state,
   onRetry,
@@ -148,3 +149,5 @@ export default function MarketPulseCard({
     </div>
   );
 }
+
+export default memo(MarketPulseCard);

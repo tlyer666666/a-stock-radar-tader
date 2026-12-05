@@ -8,7 +8,8 @@ const react = reactPlugin.default || reactPlugin;
 
 module.exports = defineConfig(({ command }: { command: "serve" | "build" }) => ({
   define: {
-    __APP_VERSION__: JSON.stringify(packageJson.version)
+    __APP_VERSION__: JSON.stringify(packageJson.version),
+    __ENABLE_PREVIEW__: JSON.stringify(command === "serve" || process.env.ASTOCK_DESKTOP_BUILD !== "1")
   },
   plugins: [
     react(),
@@ -36,11 +37,6 @@ module.exports = defineConfig(({ command }: { command: "serve" | "build" }) => (
               name: "vendor-react",
               test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
               priority: 20
-            },
-            {
-              name: "vendor-icons",
-              test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
-              priority: 15
             }
           ]
         }

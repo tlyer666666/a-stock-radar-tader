@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useRef, type MutableRefObject } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import SelectionHubHeader, { type SelectionHubTab } from "../features/strategy-selection/SelectionHubHeader";
 import BacktestCenterHeader from "../features/backtest/BacktestCenterHeader";
 import { openDecisionTab } from "../features/decision/decisionTabs";
@@ -70,16 +70,45 @@ function KeepAliveProfessionalReview({
     (config: StockMonitorConfig, security: Security) => handlersRef.current.onSaveMonitor?.(config, security),
     []
   );
+  const frozenPropsRef = useRef({ holdings, addNoteToT, hasOnSaveMonitor });
+  if (active) {
+    frozenPropsRef.current = { holdings, addNoteToT, hasOnSaveMonitor };
+  }
   return (
     <ProfessionalReview
       active={active}
       onOpenStock={handleOpenStock}
-      onAddToT={addNoteToT}
-      onSaveMonitor={hasOnSaveMonitor ? handleSaveMonitor : undefined}
+      onAddToT={frozenPropsRef.current.addNoteToT}
+      onSaveMonitor={frozenPropsRef.current.hasOnSaveMonitor ? handleSaveMonitor : undefined}
       onOpenBacktest={handleOpenBacktest}
       onNavigate={handleNavigate}
-      holdings={holdings}
+      holdings={frozenPropsRef.current.holdings}
     />
+  );
+}
+
+function LazyMountSectorExplorer({
+  open,
+  onReturnHome,
+  onOpenStock
+}: {
+  open: boolean;
+  onReturnHome: () => void;
+  onOpenStock: (stock: Security) => void;
+}) {
+  const [everOpened, setEverOpened] = useState(open);
+  useEffect(() => {
+    if (open) setEverOpened(true);
+  }, [open]);
+  if (!everOpened) return null;
+  return (
+    <div hidden={!open}>
+      <WorkspaceErrorBoundary label="板块目录" onReturnHome={onReturnHome}>
+        <Suspense fallback={<LoadingState />}>
+          <SectorExplorerPanel active={open} onOpenStock={onOpenStock} />
+        </Suspense>
+      </WorkspaceErrorBoundary>
+    </div>
   );
 }
 
@@ -669,15 +698,12 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
         </WorkspaceErrorBoundary>
         <details className="sector-legacy-details" open={sectorLegacyOpen}>
           <summary onClick={event => { event.preventDefault(); setSectorLegacyOpen(current => !current); }}>板块目录 · 按行业分类浏览、股票查所属行业</summary>
-          {/* 目录默认展开：它提供「按目录找板块 → 看成分股」的入口，
-              与上方榜单（按涨幅排名）互补。折叠时保持挂载，避免每次展开都重新拉取目录。 */}
-          <div hidden={!sectorLegacyOpen}>
-            <WorkspaceErrorBoundary key={`${view}-explorer`} label="板块目录" onReturnHome={() => navigateTo("signals")}>
-              <Suspense fallback={<LoadingState />}>
-                <SectorExplorerPanel active={sectorLegacyOpen} onOpenStock={(stock: Security) => openAnalysis(stock, { view: "sectors", label: "返回板块强度" })} />
-              </Suspense>
-            </WorkspaceErrorBoundary>
-          </div>
+          {/* 目录默认收起：首次展开时再按需挂载并拉取目录，展开后保持挂载避免重复请求。 */}
+          <LazyMountSectorExplorer
+            open={sectorLegacyOpen}
+            onReturnHome={() => navigateTo("signals")}
+            onOpenStock={(stock: Security) => openAnalysis(stock, { view: "sectors", label: "返回板块强度" })}
+          />
         </details>
       </>}
       {(view === "news" || view === "announcements") && (

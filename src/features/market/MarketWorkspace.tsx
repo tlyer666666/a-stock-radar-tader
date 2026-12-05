@@ -241,7 +241,7 @@ export function Dashboard({
   const [quickTradePrice, setQuickTradePrice] = useState("");
   const [quickTradeSubmitting, setQuickTradeSubmitting] = useState(false);
   const [quickPlanTarget, setQuickPlanTarget] = useState<QuickPlanTarget | null>(null);
-  const [plannedCodes] = usePlannedCodes();
+  const [plannedCodes] = usePlannedCodes(mode === "analysis");
   const agentTriggerRef = useRef<HTMLButtonElement>(null);
   const agentDrawerRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -250,6 +250,7 @@ export function Dashboard({
     setQuickTradePrice("");
     setQuickPlanTarget(null);
     setAgentDrawerOpen(false);
+    if (mode !== "analysis" || !analysisTarget) return undefined;
     let active = true;
     const fetcher = typeof window !== "undefined" ? window.stockApi?.getExternalFactorArchive : undefined;
     if (!fetcher) return undefined;
@@ -257,7 +258,7 @@ export function Dashboard({
       if (active && res) setExternalArchive(res);
     }).catch(() => undefined /* optional external archive summary */);
     return () => { active = false; };
-  }, [analysisTarget]);
+  }, [mode, analysisTarget]);
   useEffect(() => {
     if (!agentDrawerOpen || typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
     const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';

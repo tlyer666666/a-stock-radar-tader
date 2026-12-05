@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Flame, MessagesSquare, RefreshCw, TrendingDown, TrendingUp, Zap } from "lucide-react";
 import type {
   HotSectorBoardSnapshot,
@@ -76,7 +76,7 @@ function sourceBadgeLabel(source: string): string {
 }
 
 /** 同花顺手机版「行情 · 沪深」热门板块统计：位于主要指数正下方，支持行业/概念/风格/地域/指数五维切换与涨幅/涨速/量比/涨停数/净流排行。 */
-export default function HotSectorBoardCard({
+function HotSectorBoardCard({
   live,
   syncNonce = 0,
   onOpenStock,
@@ -487,3 +487,5 @@ export default function HotSectorBoardCard({
     </section>
   );
 }
+
+export default memo(HotSectorBoardCard);

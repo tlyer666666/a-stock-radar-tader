@@ -102,8 +102,9 @@ test("SEC-2: production electron modules route HTTP through electron/http-client
       if (!entry.name.endsWith(".cjs") || entry.name.endsWith(".test.cjs")) continue;
       const rel = path.relative(electronRoot, full).split(path.sep).join("/");
       if (rel === "http-client.cjs") continue;
-      const source = fs.readFileSync(full, "utf8");
-      if (/(?<![.\w$])\bfetch\s*\(/.test(source)) offenders.push(rel);
+      const raw = fs.readFileSync(full, "utf8");
+      const source = raw.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+      if (/(?:(?<![.\w$])|\b(?:globalThis|global)\.)fetch\s*\(/.test(source)) offenders.push(rel);
     }
   };
   walkCjs(electronRoot);

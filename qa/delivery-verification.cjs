@@ -37,7 +37,13 @@ function packagedFile(appPath, relativePath) {
     throw new Error(`Unsafe packaged path: ${relativePath}`);
   }
   const archive = path.join(appResources(appPath), "app.asar");
-  return loadAsar().extractFile(archive, normalized);
+  const asar = loadAsar();
+  asar.uncache?.(archive);
+  const stat = asar.statFile?.(archive, normalized, false);
+  if (stat?.unpacked) {
+    return fs.readFileSync(path.join(`${archive}.unpacked`, normalized));
+  }
+  return asar.extractFile(archive, normalized);
 }
 
 function readPackagedJson(appPath, relativePath = "package.json") {

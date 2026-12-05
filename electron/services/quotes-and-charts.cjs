@@ -315,31 +315,43 @@ async function resolveStockIndustries(codes, { dates = [], signal } = {}) {
   const wanted = [...new Set((codes || []).map(String).filter(code => /^\d{6}$/.test(code)))];
   if (!wanted.length) return result;
   if (fuyao.configured()) {
+    // 后台共享建表不绑定单个前台请求生命周期：切换股票或等待超时不会中断当天全市场行业索引构建。
+    const backgroundEnsure = Promise.resolve().then(() => stockIndustryIndex.ensure()).catch(() => null);
     let timer;
+    let onAbort;
     await Promise.race([
-      serviceRuntime.track(() => stockIndustryIndex.ensure({ signal })).catch(() => { signal.throwIfAborted(); return null; }),
-      new Promise(resolve => { timer = setTimeout(resolve, 8000); timer.unref?.(); })
-    ]);
-    clearTimeout(timer);
+      backgroundEnsure,
+      new Promise(resolve => { timer = setTimeout(resolve, 8000); timer.unref?.(); }),
+      new Promise((_, reject) => {
+        onAbort = () => reject(signal.reason ?? new DOMException("请求已取消", "AbortError"));
+        signal.addEventListener("abort", onAbort, { once: true });
+      })
+    ]).finally(() => {
+      clearTimeout(timer);
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    });
   }
   signal.throwIfAborted();
   for (const code of wanted) {
     const industry = stockIndustryIndex.lookup(code) || knownIndustry({ code });
     if (industry && industry !== "未分类") result.set(code, industry);
   }
-  let missing = wanted.filter(code => !result.has(code));
+  const missing = new Set(wanted.filter(code => !result.has(code)));
   for (const date of dates.slice(0, 3)) {
-    if (!missing.length || marketSourceHealth.isOpen("eastmoney")) break;
+    if (!missing.size || marketSourceHealth.isOpen("eastmoney")) break;
     for (const type of ["failed", "limit"]) {
       try {
         const pool = await topicPoolForDate(date, type, { provider: "eastmoney", fallbackEnabled: false });
         for (const item of Array.isArray(pool?.pool) ? pool.pool : []) {
           const code = String(item?.code || ""), industry = String(item?.industry || "").trim();
-          if (missing.includes(code) && industry && industry !== "未分类") { result.set(code, industry); rememberIndustry({ code, industry }); }
+          if (missing.has(code) && industry && industry !== "未分类") {
+            result.set(code, industry);
+            missing.delete(code);
+            rememberIndustry({ code, industry });
+          }
         }
       } catch { /* 东方财富不可用时保留未分类 */ }
-      missing = wanted.filter(code => !result.has(code));
-      if (!missing.length) break;
+      if (!missing.size) break;
     }
   }
   return result;

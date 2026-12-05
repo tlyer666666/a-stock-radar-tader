@@ -222,7 +222,8 @@ export function useNotes() {
           return [{ id: note.id, text: brief(note.text, 80), at: Date.parse(note.remindAt), intervalMinutes: note.intervalMinutes, sessionOnly: note.sessionOnly }];
         });
         const payloadKey = JSON.stringify({ items, systemNotify });
-        if (items.length === 0 && lastSyncedIntervalsKey.current === payloadKey) continue;
+        const nowMs = Date.now();
+        if (lastSyncedIntervalsKey.current === payloadKey && items.every(item => item.at > nowMs)) continue;
         const hits = await api({ items, systemNotify });
         lastSyncedIntervalsKey.current = payloadKey;
         if (!mountedRef.current || !hits.length) continue;

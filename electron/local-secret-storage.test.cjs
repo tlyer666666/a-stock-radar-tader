@@ -111,10 +111,11 @@ test("1.6.49 local-first storage writes AS1, reads keychain ciphertext only to m
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('损坏的本机密钥文件改名留存后再生成新密钥', () => {
+test('损坏的本机密钥文件改名留存后再生成新密钥', (t) => {
   const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
   const { createLocalSecretStorage } = require('./local-secret-storage.cjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lss-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const keyPath = path.join(dir, 'local-secret.key');
   fs.writeFileSync(keyPath, 'short');
   const storage = createLocalSecretStorage({ keyPath });
@@ -123,7 +124,6 @@ test('损坏的本机密钥文件改名留存后再生成新密钥', () => {
   assert.equal(fs.readFileSync(keyPath).length, 32);
   assert.ok(names.some(name => name.startsWith('local-secret.key.corrupt-')));
   assert.ok(!names.some(name => name.includes('.tmp.')));
-  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("主密码 AS2 信封：设置、重启锁定、错误密码拒绝、解锁后可读旧密文、改密与清除回退 32 字节裸密钥", async (t) => {

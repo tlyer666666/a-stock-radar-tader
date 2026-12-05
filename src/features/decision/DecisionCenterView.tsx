@@ -38,9 +38,9 @@ export default function DecisionCenterView({ onOpenStock }: { onOpenStock?: ((se
   };
   const panelContent = (id: DecisionTab): ReactNode => {
     switch (id) {
-      case "signals": return <DecisionSignalsPanel onOpenStock={onOpenStock} />;
+      case "signals": return <DecisionSignalsPanel onOpenStock={onOpenStock} active={tab === "signals"} />;
       case "alerts": return <AlertRulesPanel active={tab === "alerts"} />;
-      case "rotation": return <EtfRotationPanel onOpen={onOpenStock} />;
+      case "rotation": return <EtfRotationPanel onOpen={onOpenStock} active={tab === "rotation"} />;
       case "feeds": return <FeedsPanel />;
     }
   };
