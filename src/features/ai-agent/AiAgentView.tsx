@@ -83,7 +83,11 @@ export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals
   const streamRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const [threadQuery, setThreadQuery] = useState("");
-  const localNotes = useMemo(() => readLocalNotes(), [state?.conversations.length]);
+  const hasThreadQuery = Boolean(threadQuery.trim());
+  const localNotes = useMemo(
+    () => (hasThreadQuery ? readLocalNotes() : []),
+    [hasThreadQuery, state?.conversations.length]
+  );
   const filteredConversations = useMemo(() => {
     const q = threadQuery.trim().toLowerCase();
     const list = state?.conversations || [];

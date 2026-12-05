@@ -137,6 +137,8 @@ test('sector strength excludes the Beijing shortcut and legacy ranking row; the 
   assert.equal(await page.getByRole('button', { name: '北交所，展开个股', exact: true }).count(), 0);
   assert.equal(await page.locator('.sector-search-panel').getByRole('button', { name: '北交所', exact: true }).count(), 0);
   assert.equal(await page.evaluate(() => window.__sectorCalls.length), 0);
+  const expandBtn = page.locator('.workspace-navigation').getByRole('button', { name: '显示全部模块', exact: true });
+  if (await expandBtn.count() && await expandBtn.first().isVisible()) await expandBtn.first().click();
   const nav = page.locator('.workspace-navigation').getByRole('button', { name: '北交所', exact: true });
   await nav.click();
   await page.locator('.app-shell[data-workspace="beijing"]').waitFor();

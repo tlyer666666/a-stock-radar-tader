@@ -742,7 +742,7 @@ async function runAgentTurn({ ai, tools, history = [], question, focus = null, p
   if (salvagedPlainMarkdown) {
     try {
       const extracted = await ai.chat({
-        system: `你是结构化交易决策提取器。根据下方分析正文提取 JSON（绝不编造未出现的价位）：{"stance":"偏多|中性|偏空|回避|不适用","confidence":"高|中|低","focus":${focus ? JSON.stringify(focus) : "null"},"followUps":["追问1","追问2","追问3"],"plan":${focus && (!focus.kind || focus.kind === "etf") ? '{"action":"buy|add|hold|reduce|sell|watch|avoid","horizon":"1d|3d|5d|10d|swing","entryLow":0,"entryHigh":0,"stopLoss":0,"targetPrice":0,"invalidation":"唯一认错线","watch":["监控条件"],"reason":"一句话依据"}' : "null"}}`,
+        system: `你是结构化交易决策提取器。根据下方分析正文提取 JSON（绝不编造未出现的价位）：{"stance":"偏多|中性|偏空|回避|不适用","confidence":"高|中|低","focus":${focus ? JSON.stringify(focus) : "null"},"followUps":["追问1","追问2","追问3"],"plan":${focus && (!focus.kind || focus.kind === "stock" || focus.kind === "etf") ? '{"action":"buy|add|hold|reduce|sell|watch|avoid","horizon":"1d|3d|5d|10d|swing","entryLow":0,"entryHigh":0,"stopLoss":0,"targetPrice":0,"invalidation":"唯一认错线","watch":["监控条件"],"reason":"一句话依据"}' : "null"}}`,
         user: clip(answer, 5000),
         json: true,
         temperature: 0.1,

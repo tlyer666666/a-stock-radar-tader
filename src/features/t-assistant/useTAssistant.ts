@@ -357,9 +357,16 @@ export function useTAssistant({ live, holdings, onAlert, privacyMask = false }: 
     }
   }, [runtimes, live, store.items, store.voice]);
 
-  const addStock = useCallback((security: { code: string; name: string; secid?: string }, config?: Partial<TConfig>) => {
-    const code = String(security.code || "");
-    if (!/^\d{6}$/.test(code)) return "只支持 6 位代码的 A 股或 ETF";
+  const addStock = useCallback((security: { code: string; name: string; secid?: string; assetType?: Security["assetType"] }, config?: Partial<TConfig>) => {
+    const code = String(security.code || "").trim();
+    if (
+      !/^\d{6}$/.test(code) ||
+      security.assetType === "convertibleBond" ||
+      inferAssetType(code) === "convertibleBond" ||
+      /^(?:900|200)\d{3}$/.test(code)
+    ) {
+      return "只支持 6 位代码的 A 股或 ETF";
+    }
     const exists = storeRef.current.items.find(item => item.code === code);
     if (!exists && storeRef.current.items.length >= MAX_T_ITEMS) return `最多同时跟踪 ${MAX_T_ITEMS} 只`;
     commit(current => {

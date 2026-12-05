@@ -16,6 +16,7 @@ function registerWorkspaceIpc({
   writeJson,
   flushHotWrites = async () => {},
   clearHotMirrors = () => {},
+  clearAiProfileCache = () => {},
   jsonPath,
   backupJsonPath,
   normalizeWatchlist,
@@ -363,6 +364,7 @@ function registerWorkspaceIpc({
       await backup.applyRestore(snapshot);
       loadStoredSettings.cached = undefined;
       settingsForService.cached = undefined;
+      clearAiProfileCache();
       setRestoredProfilePendingRestart(true);
       setTimeout(() => { app.relaunch(); app.quit(); }, 200);
       return { ok: true };

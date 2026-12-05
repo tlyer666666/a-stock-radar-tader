@@ -23,11 +23,12 @@ const { parseChineseMoney } = require("./sector-hot-boards.cjs");
 
 const SCOPES = Object.freeze(["industry", "concept", "stock"]);
 const CACHE_TTL_MS = 30_000;
+const MAX_STALE_MS = 30 * 60_000;
 
 const THS_ALL_A_FUNDS_URL =
   "https://stockpage.10jqka.com.cn/stock_page/api/v1/stockpage/funds/?code=883957&marketId=48";
 const THS_ALL_A_REALHEAD_URL =
-  "https://d.10jqka.com.cn/v6/realhead/bk_883957/defer/last.js";
+  "https://d.10jqka.com.cn/v6/realhead/bk_883957/last.js";
 const THS_REFERER = "https://q.10jqka.com.cn/";
 const THS_STOCKPAGE_REFERER = "https://stockpage.10jqka.com.cn/";
 
@@ -384,7 +385,8 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
       if (resolved && gen === marketGeneration) {
         marketCache = { at: now(), value: resolved };
       }
-      return resolved || marketCache?.value || null;
+      const freshFallback = marketCache && now() - marketCache.at <= MAX_STALE_MS ? marketCache.value : null;
+      return resolved || freshFallback || null;
     })().finally(() => {
       if (marketInflight === job) marketInflight = null;
     });
@@ -394,7 +396,7 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
       return await attachSignal(job, signal);
     } catch (error) {
       if (signal?.aborted) throw error;
-      return marketCache?.value || null;
+      return marketCache && now() - marketCache.at <= MAX_STALE_MS ? marketCache.value : null;
     }
   }
 
@@ -432,23 +434,30 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
 
     if (signal?.aborted) throw abortError(signal.reason);
 
-    const inRows = inRes.status === "fulfilled" ? config.parser(inRes.value) : [];
-    const outRows = outRes.status === "fulfilled" ? config.parser(outRes.value) : [];
+    const inOk = inRes.status === "fulfilled";
+    const outOk = outRes.status === "fulfilled";
+    const inRows = inOk ? config.parser(inRes.value) : [];
+    const outRows = outOk ? config.parser(outRes.value) : [];
     const market = marketRes.status === "fulfilled" ? marketRes.value : null;
 
     if (!inRows.length && !outRows.length) {
       throw new Error("同花顺资金流向明细暂时没取到");
     }
 
+    const prevEntry = cache.get(scope);
+    const prev = prevEntry && now() - prevEntry.at <= MAX_STALE_MS ? prevEntry.value : null;
     const { inflows, outflows } = splitInflowOutflow(inRows, outRows);
+    const resolvedInflows = inflows.length ? inflows.slice(0, 20) : (!inOk && prev?.inflows?.length ? prev.inflows : []);
+    const resolvedOutflows = outflows.length ? outflows.slice(0, 20) : (!outOk && prev?.outflows?.length ? prev.outflows : []);
 
     return {
       scope,
       fetchedAt: new Date(now()).toISOString(),
       source: config.source,
+      partial: !inOk || !outOk,
       market,
-      inflows: inflows.slice(0, 20),
-      outflows: outflows.slice(0, 20)
+      inflows: resolvedInflows,
+      outflows: resolvedOutflows
     };
   }
 
@@ -456,7 +465,8 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
     if (signal?.aborted) throw abortError(signal.reason);
     const scope = normalizeScope(rawScope);
     const cached = cache.get(scope);
-    if (!forceRefresh && cached && now() - cached.at < CACHE_TTL_MS) {
+    const ttlMs = cached?.value?.partial ? 5_000 : CACHE_TTL_MS;
+    if (!forceRefresh && cached && now() - cached.at < ttlMs) {
       return cached.value;
     }
 
@@ -467,7 +477,7 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
       const controller = new AbortController();
       const promise = (async () => {
         const value = await fetchScope(scope, controller.signal, forceRefresh);
-        if (!controller.signal.aborted && generations.get(scope) === generation) {
+        if (!controller.signal.aborted && generations.get(scope) === generation && (!value.partial || !cached || now() - cached.at >= CACHE_TTL_MS)) {
           cache.set(scope, { at: now(), value });
         }
         return value;
@@ -498,7 +508,7 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
     } catch (error) {
       release(false);
       if (signal?.aborted) throw error;
-      if (cached) return cached.value;
+      if (cached && now() - cached.at <= MAX_STALE_MS) return cached.value;
       throw error;
     }
   }

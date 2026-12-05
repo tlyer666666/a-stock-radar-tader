@@ -247,7 +247,8 @@ export default function TodayCockpitView({
   const [quickAddSearching, setQuickAddSearching] = useState(false);
   const quickAddSeqRef = useRef(0);
   const lastAutoCockpitAtRef = useRef(0);
-  const [reconcileSyncingCode, setReconcileSyncingCode] = useState<string>("");
+  const [reconcileSyncingCodes, setReconcileSyncingCodes] = useState<Set<string>>(() => new Set());
+  const reconcileSyncingRef = useRef<Set<string>>(new Set());
   const mergedQuotesRef = useRef<Record<string, CockpitQuote>>({});
   useEffect(() => {
     if (!quickAddOpen) return undefined;
@@ -417,7 +418,7 @@ export default function TodayCockpitView({
     holdings.forEach(item => /^\d{6}$/.test(item.code) && codes.add(item.code));
     activePlans.forEach(plan => /^\d{6}$/.test(plan.candidate?.security?.code || "") && codes.add(plan.candidate.security.code));
     tAssistant.store.items.forEach(item => /^\d{6}$/.test(item.code) && codes.add(item.code));
-    favorites.slice(0, 12).forEach(item => /^\d{6}$/.test(item.code) && codes.add(item.code));
+    favorites.slice(0, 18).forEach(item => /^\d{6}$/.test(item.code) && codes.add(item.code));
     return [...codes].slice(0, 28);
   }, [holdings, activePlans, tAssistant.store.items, favorites]);
 
@@ -505,25 +506,51 @@ export default function TodayCockpitView({
         setNewsItems((focused.length ? focused : feedData.items).slice(0, 8));
       }
 
-      if (withQuotes && api?.getQuoteSnapshot && focusCodes.length > 0) {
+      if (withQuotes && (api?.getBatchQuotes || api?.getQuoteSnapshot) && focusCodes.length > 0) {
         const toFetch = manual
           ? focusCodes.slice(0, 28)
-          : focusCodes.filter(code => !refreshContextRef.current.latestQuotes[code]).slice(0, 16);
+          : focusCodes.filter(code => !refreshContextRef.current.latestQuotes[code]).slice(0, 18);
         if (toFetch.length > 0) {
-          const settled = await Promise.allSettled(
-            toFetch.map(code => {
-              const secid = inferSecid(code);
-              return api.getQuoteSnapshot({ code, secid, name: code, assetType: inferAssetType(code) });
-            })
-          );
-          if (generation.current !== requestId) return;
           const nextMap: Record<string, CockpitQuote> = {};
-          settled.forEach((res, idx) => {
-            if (res.status !== "fulfilled" || !res.value) return;
-            const extracted = extractCockpitQuote(res.value, toFetch[idx]);
-            if (extracted && extracted.code) nextMap[extracted.code] = extracted;
-          });
-          setLiveQuotes(prev => ({ ...prev, ...nextMap }));
+          let remaining = toFetch;
+          if (typeof api?.getBatchQuotes === "function") {
+            try {
+              const batch = await api.getBatchQuotes(
+                toFetch.map(code => ({ code, secid: inferSecid(code), name: code, assetType: inferAssetType(code) }))
+              );
+              if (generation.current !== requestId) return;
+              const rawQuotes = batch?.quotes as unknown;
+              const entries: Array<readonly [string, unknown]> = Array.isArray(rawQuotes)
+                ? rawQuotes.map(q => [String((q as { code?: unknown })?.code || ""), q] as const)
+                : rawQuotes && typeof rawQuotes === "object"
+                  ? Object.entries(rawQuotes as Record<string, unknown>)
+                  : [];
+              for (const [code, row] of entries) {
+                const extracted = extractCockpitQuote(row, code);
+                if (extracted && ((extracted.latest ?? extracted.price ?? 0) > 0)) {
+                  nextMap[extracted.code] = extracted;
+                }
+              }
+              remaining = toFetch.filter(code => !nextMap[code]);
+            } catch {
+              remaining = toFetch;
+            }
+          }
+          if (remaining.length > 0 && typeof api?.getQuoteSnapshot === "function") {
+            const settled = await Promise.allSettled(
+              remaining.map(code => {
+                const secid = inferSecid(code);
+                return api.getQuoteSnapshot({ code, secid, name: code, assetType: inferAssetType(code) });
+              })
+            );
+            if (generation.current !== requestId) return;
+            settled.forEach((res, idx) => {
+              if (res.status !== "fulfilled" || !res.value) return;
+              const extracted = extractCockpitQuote(res.value, remaining[idx]);
+              if (extracted && extracted.code) nextMap[extracted.code] = extracted;
+            });
+          }
+          if (Object.keys(nextMap).length > 0) setLiveQuotes(prev => ({ ...prev, ...nextMap }));
         }
       }
       setLastRefreshedAt(new Date().toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }));
@@ -858,6 +885,7 @@ export default function TodayCockpitView({
     const sec = row.plan.candidate.security;
     const noteText = buildReconciliationNoteText(row, todayDate);
     const dedupeTag = `[盘后对账 ${todayDate}] ${sec.name}(${sec.code})`;
+    if (reconcileSyncingRef.current.has(sec.code)) return;
     const alreadyLogged = (notesApi.store?.notes || []).some(note => note.text.includes(dedupeTag));
     let noteSaved = false;
     if (!alreadyLogged && typeof notesApi.add === "function") {
@@ -879,7 +907,8 @@ export default function TodayCockpitView({
     let syncedSignals = 0;
     const agentApi = typeof window !== "undefined" ? window.stockApi?.ai?.agent : undefined;
     if ((row.status === "stop-hit" || row.status === "target-hit") && typeof agentApi?.signals === "function" && typeof agentApi?.updateSignal === "function") {
-      setReconcileSyncingCode(sec.code);
+      reconcileSyncingRef.current.add(sec.code);
+      setReconcileSyncingCodes(prev => new Set(prev).add(sec.code));
       try {
         const res = await agentApi.signals({ evaluate: false, status: "active", code: sec.code });
         const nextStatus = row.status === "stop-hit" ? "invalidated" : "closed";
@@ -890,7 +919,12 @@ export default function TodayCockpitView({
       } catch {
         // AI 建议池不可用不影响本地复盘笔记保存
       } finally {
-        setReconcileSyncingCode(current => (current === sec.code ? "" : current));
+        reconcileSyncingRef.current.delete(sec.code);
+        setReconcileSyncingCodes(prev => {
+          const next = new Set(prev);
+          next.delete(sec.code);
+          return next;
+        });
       }
     }
 
@@ -1586,12 +1620,12 @@ export default function TodayCockpitView({
                                 <button
                                   type="button"
                                   className="table-action"
-                                  disabled={reconcileSyncingCode === sec.code}
+                                  disabled={reconcileSyncingCodes.has(sec.code)}
                                   title={item.status === "stop-hit" || item.status === "target-hit" ? "写入随心记，并同步更新该股在 AI 建议池的生效状态" : "把今日核对结论写入随心记"}
                                   onClick={() => void recordReconciliationReview(item)}
                                 >
                                   <NotebookPen size={11} />
-                                  {reconcileSyncingCode === sec.code ? "同步中" : "记随心记"}
+                                  {reconcileSyncingCodes.has(sec.code) ? "同步中" : "记随心记"}
                                 </button>
                               )}
                               {planActions(sec.code)}

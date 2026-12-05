@@ -1,11 +1,11 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { PageHeading } from "../../components/terminal/TerminalPrimitives";
 import { WorkspaceErrorBoundary } from "../../components/AppErrorBoundary";
 import DecisionSignalsPanel from "../ai-agent/DecisionSignalsPanel";
 import FeedsPanel from "../ai-agent/FeedsPanel";
 import AlertRulesPanel from "../collections/AlertRulesPanel";
 import EtfRotationPanel from "../etf/EtfRotationPanel";
-import { DECISION_TABS, rememberedDecisionTab, rememberDecisionTab, type DecisionTab } from "./decisionTabs";
+import { DECISION_TABS, rememberedDecisionTab, rememberDecisionTab, subscribeDecisionTab, type DecisionTab } from "./decisionTabs";
 
 /**
  * 跟踪核对（原「决策中心」）：把「记下来、到期核对、条件提醒」的工具收在一处——
@@ -16,6 +16,10 @@ export default function DecisionCenterView({ onOpenStock }: { onOpenStock?: ((se
   const [tab, setTabState] = useState<DecisionTab>(rememberedDecisionTab);
   const [visited, setVisited] = useState<Set<DecisionTab>>(() => new Set([rememberedDecisionTab()]));
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  useEffect(() => subscribeDecisionTab(next => {
+    setTabState(next);
+    setVisited(current => current.has(next) ? current : new Set([...current, next]));
+  }), []);
   const setTab = (next: DecisionTab) => { rememberDecisionTab(next); setTabState(next); setVisited(current => current.has(next) ? current : new Set([...current, next])); };
   const active = DECISION_TABS.find(item => item.id === tab)!;
   const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

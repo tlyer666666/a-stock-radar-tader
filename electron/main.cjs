@@ -1368,8 +1368,12 @@ function createWindow() {
 let aiServiceInstance = null;
 let aiProfileStore = null;
 function readAiProfileStore() {
+  if (readAiProfileStore.cached !== undefined) return readAiProfileStore.cached;
   const stored = readJson("ai-profiles", null, isAiProfileStore);
-  if (!stored) return null;
+  if (!stored) {
+    readAiProfileStore.cached = null;
+    return null;
+  }
   let changed = false, deferred = false;
   const profiles = stored.profiles.map(profile => {
     if (!profile || typeof profile !== "object") return profile;
@@ -1379,10 +1383,15 @@ function readAiProfileStore() {
     return migration.settings;
   });
   const shouldSyncStaleBackup = !changed && backupHasSystemCiphertext("ai-profiles");
-  if ((!changed && !shouldSyncStaleBackup) || deferred) return stored;
+  if ((!changed && !shouldSyncStaleBackup) || deferred) {
+    if (!deferred) readAiProfileStore.cached = stored;
+    return stored;
+  }
   const nextStore = { ...stored, profiles };
   try {
-    return writeJson("ai-profiles", nextStore, isAiProfileStore, true);
+    const saved = writeJson("ai-profiles", nextStore, isAiProfileStore, true);
+    readAiProfileStore.cached = saved;
+    return saved;
   } catch (error) {
     runtimeErrorLog("secret-migration-failed", error, "ai-profiles");
     return nextStore;
@@ -1548,9 +1557,9 @@ async function cleanupStorageCache(input) {
       const candidatePath = path.join(parentDir, candidateName);
       if (path.resolve(candidatePath) === currentResolved) continue;
       try {
-        const stat = fs.lstatSync(candidatePath);
+        const stat = await fs.promises.lstat(candidatePath);
         if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
-        fs.rmSync(candidatePath, { recursive: true, force: true });
+        await fs.promises.rm(candidatePath, { recursive: true, force: true });
         removedCount += 1;
       } catch { /* absent or inaccessible */ }
     }
@@ -1595,7 +1604,9 @@ function aiProfiles() {
     read: readAiProfileStore,
     write: value => {
       for (const profile of value.profiles) assertProtectedFields(profile, ["apiKey"]);
-      return writeJson("ai-profiles", value, isAiProfileStore, true);
+      const saved = writeJson("ai-profiles", value, isAiProfileStore, true);
+      readAiProfileStore.cached = saved;
+      return saved;
     },
     encrypt: encryptSecret, decrypt: decryptSecret,
     isLocked: () => secretStorage().isLocked(),
@@ -1805,6 +1816,7 @@ async function loadAiStockProfiles(securities, { signal, track = factory => fact
         hotMoneyNetYi: rawDragon.hotMoneyNet != null && rawDragon.hotMoneyNet !== "" && Number.isFinite(Number(rawDragon.hotMoneyNet)) ? Number((Number(rawDragon.hotMoneyNet) / 1e8).toFixed(2)) : null,
         reason: String(rawDragon.reason || "").slice(0, 24)
       } : null;
+      const raw = notices.get(item.code);
       const profile = buildStockProfile({
         code: item.code,
         name: item.name,
@@ -1813,11 +1825,11 @@ async function loadAiStockProfiles(securities, { signal, track = factory => fact
         benchmarkRows: Array.isArray(benchmarkRows) ? benchmarkRows : null,
         benchName: "沪深300",
         fundamentals: fundamentalsMap.get(item.code) || null,
+        announcements: raw || null,
         sectorInfo: secInfo,
         dragonTiger
       });
       if (!profile) throw new Error("日线数据不足");
-      const raw = notices.get(item.code);
       const summarizedNotices = summarizeAnnouncements(raw || [], profile.asOfDate);
       // 若有重大风险公告且基本面已生成，把公告红牌也同步进基本面 redFlags
       if (profile.fundamentals && summarizedNotices.some(n => (n.risk ?? 0) >= 3)) {
@@ -2335,9 +2347,12 @@ if (!hasSingleInstanceLock) {
     serviceRequestRuntime,
     prepareSingleBacktestRequest,
     readJson,
+    readJsonHot,
     writeJson,
+    writeJsonHot,
     flushHotWrites,
     clearHotMirrors,
+    clearAiProfileCache: () => { readAiProfileStore.cached = undefined; },
     jsonPath,
     backupJsonPath,
     normalizeWatchlist,
@@ -2386,6 +2401,7 @@ if (!hasSingleInstanceLock) {
       const status = await secretStorage().setMasterPassword(String(input?.newPassword || ""), String(input?.currentPassword || ""));
       loadStoredSettings.cached = undefined;
       settingsForService.cached = undefined;
+      readAiProfileStore.cached = undefined;
       return status;
     },
     unlockMasterPassword: async input => {
@@ -2393,6 +2409,7 @@ if (!hasSingleInstanceLock) {
       const status = await secretStorage().unlockMasterPassword(password);
       loadStoredSettings.cached = undefined;
       settingsForService.cached = undefined;
+      readAiProfileStore.cached = undefined;
       try { resetMarketSourceHealth(); } catch { /* ignore */ }
       try { resetNewsCache(); } catch { /* ignore */ }
       try { resetProfessionalReviewCache(); } catch { /* ignore */ }
@@ -2403,6 +2420,7 @@ if (!hasSingleInstanceLock) {
       const status = await secretStorage().clearMasterPassword(currentPassword);
       loadStoredSettings.cached = undefined;
       settingsForService.cached = undefined;
+      readAiProfileStore.cached = undefined;
       return status;
     },
     setAppZoomFactor,

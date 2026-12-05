@@ -374,7 +374,7 @@ function parseThsStockFundFlowTable(html) {
     if (seen.has(code)) continue;
     seen.add(code);
 
-    const subGroup = code.startsWith("688") ? "科创板"
+    const subGroup = /^68[89]\d{3}$/.test(code) ? "科创板"
       : code.startsWith("30") ? "创业板"
       : BJ_CODE_RE.test(code) ? "北交所"
       : "主板";
@@ -502,7 +502,7 @@ function parseTencentStockRank(json) {
     seen.add(code);
 
     const stockType = String(row?.stock_type || "");
-    const subGroup = code.startsWith("688") ? "科创板"
+    const subGroup = /^68[89]\d{3}$/.test(code) ? "科创板"
       : code.startsWith("30") ? "创业板"
       : BJ_CODE_RE.test(code) ? "北交所"
       : stockType.includes("CYB") ? "创业板"
@@ -875,7 +875,7 @@ function createHotSectorBoards({
         }
         return parsed;
       } catch {
-        return limitUpCache?.value || null;
+        return limitUpCache && now() - limitUpCache.at <= 30 * 60_000 ? limitUpCache.value : null;
       }
     })().finally(() => {
       if (limitUpInflight === job) limitUpInflight = null;
@@ -885,7 +885,7 @@ function createHotSectorBoards({
       return await attachSignal(job, signal);
     } catch (error) {
       if (signal?.aborted) throw error;
-      return limitUpCache?.value || null;
+      return limitUpCache && now() - limitUpCache.at <= 30 * 60_000 ? limitUpCache.value : null;
     }
   }
 
@@ -896,7 +896,7 @@ function createHotSectorBoards({
     const byCode = new Map(items.map(it => [it.code, it]));
     const settled = await runBatched(uniqueCodes, 6, async code => {
       const text = await fetchText(
-        `https://d.10jqka.com.cn/v6/realhead/bk_${code}/defer/last.js`,
+        `https://d.10jqka.com.cn/v6/realhead/bk_${code}/last.js`,
         { signal, headers: thsHeaders(THS_REFERER) },
         4500,
         "utf-8"
@@ -1133,7 +1133,7 @@ function createHotSectorBoards({
     // 全部优先同花顺官方 12 个核心风格板块（bk_8839xx，2 批 × 6 并发 ~260ms，自带官方涨停数/涨速/量比/换手/涨跌家数）
     const thsResults = await runBatched(STYLE_THS_BOARDS, 6, meta =>
       fetchText(
-        `https://d.10jqka.com.cn/v6/realhead/bk_${meta.code}/defer/last.js`,
+        `https://d.10jqka.com.cn/v6/realhead/bk_${meta.code}/last.js`,
         { signal, headers: thsHeaders(THS_REFERER) },
         5000,
         "utf-8"
@@ -1363,6 +1363,16 @@ function createHotSectorBoards({
     return { items, complete: false, source: "实时行情（同花顺联动）", limitUpTotal: limitPool?.total ?? null };
   }
 
+  function resolveFilteredLimitUpTotal(entry, sort, market, excludeSt) {
+    if (sort === "limitUp") return null;
+    if (market === "bj") return null;
+    const poolStocks = limitUpCache?.value?.stocks;
+    if (Array.isArray(poolStocks)) {
+      return poolStocks.filter(s => matchesMarket(s.code, market) && (!excludeSt || !isStStockName(s.name))).length;
+    }
+    return market === "all" && !excludeSt ? entry.summary.limitUpTotal : null;
+  }
+
   function formatResponse(category, sort, entry, { market = "all", excludeSt = false } = {}) {
     let items = entry.items;
     let summary = entry.summary;
@@ -1370,7 +1380,7 @@ function createHotSectorBoards({
       items = items.filter(item => matchesMarket(item.code, market) && (!excludeSt || !isStStockName(item.name)));
       summary = summarizeHotBoard(items, {
         complete: entry.summary.complete,
-        limitUpTotal: sort === "limitUp" ? items.length : entry.summary.limitUpTotal
+        limitUpTotal: sort === "limitUp" ? items.length : resolveFilteredLimitUpTotal(entry, sort, market, excludeSt)
       });
     }
     return {
@@ -1471,7 +1481,7 @@ function createHotSectorBoards({
     } catch (error) {
       release(false);
       if (signal?.aborted) throw error;
-      if (cached) return formatResponse(category, sort, cached, filterOpts);
+      if (cached && now() - cached.at <= 30 * 60_000) return formatResponse(category, sort, cached, filterOpts);
       throw error;
     }
   }

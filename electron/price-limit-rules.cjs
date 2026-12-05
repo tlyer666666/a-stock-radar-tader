@@ -70,7 +70,7 @@ function isBseAshareCode(code) {
 }
 
 function isExchangeFundCode(code) {
-  return /^(?:5(?:0|1|2|6|8)\d{4}|159\d{3}|16\d{4}|184\d{3})$/.test(String(code || "").trim());
+  return /^(?:5\d{5}|15\d{4}|16\d{4}|18[04]\d{3})$/.test(String(code || "").trim());
 }
 
 function priceLimitRate(code, name = "", date, isST) {
@@ -199,6 +199,7 @@ module.exports = {
   DEFAULT_MAIN_BOARD_ST_RATE_EFFECTIVE,
   mainBoardStRateEffective,
   isBseAshareCode,
+  isExchangeFundCode,
   isOpeningLimitUpEntry,
   isClosingLimitDownExit,
   lowerLimitPrice,

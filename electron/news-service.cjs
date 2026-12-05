@@ -81,30 +81,56 @@ function normalizeTitle(value = "") {
 
 function parseTime(value) {
   let normalized = String(value || "").trim().replace(/:(\d{3})$/, ".$1");
+  if (!normalized) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
     normalized = `${normalized}T00:00:00+08:00`;
   } else if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(normalized)) {
     normalized = `${normalized.replace(" ", "T")}+08:00`;
   }
   const date = new Date(normalized);
-  return Number.isNaN(date.getTime()) ? new Date() : date;
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function parseTimeMs(value) {
+  const parsed = parseTime(value);
+  return parsed ? parsed.getTime() : null;
 }
 
 function ageMinutes(value) {
-  return Math.max(0, Math.round((Date.now() - parseTime(value).getTime()) / 60000));
+  const ms = parseTimeMs(value);
+  return ms === null ? undefined : Math.max(0, Math.round((Date.now() - ms) / 60000));
 }
 
-function refreshFreshnessFields(item) {
-  const minutes = ageMinutes(item.publishedAt);
-  const isAnnouncement = item.type === "announcement";
+function freshnessFields(publishedAt, isAnnouncement = false) {
+  const minutes = ageMinutes(publishedAt);
+  if (minutes === undefined) {
+    return {
+      freshnessScore: isAnnouncement ? 35 : 30,
+      ageMinutes: undefined,
+      isOld: true
+    };
+  }
   const freshnessScore = isAnnouncement
     ? (minutes <= 30 ? 100 : minutes <= 180 ? 90 : minutes <= 720 ? 75 : minutes <= 1440 ? 60 : 35)
     : (minutes <= 10 ? 100 : minutes <= 30 ? 90 : minutes <= 120 ? 75 : minutes <= 720 ? 55 : 30);
   return {
-    ...item,
-    ageMinutes: minutes,
     freshnessScore,
+    ageMinutes: minutes,
     isOld: minutes > (isAnnouncement ? 2880 : 1440)
+  };
+}
+
+function secidForNewsCode(code, rawHint = "") {
+  if (!/^\d{6}$/.test(code)) return "";
+  if (/\.SH$/i.test(rawHint) || /^sh/i.test(rawHint)) return `1.${code}`;
+  if (/\.(?:SZ|BJ)$/i.test(rawHint) || /^(?:sz|bj)/i.test(rawHint)) return `0.${code}`;
+  return `${/^(?:5|6|900|11[0138])/.test(code) ? 1 : 0}.${code}`;
+}
+
+function refreshFreshnessFields(item) {
+  return {
+    ...item,
+    ...freshnessFields(item.publishedAt, item.type === "announcement")
   };
 }
 
@@ -195,8 +221,7 @@ function normalizeFastNews(item) {
     .map((code) => ({ code: code.split(".")[1], name: "", secid: code }));
   const classification = classifyEvent(title, summary, "B");
   const type = eventTypeFor(`${title} ${summary}`, "flash");
-  const publishedAt = String(item.showTime || new Date().toISOString());
-  const minutes = ageMinutes(publishedAt);
+  const publishedAt = String(item.showTime || "");
   return {
     id,
     dedupeKey: `fast:${item.code || normalizeTitle(title)}`,
@@ -212,9 +237,7 @@ function normalizeFastNews(item) {
     fetchedAt: new Date().toISOString(),
     relatedStocks,
     relatedSectors: relatedSectorsFor(`${title} ${summary}`, stockList),
-    freshnessScore: minutes <= 10 ? 100 : minutes <= 30 ? 90 : minutes <= 120 ? 75 : minutes <= 720 ? 55 : 30,
-    ageMinutes: minutes,
-    isOld: minutes > 1440,
+    ...freshnessFields(publishedAt, false),
     impactHorizon: horizonFor(type),
     marketConfirmed: false,
     marketConfirmation: "待行情确认",
@@ -229,9 +252,9 @@ function normalizeClsTelegraph(item) {
   const brief = String(item.brief || item.content || "");
   const title = String(item.title || brief.replace(/^【([^】]+)】/, "$1").slice(0, 80) || "财联社电报");
   const summary = String(item.content || brief || "").replace(/^【[^】]+】/, "").trim();
-  const publishedAt = Number(item.ctime)
+  const publishedAt = Number(item.ctime) > 0
     ? new Date(Number(item.ctime) * 1000).toISOString()
-    : new Date().toISOString();
+    : "";
   const stockRows = Array.isArray(item.stock_list) ? item.stock_list : [];
   const relatedStocks = stockRows
     .map((row) => {
@@ -240,14 +263,13 @@ function normalizeClsTelegraph(item) {
       return {
         code,
         name: String(row.stock_name || row.name || row.StockName || ""),
-        secid: code ? `${/^(5|6|900)/.test(code) ? 1 : 0}.${code}` : ""
+        secid: secidForNewsCode(code, rawCode)
       };
     })
     .filter((row) => row.code);
   const subjectNames = (Array.isArray(item.subjects) ? item.subjects : [])
     .map((subject) => String(subject.subject_name || subject.name || "").trim())
     .filter(Boolean);
-  const minutes = ageMinutes(publishedAt);
   const type = eventTypeFor(`${title} ${summary}`, "flash");
   return {
     id,
@@ -267,9 +289,7 @@ function normalizeClsTelegraph(item) {
       ...subjectNames,
       ...relatedSectorsFor(`${title} ${summary}`)
     ])],
-    freshnessScore: minutes <= 10 ? 100 : minutes <= 30 ? 90 : minutes <= 120 ? 75 : minutes <= 720 ? 55 : 30,
-    ageMinutes: minutes,
-    isOld: minutes > 1440,
+    ...freshnessFields(publishedAt, false),
     impactHorizon: horizonFor(type),
     marketConfirmed: false,
     marketConfirmation: "待行情确认",
@@ -286,8 +306,7 @@ function normalizeEastAnnouncement(item) {
   const summary = "";
   const type = eventTypeFor(title, "announcement");
   const classification = classifyEvent(title, summary, "B");
-  const publishedAt = String(item.display_time || item.notice_date || new Date().toISOString());
-  const minutes = ageMinutes(publishedAt);
+  const publishedAt = String(item.display_time || item.notice_date || "");
   return {
     id,
     dedupeKey: `ann:${item.art_code || normalizeTitle(title)}`,
@@ -312,9 +331,7 @@ function normalizeEastAnnouncement(item) {
     })),
     relatedSectors: relatedSectorsFor(title),
     category: item.columns?.[0]?.column_name || "公司公告",
-    freshnessScore: minutes <= 30 ? 100 : minutes <= 180 ? 90 : minutes <= 720 ? 75 : minutes <= 1440 ? 60 : 35,
-    ageMinutes: minutes,
-    isOld: minutes > 2880,
+    ...freshnessFields(publishedAt, true),
     impactHorizon: horizonFor(type),
     marketConfirmed: false,
     marketConfirmation: "待行情确认",
@@ -355,12 +372,12 @@ function normalizeThsReport(row) {
   const idValue = row.seq || row.SEQ || row.pdfURL || row.reportTitle;
   const id = `ths-ann-${idValue}`;
   const title = String(row.reportTitle || row.REPORTTITLE || row.title || "公司公告");
-  const code = String(row.thscode || row.THSCODE || "").slice(0, 6);
+  const rawThsCode = String(row.thscode || row.THSCODE || "");
+  const code = rawThsCode.slice(0, 6);
   const name = String(row.secName || row.SECNAME || "");
-  const publishedAt = String(row.ctime || row.CTIME || row.reportDate || new Date().toISOString());
+  const publishedAt = String(row.ctime || row.CTIME || row.reportDate || "");
   const sourceUrl = String(row.pdfURL || row.PDFURL || "https://www.cninfo.com.cn/new/index");
   const originalOfficial = /(?:cninfo\.com\.cn|sse\.com\.cn|szse\.cn|bse\.cn)/i.test(sourceUrl);
-  const minutes = ageMinutes(publishedAt);
   const type = eventTypeFor(title, "announcement");
   return {
     id,
@@ -377,12 +394,10 @@ function normalizeThsReport(row) {
     publishedAt,
     firstSeenAt: rememberFirstSeen(id),
     fetchedAt: new Date().toISOString(),
-    relatedStocks: code ? [{ code, name, secid: "" }] : [],
+    relatedStocks: /^\d{6}$/.test(code) ? [{ code, name, secid: secidForNewsCode(code, rawThsCode) }] : [],
     relatedSectors: relatedSectorsFor(title),
     category: "公司公告",
-    freshnessScore: minutes <= 30 ? 100 : minutes <= 180 ? 90 : minutes <= 720 ? 75 : 55,
-    ageMinutes: minutes,
-    isOld: minutes > 2880,
+    ...freshnessFields(publishedAt, true),
     impactHorizon: horizonFor(type),
     marketConfirmed: false,
     marketConfirmation: "待行情确认",
@@ -454,7 +469,7 @@ async function cachedSource(id, ttlMs, factory, key = "") {
       return { items, fetchedAt, fromCache: false, stale: false };
     } catch (error) {
       newsRuntime.checkpoint();
-      if (cache?.value && (!key || cache.key === key)) {
+      if (cache?.value && (!key || cache.key === key) && Date.now() - Date.parse(cache.fetchedAt || "") <= 2 * 60 * 60 * 1000) {
         return { items: cache.value, fetchedAt: cache.fetchedAt, fromCache: true, stale: true, warning: String(error?.message || error) };
       }
       throw error;
@@ -601,12 +616,18 @@ function dedupeItems(items) {
   const seenIds = new Set();
   const titleWindow = new Map();
   const result = [];
-  for (const item of items.map(item => ({ ...item })).sort((a, b) => parseTime(b.publishedAt) - parseTime(a.publishedAt))) {
+  for (const item of items.map(item => ({ ...item })).sort((a, b) => (parseTimeMs(b.publishedAt) ?? -Infinity) - (parseTimeMs(a.publishedAt) ?? -Infinity))) {
     if (seenIds.has(item.id)) continue;
     seenIds.add(item.id);
     const titleKey = normalizeTitle(item.title);
     const prior = titleWindow.get(titleKey);
-    if (prior && Math.abs(parseTime(prior.publishedAt) - parseTime(item.publishedAt)) < 12 * 60 * 60 * 1000) {
+    const priorMs = prior ? parseTimeMs(prior.publishedAt) : null;
+    const itemMs = parseTimeMs(item.publishedAt);
+    const withinWindow = prior && (
+      (priorMs === null && itemMs === null) ||
+      (priorMs !== null && itemMs !== null && Math.abs(priorMs - itemMs) < 12 * 60 * 60 * 1000)
+    );
+    if (withinWindow) {
       prior.duplicateCount = (prior.duplicateCount || 1) + 1;
       prior.sourceRefs = [...new Set([...(prior.sourceRefs || [prior.source]), item.source])];
       if (item.sourceLevel === "A" && prior.sourceLevel !== "A") {

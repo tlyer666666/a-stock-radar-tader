@@ -178,10 +178,10 @@ export function createPreviewAiAndWorkspaceMethods(): PreviewAiAndWorkspaceApi {
       let customRanking: AiRanking | null = null;
       const reviews = new Map<string, AiRanking>();
       const demoProfile = (code: string, name: string, index: number): AiStockProfile => ({
-        code, name, industry: "演示行业", asOfDate: new Date().toISOString().slice(0, 10), latest: 20 + index, changePct: 2.1 - index, return5: 6.5 - index * 2,
+        code, name, industry: "演示行业", asOfDate: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10), latest: 20 + index, changePct: 2.1 - index, return5: 6.5 - index * 2,
         return20: 15 - index * 4, volumeRatio: 1.4, trend: index % 2 ? "站上5/10日线，20/60日线下方" : "站上全部均线", limitUps20: index % 3, consecutiveBoards: 0, daysSinceLimit: 3 + index,
         support: [{ label: "10日线", price: 19 + index }, { label: "20日线", price: 18 + index }], resistance: [{ label: "近20日最高", price: 23 + index }],
-        announcements: index % 2 ? [] : [{ date: new Date().toISOString().slice(0, 10), title: "演示：关于签订日常经营重大合同的公告", direction: "利好", risk: 0 }]
+        announcements: index % 2 ? [] : [{ date: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10), title: "演示：关于签订日常经营重大合同的公告", direction: "利好", risk: 0 }]
       });
       const stampNow = (asOfDate: string) => ({ asOfDate, model: "演示 DeepSeek", generatedAt: new Date().toISOString() });
       const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);

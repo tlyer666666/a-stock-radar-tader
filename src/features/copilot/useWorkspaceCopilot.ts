@@ -9,6 +9,7 @@ import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
 import { MAX_MONITOR_CONDITIONS } from "../../stockMonitorRules";
 import { readTrendPlans } from "../../trendWorkspace";
 import { startVisibleInterval } from "../../visiblePolling";
+import { nullableNumber } from "../../numericValue";
 import { inMarketStreamWindow } from "../cockpit/indexBoardModel";
 import { describeSourceHealth } from "../market/marketSourceHealth";
 import type { AnalysisPayload } from "../market/analysisTypes";
@@ -204,9 +205,11 @@ export function useWorkspaceCopilot({
         }
         const freshMajor = items.filter((item) => {
           const id = String(item.id || "");
+          const mins = nullableNumber(item.ageMinutes);
           return id &&
             !voiceSeenIds.current.has(id) &&
-            Number(item.ageMinutes || 0) <= 15 &&
+            mins !== null &&
+            mins <= 15 &&
             item.autoBroadcast === true;
         });
         if (voiceSeenIds.current.size > 2000) voiceSeenIds.current = new Set(items.map((item) => String(item.id)));
@@ -422,23 +425,25 @@ export function useWorkspaceCopilot({
     const map: Record<string, { code: string; name?: string | undefined; changePct: number; price?: number | undefined }> = {};
     for (const [code, snap] of Object.entries(stockMonitors.latestQuotes || {})) {
       const q = (snap as { quote?: Record<string, unknown> })?.quote ?? (snap as Record<string, unknown>);
-      const changePct = Number(q?.changePct);
-      if (!/^\d{6}$/.test(code) || !Number.isFinite(changePct)) continue;
+      const changePct = nullableNumber(q?.changePct);
+      const rawPrice = nullableNumber(q?.latest ?? q?.price);
+      if (!/^\d{6}$/.test(code) || changePct === null) continue;
       map[code] = {
         code,
         name: typeof q?.name === "string" ? q.name : undefined,
         changePct,
-        price: Number.isFinite(Number(q?.latest ?? q?.price)) ? Number(q?.latest ?? q?.price) : undefined
+        price: rawPrice !== null && rawPrice > 0 ? rawPrice : undefined
       };
     }
     const currentCode = payload?.security?.code;
-    const currentChange = Number(payload?.quote?.changePct);
-    if (currentCode && Number.isFinite(currentChange)) {
+    const currentChange = nullableNumber(payload?.quote?.changePct);
+    const currentPrice = nullableNumber(payload?.quote?.latest);
+    if (currentCode && currentChange !== null) {
       map[currentCode] = {
         code: currentCode,
         name: payload.security.name,
         changePct: currentChange,
-        price: Number.isFinite(Number(payload.quote?.latest)) ? Number(payload.quote?.latest) : undefined
+        price: currentPrice !== null && currentPrice > 0 ? currentPrice : undefined
       };
     }
     return map;

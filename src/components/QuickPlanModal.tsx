@@ -312,6 +312,13 @@ export function QuickPlanDialogContent({
       return;
     }
 
+    const riskPct = Math.max(0.5, round2(((high - stop) / high) * 100));
+    if (riskPct > 35) {
+      const msg = "止损距离超过买入上限的 35%，请上移止损价或下调买入上限";
+      setFormError(msg);
+      onError?.(msg);
+      return;
+    }
     const refPrice = fetchedRef ?? round2((low + high) / 2);
     const stopPctRaw = refPrice > 0 ? ((refPrice - stop) / refPrice) * 100 : 5;
     const stopPercent = Number.isFinite(stopPctRaw) && stopPctRaw > 1 && stopPctRaw <= 20 ? stopPctRaw : 5;
@@ -344,7 +351,6 @@ export function QuickPlanDialogContent({
     // Patch the saved plan with the user's explicit buyLow/buyHigh/stopPrice/targetPrice/note.
     const read = readTrendPlans(window.localStorage);
     if (!read.error && read.plans.length > 0) {
-      const riskPct = Math.max(0.5, round2(((high - stop) / high) * 100));
       const updatedPlans: SavedTrendPlan[] = read.plans.map(plan => {
         if (plan.id !== res.plan.id) return plan;
         const mergedFields: Record<string, string> = { ...(plan.reviewDraft?.fields || {}) };

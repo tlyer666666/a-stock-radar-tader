@@ -242,8 +242,19 @@ export function SelectionKline({ security, signalDate }: { security: Security; s
       dispose();
       const forceRefresh = pendingForce.current;
       pendingForce.current = false;
-      setState(old => ({ key, data: old.key === key ? old.data : null, error: '', loading: !old.data || old.key !== key || forceRefresh }));
-      dispose = subscribeSelectionChart(security, (next, message) => setState(old => ({ key, data: next || (old.key === key ? old.data : null), error: message, loading: false })), forceRefresh);
+      setState(old => {
+        const nextData = old.key === key ? old.data : null;
+        const nextLoading = !old.data || old.key !== key || forceRefresh;
+        return old.key === key && old.data === nextData && old.error === '' && old.loading === nextLoading
+          ? old
+          : { key, data: nextData, error: '', loading: nextLoading };
+      });
+      dispose = subscribeSelectionChart(security, (next, message) => setState(old => {
+        const nextData = next || (old.key === key ? old.data : null);
+        return old.key === key && old.data === nextData && old.error === message && old.loading === false
+          ? old
+          : { key, data: nextData, error: message, loading: false };
+      }), forceRefresh);
     };
     const stop = startVisibleInterval(load, 60_000, { immediate: true, resumeOnVisible: true });
     return () => { dispose(); stop(); };

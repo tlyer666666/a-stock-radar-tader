@@ -125,7 +125,7 @@ function normalizeSearchSecurity(item = {}) {
 
 function assetTypeFromExactCode(code = "") {
   const normalized = String(code);
-  if (/^(5\d{5}|159\d{3})$/.test(normalized)) return "etf";
+  if (/^(?:5\d{5}|159\d{3}|16\d{4}|18[04]\d{3})$/.test(normalized)) return "etf";
   if (isConvertibleBondCode(normalized)) return "convertibleBond";
   return null;
 }

@@ -141,10 +141,18 @@ function repairJsonStringLiterals(text) {
     }
     return k;
   };
-  const isValueTokenStart = ch => (
-    ch === "\"" || ch === "{" || ch === "[" || ch === "-" || ch === "t" || ch === "f" || ch === "n"
-    || (ch >= "0" && ch <= "9")
-  );
+  const isValidArrayElementStartAt = pos => {
+    const ch = body[pos];
+    if (ch === "\"" || ch === "{" || ch === "[" || ch === "]") return true;
+    const rest = body.slice(pos, pos + 48);
+    if (ch === "t" || ch === "f" || ch === "n") {
+      return /^(?:true|false|null)\s*(?:,|\]|\}|$)/.test(rest);
+    }
+    if (ch === "-" || (ch >= "0" && ch <= "9")) {
+      return /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?\s*(?:,|\]|\}|$)/.test(rest);
+    }
+    return false;
+  };
 
   const isValidQuotedKeyAt = pos => {
     if (body[pos] !== "\"") return false;
@@ -193,6 +201,11 @@ function repairJsonStringLiterals(text) {
       if (ch === "\n") { out += "\\n"; continue; }
       if (ch === "\r") { out += "\\r"; continue; }
       if (ch === "\t") { out += "\\t"; continue; }
+      const codePoint = ch.charCodeAt(0);
+      if (codePoint < 0x20) {
+        out += `\\u${codePoint.toString(16).padStart(4, "0")}`;
+        continue;
+      }
       if (ch === "\"") {
         const k = skipWs(i + 1);
         const next = body[k];
@@ -209,7 +222,7 @@ function repairJsonStringLiterals(text) {
           const afterComma = body[m];
           closesString = top.close === "}"
             ? (afterComma === "}" || isValidQuotedKeyAt(m))
-            : (isValueTokenStart(afterComma) || afterComma === "]");
+            : isValidArrayElementStartAt(m);
         }
         if (closesString) {
           inString = false;
@@ -371,9 +384,18 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
     let buffer = "";
     let content = "";
     let reasoning = "";
+    let sawSseEvent = false;
+    let nonSseFallback = "";
     const handleLine = line => {
       const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith("data:")) return;
+      if (!trimmed) return;
+      if (!trimmed.startsWith("data:")) {
+        if (!sawSseEvent && nonSseFallback.length < 16 * 1024) {
+          nonSseFallback += `${line}\n`;
+        }
+        return;
+      }
+      sawSseEvent = true;
       const data = trimmed.slice(5).trim();
       if (!data || data === "[DONE]") return;
       let parsed;
@@ -439,6 +461,12 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
     // 停滞 cancel 也可能让 read() 返回 done 而不是抛出：循环正常退出时同样按停滞处理。
     if (reader.state?.stalled) {
       throw Object.assign(new Error("流式响应停滞超过 90 秒（可能是接口或网络卡死），请重试"), { name: "TimeoutError", code: "ETIMEDOUT" });
+    }
+    if (!sawSseEvent && !content && !reasoning && nonSseFallback.trim()) {
+      let parsedFallback = null;
+      try { parsedFallback = JSON.parse(nonSseFallback); } catch { parsedFallback = null; }
+      if (parsedFallback && isErrorPayload(parsedFallback)) throw bodyFailure(parsedFallback);
+      if (parsedFallback && Array.isArray(parsedFallback.choices)) return parsedFallback;
     }
     return { choices: [{ message: { content, ...(reasoning ? { reasoning_content: reasoning } : {}) } }] };
   }

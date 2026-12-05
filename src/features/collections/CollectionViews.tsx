@@ -36,7 +36,7 @@ import useStockMonitors from "../../useStockMonitors";
 import { useSelectionQuotes } from "../strategy-selection/useSelectionQuotes";
 import { startVisibleInterval } from "../../visiblePolling";
 import { fmt, fmtMoney, nullableNumber } from "../../domain/formatters";
-import { inferSecid } from "../../domain/securityIdentifiers";
+import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
 import type { BatchQuoteRequest, BatchQuoteResult } from "../../domain/batchQuoteTypes";
 import { nextWatchSort, sortWatchItems, toWatchQuotes, watchQuoteStats, type WatchQuote, type WatchSort } from "./watchlistModel";
 import type { PaperPosition } from "../../domain/paperSimulationTypes";
@@ -139,16 +139,30 @@ export function FavoritesView({
   const [sort, setSort] = useState<FavoriteSort>("added");
   const [quickQuery, setQuickQuery] = useState("");
   const [quickResults, setQuickResults] = useState<Security[]>([]);
+  const [quickResolvedQuery, setQuickResolvedQuery] = useState("");
   const [quickSearching, setQuickSearching] = useState(false);
   const [quickComposing, setQuickComposing] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
   const quickSeqRef = useRef(0);
+  const quickAddRef = useRef<HTMLDivElement>(null);
   const cockpit = useCockpitAdd();
   const listScrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!quickOpen || typeof document === "undefined") return undefined;
+    const onPointerDown = (event: PointerEvent) => {
+      if (quickAddRef.current && !quickAddRef.current.contains(event.target as Node | null)) {
+        setQuickOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [quickOpen]);
   useEffect(() => {
     if (!onAddFavorite || quickComposing || typeof window === "undefined" || typeof window.stockApi?.search !== "function") return;
     const keyword = quickQuery.trim();
     if (!keyword) {
       setQuickResults([]);
+      setQuickResolvedQuery("");
       setQuickSearching(false);
       return;
     }
@@ -159,11 +173,13 @@ export function FavoritesView({
         .then(rows => {
           if (seq !== quickSeqRef.current) return;
           setQuickResults(Array.isArray(rows) ? rows.slice(0, 6) : []);
+          setQuickResolvedQuery(keyword);
           setQuickSearching(false);
         })
         .catch(() => {
           if (seq !== quickSeqRef.current) return;
           setQuickResults([]);
+          setQuickResolvedQuery(keyword);
           setQuickSearching(false);
         });
     }, 180);
@@ -174,23 +190,27 @@ export function FavoritesView({
     rowHeight: 164,
     overscan: 6,
     threshold: 80,
-    containerRef: listScrollRef
+    containerRef: listScrollRef,
+    resetKey: sort
   });
-  // 自选首先要看到价格：没设监控条件的股票也取实时行情（监控快照优先，其余走轻量报价，跟随实时刷新开关）。
+  // 自选首先要看到价格：没设监控条件、或监控已暂停的股票也取实时行情（活跃监控快照优先，其余走轻量报价，跟随实时刷新开关）。
   const quoteTargets = useMemo(() => {
-    const scope = virtual.enabled ? items.slice(virtual.startIndex, virtual.endIndex) : items;
-    return scope.filter(item => !monitors.latestQuotes[item.code]?.quote).map(item => ({ code: item.code, name: item.name, secid: item.secid || inferSecid(item.code), assetType: item.assetType || "stock" }));
-  }, [items, monitors.latestQuotes, virtual.enabled, virtual.startIndex, virtual.endIndex]);
+    const scope = virtual.enabled && sort === "added" ? items.slice(virtual.startIndex, virtual.endIndex) : items;
+    return scope
+      .filter(item => !live || !monitors.configs[item.code]?.enabled || !monitors.latestQuotes[item.code]?.quote)
+      .map(item => ({ code: item.code, name: item.name, secid: item.secid || inferSecid(item.code), assetType: item.assetType || inferAssetType(item.code) }));
+  }, [items, live, monitors.configs, monitors.latestQuotes, sort, virtual.enabled, virtual.startIndex, virtual.endIndex]);
   const lightQuotes = useSelectionQuotes(quoteTargets as Security[], live, quoteRefreshSeconds);
   const quoteOf = (code: string): { latest: number | null; change: number | null; at: string } => {
     const snapshot = monitors.latestQuotes[code];
-    if (snapshot?.quote) {
+    const light = lightQuotes.entries[code]?.quote;
+    const monitorActivelyPolling = live && Boolean(monitors.configs[code]?.enabled);
+    if (snapshot?.quote && (monitorActivelyPolling || !light)) {
       const missing = Array.isArray(snapshot.quote.missingFields) ? snapshot.quote.missingFields : [];
       const latest = typeof snapshot.quote.latest === "number" && Number.isFinite(snapshot.quote.latest) && snapshot.quote.latest > 0 ? snapshot.quote.latest : null;
       const change = !missing.includes("changePct") && typeof snapshot.quote.changePct === "number" && Number.isFinite(snapshot.quote.changePct) ? snapshot.quote.changePct : null;
       return { latest, change, at: String(snapshot.updatedAt || "") };
     }
-    const light = lightQuotes.entries[code]?.quote;
     return {
       latest: light && Number.isFinite(light.latest) && light.latest > 0 ? light.latest : null,
       change: light && typeof light.changePct === "number" && Number.isFinite(light.changePct) ? light.changePct : null,
@@ -228,6 +248,8 @@ export function FavoritesView({
     }
     setQuickQuery("");
     setQuickResults([]);
+    setQuickResolvedQuery("");
+    setQuickOpen(false);
   };
   const statusLabels: Record<string, string> = { waiting: "等待行情", stale: "报价待更新", unavailable: "行情待恢复", baseline: "监控中", watching: "监控中", matched: "条件满足", triggered: "已提醒", cooldown: "冷却中", disabled: "已暂停" };
   const openAlertStock = (alert: { code: string; name: string }) => {
@@ -248,20 +270,25 @@ export function FavoritesView({
         actions={
           <>
             {onAddFavorite && (
-              <div className="favorites-quick-add">
+              <div className="favorites-quick-add" ref={quickAddRef}>
                 <label className="favorites-quick-add-input">
                   <Search size={14} />
                   <input
                     aria-label="搜索股票加入自选"
                     placeholder="添加自选：代码 / 名称 / 拼音"
                     value={quickQuery}
+                    onFocus={() => setQuickOpen(true)}
                     onChange={event => {
                       const next = event.target.value;
                       quickSeqRef.current += 1;
                       if (!next.trim()) {
                         setQuickResults([]);
+                        setQuickResolvedQuery("");
                         setQuickSearching(false);
+                      } else {
+                        setQuickSearching(true);
                       }
+                      setQuickOpen(true);
                       setQuickQuery(next);
                     }}
                     onCompositionStart={() => setQuickComposing(true)}
@@ -270,6 +297,8 @@ export function FavoritesView({
                       if (event.key === "Escape") {
                         setQuickQuery("");
                         setQuickResults([]);
+                        setQuickResolvedQuery("");
+                        setQuickOpen(false);
                       } else if (event.key === "Enter" && !quickComposing && !event.nativeEvent.isComposing) {
                         const first = quickResults.find(row => !favoriteCodeSet.has(row.code)) || quickResults[0];
                         if (first) {
@@ -285,13 +314,13 @@ export function FavoritesView({
                       type="button"
                       className="favorites-quick-clear"
                       aria-label="清空添加自选输入"
-                      onClick={() => { quickSeqRef.current += 1; setQuickQuery(""); setQuickResults([]); setQuickSearching(false); }}
+                      onClick={() => { quickSeqRef.current += 1; setQuickQuery(""); setQuickResults([]); setQuickResolvedQuery(""); setQuickSearching(false); setQuickOpen(false); }}
                     >
                       <X size={13} />
                     </button>
                   )}
                 </label>
-                {quickQuery.trim() !== "" && !quickSearching && (
+                {quickOpen && quickQuery.trim() !== "" && !quickSearching && quickResolvedQuery === quickQuery.trim() && (
                   <div className="favorites-quick-dropdown" role="listbox" aria-label="添加自选候选列表">
                     {quickResults.length > 0 ? quickResults.map(sec => {
                       const exists = favoriteCodeSet.has(sec.code);
@@ -311,7 +340,7 @@ export function FavoritesView({
                 )}
               </div>
             )}
-            <button type="button" className="secondary-btn" onClick={() => lightQuotes.refresh()} disabled={lightQuotes.loading || monitors.refreshing}>
+            <button type="button" className="secondary-btn" onClick={() => { lightQuotes.refresh(); monitors.refresh?.(); }} disabled={lightQuotes.loading || monitors.refreshing}>
               {lightQuotes.loading || monitors.refreshing ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
               刷新行情
             </button>
@@ -538,10 +567,15 @@ export function HoldingsView({
   const quoteRefreshRequestId = useRef(0);
   const quoteRefreshPending = useRef<number | null>(null);
 
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const codesKey = useMemo(() => items.map(item => `${item.code}:${item.secid || ""}`).join(","), [items]);
+
   const refreshQuotes = useCallback(async () => {
     if (quoteRefreshPending.current !== null) return;
     const requestId = ++quoteRefreshRequestId.current;
-    if (!items.length) {
+    const currentItems = itemsRef.current;
+    if (!currentItems.length) {
       if (requestId === quoteRefreshRequestId.current) {
         setQuotes({});
         setRefreshing(false);
@@ -553,11 +587,11 @@ export function HoldingsView({
     try {
       const results: Array<readonly [string, { quote: Record<string, unknown>; updatedAt: string } | null]> = [];
       const api = window.stockApi as unknown as OptionalQuoteApi;
-      let missingItems: HoldingItem[] = [...items];
+      let missingItems: HoldingItem[] = [...currentItems];
       if (typeof api?.getBatchQuotes === "function") {
         // 批量优先：一次调用最多 200 只，失败或缺失的股票落到逐只兜底（停牌、北交所边缘代码）。
         try {
-          const securities = items.map(item => ({ code: item.code, secid: item.secid || inferSecid(item.code), assetType: item.assetType || "stock" }));
+          const securities = currentItems.map(item => ({ code: item.code, secid: item.secid || inferSecid(item.code), assetType: item.assetType || "stock" }));
           const batch = await api.getBatchQuotes(securities);
           const rows = batch?.quotes as unknown;
           const byCode = new Map<string, Record<string, unknown>>();
@@ -579,7 +613,7 @@ export function HoldingsView({
             }
           }
           const stillMissing: HoldingItem[] = [];
-          for (const item of items) {
+          for (const item of currentItems) {
             const row = byCode.get(item.code);
             const latest = Number(row?.latest ?? row?.price);
             if (row && Number.isFinite(latest) && latest > 0) {
@@ -641,11 +675,11 @@ export function HoldingsView({
       if (quoteRefreshPending.current === requestId) quoteRefreshPending.current = null;
       if (requestId === quoteRefreshRequestId.current) setRefreshing(false);
     }
-  }, [items]);
+  }, []);
 
   useEffect(() => {
     void refreshQuotes();
-    const stop = live && items.length ? startVisibleInterval(
+    const stop = live && codesKey ? startVisibleInterval(
       () => void refreshQuotes(),
       Math.max(5, Number(settings.quoteRefreshSeconds) || 5) * 1000
     ) : undefined;
@@ -654,7 +688,7 @@ export function HoldingsView({
       quoteRefreshRequestId.current += 1;
       quoteRefreshPending.current = null;
     };
-  }, [items.length, live, settings.quoteRefreshSeconds, refreshQuotes]);
+  }, [codesKey, live, settings.quoteRefreshSeconds, refreshQuotes]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
@@ -1088,22 +1122,17 @@ export function HoldingsView({
                   <span role="columnheader">操作</span>
                 </div>
                 {paperPositions.map(pos => {
-                  const mktVal = pos.latestPrice * pos.shares;
-                  const pnl = (pos.latestPrice - pos.entryPrice) * pos.shares - pos.entryFee;
+                  const validLatest = Number.isFinite(pos.latestPrice) && pos.latestPrice > 0 ? pos.latestPrice : null;
+                  const mktVal = validLatest !== null ? validLatest * pos.shares : null;
+                  const pnl = validLatest !== null ? (validLatest - pos.entryPrice) * pos.shares - pos.entryFee : NaN;
                   const costBase = pos.entryPrice * pos.shares + pos.entryFee;
-                  const pnlPct = costBase > 0 ? (pnl / costBase) * 100 : 0;
-                  const assetType: Security["assetType"] =
-                    pos.code.startsWith("11") || pos.code.startsWith("12")
-                      ? "convertibleBond"
-                      : pos.code.startsWith("5") || pos.code.startsWith("159")
-                        ? "etf"
-                        : "stock";
-                  const sec: Security = { code: pos.code, name: pos.name, secid: inferSecid(pos.code), assetType };
+                  const pnlPct = Number.isFinite(pnl) && costBase > 0 ? (pnl / costBase) * 100 : NaN;
+                  const sec: Security = { code: pos.code, name: pos.name, secid: inferSecid(pos.code), assetType: inferAssetType(pos.code) };
                   return (
                     <div className="tr" key={pos.id || pos.code} role="row">
                       <span role="rowheader" className="stock-cell"><b>{pos.name}</b><small>{pos.code}</small></span>
                       <span role="cell">{maskSensitiveText(pos.shares.toLocaleString("zh-CN"), privacyMask)} 股 <small>成本 {fmt(pos.entryPrice)} 元</small></span>
-                      <span role="cell"><b>{fmt(pos.latestPrice)} 元</b><small>止损 {fmt(pos.stopPrice)} · 止盈 {fmt(pos.takePrice)}</small></span>
+                      <span role="cell"><b>{fmt(validLatest)} 元</b><small>止损 {fmt(pos.stopPrice)} · 止盈 {fmt(pos.takePrice)}</small></span>
                       <span role="cell">{maskSensitiveText(fmtMoney(mktVal), privacyMask)}</span>
                       <span role="cell" className={Number.isFinite(pnl) ? (pnl >= 0 ? "holding-pnl up" : "holding-pnl down") : ""}><b>{maskSensitiveText(signedMoney(pnl), privacyMask)}</b><small>{signedPercent(pnlPct)}</small></span>
                       <span role="cell" className="holdings-row-actions">

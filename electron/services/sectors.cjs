@@ -1602,11 +1602,13 @@ async function loadSectorStrength(industryOrSector, context = {}) {
                   const quote = quotes.get(item.thscode) || {};
                   const identifiers = canonicalSecurityIdentifiers(item.code, "stock");
                   // N/C 开头的新股上市前几日不设涨跌幅限制，不能按涨幅标涨停。
-                  const target = quote.preClose && quote.latest && !isRiskStockName(item.name) && !/^[NC]/i.test(String(item.name || "").trim()) ? roundPrice(quote.preClose * (1 + priceLimitRate(item.code, item.name))) : null;
+                  const target = quote.preClose && quote.latest && !isRiskStockName(item.name) && !/^[NC]/i.test(String(item.name || "").trim())
+                    ? upperLimitPrice(quote.preClose, { name: item.name }, item.code, item.name)
+                    : null;
                   members.push({ code: item.code, name: item.name, secid: identifiers.secid, thscode: identifiers.thscode,
                     latest: quote.latest ?? null, changePct: quote.changePct ?? null, amount: quote.amount ?? null, turnover: null,
                     high: quote.high ?? null, low: quote.low ?? null, open: quote.open ?? null, preClose: quote.preClose ?? null,
-                    isLimitUp: target !== null && isLimitUpPrice(quote.latest, target) });
+                    isLimitUp: target !== null && isLimitUpPrice(quote.latest, target, item.code) });
                 }
               }
             } catch { /* 补齐失败时保留同花顺成分页的 100 只 */ }
@@ -1767,6 +1769,9 @@ async function sectorStrength(industryOrSector, context = {}) {
  */
 function markMemberLimitUps(constituents, ladderPools) {
   const pool = new Set((ladderPools?.currentPool || []).map((item) => String(item?.code || "")));
+  const calcUpper = typeof upperLimitPrice === "function"
+    ? (prev, cur, c, n) => upperLimitPrice(prev, cur, c, n)
+    : (prev, _cur, c, n) => roundPrice(prev * (1 + priceLimitRate(c, n)));
   return (Array.isArray(constituents) ? constituents : []).map((item) => {
     if (!item || typeof item !== "object") return item;
     const code = String(item.code || "");
@@ -1776,13 +1781,15 @@ function markMemberLimitUps(constituents, ladderPools) {
     const rate = /^[NC]/i.test(name) ? null : priceLimitRate(code, name);
     // 有今天的实时行情（含昨收）时按价格判断：开盘前涨停池可能还是上一交易日的，不能用。
     if (item.quoteStatus === "live" && finiteOrNull(item.preClose) && finiteOrNull(item.latest) && rate !== null) {
-      return { ...item, isLimitUp: isLimitUpPrice(item.latest, roundPrice(item.preClose * (1 + rate))), limitStatusKnown: true };
+      const target = calcUpper(item.preClose, { name }, code, name);
+      return { ...item, isLimitUp: target !== null && isLimitUpPrice(item.latest, target, code), limitStatusKnown: true };
     }
     // 有价格时按涨停价判断（低价股的涨停幅度四舍五入后可能不到 9.88%，如 1.24→1.36 是 +9.68%）；只有涨幅时才用百分比容差。
     const latest = finiteOrNull(item.latest);
-    const impliedPreClose = latest !== null && changePct !== null && changePct > -100 ? latest / (1 + changePct / 100) : null;
-    const byChange = rate !== null && changePct !== null && (impliedPreClose
-      ? isLimitUpPrice(latest, roundPrice(roundPrice(impliedPreClose) * (1 + rate)))
+    const impliedPreClose = latest !== null && changePct !== null && changePct > -100 ? roundPrice(latest / (1 + changePct / 100)) : null;
+    const impliedTarget = impliedPreClose !== null ? calcUpper(impliedPreClose, { name }, code, name) : null;
+    const byChange = rate !== null && changePct !== null && (impliedTarget !== null
+      ? isLimitUpPrice(latest, impliedTarget, code)
       : changePct >= rate * 100 - 0.12);
     return { ...item, isLimitUp: pool.has(code) || item.isLimitUp === true || byChange, limitStatusKnown: true };
   });

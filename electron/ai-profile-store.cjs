@@ -153,7 +153,28 @@ function createAiProfileStore({ read, write, encrypt, decrypt, legacy = () => nu
     return profile ? { id: profile.id, name: profile.name, baseUrl: profile.baseUrl, model: profile.model, apiKey: profile.apiKey ? decrypt(profile.apiKey) : "" } : null;
   }
 
-  return { list, save, remove, activate, setRankIds, resolve, active: () => resolve(""), rankProfiles: () => load().rankIds.map(id => resolve(id)).filter(Boolean) };
+  return {
+    list,
+    save,
+    remove,
+    activate,
+    setRankIds,
+    resolve,
+    active: () => resolve(""),
+    rankProfiles: () => {
+      const store = load();
+      return store.rankIds
+        .map(id => store.profiles.find(item => item.id === id))
+        .filter(Boolean)
+        .map(profile => ({
+          id: profile.id,
+          name: profile.name,
+          baseUrl: profile.baseUrl,
+          model: profile.model,
+          apiKey: profile.apiKey ? decrypt(profile.apiKey) : ""
+        }));
+    }
+  };
 }
 
 module.exports = { sameOrigin, createAiProfileStore, isAiProfileStore, MAX_PROFILES };

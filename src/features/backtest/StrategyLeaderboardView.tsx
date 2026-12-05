@@ -4,6 +4,7 @@ import { PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import { userErrorText } from "../../userErrorText";
 import { startVisibleInterval } from "../../visiblePolling";
 import type { StrategyLeaderboardReport } from "../../shared/ipc-contract";
+import { primeSelectionHubCache } from "../strategy-selection/SelectionHubHeader";
 import { leaderboardHeadline, leaderboardScopeText, rowEdge, rowWinRate, sortLeaderboardRows, verdictLabel, type LeaderboardSort, type LeaderboardSortColumn } from "./leaderboardModel";
 
 const signed = (value: number | null, digits = 1) => value === null || !Number.isFinite(value) ? "--" : `${value > 0 ? "+" : ""}${value.toFixed(digits)}%`;
@@ -40,6 +41,7 @@ export default function StrategyLeaderboardView() {
       refreshPendingRef.current = false;
       setProgress(null);
       setReport(value ?? null);
+      primeSelectionHubCache(value ?? null);
       setError("");
     } catch (reason) {
       if (!alive.current || seq !== loadSeqRef.current) return;

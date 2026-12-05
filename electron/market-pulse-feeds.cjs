@@ -19,7 +19,7 @@ const BIG_ORDER_RMB = 1_000_000;
 function tencentSymbol(code) {
   const c = String(code || "");
   if (/^(?:4|8)\d{5}$/.test(c) || /^92\d{4}$/.test(c)) return `bj${c}`;
-  if (/^(?:60|68|50|51|52|56|58|11|90)\d{4}$/.test(c)) return `sh${c}`;
+  if (/^(?:5\d|60|68|11|90)\d{4}$/.test(c)) return `sh${c}`;
   return `sz${c}`;
 }
 
@@ -78,14 +78,15 @@ function parseTicks(text) {
 }
 
 /** 东方财富逐笔 "HH:mm:ss,price,volume(手),?,side(1卖/2买)" → 结构化（腾讯不覆盖北交所逐笔时兜底）。 */
-function parseEastTicks(json) {
+function parseEastTicks(json, code = "") {
   const rows = Array.isArray(json?.data?.details) ? json.data.details : [];
+  const unitSize = /^(?:11|12)\d{4}$/.test(String(code || "")) ? 10 : 100;
   return rows.map((row, index) => {
     const [time, price, volume, , side] = String(row || "").split(",");
     const p = num(price);
     const v = num(volume);
     if (!/^\d{2}:\d{2}:\d{2}$/.test(String(time)) || p === null || p <= 0) return null;
-    const amount = v !== null && v >= 0 ? Math.round(p * v * 100) : null;
+    const amount = v !== null && v >= 0 ? Math.round(p * v * unitSize) : null;
     return {
       seq: index, time, price: p, change: null, volume: v, amount,
       side: side === "2" ? "buy" : side === "1" ? "sell" : "neutral",
@@ -95,7 +96,7 @@ function parseEastTicks(json) {
 }
 
 function eastSecid(code) {
-  return /^(?:60|68|50|51|52|56|58|11|90)\d{4}$/.test(code) ? `1.${code}` : `0.${code}`;
+  return /^(?:5\d|60|68|11|90)\d{4}$/.test(code) ? `1.${code}` : `0.${code}`;
 }
 
 function summarizeTicks(ticks) {
@@ -277,7 +278,7 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
         // 腾讯逐笔不覆盖北交所：改读东方财富逐笔（只有量，成交额按 价 × 手 × 100 计算）。
         const json = await fetchJson(`https://push2.eastmoney.com/api/qt/stock/details/get?secid=${eastSecid(clean)}&fields1=f1,f2,f3,f4&fields2=f51,f52,f53,f54,f55&pos=-120`,
           { signal: flightSignal, headers: { Referer: "https://quote.eastmoney.com/" } }, 5000).catch(() => { flightSignal?.throwIfAborted?.(); return null; });
-        recent = parseEastTicks(json).slice(-120);
+        recent = parseEastTicks(json, clean).slice(-120);
         if (recent.length) tickSource = "东方财富逐笔";
       }
       return {
@@ -298,7 +299,11 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
     if (!/^\d{6}$/.test(clean)) throw new Error("请输入六位证券代码");
     return cached(`big:${clean}`, 60_000, forceRefresh, async (flightSignal) => {
       const sym = tencentSymbol(clean);
+      let timelineOk = false;
+      let eastOk = false;
+      let pageOkCount = 0;
       const timelineText = await fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=timeline&c=${sym}`, { signal: flightSignal }, 5000, "gb18030")
+        .then(text => { timelineOk = true; return text; })
         .catch(() => { flightSignal?.throwIfAborted?.(); return ""; });
       const pageMatch = String(timelineText).match(/"([^"]*)"/);
       const pageCount = Math.min(160, pageMatch ? pageMatch[1].split("|").filter(Boolean).length : 0);
@@ -306,18 +311,24 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
       if (pageCount === 0) {
         flightSignal?.throwIfAborted?.();
         const json = await fetchJson(`https://push2.eastmoney.com/api/qt/stock/details/get?secid=${eastSecid(clean)}&fields1=f1,f2,f3,f4&fields2=f51,f52,f53,f54,f55&pos=-6000`,
-          { signal: flightSignal, headers: { Referer: "https://quote.eastmoney.com/" } }, 8000).catch(() => { flightSignal?.throwIfAborted?.(); return null; });
-        for (const t of parseEastTicks(json)) if (t.big && t.side !== "neutral") trades.push(t);
+          { signal: flightSignal, headers: { Referer: "https://quote.eastmoney.com/" } }, 8000)
+          .then(res => { if (res && typeof res === "object") eastOk = true; return res; })
+          .catch(() => { flightSignal?.throwIfAborted?.(); return null; });
+        for (const t of parseEastTicks(json, clean)) if (t.big && t.side !== "neutral") trades.push(t);
       }
       for (let start = 0; start < pageCount; start += 8) {
         flightSignal?.throwIfAborted?.();
         const batch = Array.from({ length: Math.min(8, pageCount - start) }, (_, i) => start + i);
         const texts = await Promise.all(batch.map(page =>
           fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c=${sym}&p=${page}`, { signal: flightSignal }, 5000, "gb18030")
+            .then(text => { pageOkCount += 1; return text; })
             .catch(() => { flightSignal?.throwIfAborted?.(); return ""; })
         ));
         flightSignal?.throwIfAborted?.();
         for (const text of texts) for (const t of parseTicks(text)) if (t.big && t.side !== "neutral") trades.push(t);
+      }
+      if ((pageCount === 0 && !timelineOk && !eastOk) || (pageCount > 0 && pageOkCount === 0)) {
+        throw new Error("大单逐笔数据暂时没取到");
       }
       trades.sort((a, b) => a.time.localeCompare(b.time) || a.seq - b.seq);
       // 汇总按全部 ≥100 万大单算；图上只打金额最大的 60 笔（大盘股一天上千笔，全画出来看不清）。

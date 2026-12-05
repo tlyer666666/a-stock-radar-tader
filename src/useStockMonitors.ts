@@ -323,6 +323,7 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
   useEffect(() => {
     const syncFromDisk = () => {
       const fresh = loadMonitors();
+      if (JSON.stringify(savedRef.current) === JSON.stringify(fresh)) return;
       // 合并而不是整取：本窗口在事件到达前刚写入的内容（同一 tick 里 storage 事件先于写后读）可能被对面旧值覆盖，
       // 以「磁盘值」为准即可——两窗口都是写完立刻落盘，磁盘整表就是最新事实。
       savedRef.current = fresh;
@@ -348,6 +349,17 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
     return fresh;
   };
 
+  const emitMonitorsUpdated = () => {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      try {
+        const evt = typeof CustomEvent === "function"
+          ? new CustomEvent(STOCK_MONITORS_UPDATED_EVENT)
+          : ({ type: STOCK_MONITORS_UPDATED_EVENT } as Event);
+        window.dispatchEvent(evt);
+      } catch { /* ignore synthetic test environments */ }
+    }
+  };
+
   const save = useCallback((code: string, config: StockMonitorConfig): boolean => {
     const normalized = normalizeStockMonitorConfig(config);
     if (!/^\d{6}$/.test(code) || !normalized) { setStorageError("监控条件无效，请检查数值后重试。"); return false; }
@@ -357,6 +369,7 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
     savedRef.current = next;
     setSaved(next);
     setStorageError("");
+    emitMonitorsUpdated();
     return true;
   }, []);
 
@@ -369,6 +382,7 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
     savedRef.current = next;
     setSaved(next);
     setStorageError("");
+    emitMonitorsUpdated();
     return true;
   }, []);
 
@@ -396,5 +410,9 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
     setSaved(next);
   }, []);
 
-  return { configs: saved.configs, runtimes, latestQuotes, alerts: saved.alerts, save, remove, ackAlert, clearAlerts, storageError, refreshing };
+  const refresh = useCallback(() => {
+    void pollerRef.current?.poll();
+  }, []);
+
+  return { configs: saved.configs, runtimes, latestQuotes, alerts: saved.alerts, save, remove, ackAlert, clearAlerts, refresh, storageError, refreshing };
 }

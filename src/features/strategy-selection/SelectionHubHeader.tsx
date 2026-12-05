@@ -15,17 +15,30 @@ type BestStrategy = { name: string; win: number | null; avg: number | null; hori
 
 // 实测榜在多个页面之间共享：切页时先用上次结果避免闪烁，超过 30 秒再静默更新。
 const CACHE_TTL_MS = 30_000;
+const EMPTY_CACHE_TTL_MS = 10_000;
 let bestCache: { value: BestStrategy; at: number } | undefined;
+const bestListeners = new Set<(next: BestStrategy) => void>();
 
 export function bestStrategyFromLeaderboard(report: StrategyLeaderboardReport | null | undefined): BestStrategy {
   if (!report || !Array.isArray(report.strategies) || !report.strategies.length) return null;
   const h = String(report.primaryHorizon ?? 5);
   const top = report.strategies
-    .map(row => ({ row, stat: row.horizons?.[h] }))
-    .filter(x => x.stat && Number.isFinite(x.stat.dayWeightedEdge ?? NaN))
-    .sort((a, b) => (b.stat!.dayWeightedEdge ?? 0) - (a.stat!.dayWeightedEdge ?? 0))[0];
+    .filter(row => !["insufficient", "weak", "behind"].includes(row.verdict?.level || ""))
+    .map(row => {
+      const stat = row.horizons?.[h];
+      const edge = stat?.dayWeightedEdge ?? stat?.edgeVsBaseline ?? NaN;
+      return { row, stat, edge };
+    })
+    .filter(x => x.stat && Number.isFinite(x.edge) && (!x.row.verdict || x.edge > 0))
+    .sort((a, b) => b.edge - a.edge)[0];
   if (!top) return null;
   return { name: top.row.name, win: top.stat!.winRate ?? null, avg: top.stat!.averageReturn ?? null, horizon: Number(h) };
+}
+
+export function primeSelectionHubCache(report: StrategyLeaderboardReport | null | undefined) {
+  const next = bestStrategyFromLeaderboard(report);
+  bestCache = { value: next, at: Date.now() };
+  bestListeners.forEach(fn => fn(next));
 }
 
 const pct = (v: number | null | undefined, signed = false) =>
@@ -44,8 +57,15 @@ export default function SelectionHubHeader({ active, onSwitch, onOpenLeaderboard
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
+    const sub = (next: BestStrategy) => setBest(next);
+    bestListeners.add(sub);
+    return () => { bestListeners.delete(sub); };
+  }, []);
+
+  useEffect(() => {
     const api = typeof window !== "undefined" ? window.stockApi : undefined;
-    if (bestCache && Date.now() - bestCache.at <= CACHE_TTL_MS) return;
+    const ttl = bestCache?.value ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS;
+    if (bestCache && Date.now() - bestCache.at <= ttl) return;
     if (typeof api?.getStrategyLeaderboard !== "function") return;
     let alive = true;
     // cachedOnly 只读已有榜单，没有就返回 null，绝不在这里启动几分钟的全市场回放。
@@ -53,12 +73,12 @@ export default function SelectionHubHeader({ active, onSwitch, onOpenLeaderboard
       .then(value => (value && !value.statusOnly ? value : null))
       .then(value => {
         const next = bestStrategyFromLeaderboard(value);
-        bestCache = next ? { value: next, at: Date.now() } : undefined;
+        bestCache = { value: next, at: Date.now() };
         if (alive) setBest(next);
       })
       .catch(() => { if (alive && !bestCache) setBest(null); });
     return () => { alive = false; };
-  }, []);
+  }, [active]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = SELECTION_HUB_TABS.findIndex(tab => tab.id === active);

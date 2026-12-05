@@ -54,7 +54,7 @@ export function createPreviewStrategyMethods(): PreviewStrategyApi {
       const startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(options.startDate || ""))
         ? String(options.startDate).slice(0, 10)
         : new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
-      const signalTo = new Date().toISOString().slice(0, 10);
+      const signalTo = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
       const minimumSamples = Math.max(18, Number(options.minSamples) || 18);
       const signalStrategyIds = Array.isArray(options.signalStrategyIds)
         ? [...new Set(options.signalStrategyIds.map(String).filter(Boolean))]
@@ -437,7 +437,7 @@ export function createPreviewStrategyMethods(): PreviewStrategyApi {
           stocks: previewExtraIds.has(definition.id) ? [] : stocks.slice(0, index % 3 + 1).map(stock => ({
             code: stock.code, name: stock.name, industry: stock.industry,
             latest: stock.latest, changePct: stock.changePct, amount: stock.amount,
-            turnover: stock.turnover, signalDate: new Date().toISOString().slice(0, 10),
+            turnover: stock.turnover, signalDate: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10),
             signalStrength: stock.signalScore
           }))
         }));
@@ -446,7 +446,7 @@ export function createPreviewStrategyMethods(): PreviewStrategyApi {
         detail: strategy.description, conditions: ["浏览器预览：条件按演示数据展示"], universeId: strategy.universe,
         stocks: stocks.slice(0, index % 2 + 1).map(stock => ({
           code: stock.code, name: stock.name, industry: stock.industry, latest: stock.latest, changePct: stock.changePct, amount: stock.amount,
-          turnover: stock.turnover, signalDate: new Date().toISOString().slice(0, 10), signalStrength: stock.signalScore,
+          turnover: stock.turnover, signalDate: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10), signalStrength: stock.signalScore,
           matchRate: 83, needsConfirmation: strategy.conditions.some(item => /sector|information|marketEmotion|firstBoardQuality/.test(item.ref)),
           pendingConditions: strategy.conditions.filter(item => /sector|information|marketEmotion|firstBoardQuality/.test(item.ref))
             .map(item => CUSTOM_CATALOG.factors.find(factor => `factor:${factor.id}` === item.ref)?.label || item.ref)
@@ -462,7 +462,7 @@ export function createPreviewStrategyMethods(): PreviewStrategyApi {
         qualifiedCount: new Set(strategies.flatMap(item => item.stocks.map(stock => stock.code))).size,
         strategies,
         dailyPlan: {
-          asOfDate: new Date().toISOString().slice(0, 10), canTrade: true,
+          asOfDate: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10), canTrade: true,
           reason: "大盘近 5 日上涨（全市场平均 +2.31%），今天有 1 只符合条件（浏览器演示数据）",
           market: { changePercent: 2.31, sample: 5028, rising: true },
           picks: [{ code: "603880", name: "演示股", secid: "1.603880", close: 6.64, maxBuyPrice: 6.84, stopPrice: 5.85, ma60GapPercent: -17.1, positionPercent: 20 }],

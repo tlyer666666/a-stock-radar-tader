@@ -117,6 +117,11 @@ function createThsWebViewManager({
 
   function ensureView() {
     if (view && !view.webContents.isDestroyed()) return view;
+    if (view) {
+      detach();
+      loadedPage = "";
+      pendingUrl = "";
+    }
     const partition = session.fromPartition(THS_WEB_PARTITION);
     if (!guardedPartitions.has(partition)) {
       partition.on("will-download", event => event.preventDefault());
@@ -226,6 +231,7 @@ function createThsWebViewManager({
     detach();
     view = null;
     loadedPage = "";
+    pendingUrl = "";
     lastError = preserveError;
     loadGeneration++;
     if (previous && !previous.webContents.isDestroyed()) {

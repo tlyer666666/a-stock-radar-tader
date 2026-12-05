@@ -342,6 +342,10 @@ function assertIpcPayloadBounded(value, channel = "IPC", depth = 0, budget = cre
     return;
   }
   if (value && typeof value === "object") {
+    // Typed buffers and opaque containers are outside the JSON-like IPC API; reject before enumerating keys.
+    if (ArrayBuffer.isView(value) || Object.prototype.toString.call(value) !== "[object Object]") {
+      invalid("不支持二进制或非普通对象载荷");
+    }
     let objectKeys = 0;
     for (const key in value) {
       if (!Object.hasOwn(value, key)) continue;
@@ -351,10 +355,7 @@ function assertIpcPayloadBounded(value, channel = "IPC", depth = 0, budget = cre
       chargeBytes(Buffer.byteLength(key, "utf8"));
       assertIpcPayloadBounded(value[key], channel, depth + 1, budget);
     }
-    // Typed buffers and opaque containers are outside the JSON-like IPC API.
-    if (!ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer)
-      && !(value instanceof Map) && !(value instanceof Set) && !(value instanceof Date)) return;
-    invalid("不支持二进制或非普通对象载荷");
+    return;
   }
   if (typeof value === "number") chargeBytes(8);
 }
@@ -403,18 +404,18 @@ function withIpcResult(handler, report) {
 function redactRuntimeText(value) {
   return String(value ?? "")
     .replace(
-      /([?&](?:access[_-]?token|api[_-]?key|authorization|cookie|password|passwd|refresh[_-]?token|client[_-]?secret|secret|token|tushare[_-]?token)=)[^&\s#]*/gi,
+      /([?&](?:key|app[_-]?key|fuyao[_-]?key|access[_-]?token|api[_-]?key|auth[_-]?token|authorization|cookie|password|passwd|refresh[_-]?token|client[_-]?secret|secret|token|tushare[_-]?token)=)[^&\s#]*/gi,
       "$1[REDACTED]"
     )
     .replace(
-      /((?:["'])(?:(?:proxy-)?authorization|(?:set-)?cookie)(?:["'])\s*:\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,}\]\r\n]+)/gi,
+      /((?:["'])(?:(?:proxy-)?authorization|(?:set-)?cookie|x-[a-z0-9-]*(?:key|token|secret))(?:["'])\s*:\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,}\]\r\n]+)/gi,
       '$1"[REDACTED]"'
     )
-    .replace(/\b((?:proxy-)?authorization|(?:set-)?cookie)\b\s*[:=]\s*[^\r\n]*/gi, "$1=[REDACTED]")
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}/gi, "[REDACTED_KEY]")
+    .replace(/\b((?:proxy-)?authorization|(?:set-)?cookie|x-[a-z0-9-]*(?:key|token|secret))\b\s*[:=]\s*[^\r\n]*/gi, "$1=[REDACTED]")
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{20,})\b/g, "[REDACTED_KEY]")
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
     .replace(
-      /((?:["']?)(?:access[_-]?token|api[_-]?key|password|passwd|refresh[_-]?token|client[_-]?secret|secret|token|tushare[_-]?token)(?:["']?)\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&\r\n]+)/gi,
+      /((?:["']?)(?:access[_-]?token|api[_-]?key|fuyao[_-]?key|password|passwd|refresh[_-]?token|client[_-]?secret|secret|token|tushare[_-]?token)(?:["']?)\s*[:=]\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,;&\r\n]+)/gi,
       "$1[REDACTED]"
     )
     .replace(/\b(?:plain|safe):[^\s,;"']+/gi, "[REDACTED_SECRET]")

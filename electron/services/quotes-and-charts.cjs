@@ -67,6 +67,7 @@ function aggregateHistoryRows(rawRows, period = "week") {
     date.setUTCDate(date.getUTCDate() - mondayOffset);
     return date.toISOString().slice(0, 10);
   };
+  const finiteVol = (v) => (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
   const grouped = new Map();
   for (const row of rows) {
     const key = keyFor(row.date);
@@ -78,7 +79,7 @@ function aggregateHistoryRows(rawRows, period = "week") {
         close: Number(row.close),
         high: Number(row.high),
         low: Number(row.low),
-        volume: Number(row.volume || 0),
+        volume: finiteVol(row.volume),
         amount: row.amount !== null && row.amount !== undefined && row.amount !== "" && Number.isFinite(Number(row.amount)) ? Number(row.amount) : null,
         amplitude: null,
         changePct: null,
@@ -91,7 +92,8 @@ function aggregateHistoryRows(rawRows, period = "week") {
     current.close = Number(row.close);
     current.high = Math.max(current.high, Number(row.high));
     current.low = Math.min(current.low, Number(row.low));
-    current.volume += Number(row.volume || 0);
+    const nextVol = finiteVol(row.volume);
+    current.volume = current.volume !== null && nextVol !== null ? current.volume + nextVol : null;
     current.amount =
       current.amount !== null && row.amount !== null && row.amount !== undefined && row.amount !== "" && Number.isFinite(Number(row.amount))
         ? current.amount + Number(row.amount)

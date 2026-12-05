@@ -144,3 +144,27 @@ test("回测验证 header puts single / portfolio / leaderboard back-tests behin
   assert.deepEqual(switched, ["leaderboard", "leaderboard", "portfolio", "leaderboard", "single"]);
   harness.dispose();
 });
+
+test("bestStrategyFromLeaderboard excludes insufficient/weak/behind verdicts and primeSelectionHubCache syncs live headers", () => {
+  const withInsufficient = leaderboard({
+    strategies: [
+      { name: "两笔孤例策略", verdict: { level: "insufficient", label: "样本不足" }, horizons: { 5: { winRate: 100, averageReturn: 12.0, dayWeightedEdge: 9.5 } } },
+      { name: "跑输基准策略", verdict: { level: "behind", label: "跑输基准" }, horizons: { 5: { winRate: 40, averageReturn: -1.2, dayWeightedEdge: -2.1 } } },
+      { name: "深跌底部首板", verdict: { level: "verified", label: "历史有效" }, horizons: { 5: { winRate: 63.6, averageReturn: 4.9, dayWeightedEdge: 1.8 } } }
+    ]
+  });
+  assert.deepEqual(hub.bestStrategyFromLeaderboard(withInsufficient), { name: "深跌底部首板", win: 63.6, avg: 4.9, horizon: 5 });
+
+  const allNegative = leaderboard({
+    strategies: [
+      { name: "负收益策略", verdict: { level: "behind", label: "跑输基准" }, horizons: { 5: { winRate: 42, averageReturn: -0.8, dayWeightedEdge: -0.5 } } }
+    ]
+  });
+  assert.equal(hub.bestStrategyFromLeaderboard(allNegative), null);
+
+  hub.resetSelectionHubCache();
+  hub.primeSelectionHubCache(withInsufficient);
+  const html = renderToStaticMarkup(React.createElement(hub.default, { active: "signals", onSwitch() {}, onOpenLeaderboard() {} }));
+  assert.match(html, /深跌底部首板/);
+  hub.resetSelectionHubCache();
+});

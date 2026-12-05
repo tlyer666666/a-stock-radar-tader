@@ -772,12 +772,18 @@ function buildHistoricalStrategyStats(
   let untradeableCount = 0;
 
   for (const event of events) {
+    let rawCursor = 0;
+    const visibleRawEvents = [];
     for (const node of nodes) {
       const evaluationIndex = event.index + node;
       const entryIndex = evaluationIndex + 1;
       if (entryIndex >= history.length) continue;
+      while (rawCursor < rawEvents.length && rawEvents[rawCursor].index <= evaluationIndex) {
+        visibleRawEvents.push(rawEvents[rawCursor]);
+        rawCursor += 1;
+      }
       const evaluation = history[evaluationIndex];
-      const feature = featureSnapshot(history, event, evaluationIndex, events);
+      const feature = featureSnapshot(history, event, evaluationIndex, visibleRawEvents);
       const entry = history[entryIndex];
       const evalDate = String(evaluation.date || "").slice(0, 10);
       const entryDateText = String(entry.date || "").slice(0, 10);

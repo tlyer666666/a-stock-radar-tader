@@ -30,6 +30,40 @@ function limitEvidenceAt(history, index, code, name) {
     rate, source: official ? "provided_upper_limit" : Object.hasOwn(row, "preClose") ? "reference_pre_close" : "calculated_board_rule" };
 }
 
+const benchmarkCalendarCache = new WeakMap();
+function getBenchmarkCalendar(benchmark) {
+  if (!Array.isArray(benchmark) || !benchmark.length) {
+    return { calendar: [], benchmarkByDate: new Map() };
+  }
+  const cached = benchmarkCalendarCache.get(benchmark);
+  if (cached && cached.length === benchmark.length) {
+    let unchanged = true;
+    for (let i = 0; i < benchmark.length; i += 1) {
+      const row = benchmark[i];
+      if (row !== cached.rows[i] || row?.date !== cached.dates[i] || row?.close !== cached.closes[i]) {
+        unchanged = false;
+        break;
+      }
+    }
+    if (unchanged) return cached;
+  }
+  const rows = benchmark.slice();
+  const dates = new Array(benchmark.length);
+  const closes = new Array(benchmark.length);
+  const benchmarkByDate = new Map();
+  for (let i = 0; i < benchmark.length; i += 1) {
+    const row = benchmark[i];
+    dates[i] = row?.date;
+    closes[i] = row?.close;
+    const d = row?.date ? String(row.date).slice(0, 10) : "";
+    if (iso(d)) benchmarkByDate.set(d, row);
+  }
+  const calendar = [...new Set(dates.filter(iso))].sort();
+  const next = { length: benchmark.length, rows, dates, closes, calendar, benchmarkByDate };
+  benchmarkCalendarCache.set(benchmark, next);
+  return next;
+}
+
 // Full causal series are prepared once per stock; every output at index i uses
 // only values <= i. The benchmark date sequence guards missing stock pages.
 function prepareCombinationTimeline(history, code, name, benchmark = [], options = {}) {
@@ -47,37 +81,43 @@ function prepareCombinationTimeline(history, code, name, benchmark = [], options
   const m = cfg("macd_pullback"), b = cfg("boll_breakout"), d = cfg("dmi_reclaim"), k = cfg("kdj_dryup"), e = cfg("emv_dryup"), c = cfg("donchian_breakout");
   const macd = indicators.macd(closes, m.fastPeriod, m.slowPeriod, m.signalPeriod), boll = indicators.boll(closes, b.bollPeriod, b.bollMultiplier), dmi = indicators.dmi(history, d.dmiPeriod, d.adxPeriod);
   const obv = indicators.obv(history), kdj = indicators.kdj(history, k.rsvPeriod, k.kPeriod, k.dPeriod);
-  const rsi = indicators.rsi(closes, cfg("rsi_pullback").rsiPeriod), cci = indicators.cci(history, cfg("cci_breakout").cciPeriod), roc = indicators.roc(closes, cfg("roc_reclaim").rocPeriod);
-  const emv = indicators.emv(history, e.emvPeriod, e.volumeDivisor), mfi = indicators.mfi(history, cfg("mfi_pullback").mfiPeriod), channel = indicators.donchian(history, c.channelPeriod);
-  const dualRsi = indicators.rsi(closes, cfg("rsi_mfi").rsiPeriod), dualMfi = indicators.mfi(history, cfg("rsi_mfi").mfiPeriod);
-  const dualCci = indicators.cci(history, cfg("cci_roc").cciPeriod), dualRoc = indicators.roc(closes, cfg("cci_roc").rocPeriod);
+  const rsiPeriod = cfg("rsi_pullback").rsiPeriod, cciPeriod = cfg("cci_breakout").cciPeriod;
+  const rocPeriod = cfg("roc_reclaim").rocPeriod, mfiPeriod = cfg("mfi_pullback").mfiPeriod;
+  const rsi = indicators.rsi(closes, rsiPeriod), cci = indicators.cci(history, cciPeriod), roc = indicators.roc(closes, rocPeriod);
+  const emv = indicators.emv(history, e.emvPeriod, e.volumeDivisor), mfi = indicators.mfi(history, mfiPeriod), channel = indicators.donchian(history, c.channelPeriod);
+  const dualRsi = cfg("rsi_mfi").rsiPeriod === rsiPeriod ? rsi : indicators.rsi(closes, cfg("rsi_mfi").rsiPeriod);
+  const dualMfi = cfg("rsi_mfi").mfiPeriod === mfiPeriod ? mfi : indicators.mfi(history, cfg("rsi_mfi").mfiPeriod);
+  const dualCci = cfg("cci_roc").cciPeriod === cciPeriod ? cci : indicators.cci(history, cfg("cci_roc").cciPeriod);
+  const dualRoc = cfg("cci_roc").rocPeriod === rocPeriod ? roc : indicators.roc(closes, cfg("cci_roc").rocPeriod);
   const strength = (series, index, threshold, maximum = Infinity) => finite(series[index]) && finite(series[index - 1]) && series[index] > threshold && series[index] <= maximum && series[index] > series[index - 1];
-  const calendar = [...new Set(benchmark.map(row => row.date).filter(iso))].sort();
-  const benchmarkByDate = new Map();
-  for (const row of benchmark) {
-    const d = row?.date ? String(row.date).slice(0, 10) : "";
-    if (iso(d)) benchmarkByDate.set(d, row);
-  }
+  const { calendar, benchmarkByDate } = getBenchmarkCalendar(benchmark);
   const relativePrecomputed = { benchmarkByDate, closes };
-  let calendarEnd = -1, invalidPricePrefix = 0;
+  let calendarEnd = -1, invalidPricePrefix = 0, validTradeStreak = 0, lastStIndex = -Infinity, calendarAlignStreak = 0;
+  const nonStName = !/ST|退/i.test(String(name));
   const limitEvents = [];
   return history.map((row, index) => {
     if (!iso(row.date) || (index && row.date <= history[index - 1].date) ||
         ![row.open, row.high, row.low, row.close].every(value => finite(value) && value > 0) ||
         row.high < Math.max(row.open, row.close) || row.low > Math.min(row.open, row.close)) invalidPricePrefix++;
+    const prevCalendarEnd = calendarEnd;
     while (calendar[calendarEnd + 1] <= row.date) calendarEnd++;
-    const recent = history.slice(Math.max(0, index - common.marketCalendarLookback + 1), index + 1);
-    const dates = calendar.slice(Math.max(0, calendarEnd - common.marketCalendarLookback + 1), calendarEnd + 1);
-    const calendarComplete = recent.length === common.marketCalendarLookback && dates.length === common.marketCalendarLookback && recent.every((bar, offset) => bar.date === dates[offset]);
-    const dataValid = invalidPricePrefix === 0 && recent.length === common.marketCalendarLookback &&
-      recent.every(bar => finite(bar.volume) && bar.volume > 0 && finite(bar.amount) && bar.amount > 0);
+    if (calendar[calendarEnd] === row.date) {
+      calendarAlignStreak = index > 0 && calendarEnd === prevCalendarEnd + 1 && history[index - 1].date === calendar[prevCalendarEnd]
+        ? calendarAlignStreak + 1
+        : 1;
+    } else {
+      calendarAlignStreak = 0;
+    }
+    validTradeStreak = finite(row.volume) && row.volume > 0 && finite(row.amount) && row.amount > 0 ? validTradeStreak + 1 : 0;
+    if (row.isST === true) lastStIndex = index;
+    const calendarComplete = calendarAlignStreak >= common.marketCalendarLookback;
+    const dataValid = invalidPricePrefix === 0 && index + 1 >= common.marketCalendarLookback && validTradeStreak >= common.marketCalendarLookback;
     const event = limitEvidenceAt(history, index, code, name);
     if (event) limitEvents.push({ index, event });
     const latest = limitEvents.at(-1);
     const limit = latest && index - latest.index < common.recentLimitSessions ? latest.event : null;
     const relativeLimit = latest && index - latest.index <= selectionRules.relativeDefinition.parameters.recentLimitMaxAge ? latest.event : null;
-    const eligible = Boolean(boardRate(code, row.date)) && !/ST|退/i.test(String(name)) &&
-      !history.slice(Math.max(0, index - common.recentLimitSessions + 1), index + 1).some(bar => bar.isST === true);
+    const eligible = Boolean(boardRate(code, row.date)) && nonStName && (index - lastStIndex >= common.recentLimitSessions);
     const trend = [row.close, ma[common.maTrend][index], ma[common.maLong][index], ma[common.maTrend][index - common.maFast]].every(finite) &&
       row.close > ma[common.maTrend][index] && ma[common.maTrend][index] > ma[common.maLong][index] &&
       ma[common.maTrend][index] > ma[common.maTrend][index - common.maFast] && row.close / ma[common.maTrend][index] <= 1 + common.maxMa20ExtensionPercent / 100;

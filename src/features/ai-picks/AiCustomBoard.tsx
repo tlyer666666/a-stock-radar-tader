@@ -98,7 +98,7 @@ export function AiCustomBoard({ configured, reload, expectedModels = 1, historyR
     }, 250);
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [query]);
-  useEffect(() => { setPage(1); }, [filter, historyDate, ranking]);
+  useEffect(() => { setPage(1); }, [filter, historyDate]);
 
   const save = async (operation: AiCustomListMutation, describe: (result: AiCustomListMutationResult) => string) => {
     const mutate = api?.mutateCustomList;
@@ -161,6 +161,7 @@ export function AiCustomBoard({ configured, reload, expectedModels = 1, historyR
   const sources = useMemo(() => isHistory ? [] : list, [isHistory, list]);
   const rows = useMemo(() => buildAiBoardRows(sources, shown, filter, !isHistory), [sources, shown, filter, isHistory]);
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
   const currentPage = Math.min(page, totalPages);
   const pageRows = rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
   const securities = useMemo(() => pageRows.map(toSecurity), [pageRows]);

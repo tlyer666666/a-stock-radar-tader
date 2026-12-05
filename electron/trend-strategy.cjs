@@ -63,24 +63,26 @@ function evaluateTrendStrategyBatch(input, optionsArray) {
   if (!Array.isArray(optionsArray)) throw new TypeError("批量策略选项须为数组");
   const strategies = optionsArray.map(normalizeTrendStrategy);
   if (!strategies.length) return [];
+  let sharedAligned = null;
+  const getAligned = () => (sharedAligned ??= prepareAlignedTrendSeries(input));
   const needsClassic = strategies.some(strategy => strategy.id === "classic-v1");
   const needsActive = strategies.some(strategy => strategy.id === "quality-v2");
   const needsLibrary = strategies.some(strategy => libraryById.has(strategy.id));
-  const classic = needsClassic ? evaluateTrendStock(input) : null;
-  const active = needsActive ? evaluateTrendStock(input, { anchorPolicy: "active" }) : null;
+  const classic = needsClassic ? evaluateTrendStock(input, { alignedSeries: getAligned }) : null;
+  const active = needsActive ? evaluateTrendStock(input, { anchorPolicy: "active", alignedSeries: getAligned }) : null;
   // 经典技术策略库不要求近期涨停：用不含涨停条件的趋势底座。
-  const prepared = needsLibrary ? prepareTrendLibrary(input, evaluateTrendBase(input)) : null;
+  const prepared = needsLibrary ? prepareTrendLibrary(input, evaluateTrendBase(input, { alignedSeries: getAligned }), getAligned) : null;
   return strategies.map(strategy => libraryById.has(strategy.id)
     ? evaluatePreparedTrendLibrary(prepared, strategy) : evaluateClassicOrQuality(input, strategy,
-      strategy.id === "classic-v1" ? classic : active));
+      strategy.id === "classic-v1" ? classic : active, getAligned));
 }
 
-function evaluateClassicOrQuality(input, strategy, result) {
+function evaluateClassicOrQuality(input, strategy, result, getAligned = null) {
   if (result.kind !== "candidate") return result;
   const original = result.candidate;
   if (strategy.id === "classic-v1") return { ...result, candidate: { ...original, strategy } };
 
-  const prepared = prepareAlignedTrendSeries(input);
+  const prepared = typeof getAligned === "function" ? getAligned() : prepareAlignedTrendSeries(input);
   if (prepared.kind !== "prepared") return prepared;
   const { raw, adjusted, prices, factor, benchmark: alignedBenchmark } = prepared;
   const aligned21 = raw.slice(-21).every((row, offset) =>

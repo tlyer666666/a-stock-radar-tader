@@ -1,7 +1,7 @@
 import { usePaperTrading } from "./features/paper-simulation/usePaperTrading";
 import { useBacktestWorkspace } from "./features/backtest/useBacktestWorkspace";
 import { LoadingState } from "./components/terminal/TerminalPrimitives";
-import { inferAssetType } from "./domain/securityIdentifiers";
+import { inferAssetType, inferSecid } from "./domain/securityIdentifiers";
 import { computeExecutionProjection } from "./domain/executionProjection";
 import { WindowTitleBar } from "./components/WindowTitleBar";
 import { ConfirmDialog, type ConfirmDialogRequest } from "./components/terminal/ConfirmDialog";
@@ -283,7 +283,7 @@ function App() {
               {
                 code: clicked.code,
                 name: clicked.name || clicked.code,
-                secid: clicked.secid || "",
+                secid: clicked.secid || inferSecid(clicked.code),
                 assetType: inferAssetType(clicked.code)
               },
               { view: "cockpit", label: "返回今日驾驶舱" }
@@ -306,6 +306,9 @@ function App() {
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
     const onGlobalKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
+      if (masterLocked) return;
+      const hasModalDialog = typeof document !== "undefined" && Boolean(document.querySelector("dialog[open]"));
+      if (hasModalDialog && !((event.metaKey || event.ctrlKey) && ["=", "+", "-", "_", "0"].includes(event.key))) return;
       if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key === "/") {
         const target = event.target as HTMLElement | null;
         const tag = target?.tagName;
@@ -371,7 +374,7 @@ function App() {
         window.removeEventListener("keydown", onGlobalKeyDown);
       }
     };
-  }, [showToast]);
+  }, [masterLocked, showToast]);
 
   const togglePrivacyMask = useCallback(() => {
     const next = !privacyMaskRef.current;

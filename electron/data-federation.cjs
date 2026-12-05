@@ -32,7 +32,7 @@ function inferExchangeSuffix(security) {
   if (thscode.endsWith(".SZ")) return "SZ";
   const secid = String(security?.secid || "");
   const code = String(security?.code || "");
-  if (/^(?:(?:43|83|87|88)\d{4}|920\d{3})$/.test(code)) return "BJ";
+  if (/^(?:(?:43|83|87|88)\d{4}|899\d{3}|920\d{3})$/.test(code)) return "BJ";
   if (secid.startsWith("1.")) return "SH";
   if (secid.startsWith("0.")) return "SZ";
   if (/^(?:6\d{5}|900\d{3}|5\d{5}|11[0138]\d{3})$/.test(code)) return "SH";
@@ -169,8 +169,13 @@ async function tushareDailyQuote(security, token, { signal } = {}) {
   const effectiveSignal = federationRuntime.signal(signal);
   effectiveSignal.throwIfAborted();
   const cacheKey = `${tushareCode(security)}:${credentialFingerprint(token)}`;
-  return federationRuntime.cached(tushareDailyCache, cacheKey, 15 * 60 * 1000,
-    () => fetchTushareDailyQuote(security, token));
+  return federationRuntime.cached(
+    tushareDailyCache,
+    cacheKey,
+    15 * 60 * 1000,
+    () => fetchTushareDailyQuote(security, token),
+    { signal: effectiveSignal }
+  );
 }
 
 const finitePositive = value => {

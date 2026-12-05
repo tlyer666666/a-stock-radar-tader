@@ -1282,7 +1282,15 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
           <Search size={22} />
           <div><b>搜索任意板块</b><small>输入板块名称或代码查看成分股</small></div>
         </div>
-        <form onSubmit={(event) => { event.preventDefault(); if (composing.current) return; if (sectorSuggestions[0]) void openSector(sectorSuggestions[0]); else if (sectorQuery.trim()) void openSector(sectorQuery.trim()); }}>
+        <form
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              if (sectorBlurTimer.current !== undefined) window.clearTimeout(sectorBlurTimer.current);
+              sectorBlurTimer.current = window.setTimeout(() => { sectorBlurTimer.current = undefined; setSectorSearchFocused(false); }, 150);
+            }
+          }}
+          onSubmit={(event) => { event.preventDefault(); if (composing.current) return; if (sectorSuggestions[0]) void openSector(sectorSuggestions[0]); else if (sectorQuery.trim()) void openSector(sectorQuery.trim()); }}
+        >
           <Search size={18} />
           <input
             value={sectorQuery}
@@ -1293,10 +1301,6 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
             onFocus={() => {
               if (sectorBlurTimer.current !== undefined) { window.clearTimeout(sectorBlurTimer.current); sectorBlurTimer.current = undefined; }
               setSectorSearchFocused(true);
-            }}
-            onBlur={() => {
-              if (sectorBlurTimer.current !== undefined) window.clearTimeout(sectorBlurTimer.current);
-              sectorBlurTimer.current = window.setTimeout(() => { sectorBlurTimer.current = undefined; setSectorSearchFocused(false); }, 150);
             }}
             placeholder="输入 PCB、CPO、机器人、算力、低空经济等"
           />

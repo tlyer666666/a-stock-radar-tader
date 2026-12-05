@@ -30,11 +30,22 @@ export function CustomStrategyEditor({ initial, initialAiText = "", patterns, ot
     alternatives: { label: string; prompt: string }[];
   } | null>(null);
   const aiApi = typeof window === "undefined" ? undefined : window.stockApi?.ai;
+  const mountedRef = useRef(true);
+  const aiSeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      aiSeqRef.current += 1;
+    };
+  }, []);
   const draftWithAi = async (text = aiText) => {
     if (!aiApi || aiBusy || !text.trim()) return;
+    const seq = ++aiSeqRef.current;
     setAiBusy(true); setAiNote(null); setAiClarification(null);
     try {
       const result = await aiApi.draftStrategy({ text: text.trim(), patterns: patterns.map(item => ({ id: item.id, name: item.name, detail: item.detail })) });
+      if (!mountedRef.current || seq !== aiSeqRef.current) return;
       const hasFollowUp = Boolean(result.clarification || result.unsupportedTerms?.length || result.alternatives?.length);
       if (hasFollowUp) {
         setAiClarification({
@@ -53,8 +64,11 @@ export function CustomStrategyEditor({ initial, initialAiText = "", patterns, ot
         setAiNote({ ok: false, text: result.clarification || "描述中的条件暂无法直接映射，请结合下方替代方案调整描述后再试。" });
       }
     } catch (error) {
+      if (!mountedRef.current || seq !== aiSeqRef.current) return;
       setAiNote({ ok: false, text: (userErrorText(error)).replace(/^Error invoking remote method '[^']+': (?:[A-Za-z]*Error: )?/, "") });
-    } finally { setAiBusy(false); }
+    } finally {
+      if (mountedRef.current && seq === aiSeqRef.current) setAiBusy(false);
+    }
   };
   // 从「AI 选股」页带来的描述：等策略目录加载好后自动让 AI 配一次条件。
   useEffect(() => {

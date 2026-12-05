@@ -1,5 +1,6 @@
 import { marketCapitalization } from "./marketCapitalization";
 import { clampNumber, normalizeSettings, safeNumber } from "./settings";
+import { isExchangeFundCode } from "./securityIdentifiers";
 import { normalizePaperExecutionReadiness } from "./executionReadiness";
 import { estimatePaperOrderExecutionModel } from "../features/paper-simulation/paperSimulationEngine";
 import type { AnalysisPayload } from "../features/market/analysisTypes";
@@ -144,7 +145,7 @@ export const computeExecutionProjection = (
     executionModel.executionSlipBps
   );
   const minExecutionRatePercent = clampNumber(safe.minExecutionRatePercent, 40, 100, 90);
-  const isFundAsset = src.assetType === "etf" || /^(?:5(?:0|1|2|6|8)\d{4}|159\d{3}|16\d{4}|184\d{3})$/.test(String(quote?.code || ""));
+  const isFundAsset = src.assetType === "etf" || isExchangeFundCode(String(quote?.code || ""));
   const stampTaxBps = isFundAsset ? 0 : 5;
   const roundTripCostPercent = clampNumber(
     (safe.commissionBps * 2 + estimatedSlippageBps * 2 + stampTaxBps) / 100,

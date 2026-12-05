@@ -30,12 +30,20 @@ function pump() {
     job.running = true;
     running++;
     let timedOut = false;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      if (jobs.get(key) === job) jobs.delete(key);
+      running--;
+      pump();
+    };
     const timer = setTimeout(() => {
       timedOut = true;
       job.cancelling = true;
-      if (jobs.get(key) === job) jobs.delete(key);
       for (const listener of job.listeners) listener(null, 'K线请求超时，请稍后重试');
       void job.scope.cancelAll();
+      release();
     }, 45_000);
     void job.scope.run(requestId => window.stockApi.getChart(job.security, '101', { limit: 120, adjustment: 'front', forceRefresh: job.forceRefresh, requestId, timeoutMs: 35_000 })).then(normalize).then(data => {
       if (timedOut) return;
@@ -49,7 +57,7 @@ function pump() {
       for (const listener of watchers.get(job.cacheKey) || []) listener(data, '');
     }).catch((error: unknown) => {
       if (!timedOut) for (const listener of job.listeners) listener(null, userErrorText(error, 'K线加载失败'));
-    }).finally(() => { clearTimeout(timer); if (jobs.get(key) === job) jobs.delete(key); running--; pump(); });
+    }).finally(() => { clearTimeout(timer); release(); });
   }
 }
 // SSR / node 测试里没有 document：只在浏览器环境注册。

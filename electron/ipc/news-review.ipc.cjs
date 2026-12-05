@@ -20,7 +20,9 @@ function registerNewsReviewIpc({
   reviewWindows,
   searchSecurities,
   analyzeSecurity,
-  getThemeMode
+  getThemeMode,
+  serviceRequestRuntime = () => ({}),
+  trackAbortableRequest = null
 }) {
   handleTrustedIpc("review:get-market", async (_, options = {}) => {
     const review = await getProfessionalReview({
@@ -55,10 +57,42 @@ function registerNewsReviewIpc({
     const watchlist = Array.isArray(raw.watchlist) ? raw.watchlist : normalizeWatchlist(readJson("watchlist", [], usableWatchlist));
     return { ...raw, holdings, watchlist };
   };
-  const quickSectorStrength = () => Promise.race([
-    getSectorStrengthBoard({ ...settingsForService(), forceRefresh: false }).catch(() => []),
-    new Promise(resolve => setTimeout(() => resolve([]), 250))
-  ]);
+  const normalizeSectorRows = board => {
+    const rawRows = Array.isArray(board)
+      ? board
+      : [
+          ...(Array.isArray(board?.industries) ? board.industries : []),
+          ...(Array.isArray(board?.concepts) ? board.concepts : [])
+        ];
+    return rawRows.map(row => (
+      row && typeof row === "object" && row.changePct === undefined
+        ? { ...row, changePct: row.returns?.r1 ?? row.memberAverageReturn ?? null }
+        : row
+    ));
+  };
+  const quickSectorStrength = () => {
+    let timer;
+    return Promise.race([
+      getSectorStrengthBoard({ ...settingsForService(), forceRefresh: false }).then(normalizeSectorRows, () => []),
+      new Promise(resolve => {
+        timer = setTimeout(() => resolve([]), 250);
+        timer.unref?.();
+      })
+    ]).finally(() => clearTimeout(timer));
+  };
+  const withAbortableRuntime = async (event, payload, fn) => {
+    const baseRuntime = typeof serviceRequestRuntime === "function" ? (serviceRequestRuntime(event, payload) || {}) : {};
+    if (baseRuntime.signal) return fn(baseRuntime);
+    if (typeof trackAbortableRequest === "function") {
+      const tracked = trackAbortableRequest(baseRuntime);
+      try {
+        return await fn({ ...baseRuntime, signal: tracked.signal });
+      } finally {
+        tracked.cleanup();
+      }
+    }
+    return fn(baseRuntime);
+  };
   const enrichNewsFeedContext = async input => {
     const base = enrichNewsInput(input);
     const sectorStrength = Array.isArray(base.sectorStrength) && base.sectorStrength.length
@@ -74,22 +108,25 @@ function registerNewsReviewIpc({
     resetNewsCache();
     return getNewsFeed(await enrichNewsFeedContext(input), settingsForService());
   });
-  handleTrustedIpc("news:analyze-impact", async (_, input) => {
+  handleTrustedIpc("news:analyze-impact", (event, input) => {
     const payload = aiPayload(input);
     if (!payload.item || typeof payload.item !== "object") {
       throw Object.assign(new TypeError("请提供要分析的资讯或公告条目"), { code: "INVALID_IPC_PAYLOAD" });
     }
-    const base = enrichNewsInput(payload);
-    const sectorStrength = Array.isArray(base.sectorStrength) && base.sectorStrength.length
-      ? base.sectorStrength
-      : await quickSectorStrength();
-    const promptInput = buildNewsImpactPromptInput(payload.item, {
-      holdings: base.holdings,
-      watchlist: base.watchlist,
-      favorites: base.favorites,
-      sectorStrength
+    return withAbortableRuntime(event, payload, async runtime => {
+      const base = enrichNewsInput(payload);
+      const sectorStrength = Array.isArray(base.sectorStrength) && base.sectorStrength.length
+        ? base.sectorStrength
+        : await quickSectorStrength();
+      runtime?.signal?.throwIfAborted?.();
+      const promptInput = buildNewsImpactPromptInput(payload.item, {
+        holdings: base.holdings,
+        watchlist: base.watchlist,
+        favorites: base.favorites,
+        sectorStrength
+      });
+      return aiService().analyzeNewsImpact(promptInput, runtime);
     });
-    return aiService().analyzeNewsImpact(promptInput);
   });
 }
 
