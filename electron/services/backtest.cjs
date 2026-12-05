@@ -892,25 +892,51 @@ async function tencentHistory(security, limit = 160, fqt = 0) {
   const adjustment =
     Number(fqt) === 1 ? "qfq" : Number(fqt) === 2 ? "hfq" : "";
   const safeLimit = Math.max(20, Math.min(1500, Math.round(Number(limit) || 160)));
-  const url =
-    "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get" +
-    `?param=${encodeURIComponent(`${symbol},day,,,${safeLimit},${adjustment}`)}`;
-  let json;
-  try {
-    json = await fetchJson(url, {}, 15000);
-  } catch (error) {
-    serviceRuntime.checkpoint();
-    if (!curlFallbackEnabled()) throw error;
-    json = await fetchJsonWithCurl(url, 15000, "https://gu.qq.com/", serviceSignal());
+  const fetchTencentPage = async (startDate = "", endDate = "", count = safeLimit) => {
+    const url =
+      "https://web.ifzq.gtimg.cn/appstock/app/newfqkline/get" +
+      `?param=${encodeURIComponent(`${symbol},day,${startDate},${endDate},${count},${adjustment}`)}`;
+    try {
+      return await fetchJson(url, { headers: { Referer: "https://gu.qq.com/" } }, 15000);
+    } catch (error) {
+      serviceRuntime.checkpoint();
+      if (!curlFallbackEnabled()) throw error;
+      return fetchJsonWithCurl(url, 15000, "https://gu.qq.com/", serviceSignal());
+    }
+  };
+  const json = await fetchTencentPage("", "", safeLimit);
+  if (json?.code !== undefined && Number(json.code) !== 0) {
+    throw new Error(json?.msg || `腾讯历史行情错误 ${json.code}`);
   }
   const payload = json?.data?.[symbol] || {};
   const field = adjustment ? `${adjustment}day` : "day";
-  const lines = Array.isArray(payload[field])
-    ? payload[field]
-    : Array.isArray(payload.day)
-      ? payload.day
-      : [];
+  const usedAdjustedField = Boolean(adjustment && Array.isArray(payload[field]));
+  const extractLines = (pagePayload) => (
+    usedAdjustedField
+      ? (Array.isArray(pagePayload?.[field]) ? pagePayload[field] : [])
+      : (Array.isArray(pagePayload?.day) ? pagePayload.day : [])
+  );
+  let lines = extractLines(payload);
   if (!lines.length) throw new Error(`腾讯历史行情为空：${symbol}`);
+  if (usedAdjustedField && safeLimit > 640 && lines.length >= 640 && lines.length < safeLimit) {
+    for (let pageIndex = 0; pageIndex < 3 && lines.length < safeLimit; pageIndex += 1) {
+      serviceRuntime.checkpoint();
+      const earliestDate = String(lines[0]?.[0] || "");
+      const earliestMs = Date.parse(`${earliestDate}T00:00:00Z`);
+      if (!Number.isFinite(earliestMs)) break;
+      const endDate = new Date(earliestMs - 86400_000).toISOString().slice(0, 10);
+      const startDate = new Date(earliestMs - 4 * 366 * 86400_000).toISOString().slice(0, 10);
+      const olderJson = await fetchTencentPage(startDate, endDate, 640);
+      if (olderJson?.code !== undefined && Number(olderJson.code) !== 0) break;
+      const olderLines = extractLines(olderJson?.data?.[symbol]).filter(
+        (row) => String(row?.[0] || "") && String(row[0]) < earliestDate
+      );
+      if (!olderLines.length) break;
+      lines = [...olderLines, ...lines];
+      if (olderLines.length < 640) break;
+    }
+    if (lines.length > safeLimit) lines = lines.slice(-safeLimit);
+  }
   const rows = validateHistoryRows(lines.map((row) => ({
     date: String(row?.[0] || ""),
     open: Number(row?.[1]),
@@ -929,11 +955,11 @@ async function tencentHistory(security, limit = 160, fqt = 0) {
     minimumRows: Math.min(20, Math.max(1, Number(limit) || 1))
   });
   Object.defineProperty(rows, "dataSource", {
-    value: adjustment && Array.isArray(payload[field]) ? `tencent_${adjustment}` : "tencent_unadjusted",
+    value: usedAdjustedField ? `tencent_${adjustment}` : "tencent_unadjusted",
     enumerable: false
   });
   Object.defineProperty(rows, "actualAdjustment", {
-    value: adjustment && !Array.isArray(payload[field]) ? 0 : Number(fqt),
+    value: adjustment && !usedAdjustedField ? 0 : Number(fqt),
     enumerable: false
   });
   return rows;

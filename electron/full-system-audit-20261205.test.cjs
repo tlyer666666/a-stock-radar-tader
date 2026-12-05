@@ -457,3 +457,72 @@ test("daily-bar-store retains verified file stamp across write() and index-strea
     hub.shutdown();
   }
 });
+
+test("Tencent fallback uses /appstock/app/newfqkline/get with Referer and paginates >640 qfq bars", async () => {
+  const { loadServices } = require("../qa/service-fixture.cjs");
+  const { createTrendMarketData } = require("./trend-screener-adapter.cjs");
+  const makeDate = (daysAgo) => new Date(Date.now() - daysAgo * 86400_000).toISOString().slice(0, 10);
+
+  const calls = [];
+  const service = loadServices("", {}, {
+    "./ths-free-market.cjs": { thsFreeSupports: () => false },
+    "./http-client.cjs": {
+      fetchJsonWithPolicy: async (url, options = {}) => {
+        const u = new URL(url);
+        calls.push({ pathname: u.pathname, param: u.searchParams.get("param"), referer: options?.headers?.Referer });
+        if (u.hostname !== "web.ifzq.gtimg.cn") throw new Error("primary offline");
+        const parts = String(u.searchParams.get("param") || "").split(",");
+        const isFirstPage = parts[2] === "" && parts[3] === "";
+        const qfqday = isFirstPage
+          ? Array.from({ length: 640 }, (_, i) => [makeDate(640 - i), "10", "10.2", "10.3", "9.9", "1000"])
+          : Array.from({ length: 300 }, (_, i) => [makeDate(940 - i), "9.5", "9.7", "9.8", "9.4", "900"]);
+        return { code: 0, data: { sh600519: { qfqday } } };
+      }
+    }
+  });
+  const chart = await service.getChart(
+    { code: "600519", secid: "1.600519", thscode: "600519.SH" },
+    "101",
+    { limit: 900, adjustment: 1 }
+  );
+  const tencentCalls = calls.filter((c) => c.pathname.includes("newfqkline"));
+  assert.ok(tencentCalls.length >= 2, "must paginate backward when qfq limit > 640");
+  assert.ok(tencentCalls.every((c) => c.pathname === "/appstock/app/newfqkline/get"));
+  assert.ok(tencentCalls.every((c) => c.referer === "https://gu.qq.com/"));
+  assert.ok(chart.rows.length >= 900);
+  assert.equal(chart.dataSource, "tencent_qfq");
+
+  const adapterPaths = [];
+  const allDates = [
+    ...Array.from({ length: 300 }, (_, i) => ({ date: makeDate(940 - i), open: "9.5", close: "9.7", high: "9.8", low: "9.4", vol: "900" })),
+    ...Array.from({ length: 640 }, (_, i) => ({ date: makeDate(640 - i), open: "10", close: "10.2", high: "10.3", low: "9.9", vol: "1000" }))
+  ];
+  const adapter = createTrendMarketData({
+    historyBars: 900,
+    fetchJson: async (url) => {
+      const u = new URL(url);
+      if (u.hostname.endsWith("eastmoney.com")) {
+        throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
+      }
+      if (u.hostname === "q.stock.sohu.com") {
+        return [{
+          status: 0,
+          code: "cn_600519",
+          hq: allDates.slice(-900).map((r) => [r.date, r.open, r.close, "0.2", "2.0%", r.low, r.high, r.vol, "1000", "1.0%"])
+        }];
+      }
+      adapterPaths.push(`${u.pathname}:${u.searchParams.get("param")}`);
+      const parts = String(u.searchParams.get("param") || "").split(",");
+      const isFirstPage = parts[2] === "" && parts[3] === "";
+      const slice = parts[5] === "qfq"
+        ? (isFirstPage ? allDates.slice(-640) : allDates.slice(0, 300))
+        : allDates.slice(-900);
+      const rows = slice.map((r) => [r.date, r.open, r.close, r.high, r.low, r.vol]);
+      return { code: 0, data: { sh600519: parts[5] === "qfq" ? { qfqday: rows } : { day: rows } } };
+    }
+  });
+  const front = await adapter.fetchHistory({ code: "600519", secid: "1.600519" }, "front");
+  assert.equal(front.rows.length, 900);
+  assert.ok(adapterPaths.every((p) => p.startsWith("/appstock/app/newfqkline/get:")));
+  assert.ok(adapterPaths.filter((p) => p.endsWith(",qfq")).length >= 2);
+});

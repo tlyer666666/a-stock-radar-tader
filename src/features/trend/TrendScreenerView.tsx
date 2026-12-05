@@ -145,7 +145,7 @@ function PlanCalculator({ candidate, marketGate, draft, onDraftChange, synthetic
       medianAmount20: candidate.metrics.medianAmount20 ?? NaN, maxParticipationRatio: value("participation") / 100 } : {}),
     alreadyHeld: Boolean(checks.held),
     permissionVerified: Boolean(checks.permission), announcementVerified: Boolean(checks.announcement),
-    corporateActionAligned: Boolean(checks.aligned), marketGate: synthetic ? "open" : marketGate
+    corporateActionAligned: Boolean(checks.aligned), marketGate
   }) : null;
   const exit = exitRequested ? evaluateTrendExit({ stopPrice: plan.stop, holdingTradingDays: value("days"),
     close: value("close"), ma20: value("ma20"),
@@ -251,7 +251,7 @@ function CandidateCard({ candidate, isPreview, saved, onSave, onRemove, onOpen, 
         (item as { group?: string }).group === "summary" ? "trend-evidence-summary" : ""
       ].filter(Boolean).join(" ")}
     ><b>{item.passed ? "✓" : "·"} {item.label}</b><span>{item.value}</span><small>{item.rule}</small></div>)}</div>{candidate.warnings.length > 0 && <p><AlertTriangle size={14} />{candidate.warnings.join("；")}</p>}</div>}
-    {candidate.plan && <PlanCalculator candidate={candidate} synthetic={isPreview} marketGate={hasNewerScan || (saved && (!verificationAvailable || !latestCandidate || latestCandidate.stage !== "signal" || JSON.stringify(latestCandidate.plan) !== JSON.stringify(candidate.plan))) ? "unknown" : marketGate} draft={draft} onDraftChange={changeDraft} workspace={workspace} onWorkspaceChange={onWorkspaceChange} />}
+    {candidate.plan && <PlanCalculator candidate={candidate} synthetic={isPreview} marketGate={hasNewerScan || (saved && (!verificationAvailable || !latestCandidate || latestCandidate.stage !== "signal" || JSON.stringify(latestCandidate.plan) !== JSON.stringify(candidate.plan))) ? "unknown" : (isPreview ? "open" : marketGate)} draft={draft} onDraftChange={changeDraft} workspace={workspace} onWorkspaceChange={onWorkspaceChange} />}
   </article>;
 }
 

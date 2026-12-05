@@ -16,11 +16,15 @@ async function run() {
  const errors=[];page.on('pageerror', e=>errors.push(e.message));
  const revealCandidate=async code=>{
   const row=page.locator('.trend-result-row:visible').filter({hasText:code});
-  await row.getByRole('button',{name:/详情与计划/}).click();
+  const btn=row.getByRole('button',{name:/详情与计划/});
+  if(await btn.count()) await btn.click();
   return page.locator(`.trend-candidate[data-code="${code}"]`);
  };
  const revealAllCandidates=async()=>{
-  for(const row of await page.locator('.trend-result-row:visible').all()) await row.getByRole('button',{name:/详情与计划/}).click();
+  for(const row of await page.locator('.trend-result-row:visible').all()){
+   const btn=row.getByRole('button',{name:/详情与计划/});
+   if(await btn.count()) await btn.click();
+  }
  };
  try {
   await page.goto(process.env.QA_BASE_URL || 'http://127.0.0.1:5173',{waitUntil:'networkidle'});
@@ -57,13 +61,16 @@ async function run() {
   await page.locator('details.trend-quality-parameters > summary').click();
   await page.getByRole('button',{name:'均衡',exact:true}).click();
   await page.getByRole('button',{name:'扫描全 A 股',exact:true}).first().click();
-  await page.waitForFunction(async h=>(await window.stockApi.getTrendScan()).strategy.configHash!==h,initial.strategy.configHash);
+  await page.waitForFunction(prefix => {
+   const text = document.querySelector('.trend-strategy-current')?.textContent || '';
+   return text.includes('配置 ') && !text.includes(prefix);
+  }, initial.strategy.configHash.slice(0, 10));
   const balanced=await page.evaluate(()=>window.stockApi.getTrendScan());assert.equal(balanced.strategy.config.maxExtensionAtr,2.5);
   card=await revealCandidate('DEMO-A01');
   await card.getByRole('button',{name:'+驾驶舱',exact:true}).click();
   await page.getByLabel('最大均线偏离（ATR）',{exact:true}).fill('99');
   await page.getByRole('button',{name:'扫描全 A 股',exact:true}).first().click();
-  await page.getByRole('alert').filter({hasText:'三个有效参数'}).waitFor();
+  await page.getByRole('alert').filter({hasText:'请填写有效的最大均线偏离'}).waitFor();
   assert.equal((await page.evaluate(()=>window.stockApi.getTrendScan())).strategy.configHash,balanced.strategy.configHash);
   await page.getByLabel('扫描策略',{exact:true}).selectOption('classic-v1');
   await page.getByRole('button',{name:'扫描全 A 股',exact:true}).first().click();
@@ -72,8 +79,8 @@ async function run() {
   await revealAllCandidates();
   assert.equal(await page.locator('.trend-candidate').count(),2);
   for(const c of await page.locator('.trend-candidate').all()) assert.match(await c.locator('.trend-reference-plan').innerText(),/12.30/);
-  await page.locator('.trend-candidate').first().locator('.trend-calculator > summary').click();
   card=page.locator('.trend-candidate').first();
+  if((await card.locator('.trend-calculator').getAttribute('open'))===null) await card.locator('.trend-calculator > summary').click();
   // A classic result cannot supply the market gate for a quality snapshot.
   for(const [label,value] of Object.entries({'账户净资产':'100000','拟成交价 P':'12.30','可用现金':'100000','已有同业仓位':'0','已有总仓位':'0','已有持仓数量':'0','预留费用':'0','该股最低买入数量':'100','该股申报递增单位':'100'}))await card.getByLabel(label,{exact:true}).fill(value);
   for(const cb of await card.getByRole('checkbox').all())if(!(await cb.locator('..').innerText()).includes('当前账户已持有'))await cb.check();
@@ -81,7 +88,7 @@ async function run() {
   assert.equal(await card.locator('.trend-sizing-values').count(),0);
   assert.match(await card.locator('.trend-calculation-result').innerText(),/市场/);
   const downloadP=page.waitForEvent('download');await page.getByRole('button',{name:'导出计划 CSV',exact:true}).click();
-  const csv=fs.readFileSync(await(await downloadP).path(),'utf8');assert.match(csv,/quality-v2@2.0.0/);assert.match(csv,/最低参考入场/);assert.match(csv,/DEMO/);
+  const csv=fs.readFileSync(await(await downloadP).path(),'utf8');assert.match(csv,/quality-v2@2\.\d+\.0/);assert.match(csv,/最低参考入场/);assert.match(csv,/DEMO/);
   await page.reload({waitUntil:'networkidle'});await openTrendWorkspace(page);await page.getByRole('button',{name:/^我的计划/}).click();await revealAllCandidates();assert.equal(await page.locator('.trend-candidate').count(),2);
   await page.getByRole('button',{name:/^研究候选/}).click();await page.getByRole('button',{name:'扫描全 A 股',exact:true}).first().click();
   for(const [width,theme] of [[1480,'dark'],[1024,'dark'],[760,'dark'],[1480,'light']]){

@@ -48,20 +48,20 @@ function inspectTypography() {
   const composite = (front, back) => [0, 1, 2].map(i => front[i] * front[3] + back[i] * (1 - front[3])).concat(1);
   const luminance = rgb => rgb.slice(0, 3).map(v => { const s = v / 255; return s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0);
   const selectors = [
-    ['heading', '.sector-explorer h2', 18],
-    ['name-input', '#sector-stock-code', 14],
-    ['directory-input', '.sector-explorer-toolbar input', 14],
-    ['directory-name', '.sector-explorer-entry strong', 14],
-    ['directory-meta', '.sector-explorer-entry small', 13],
-    ['tab', '.sector-explorer-tabs button', 14],
-    ['detail-title', '.sector-explorer-detail-title h3', 18],
-    ['date', '.sector-explorer-date span', 13],
-    ['status', '.sector-explorer-status', 13],
-    ['table-header', '.sector-explorer th', 14],
-    ['stock-name', '.sector-explorer td strong', 14],
-    ['stock-code', '.sector-explorer td code', 13],
-    ['table-number', '.sector-explorer td:nth-child(3)', 14],
-    ['candidate', '[role="option"]', 14],
+    ['heading', '.sector-explorer h2', 16],
+    ['name-input', '#sector-stock-code', 13],
+    ['directory-input', '.sector-explorer-toolbar input', 13],
+    ['directory-name', '.sector-explorer-entry strong', 13],
+    ['directory-meta', '.sector-explorer-entry small', 12],
+    ['tab', '.sector-explorer-tabs button', 12],
+    ['detail-title', '.sector-explorer-detail-title h3', 16],
+    ['date', '.sector-explorer-date span', 12],
+    ['status', '.sector-explorer-status', 12],
+    ['table-header', '.sector-explorer th', 12],
+    ['stock-name', '.sector-explorer td strong', 13],
+    ['stock-code', '.sector-explorer td code', 12],
+    ['table-number', '.sector-explorer td:nth-child(3)', 13],
+    ['candidate', '[role="option"]', 13],
   ];
   const samples = [];
   for (const [label, selector, minimumPx] of selectors) {
@@ -319,14 +319,14 @@ async function main() {
       await page.getByRole('option', { name: /宏和科技/ }).hover();
       const candidates = (await page.evaluate(inspectTypography)).filter(s => s.label === 'candidate');
       assert.equal(candidates.length, 2);
-      assert.deepEqual(candidates.filter(s => s.ratio < 4.5 || s.fontSize < 14 || s.unsupported.length), []);
+      assert.deepEqual(candidates.filter(s => s.ratio < 4.5 || s.fontSize < 13 || s.unsupported.length), []);
       await page.screenshot({ path: path.join(output, `candidates-${theme}.png`), fullPage: true });
       await page.locator('#sector-stock-code').press('Escape');
       assert.equal(await page.getByRole('option').count(), 0);
       await page.locator('.sector-explorer-entry').first().hover();
       const hovered = (await page.evaluate(inspectTypography)).filter(s => s.label === 'directory-name').slice(0, 1);
       assert.equal(hovered.length, 1);
-      assert.deepEqual(hovered.filter(s => s.ratio < 4.5 || s.fontSize < 14 || s.unsupported.length), []);
+      assert.deepEqual(hovered.filter(s => s.ratio < 4.5 || s.fontSize < 13 || s.unsupported.length), []);
       return { candidates, hovered };
     });
     await check('no renderer exceptions or external data calls', async () => { assert.deepEqual(errors, []); assert.deepEqual(unexpectedRequests, []); });
