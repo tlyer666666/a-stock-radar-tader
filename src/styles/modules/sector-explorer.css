@@ -35,7 +35,7 @@
 .sector-explorer-toolbar label button { border: 0; background: var(--sector-bg); display: flex; padding: 0; }
 .sector-explorer-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
 .sector-explorer-tabs button { padding: 8px 11px; border: 1px solid var(--sector-line); border-radius: var(--radius-sm); background: var(--sector-panel); font-size: var(--fs-base); }
-.sector-explorer-tabs button[aria-pressed=true] { background: var(--terminal-accent-soft, var(--surface-3)); border-color: var(--sector-accent); color: var(--sector-accent); }
+.sector-explorer-tabs button[aria-pressed=true] { background: var(--terminal-accent-soft, var(--surface-3)); border-color: var(--sector-accent); color: var(--info); }
 .sector-explorer-discover { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 24px 20px; padding-top: 16px; border-top: 1px solid var(--sector-line); }
 .sector-explorer-discover > label { font-size: var(--fs-md); color: var(--sector-text); }
 .sector-explorer-stock-search { position: relative; flex: 0 1 340px; min-width: 230px; max-width: 100%; }

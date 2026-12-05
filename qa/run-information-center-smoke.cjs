@@ -37,6 +37,8 @@ async function main() {
     assert.equal(await tab("全部").getAttribute("aria-selected"), "true");
     assert.equal(await cards.count(), 3);
     await page.getByRole("button", { name: "自动刷新中", exact: true }).click();
+    const sourceDisclosure = page.locator(".information-disclosure").filter({ hasText: "来源状态" });
+    if ((await sourceDisclosure.getAttribute("open")) === null) await sourceDisclosure.locator("summary").click();
     await tab("市场资讯").click();
     await cards.filter({ hasText: "合成市场快讯" }).waitFor();
     assert.equal(await cards.count(), 1);
@@ -64,7 +66,7 @@ async function main() {
     assert.equal(await cards.count(), 3);
     await tab("公司公告").click();
     await cards.filter({ hasText: "合成公司监管更正公告" }).waitFor();
-    await cards.getByRole("button", { name: /贵州茅台/ }).click();
+    await cards.getByRole("button", { name: "贵州茅台 600519", exact: true }).click();
     await page.getByRole("button", { name: "返回资讯中心 · 公司公告", exact: true }).first().click();
     assert.equal(await tab("公司公告").getAttribute("aria-selected"), "true");
     await cards.filter({ hasText: "合成公司业绩公告" }).waitFor();

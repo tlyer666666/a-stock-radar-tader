@@ -28,6 +28,7 @@ const {app}=require('electron');
 const path=require('node:path');
 const {Worker}=require('node:worker_threads');
 const RES=${JSON.stringify(resources)};
+if(process.platform==='darwin')app.dock?.hide?.();
 app.setPath('userData',${JSON.stringify(path.join(temporary,'profile'))});
 app.whenReady().then(()=>{
  try{

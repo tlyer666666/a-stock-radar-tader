@@ -6,16 +6,73 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { _electron: electron } = require("playwright-core");
+const { getCurrentFuseWire, FuseV1Options, FuseState } = require("@electron/fuses");
+const { resolveElectronBinary } = require("./verify-packaged-worker.cjs");
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function resolveAsarFromTarget(target) {
+  if (!target) return null;
+  const resolved = path.resolve(target);
+  if (resolved.endsWith(".asar") && fs.existsSync(resolved)) return resolved;
+  const candidates = [
+    path.join(resolved, "Contents", "Resources", "app.asar"),
+    path.resolve(resolved, "..", "..", "Resources", "app.asar"),
+    path.join(resolved, "resources", "app.asar"),
+    path.resolve(path.dirname(resolved), "resources", "app.asar")
+  ];
+  return candidates.find((item) => fs.existsSync(item)) || null;
+}
+
+function resolveMonitorLaunch(rawInput) {
+  if (rawInput) {
+    const resolved = path.resolve(rawInput);
+    if (!fs.existsSync(resolved)) throw new Error(`Target does not exist: ${resolved}`);
+    if (fs.statSync(resolved).isFile() && !resolved.endsWith(".asar")) {
+      try {
+        const wire = getCurrentFuseWire(resolved);
+        if (wire?.[FuseV1Options.EnableNodeCliInspectArguments] === FuseState.ENABLE) {
+          return { executablePath: resolved, args: [] };
+        }
+      } catch {
+        // Fall through to asar + local Electron runtime when inspect fuse is disabled.
+      }
+    }
+    const asar = resolveAsarFromTarget(resolved);
+    if (asar) return { executablePath: resolveElectronBinary(), args: [asar] };
+    return { executablePath: resolveElectronBinary(), args: [resolved] };
+  }
+  const repoRoot = path.resolve(__dirname, "..");
+  const defaultCandidates = [
+    path.join(repoRoot, "release-builder", "mac-arm64", "A股雷达趋势版.app"),
+    path.join(repoRoot, "release-builder", "mac-arm64", "A股雷达.app"),
+    path.join(repoRoot, "release", "win-unpacked"),
+    path.resolve(repoRoot, "..", "..", "A股雷达趋势版.app")
+  ];
+  for (const item of defaultCandidates) {
+    const asar = resolveAsarFromTarget(item);
+    if (asar) return { executablePath: resolveElectronBinary(), args: [asar] };
+  }
+  if (!fs.existsSync(path.join(repoRoot, "dist", "index.html"))) {
+    throw new Error("Packaged app.asar or dist/index.html is required before running stability monitor");
+  }
+  return { executablePath: resolveElectronBinary(), args: [repoRoot] };
+}
+
 async function run() {
-  const executablePath = process.argv[2];
+  const launchSpec = resolveMonitorLaunch(process.argv[2]);
   const output = path.resolve(process.argv[3] || "artifacts/stability-v141/monitor");
-  if (!executablePath) throw new Error("Pass a packaged executable, then an optional evidence directory");
   fs.mkdirSync(output, { recursive: true });
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), "astock-stability-"));
   const result = { startedAt: new Date().toISOString(), isolatedProfile: true, samples: [], recoveries: [], rendererErrors: [], networkScope: "Idle workspace only; no full-market scans or account data" };
-  const app = await electron.launch({ executablePath, env: { ...process.env, A_STOCK_E2E_USER_DATA: userData, A_STOCK_E2E_HIDDEN: "1" } });
+  const app = await electron.launch({
+    ...launchSpec,
+    env: {
+      ...process.env,
+      A_STOCK_E2E_USER_DATA: userData,
+      A_STOCK_E2E_HIDDEN: "1",
+      ELECTRON_FORCE_IS_PACKAGED: "true"
+    }
+  });
   let closed = false;
   try {
     const identity = await app.evaluate(({ app }) => ({ userData: app.getPath("userData"), version: app.getVersion(), pid: process.pid }));

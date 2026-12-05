@@ -348,13 +348,33 @@ function createTrendMarketData({ sinaPageRetryDelays = [1500, 4000, 8000], fetch
   const symbolFor = security => `${security.secid.startsWith("1.") ? "sh" : isBseAshareCode(security.code) ? "bj" : "sz"}${security.code}`;
   async function tencentRows(security, adjustment, signal) {
     const symbol = symbolFor(security), field = adjustment === "front" ? "qfqday" : "day";
-    const url = new URL("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get");
-    url.searchParams.set("param", `${symbol},day,,,${historyBars},${adjustment === "front" ? "qfq" : ""}`);
-    const json = await publicJson(url.href, signal, "https://gu.qq.com/");
+    const adjFlag = adjustment === "front" ? "qfq" : "";
+    const fetchPage = async (startDate = "", endDate = "", count = historyBars) => {
+      const url = new URL("https://web.ifzq.gtimg.cn/appstock/app/newfqkline/get");
+      url.searchParams.set("param", `${symbol},day,${startDate},${endDate},${count},${adjFlag}`);
+      return publicJson(url.href, signal, "https://gu.qq.com/");
+    };
+    const json = await fetchPage("", "", historyBars);
     if (Number(json?.code) !== 0 || !Array.isArray(json?.data?.[symbol]?.[field]) || !json.data[symbol][field].length) {
       throw unavailable(adjustment === "front" ? `腾讯未提供${security.code}明确前复权qfqday，不能用普通day替代` : `腾讯${symbol}日线身份或字段缺失`);
     }
-    return validateRows(json.data[symbol][field].map(row => ({ date: String(row[0] || ""), open: number(row[1]), close: number(row[2]),
+    let rawLines = json.data[symbol][field];
+    if (adjustment === "front" && historyBars > 640 && rawLines.length >= 640 && rawLines.length < historyBars) {
+      for (let pageIndex = 0; pageIndex < 3 && rawLines.length < historyBars; pageIndex += 1) {
+        const earliestDate = String(rawLines[0]?.[0] || "");
+        const earliestMs = Date.parse(`${earliestDate}T00:00:00Z`);
+        if (!Number.isFinite(earliestMs)) break;
+        const endDate = new Date(earliestMs - 86400_000).toISOString().slice(0, 10);
+        const startDate = new Date(earliestMs - 4 * 366 * 86400_000).toISOString().slice(0, 10);
+        const olderJson = await fetchPage(startDate, endDate, 640);
+        if (Number(olderJson?.code) !== 0 || !Array.isArray(olderJson?.data?.[symbol]?.[field])) break;
+        const olderLines = olderJson.data[symbol][field].filter(row => String(row?.[0] || "") && String(row[0]) < earliestDate);
+        if (!olderLines.length) break;
+        rawLines = [...olderLines, ...rawLines];
+        if (olderLines.length < 640) break;
+      }
+    }
+    return validateRows(rawLines.map(row => ({ date: String(row[0] || ""), open: number(row[1]), close: number(row[2]),
       high: number(row[3]), low: number(row[4]), volume: number(row[5]), amount: null })), "腾讯", true).slice(-historyBars);
   }
   async function fallbackRaw(security, ctx, signal) {

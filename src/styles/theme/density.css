@@ -8,7 +8,7 @@
 :root .terminal-shell :is(.primary-btn, .trend-btn-accent):hover:not(:disabled) { background: var(--action-fill-hover); border-color: var(--action-fill-hover); }
 :root .terminal-shell :is(.primary-btn, .trend-btn-accent):active:not(:disabled) { background: var(--action-fill-active); }
 :root .app-shell.terminal-shell :is(button.active, button[aria-selected="true"], button[aria-pressed="true"]):not(.nav-item, .primary-btn, .window-control, .danger) {
-  color: var(--accent); background-color: var(--selected-bg); border-color: var(--accent); font-weight: var(--fw-semibold);
+  color: var(--accent-hover); background-color: var(--selected-bg); border-color: var(--accent); font-weight: var(--fw-semibold);
 }
 :root .app-shell.terminal-shell .workspace-navigation .nav-item::before { width: 2px; background: var(--navigation-indicator); }
 :root .app-shell.terminal-shell .workspace-navigation .nav-item.active::before { height: 24px; }

@@ -2317,6 +2317,9 @@ if (!hasSingleInstanceLock) {
   if (process.platform === "win32") {
     app.setAppUserModelId(app.isPackaged ? "com.tlyer666666.astockmonitor" : process.execPath);
   }
+  if (process.platform === "darwin" && process.env.A_STOCK_E2E_HIDDEN === "1") {
+    app.dock?.hide?.();
+  }
   app.on("second-instance", () => {
     if (isQuitting || !app.isReady()) return;
     showOrCreateMainWindow();
