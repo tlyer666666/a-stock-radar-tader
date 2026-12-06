@@ -102,3 +102,41 @@ test("limit-down rollover onto an incomplete zero-close bar stays holding instea
   assert.equal(stRes.status, "skipped");
   assert.match(stRes.reason, /一字涨停/);
 });
+
+test("a damaged journal file with null or malformed entries does not stop later records from being saved and settled", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "plan-journal-bad-"));
+  const file = path.join(dir, "daily-plan-journal.json");
+  fs.writeFileSync(file, JSON.stringify({
+    v: 1,
+    plans: [
+      null,
+      7,
+      "x",
+      { asOfDate: "bad" },
+      {
+        asOfDate: "2026-11-24",
+        canTrade: true,
+        holdDays: "5",
+        picks: [
+          null,
+          { code: "" },
+          { ...pick, maxBuyPrice: String(pick.maxBuyPrice), stopPrice: String(pick.stopPrice), result: { status: "closed", entryPrice: "bad", returnPercent: "oops" } },
+          { ...pick }
+        ]
+      },
+      { asOfDate: "2026-11-24", canTrade: false, picks: [] }
+    ]
+  }));
+  const journal = createDailyPlanJournal({ file: () => file, readRows: async () => ({ rows }) });
+  const listed = await journal.list();
+  assert.equal(listed.plans.length, 1, "duplicate asOfDate entries are deduplicated on read");
+  assert.equal(listed.plans[0].picks.length, 1, "duplicate pick codes are deduplicated on read");
+  assert.equal(listed.plans[0].picks[0].result, undefined, "corrupt result fields are stripped instead of breaking toFixed");
+  const out = await journal.record({ asOfDate: "2026-12-01", canTrade: false, reason: "观望", rule: { holdDays: 5 }, picks: [] });
+  assert.deepEqual(out.plans.map(p => p.asOfDate), ["2026-12-01", "2026-11-24"]);
+  assert.equal(out.plans[1].picks.length, 1);
+  assert.equal(out.plans[1].picks[0].result.status, "closed", "the surviving pick with string numbers is coerced and settled");
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(saved.plans.length, 2, "the damaged entries are dropped on the next write");
+  fs.rmSync(dir, { recursive: true, force: true });
+});

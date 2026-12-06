@@ -197,7 +197,66 @@ function createDailyPlanJournal({ file, readRows }) {
     if (!target) return { v: 1, plans: [] };
     try {
       const data = JSON.parse(await fs.promises.readFile(target, "utf8"));
-      return data?.v === 1 && Array.isArray(data.plans) ? data : { v: 1, plans: [] };
+      if (!(data?.v === 1 && Array.isArray(data.plans))) return { v: 1, plans: [] };
+      // 文件被手改或半截损坏时可能混进 null / 非对象 / 字符串数值 / 重复键：逐层清洗，杜绝坏条目卡死核对或触发前端 toFixed 异常。
+      const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+      const finiteOr = (value, fallback) => {
+        if (value === null || value === undefined || value === "") return fallback;
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? parsed : fallback;
+      };
+      const sanitizeResult = raw => {
+        if (!isRecord(raw) || !["pending", "holding", "closed", "skipped"].includes(raw.status)) return undefined;
+        const entryPrice = finiteOr(raw.entryPrice, undefined);
+        const exitPrice = finiteOr(raw.exitPrice, undefined);
+        const returnPercent = finiteOr(raw.returnPercent, undefined);
+        if (raw.entryPrice != null && !(entryPrice > 0)) return undefined;
+        if (raw.exitPrice != null && !(exitPrice > 0)) return undefined;
+        if (raw.status === "closed" && returnPercent === undefined) return undefined;
+        return {
+          ...raw,
+          ...(entryPrice !== undefined ? { entryPrice } : {}),
+          ...(exitPrice !== undefined ? { exitPrice } : {}),
+          ...(returnPercent !== undefined ? { returnPercent } : {})
+        };
+      };
+      const seenDates = new Set();
+      const plans = [];
+      for (const plan of data.plans) {
+        if (!isRecord(plan) || !/^\d{4}-\d{2}-\d{2}$/.test(String(plan.asOfDate || ""))) continue;
+        const asOfDate = String(plan.asOfDate);
+        if (seenDates.has(asOfDate)) continue;
+        seenDates.add(asOfDate);
+        const seenCodes = new Set();
+        const picks = [];
+        for (const pick of Array.isArray(plan.picks) ? plan.picks : []) {
+          if (!isRecord(pick) || !/^\d{6}$/.test(String(pick.code || ""))) continue;
+          const code = String(pick.code);
+          if (seenCodes.has(code)) continue;
+          seenCodes.add(code);
+          const result = sanitizeResult(pick.result);
+          const cleaned = {
+            ...pick,
+            code,
+            name: String(pick.name || code),
+            close: finiteOr(pick.close, Number.NaN),
+            maxBuyPrice: finiteOr(pick.maxBuyPrice, Number.NaN),
+            stopPrice: finiteOr(pick.stopPrice, Number.NaN),
+            positionPercent: finiteOr(pick.positionPercent, 20) > 0 ? finiteOr(pick.positionPercent, 20) : 20
+          };
+          if (result) cleaned.result = result;
+          else delete cleaned.result;
+          picks.push(cleaned);
+        }
+        plans.push({
+          ...plan,
+          asOfDate,
+          canTrade: plan.canTrade === true,
+          holdDays: Math.max(1, Math.round(finiteOr(plan.holdDays, 5))),
+          picks
+        });
+      }
+      return { ...data, plans };
     } catch { return { v: 1, plans: [] }; }
   }
   async function write(data) {
@@ -273,4 +332,4 @@ function createDailyPlanJournal({ file, readRows }) {
   return { record, list };
 }
 
-module.exports = { createDailyPlanJournal, settlePick, summarize, COST_PERCENT };
+module.exports = { createDailyPlanJournal, settlePick, summarize };

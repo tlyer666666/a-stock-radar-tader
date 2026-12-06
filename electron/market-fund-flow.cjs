@@ -470,7 +470,9 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
       return cached.value;
     }
 
+    // 最后一位订阅者走掉时这次请求已被中止，但要等网络层回报才会离开表：这段时间里新来的调用方不能搭上它，否则拿到的是别人的「已取消」。
     let flight = !forceRefresh ? inflight.get(scope) : null;
+    if (flight?.controller.signal.aborted) flight = null;
     if (!flight) {
       const generation = (generations.get(scope) || 0) + 1;
       generations.set(scope, generation);

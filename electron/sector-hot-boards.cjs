@@ -1426,7 +1426,9 @@ function createHotSectorBoards({
       return formatResponse(category, sort, cached, filterOpts);
     }
 
+    // 最后一位订阅者走掉时这次请求已被中止，但要等网络层回报才会离开表：这段时间里新来的调用方不能搭上它，否则拿到的是别人的「已取消」。
     let flight = !forceRefresh ? inflight.get(cacheKey) : null;
+    if (flight?.controller.signal.aborted) flight = null;
     if (!flight) {
       const generation = (generations.get(cacheKey) || 0) + 1;
       generations.set(cacheKey, generation);

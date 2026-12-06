@@ -382,7 +382,10 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
       };
       const onAbort = () => {
         cleanup();
-        if (flight.waiters.size === 0) flight.controller.abort(signal.reason);
+        if (flight.waiters.size === 0) {
+          if (activeFlight === flight) activeFlight = null;
+          flight.controller.abort(signal.reason);
+        }
         reject(signal.reason || new DOMException("Aborted", "AbortError"));
       };
       signal.addEventListener("abort", onAbort, { once: true });
@@ -397,7 +400,7 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
     async load({ forceRefresh = false, signal } = {}) {
       signal?.throwIfAborted?.();
       if (!forceRefresh && cached && cached.expiresAt > now()) return cached.value;
-      if (!forceRefresh && activeFlight) return attachFlightSignal(activeFlight, signal);
+      if (!forceRefresh && activeFlight && !activeFlight.controller.signal.aborted) return attachFlightSignal(activeFlight, signal);
       const currentGen = ++generation;
       const skipEastmoney = !forceRefresh && eastmoneyDownUntil > now();
       const controller = new AbortController();

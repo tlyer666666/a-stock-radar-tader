@@ -224,11 +224,11 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
     callerSignal?.throwIfAborted?.();
     const hit = cache.get(key);
     if (!forceRefresh && hit?.value && hit.expiresAt > now()) return Promise.resolve(hit.value);
-    if (!forceRefresh && hit?.flight) return attachSignal(hit.flight, callerSignal);
+    if (!forceRefresh && hit?.flight && !hit.flight.controller.signal.aborted) return attachSignal(hit.flight, callerSignal);
     const controller = new AbortController();
     const flight = { controller, waiters: new Set(), pending: null };
     const pending = Promise.resolve().then(() => loader(controller.signal)).then(value => {
-      if (cache.get(key)?.flight === flight) {
+      if (!controller.signal.aborted && cache.get(key)?.flight === flight) {
         cache.set(key, { value, expiresAt: now() + ttl });
         while (cache.size > 64) cache.delete(cache.keys().next().value);
       }

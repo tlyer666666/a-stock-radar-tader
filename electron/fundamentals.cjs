@@ -69,7 +69,9 @@ function createFundamentals({ fetchJson, now = () => Date.now() } = {}) {
     const hit = cache.get(key);
     if (hit && hit.expiresAt > now()) return hit.value;
 
+    // 最后一位订阅者走掉时这次请求已被中止，但要等网络层回报才会离开表：这段时间里新来的调用方不能搭上它，否则拿到的是别人的「已取消」。
     let flight = inflight.get(key);
+    if (flight?.controller.signal.aborted) flight = null;
     if (!flight) {
       const controller = new AbortController();
       const promise = (async () => {
@@ -110,4 +112,4 @@ function createFundamentals({ fetchJson, now = () => Date.now() } = {}) {
   return { load, clearCache: () => cache.clear() };
 }
 
-module.exports = { createFundamentals, normalizeReport, ttmEps };
+module.exports = { createFundamentals, ttmEps };

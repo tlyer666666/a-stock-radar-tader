@@ -360,7 +360,9 @@ function createF10Research({ fetchJson, now = () => Date.now() } = {}) {
 
   function runDeduplicated(inflightMap, key, signal, factory) {
     if (signal?.aborted) return Promise.reject(abortError(signal.reason));
+    // 最后一位订阅者走掉时这次请求已被中止，但要等网络层回报才会离开表：这段时间里新来的调用方不能搭上它，否则拿到的是别人的「已取消」。
     let flight = inflightMap.get(key);
+    if (flight?.controller.signal.aborted) flight = null;
     if (!flight) {
       const controller = new AbortController();
       const promise = (async () => factory(controller.signal))().finally(() => {
@@ -479,10 +481,5 @@ function createF10Research({ fetchJson, now = () => Date.now() } = {}) {
 module.exports = {
   createF10Research,
   toEmSecCode,
-  normalizeBusiness,
-  normalizeFinance,
-  normalizeForecast,
-  normalizeIndustryCompare,
-  normalizeShareholders,
-  normalizeMargin
+  normalizeShareholders
 };

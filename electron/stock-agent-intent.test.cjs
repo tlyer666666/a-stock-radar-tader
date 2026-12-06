@@ -408,3 +408,39 @@ test("everyday stock questions stay lean in roundtable mode (no 18-tool F10 bloa
   assert.equal(flowRes.data.inflows[0].netInflowYi, 32.1);
   assert.equal(flowRes.data.outflows[0].netInflowYi, -18.4);
 });
+
+test("when every expert fails for the same classified reason, the roundtable reports that reason instead of a generic retry hint", async () => {
+  const { runMultiExpertResearch } = require("./stock-agent-multi-expert.cjs");
+  const base = {
+    question: "全面分析一下", focus: { code: "000657", name: "中钨高新" }, clock: { text: "2026-12-04 10:30", session: "盘中" },
+    packedInitialResults: [], fitJson: value => JSON.stringify(value), emit: () => {}
+  };
+  const quota = Object.assign(new Error("AI 账户余额或额度不足，请到中转站充值"), { code: "AI_QUOTA_EXHAUSTED", status: 403 });
+  let calls = 0;
+  await assert.rejects(
+    runMultiExpertResearch({ ...base, steps: [], ai: { chat: async () => { calls += 1; throw quota; } } }),
+    error => error === quota
+  );
+  assert.equal(calls, 4, "the four experts run once each; quota errors are not retried");
+  // 若首席返回 AI_EMPTY 而其余席位返回额度/鉴权错误，仍优先抛出可操作的账户/配置错误码。
+  let mixedIdx = 0;
+  await assert.rejects(
+    runMultiExpertResearch({
+      ...base,
+      steps: [],
+      ai: {
+        chat: async () => {
+          mixedIdx += 1;
+          if (mixedIdx === 1) throw Object.assign(new Error("AI 模型返回为空"), { code: "AI_EMPTY" });
+          throw quota;
+        }
+      }
+    }),
+    error => error === quota
+  );
+  // 没有错误码的失败（模型返回空等）仍是原来的通用提示。
+  await assert.rejects(
+    runMultiExpertResearch({ ...base, steps: [], ai: { chat: async () => "" } }),
+    /四席专家均未返回有效分析/
+  );
+});
