@@ -608,6 +608,8 @@ const toneFor = (value: unknown) => {
 function EquityCurve({ points, startingCapital }: { points: EquityPoint[]; startingCapital: number | null }) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   useEffect(() => setHoverIndex(null), [points]);
+  // useId 必须在提前返回之前：同一个图表从「无曲线」变成「有曲线」时，hook 数量不一致会直接白屏。
+  const chartId = useId().replace(/:/g, "");
   if (!points.length) {
     return <div className="pbt-empty-chart"><BarChart3 size={28} /><span>接口未返回权益曲线</span></div>;
   }
@@ -630,7 +632,7 @@ function EquityCurve({ points, startingCapital }: { points: EquityPoint[]; start
   const start = points[0]?.equity ?? startingCapital ?? 0;
   const finish = points.at(-1)?.equity ?? start;
   const rising = finish >= start;
-  const areaGradientId = `pbt-equity-area-${useId().replace(/:/g, "")}`;
+  const areaGradientId = `pbt-equity-area-${chartId}`;
   const active = Math.min(points.length - 1, Math.max(0, hoverIndex ?? points.length - 1));
   const hover = points[active] || points[points.length - 1];
   if (!hover) return null;

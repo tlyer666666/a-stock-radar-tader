@@ -481,6 +481,12 @@ function createConvertibleSource({
       const onAbort = () => {
         cleanup();
         if (targetRun && targetRun.waiters.size === 0 && !targetRun.detachedBackground) {
+          if (activeRun === targetRun) {
+            pending = null;
+            pendingForced = false;
+            pendingFirst = null;
+            activeRun = null;
+          }
           targetRun.controller.abort(signal.reason);
         }
         reject(signal.reason || new DOMException("Aborted", "AbortError"));
@@ -499,7 +505,7 @@ function createConvertibleSource({
 
   async function load({ forceRefresh = false, signal, waitForQuotes = true } = {}) {
     signal?.throwIfAborted();
-    if (pending) {
+    if (pending && !activeRun?.controller.signal.aborted) {
       if (forceRefresh && !pendingForced) {
         try { await attachCallerSignal(pending, signal, activeRun); } catch { signal?.throwIfAborted(); }
         cached = null;
@@ -514,9 +520,14 @@ function createConvertibleSource({
     progress = null;
     let resolveFirst;
     const first = new Promise((resolve) => { resolveFirst = resolve; });
-    const request = build(bounded, (value) => { progress = value; resolveFirst(value); }, forceRefresh).then((value) => {
-      cached = { value, expiresAt: now() + (value.quoteCoverage.complete ? 60000 : 20000) };
-      progress = value;
+    const request = build(bounded, (value) => {
+      if (activeRun === run) progress = value;
+      resolveFirst(value);
+    }, forceRefresh).then((value) => {
+      if (!run.controller.signal.aborted) {
+        cached = { value, expiresAt: now() + (value.quoteCoverage.complete ? 60000 : 20000) };
+        if (activeRun === run) progress = value;
+      }
       return value;
     });
     pending = request;

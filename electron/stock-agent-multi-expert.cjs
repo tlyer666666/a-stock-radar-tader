@@ -176,6 +176,7 @@ async function runMultiExpertResearch({
     signal
   });
 
+  const failures = [];
   const settled = await Promise.allSettled(experts.map(async (exp, idx) => {
     signal?.throwIfAborted();
     const dataPayload = sliceDataForTools(resultsByTool, exp.tools, fitJson, 18000);
@@ -208,6 +209,7 @@ async function runMultiExpertResearch({
       expertStep.calls[idx].args = "未返回";
       expertStep.calls[idx].summary = oneLine(error?.message || "专家调用失败", 60);
       emit();
+      failures.push(error);
       return { id: exp.id, name: exp.name, title: exp.title, ok: false, content: "", error: oneLine(error?.message || "未返回", 60) };
     }
   }));
@@ -220,6 +222,11 @@ async function runMultiExpertResearch({
   ));
   const okReports = expertReports.filter(item => item.ok && item.content);
   if (!okReports.length) {
+    // 四席全失败多半是同一个原因（额度不足、令牌无效、模型不可用、冷却中、限流）：优先把具体的账户/配置/限流错误码报出去，
+    // 否则界面只看到「请重试」或空返回，用户会对着欠费反复重试，「前往 AI 设置」的入口也不会出现。
+    const coded = failures.find(error => typeof error?.code === "string" && /^AI_[A-Z_]+$/.test(error.code) && error.code !== "AI_EMPTY")
+      || failures.find(error => typeof error?.code === "string" && /^AI_[A-Z_]+$/.test(error.code));
+    if (coded) throw coded;
     throw new Error("四席专家均未返回有效分析，请重试或切换模型");
   }
 

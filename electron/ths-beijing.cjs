@@ -195,6 +195,11 @@ function createBeijingSectorSource({ readUniverse = loadBeijingUniverse, readQuo
       const onAbort = () => {
         cleanup();
         if (targetRun && targetRun.waiters.size === 0 && !targetRun.detachedBackground) {
+          if (activeRun === targetRun) {
+            pending = null;
+            pendingForced = false;
+            activeRun = null;
+          }
           targetRun.controller.abort(signal.reason);
         }
         reject(signal.reason || new DOMException("Aborted", "AbortError"));
@@ -213,7 +218,7 @@ function createBeijingSectorSource({ readUniverse = loadBeijingUniverse, readQuo
 
   async function load({ forceRefresh = false, signal, waitForQuotes = true } = {}) {
     signal?.throwIfAborted();
-    if (pending) {
+    if (pending && !activeRun?.controller.signal.aborted) {
       if (forceRefresh && !pendingForced) {
         try { await attachCallerSignal(pending, signal, activeRun); } catch { signal?.throwIfAborted(); }
         cached = null;
@@ -229,9 +234,14 @@ function createBeijingSectorSource({ readUniverse = loadBeijingUniverse, readQuo
     let resolveReady, rejectReady;
     ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
     ready.catch(() => {});
-    const request = fetchSnapshot(boundedSignal, run.controller.signal, value => { progress = value; resolveReady(value); }).then(value => {
-      cached = { value, expiresAt: now() + (value.complete && value.quoteCoverage.complete ? 60000 : 15000) };
-      progress = value;
+    const request = fetchSnapshot(boundedSignal, run.controller.signal, value => {
+      if (activeRun === run) progress = value;
+      resolveReady(value);
+    }).then(value => {
+      if (!run.controller.signal.aborted) {
+        cached = { value, expiresAt: now() + (value.complete && value.quoteCoverage.complete ? 60000 : 15000) };
+        if (activeRun === run) progress = value;
+      }
       return value;
     }, error => { rejectReady(error); throw error; });
     pending = request;
