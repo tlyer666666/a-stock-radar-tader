@@ -273,4 +273,4 @@ function buildReport(seriesInput, rawConfig = {}, { names = {}, failed = [], una
   };
 }
 
-module.exports = { buildReport, backtest, selectTargets, alignPrices, metrics, normalizeConfig, POOL_NAMES };
+module.exports = { buildReport, backtest, selectTargets, alignPrices, metrics, normalizeConfig };

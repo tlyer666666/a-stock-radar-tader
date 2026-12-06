@@ -1,7 +1,3 @@
-import type { StrategyBacktestRequest } from './domain/strategySelectionReport';
-
-export type SignalTestStrategy = { id: string; name: string; version?: string };
-
 function isEligibleSignalTestStock(value: unknown): value is Security {
   if (!value || typeof value !== 'object') return false;
   const s = value as Security & { isST?: boolean };
@@ -21,14 +17,4 @@ export function eligibleSignalTestStocks(input: unknown): Security[] {
     if (seen.has(s.secid)) return false;
     seen.add(s.secid); return true;
   }).slice(0, 10);
-}
-
-export function buildManualSignalTestRequest(security: Security | null, strategy: SignalTestStrategy): StrategyBacktestRequest | null {
-  if (!isEligibleSignalTestStock(security) || !strategy.id || !strategy.name) return null;
-  return {
-    security: { ...security }, securities: [{ ...security }], universeSource: 'manual', universeTotalCount: 1,
-    source: 'single_strategy', strategyEngine: 'verified-signal-v2', strategyId: strategy.id,
-    strategyName: strategy.name, ...(strategy.version ? { strategyVersion: strategy.version } : {}),
-    strategyIds: [strategy.id], minimumVotes: 1
-  };
 }

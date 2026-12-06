@@ -1371,29 +1371,12 @@ function getStrategyDefinitions() {
 }
 
 module.exports = {
-  strategyValidationUniverseCache,
-  STRATEGY_SIGNAL_HISTORY_BARS,
-  STRATEGY_SIGNAL_VALIDATION_SAMPLE,
-  marketFromCode,
-  strategyBoardBucket,
-  strategyValidationBoard,
-  stableStrategySampleHash,
   selectIndependentValidationSample,
-  SINA_MARKET_CENTER,
-  SINA_BROAD_PAGE_SIZE,
-  SINA_BROAD_MAX_PAGES,
-  sinaBroadUniversePage,
-  sinaBroadUniverseDeclaredTotal,
   broadAStockValidationUniverse,
   buildStrategySampleDiversity,
-  strategySignalGrade,
   strategyValidationAliases,
   enrichStrategySignalReport,
-  strategyUsableHistoryRows,
-  strategyMedian,
   buildStrategyDataQuality,
-  STRATEGY_SKIP_REASONS,
-  STRATEGY_SKIP_DETAILS,
   strategyHitsForStock,
   getStrategyDefinitions
 };

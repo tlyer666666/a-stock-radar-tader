@@ -548,7 +548,6 @@ module.exports = {
   buildRelativeStrength,
   summarizeFundamentals,
   classifyStockRole,
-  aggregateWeeklyBars,
   trendText,
   cleanRows,
   summarizeAnnouncements

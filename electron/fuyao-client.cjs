@@ -363,4 +363,4 @@ function createFuyaoClient({ getApiKey, fetchJson = fetchJsonWithPolicy, now = (
     limitUpPool, limitBreakPool, limitDownPool, limitUpLadder, hotStocks, skyrocket, dragonTiger, anomalies };
 }
 
-module.exports = { createFuyaoClient, fuyaoThscode, isIndexSecurity, isFuyaoKey, shanghaiDate, FUYAO_HOST };
+module.exports = { createFuyaoClient, fuyaoThscode, isIndexSecurity, isFuyaoKey, shanghaiDate };

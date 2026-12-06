@@ -623,8 +623,6 @@ const PLAYBOOKS = {
   }
 };
 const PLAYBOOK_IDS = Object.keys(PLAYBOOKS);
-/** 兼容旧名称：BUILTIN 仍指原来两套。 */
-const BUILTIN = { shortline: PLAYBOOKS.shortline, technical: PLAYBOOKS.technical };
 
 const AUTO = {
   id: "auto", name: "AI 自动编排",
@@ -824,7 +822,7 @@ function frameworkSignature(framework) {
 }
 
 module.exports = {
-  DIMENSIONS, CAPS, BUILTIN, PLAYBOOKS, PLAYBOOK_IDS, AUTO, MAX_ADJUST, CAP_SCORE, AUTO_EDGE_WEIGHT,
+  DIMENSIONS, CAPS, PLAYBOOKS, PLAYBOOK_IDS, CAP_SCORE, AUTO_EDGE_WEIGHT,
   normalizeCustom, normalizeFrameworkState, resolveFramework, frameworkCatalog, situationOf,
   evaluateFramework, evaluateAuto, applyOrchestration, settleScore, frameworkPrompt, frameworkSignature
 };

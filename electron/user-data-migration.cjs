@@ -238,9 +238,7 @@ function migrateLegacyUserData(options = {}) {
 }
 
 module.exports = {
-  KNOWN_USER_DATA_NAMES,
   MIGRATION_MARKER,
-  SENTINEL_FILES,
   hasAppUserData,
   isAppDataDirName,
   isAppDataFileName,

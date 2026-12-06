@@ -368,7 +368,6 @@ module.exports = {
   fetchJsonWithPolicy,
   fetchArrayBufferWithPolicy,
   readResponseBytesWithinLimit,
-  DEFAULT_MAX_RESPONSE_BYTES,
   isRetryableRequestError,
   retryAfterMilliseconds,
   scheduleOrigin,

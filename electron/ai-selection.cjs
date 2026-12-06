@@ -647,4 +647,4 @@ function createAiSelection({ ai }) {
   return { rankPicks, dailySummary, draftStrategy, rankProfiles, reviewStock };
 }
 
-module.exports = { createAiSelection, sanitizePicks, sanitizeProfiles, sanitizeMarket, validateFrameworkRanking, BATCH_SIZE, validateRanking, validateSummary, withInstructions, RATINGS, MAX_PICKS };
+module.exports = { createAiSelection, sanitizePicks, sanitizeProfiles, sanitizeMarket, withInstructions };

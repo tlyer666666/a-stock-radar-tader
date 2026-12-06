@@ -380,6 +380,5 @@ module.exports = {
   normalizeBreadth,
   normalizeHotList,
   parseEastTicks,
-  tencentSymbol,
-  BIG_ORDER_RMB
+  tencentSymbol
 };

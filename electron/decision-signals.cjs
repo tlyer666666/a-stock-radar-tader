@@ -524,4 +524,4 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
 }
 
 module.exports = { createDecisionSignals, normalizePlan, applyRiskReview, evaluateSignal, summarize, expiryOf, isSignalStore,
-  ACTIONS, ACTION_LABEL, HORIZONS, HORIZON_LABEL, EVAL_DAYS, MIN_SAMPLE };
+  ACTION_LABEL, HORIZON_LABEL, MIN_SAMPLE };

@@ -440,4 +440,4 @@ function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now(
   };
 }
 
-module.exports = { createGlobalMarket, selectGlobalNews, summarizeGlobal, normalizeQuote, GLOBAL_INSTRUMENTS, NEWS_CATEGORIES };
+module.exports = { createGlobalMarket, selectGlobalNews, summarizeGlobal, normalizeQuote, GLOBAL_INSTRUMENTS };

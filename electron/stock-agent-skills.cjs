@@ -519,5 +519,5 @@ function skillCatalog(custom = [], toolName = id => id) {
   return { groups: [...SKILL_GROUPS, "我的打法"], skills: [...BUILTIN_SKILLS.map(describe), ...custom.map(describe)], maxSelected: MAX_SELECTED, maxCustom: MAX_CUSTOM };
 }
 
-module.exports = { BUILTIN_SKILLS, SKILL_GROUPS, MAX_SELECTED, MAX_PREFETCH, MAX_CUSTOM, MAX_CUSTOM_TOOLS, MAX_METHOD, VERDICTS,
+module.exports = { BUILTIN_SKILLS, SKILL_GROUPS, MAX_PREFETCH, MAX_CUSTOM, VERDICTS,
   parseToolSpec, normalizeCustomSkill, resolveSkills, skillPrefetchCalls, skillPromptText, normalizeVerdicts, skillCatalog };

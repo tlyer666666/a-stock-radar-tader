@@ -110,8 +110,6 @@ for (const [name, invoke] of [
   ["members", (fetch, signal) => ths.fetchThsSectorMembers(fetch, "881121", { signal })],
   ["concept board", (fetch, signal) => ths.fetchThsConceptBoard(fetch, 1000, { signal })],
   ["concept lookup", (fetch, signal) => ths.findThsConcept(fetch, "fixture", { signal })],
-  ["yearly index", (fetch, signal) => ths.fetchThsYearlyHistory(fetch, "881121", 2025, { signal })],
-  ["multi-year index", (fetch, signal) => ths.fetchThsMultiYearHistory(fetch, "881121", { signal })],
   ["industry funds", (fetch, signal) => ths.fetchThsFundFlow(fetch, "industry", { signal })]
 ]) test(`already cancelled ${name} does not start transport`, async () => {
   const controller = new AbortController(), reason = cancelled();
@@ -183,10 +181,9 @@ test("fund pagination keeps earlier full pages when THS answers 401 for a page b
   await assert.rejects(ths.fetchThsFundFlow(async () => new Response("x", { status: 401 }), "industry", { maxPages: 3 }));
 });
 
-test("member pagination and multi-year fallback do not swallow parent cancellation", async () => {
+test("member pagination does not swallow parent cancellation", async () => {
   for (const invoke of [
-    (fetch, signal) => ths.fetchThsSectorMembers(fetch, "881121", { signal }),
-    (fetch, signal) => ths.fetchThsMultiYearHistory(fetch, "881121", { signal, years: 3 })
+    (fetch, signal) => ths.fetchThsSectorMembers(fetch, "881121", { signal })
   ]) {
     const controller = new AbortController(), reason = cancelled();
     let requests = 0;

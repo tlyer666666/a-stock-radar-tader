@@ -196,7 +196,6 @@ function isClosingLimitDownExit(previousClose, exit, code, name = "") {
 
 module.exports = {
   CHINEXT_RATE_EFFECTIVE,
-  DEFAULT_MAIN_BOARD_ST_RATE_EFFECTIVE,
   mainBoardStRateEffective,
   isBseAshareCode,
   isExchangeFundCode,

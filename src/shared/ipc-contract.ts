@@ -182,9 +182,6 @@ export const IPC_EVENT_CHANNELS = [
   "review-window:theme-changed"
 ] as const;
 
-export type MainIpcChannel = (typeof MAIN_IPC_CHANNELS)[number];
-export type ReviewIpcChannel = (typeof REVIEW_IPC_CHANNELS)[number];
-export type IpcEventChannel = (typeof IPC_EVENT_CHANNELS)[number];
 
 export type RuntimeInfo = {
   versions: {
@@ -807,18 +804,3 @@ export type StockApi = SectorExplorerApi & {
   getRuntimeInfo?(): RuntimeInfo;
 };
 
-/** Decode an untrusted IPC record payload safely at renderer/preview boundaries. */
-export function decodePlainRecord(input: unknown, label = "IPC 载荷"): Record<string, unknown> {
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new TypeError(`${label}必须为对象`);
-  }
-  return input as Record<string, unknown>;
-}
-
-/** Decode an untrusted IPC array payload safely at renderer/preview boundaries. */
-export function decodeArrayPayload<T = unknown>(input: unknown, label = "IPC 列表"): T[] {
-  if (!Array.isArray(input)) {
-    throw new TypeError(`${label}必须为数组`);
-  }
-  return input as T[];
-}

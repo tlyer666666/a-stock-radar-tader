@@ -625,4 +625,4 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
   return { configured, chat, model: () => config().model };
 }
 
-module.exports = { createAiClient, chatCompletionsUrl, parseModelJson, repairJsonStringLiterals, AI_TIMEOUT_MS, createFailureCooldown, sharedFailureCooldown };
+module.exports = { createAiClient, chatCompletionsUrl, parseModelJson, repairJsonStringLiterals, createFailureCooldown, sharedFailureCooldown };

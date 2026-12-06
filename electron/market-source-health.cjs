@@ -231,10 +231,8 @@ function resetMarketSourceHealth() {
 }
 
 module.exports = {
-  SOURCES,
   BASE_OPEN_MS,
   MAX_OPEN_MS,
-  FAILURES_TO_OPEN,
   isProviderFault,
   humanizeSourceError,
   createMarketSourceHealth,

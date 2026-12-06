@@ -107,4 +107,4 @@ function simulateSharedAccount({ samples, calendar, securities, execution, confi
       completeEquityEvidence: evidenceComplete && dataErrors.length === 0 && !samples.some(sample => sample.status === "unresolved") },
     qualification: { dataCoverageComplete: dataErrors.length === 0, dataErrors: structuredClone(dataErrors), returnSuperiorityVerified: false, limitations: [...(dataErrors.length ? ["存在证券输入异常，已隔离相关日期，账户权益证据不完整。"] : []), "仅为共享资金日线撮合模型；权益含未平仓估值，未扣除未来清仓成本。", "行业缺失归为同一保守桶；未知行情冻结最后可靠估值并标记不完整，不能作为完整收益证据。", "持仓风险按冻结止损、压力跳空与双边费用预留；真实跳空损失仍可能超过预算。"] } };
 }
-module.exports = { DEFAULT_ACCOUNT, normalizeAccount, simulateSharedAccount, money };
+module.exports = { normalizeAccount, simulateSharedAccount, money };

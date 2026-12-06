@@ -314,7 +314,7 @@ function deleteCustomStrategyFromStore(store, id) {
 }
 
 module.exports = {
-  SCHEMA_VERSION, LIMITS, CustomStrategyError, boardOf,
+  LIMITS, CustomStrategyError, 
   normalizeCustomStrategy, compileCustomStrategy, legacyStrategyFromSettings,
   emptyStore, normalizeCustomStrategyStore, saveCustomStrategyInStore, deleteCustomStrategyFromStore
 };

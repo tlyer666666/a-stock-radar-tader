@@ -295,4 +295,4 @@ function createThsSealSource({ fetchJson, thsQuote, thsFiveRange, tencentBatch =
   return { read };
 }
 
-module.exports = { createThsSealSource, quoteFromLimitPoolRow, quoteFromOpenPoolRow };
+module.exports = { createThsSealSource };

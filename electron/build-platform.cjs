@@ -57,37 +57,6 @@ function buildWindowsZip(architecture) {
   run("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script]);
 }
 
-function planBuildSteps(platform = process.platform, architecture = process.arch, version = packageJson.version) {
-  if (!["x64", "arm64"].includes(architecture)) {
-    throw new Error(`Unsupported release architecture: ${architecture}`);
-  }
-  if (platform === "win32") {
-    return {
-      verifyPlatform: "win",
-      steps: ["internal:build:unpacked", "compress-archive"],
-      artifactName: `A-Share-Quant-Radar-v${version}-Windows-${architecture}-Portable.zip`
-    };
-  }
-  if (platform === "darwin") {
-    return {
-      verifyPlatform: "mac",
-      builderArgs: ["electron-builder", "--mac", `--${architecture}`, "--dir", "--publish", "never"],
-      macDirName: architecture === "x64" ? "mac" : `mac-${architecture}`,
-      steps: ["build:web", "build:review", "electron-builder --dir", "codesign", "verifyMacDelivery", "verifyRuntimeFuses", "ditto"],
-      artifactName: `A-Share-Quant-Radar-v${version}-macOS-${architecture}.zip`
-    };
-  }
-  if (platform === "linux") {
-    return {
-      verifyPlatform: "linux",
-      builderArgs: ["electron-builder", "--linux", `--${architecture}`, "--publish", "never"],
-      steps: ["build:web", "build:review", "electron-builder"],
-      artifactName: `A-Share-Quant-Radar-v${version}-Linux-${architecture === "x64" ? "x86_64" : architecture}.AppImage`
-    };
-  }
-  throw new Error(`Unsupported release platform: ${platform}`);
-}
-
 async function buildElectronTarget(platform, architecture, deps = {}) {
   const rootDir = deps.rootDir || projectRoot;
   const outDir = deps.outputRoot || (rootDir === projectRoot ? outputRoot : path.join(rootDir, "release-builder"));
@@ -187,6 +156,5 @@ if (require.main === module) {
 
 module.exports = {
   buildElectronTarget,
-  buildWindowsZip,
-  planBuildSteps
+  buildWindowsZip
 };

@@ -314,8 +314,6 @@ function createMarketAnomalies({ fetchJson, now = () => Date.now() } = {}) {
 }
 
 module.exports = {
-  ANOMALY_META,
-  CATEGORY_TYPES,
   createMarketAnomalies,
   formatAmountCn,
   formatTime,

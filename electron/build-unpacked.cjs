@@ -339,6 +339,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-  buildUnpacked,
-  cleanupObsoleteReleaseArtifacts
+  buildUnpacked
 };

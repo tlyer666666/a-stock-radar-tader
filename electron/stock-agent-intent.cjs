@@ -416,7 +416,6 @@ function buildFinalOnlySystem(intent) {
 }
 
 module.exports = {
-  COMPREHENSIVE_SKILL_IDS,
   COMPREHENSIVE_RE,
   classifyQuestionIntent,
   intentPrefetchCalls,

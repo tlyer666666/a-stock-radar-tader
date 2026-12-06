@@ -451,4 +451,4 @@ function createFactorScreen({ fetchJson, readQuotes, loadBars, now = () => Date.
   return { screen };
 }
 
-module.exports = { createFactorScreen, runScreen, sessionFraction, periodScale, percentileScores, weightedScore, barFactors, rawFactors, recentPeriods, FACTOR_STRATEGIES: STRATEGIES, FACTORS };
+module.exports = { createFactorScreen, runScreen, sessionFraction, periodScale, percentileScores, weightedScore, barFactors, recentPeriods, FACTOR_STRATEGIES: STRATEGIES };

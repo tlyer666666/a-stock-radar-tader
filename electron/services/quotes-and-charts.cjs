@@ -958,7 +958,6 @@ async function testProvider(settings = {}) {
 }
 
 module.exports = {
-  marketEmotionCache,
   getMarketSourceHealth,
   aggregateHistoryRows,
   eastChart,
@@ -967,25 +966,18 @@ module.exports = {
   thsQuote,
   resolveStockIndustries,
   emotionFromCounts,
-  thsMarketEmotion,
   marketEmotionSnapshot,
   scoreAnnouncement,
-  announcementCache,
   stockAnnouncements,
   announcements,
   sourceFromQuote,
   quoteProviderMeta,
-  timedQuoteSource,
   quoteFederation,
   getQuoteSnapshot,
   getDataFederation,
-  CHART_RANGE_LIMITS,
-  CHART_DEFAULT_RANGE,
   chartAdjustment,
   getChart,
-  REVIEW_INDEX_SECURITIES,
   getReviewIndexChart,
-  timeShareForSecurity,
   chartForSecurity,
   testProvider
 };

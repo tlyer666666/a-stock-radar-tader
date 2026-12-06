@@ -515,7 +515,6 @@ async function flushAsyncWrites(filePath) {
 }
 
 module.exports = {
-  CORRUPTED_COPY_LIMIT,
   capItemsPreservingFavorites,
   readJsonWithBackup,
   renameWithRetryAsync,

@@ -1116,7 +1116,7 @@ function compactSteps(steps) {
       status: call.status === "running" ? "failed" : call.status, summary: oneLine(call.summary, 110) })) }));
 }
 
-module.exports = { createStockAgentService, runAgentTurn, systemPrompt, validateFinal, fitJson, trimMessagesToBudget, defaultClock, isAgentStore, compactSteps, securityOf, normalizeFocus, focusPrefetchCalls,
+module.exports = { createStockAgentService, runAgentTurn, systemPrompt, validateFinal, fitJson, isAgentStore, compactSteps, securityOf, normalizeFocus, focusPrefetchCalls,
   classifyQuestionIntent, shouldUseMultiExpert,
   extractStreamPreview, toolCallKey,
-  sanitizeUserContext, isMarketQuestion, MARKET_PREFETCH, DEEP_PREFETCH_EXTRA, ANALYSIS_MODES, MAX_ACTIVE_RUNS, MAX_TOOL_ROUNDS, MAX_CALLS_PER_ROUND, MAX_CONTEXT_CHARS, STANCES, PREFETCH_TOOLS, MAX_STORE_BYTES, TURN_WRAP_UP_MS };
+  sanitizeUserContext, isMarketQuestion, DEEP_PREFETCH_EXTRA, MAX_ACTIVE_RUNS, MAX_TOOL_ROUNDS, MAX_CALLS_PER_ROUND, PREFETCH_TOOLS, MAX_STORE_BYTES, TURN_WRAP_UP_MS };
