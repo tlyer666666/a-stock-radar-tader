@@ -8,7 +8,6 @@ html .terminal-shell .trend-strategy-settings { padding:18px 20px 14px; border-r
 html .terminal-shell .trend-strategy-settings h2 { display:flex; align-items:center; gap:9px; font-size: var(--fs-md); }
 .strategy-catalog-count { font-weight:400; color:var(--terminal-muted); font-size: var(--fs-base); }
 html .terminal-shell .trend-strategy-mode { margin:14px 0; gap:7px; }
-html .terminal-shell .trend-strategy-mode .trend-library-toggle { margin-left:auto; color:var(--terminal-muted); }
 .trend-library-tools { display:flex; align-items:center; gap:14px; margin-bottom:12px; flex-wrap:wrap; }
 .trend-library-tools > label { display:flex; gap:8px; align-items:center; font-size: var(--fs-base); color:var(--terminal-muted); }
 .trend-library-tools input { width:175px; height:31px; border:1px solid var(--terminal-line); border-radius: var(--radius-sm); padding:0 9px; background:var(--terminal-bg); color:var(--terminal-text); font-size: var(--fs-base); }
@@ -27,12 +26,10 @@ html .terminal-shell .trend-library-choice p { display:none; }
 html .terminal-shell .trend-library-reference { margin:11px 0; }
 html .terminal-shell .trend-strategy-current { border-top:1px solid var(--terminal-line); padding-top:11px; margin-top:11px; font-size: var(--fs-sm); line-height:1.7; }
 .trend-library-empty { font-size: var(--fs-base); color:var(--terminal-muted); padding:12px; }
-.signal-stock-tester { padding:18px 20px; border:1px solid var(--terminal-line); border-radius: var(--radius-md); background:var(--terminal-panel); }
 .signal-test-status { margin-top:10px; color:var(--terminal-muted); font-size: var(--fs-sm); line-height:1.6; }
 .strategy-picks-banner { display:flex; align-items:flex-start; gap:10px; margin-bottom:14px; padding:11px 14px; border:1px solid var(--terminal-line); border-left:3px solid var(--terminal-accent); border-radius: var(--radius-sm); background:var(--terminal-elevated); color:var(--terminal-text); font-size: var(--fs-sm); line-height:1.65; }
 .strategy-picks-banner svg { flex:0 0 auto; margin-top:2px; color:var(--terminal-accent); }
 .strategy-picks-banner b { font-weight:700; }
-.strategy-signals-view > .signal-stock-tester { margin-bottom:18px; }
 html .terminal-shell :is(.strategy-signal-active-kicker,.strategy-signal-tab-section.composite,.strategy-signal-tab-section.composite b,.strategy-type-badge.composite,.strategy-rule-panel.composite > header svg) { color:var(--terminal-accent); }
 html .terminal-shell :is(.strategy-type-badge.composite,.strategy-rule-panel.composite .strategy-rule-field em) { color:var(--terminal-muted); border-color:var(--terminal-line); background:var(--terminal-elevated); }
 html .terminal-shell .strategy-signal-tabs > header svg { color:var(--terminal-accent); }
@@ -40,10 +37,6 @@ html .terminal-shell .strategy-signal-tab-list button { min-height:70px; }
 html .terminal-shell .strategy-signal-tab-list button p { display:none; }
 html .terminal-shell .strategy-signal-layout { grid-template-columns:250px minmax(0,1fr); gap:18px; }
 html .terminal-shell .terminal-strategy-workspace { grid-template-columns:minmax(0,1fr); gap:18px; }
-html .terminal-shell .terminal-strategy-audit { grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; align-items:start; }
-html .terminal-shell .strategy-signal-summary { grid-template-columns:repeat(5,minmax(0,1fr)); }
-html .terminal-shell .strategy-signal-summary > .panel { grid-column:auto; padding:14px; min-height:100px; background:var(--terminal-panel); }
-html .terminal-shell .strategy-signal-summary > .panel:nth-last-child(-n+2) { grid-column:auto; }
 html .terminal-shell .strategy-signal-main { display:flex; flex-direction:column; gap:16px; min-width:0; }
 html .terminal-shell .strategy-signal-tabs { max-height:calc(100dvh - 165px); position:sticky; top:0; display:flex; flex-direction:column; }
 html .terminal-shell .strategy-signal-tab-list { overflow:auto; min-height:0; }
@@ -53,10 +46,6 @@ html .terminal-shell .strategy-validation { background:var(--terminal-bg); borde
 .sector-legacy-details { margin-top:24px; padding:18px; border:1px solid var(--terminal-line); border-radius: var(--radius-md); background:var(--terminal-panel); }
 .sector-legacy-details > summary { cursor:pointer; font-size: var(--fs-base); color:var(--terminal-text); }
 .sector-legacy-details[open] > summary { margin-bottom:20px; }
-.strategy-quality-standard { border:1px solid var(--terminal-line); border-radius: var(--radius-sm); padding:12px 15px; margin-bottom:14px; background:var(--terminal-panel); font-size: var(--fs-base); color:var(--terminal-muted); line-height:1.8; }
-.strategy-quality-standard summary,.signal-validation-details summary { cursor:pointer; color:var(--terminal-text); font-size: var(--fs-base); }
-.signal-validation-details { width:100%; padding:13px 0; border-top:1px solid var(--terminal-line); }
-.signal-validation-details[open] summary { margin-bottom:15px; }
 .signal-catalog-filter { padding:10px 12px; border-bottom:1px solid var(--terminal-line); }
 .signal-catalog-filter input,.signal-catalog-filter select { border:1px solid var(--terminal-line); border-radius: var(--radius-sm); background:var(--terminal-bg); color:var(--terminal-text); font-size: var(--fs-sm); padding:7px; min-width:0; }
 .signal-catalog-filter input { width:100%; }
@@ -74,10 +63,6 @@ html .terminal-shell .backtest-strategy-options label.selected { background:var(
   html .terminal-shell .strategy-signal-layout { grid-template-columns:215px minmax(0,1fr); gap:12px; }
 }
 @media(max-width:900px) {
-  html .terminal-shell .terminal-strategy-audit { grid-template-columns:minmax(0,1fr); }
-  html .terminal-shell .strategy-signal-summary { grid-template-columns:repeat(6,minmax(0,1fr)); }
-  html .terminal-shell .strategy-signal-summary > .panel { grid-column:span 2; }
-  html .terminal-shell .strategy-signal-summary > .panel:nth-last-child(-n+2) { grid-column:span 3; }
   html .terminal-shell .strategy-signal-layout { grid-template-columns:minmax(0,1fr); }
   html .terminal-shell .strategy-signal-tabs { position:static; max-height:310px; }
   html .terminal-shell .trend-header-actions { flex-wrap:wrap; }

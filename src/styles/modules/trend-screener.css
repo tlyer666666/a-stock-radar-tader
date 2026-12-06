@@ -86,8 +86,6 @@
 .trend-failures { padding-top: 12px; }
 .trend-failures summary { color: var(--trend-warm); }
 .trend-failures ul { color: var(--trend-muted); padding-left: 16px; font-size: var(--fs-2xs); margin: 9px 0 0; overflow-wrap: anywhere; }
-.trend-strategy-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 14px; }
-.trend-strategy-tags span { border: 1px solid var(--trend-line); background: var(--trend-soft); border-radius: var(--radius-xs); color: var(--trend-muted); padding: 3px 6px; font-size: var(--fs-2xs); }
 .trend-workbench { min-width: 0; border: 1px solid var(--trend-line); background: var(--trend-surface); border-radius: var(--radius-sm); }
 .trend-workbench-head { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--trend-line); gap: 15px; padding: 0 16px; min-height: 55px; }
 .trend-main-tabs { display: flex; gap: 23px; align-self: stretch; }
@@ -263,9 +261,6 @@
   .trend-primary-column { grid-column: 1 / -1; grid-row: 2; }
   .trend-gate { grid-column: 1; grid-row: 1; }
   .trend-status-card { grid-column: 2; grid-row: 1; }
-  .trend-hero { grid-column: 1 / -1; grid-row: 3; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 22px; }
-  .trend-workflow { margin-top: 0; border-top: 0; }
-  .trend-workflow li:first-child { padding-top: 0; }
   .trend-candidate-body { grid-template-columns: minmax(0,1fr) 238px; }
   .trend-market-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
@@ -282,7 +277,6 @@
   .trend-gate > p { font-size: var(--fs-2xs); }
   .trend-health-counts { gap: 7px; }
   .trend-health-counts span { flex-wrap: wrap; }
-  .trend-hero { padding: 16px; gap: 18px; }
   .trend-workbench-head { gap: 10px; padding: 0 13px; flex-wrap: wrap; }
   .trend-main-tabs { gap: 17px; }
   .trend-main-tabs > button { font-size: var(--fs-sm); gap: 6px; }
@@ -318,8 +312,6 @@
   .trend-gate { grid-column: 1; grid-row: 1; }
   .trend-status-card { grid-column: 1; grid-row: 2; }
   .trend-primary-column { grid-column: 1; grid-row: 3; }
-  .trend-hero { grid-column: 1; grid-row: 4; grid-template-columns: minmax(0,1fr); }
-  .trend-workflow { padding-top: 14px; border-top: 1px solid var(--trend-line); }
   .trend-candidate-body { grid-template-columns: minmax(0,1fr); }
   .trend-reference-plan { border-left: 0; border-top: 1px solid var(--trend-line); }
   .trend-plan-prices { justify-content: flex-start; gap: 25px; }

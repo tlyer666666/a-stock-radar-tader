@@ -523,6 +523,5 @@ module.exports = {
   tightenUserDataPermissions,
   writeJsonAtomic,
   writeJsonAtomicAsync,
-  flushAsyncWrites,
-  drainAsyncWrites: flushAsyncWrites
+  flushAsyncWrites
 };

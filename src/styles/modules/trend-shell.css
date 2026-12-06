@@ -4,10 +4,6 @@ body:has([data-workspace="trend-screener"]) { min-width: 700px; }
 [data-workspace="trend-screener"] .search-box { width: min(390px, 34vw); }
 [data-workspace="trend-screener"] .search-box input { width: 100%; min-width: 0; }
 .trend-header-rule { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
-.trend-sidebar-note { display: grid; gap: 7px; }
-.trend-sidebar-note svg { color: var(--green); }
-.trend-sidebar-note strong { font-size: var(--fs-sm); }
-.trend-sidebar-note span, .trend-sidebar-note small { color: var(--muted); font-size: var(--fs-2xs); line-height: 1.6; }
 @media (max-width: 1100px) {
   .app-shell[data-workspace="trend-screener"] { grid-template-columns: 188px minmax(0,1fr); }
   [data-workspace="trend-screener"] .sidebar { padding-left: 12px; padding-right: 12px; }

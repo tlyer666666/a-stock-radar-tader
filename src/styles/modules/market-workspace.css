@@ -2,8 +2,6 @@
 html .terminal-shell .limit-pool-tools { margin:0 0 8px; gap:8px; }
 .sector-fund-flow-source { margin:0 0 10px; color:var(--ink-2); font-size:var(--fs-xs); line-height:1.6; }
 html .terminal-shell .limit-pool-tools :is(input,select) { height:32px; font-size: var(--fs-sm); border-radius: var(--radius-xs); }
-html .terminal-shell .discover-table { border-radius: var(--radius-xs); }
-html .terminal-shell .discover-table .tr { min-height:38px; padding-top:6px; padding-bottom:6px; }
 html .terminal-shell .market-summary-grid { gap:0; border:1px solid var(--terminal-line); border-radius: var(--radius-xs); }
 html .terminal-shell .market-summary-grid > div { border:0; border-right:1px solid var(--terminal-line); padding:10px 12px; border-radius:0; }
 html .terminal-shell .market-summary-grid b { font-size: var(--fs-xl); }

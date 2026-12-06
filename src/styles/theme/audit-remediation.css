@@ -965,7 +965,6 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
 :root .terminal-shell .hot-sector-leader { display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0; padding: 2px 4px; margin: -2px -4px; border: 0; border-radius: var(--radius-xs); background: transparent; cursor: pointer; text-align: left; font-variant-numeric: tabular-nums; transition: background-color 0.12s ease; }
 :root .terminal-shell .hot-sector-leader:hover { background: var(--accent-soft); }
 :root .terminal-shell .hot-sector-leader-tag { flex: 0 0 auto; padding: 0 4px; border-radius: 3px; background: var(--up-soft); color: var(--up); font-size: 10px; font-weight: var(--fw-semibold); line-height: 1.5; }
-:root .terminal-shell .hot-sector-sub-pill { flex: 0 0 auto; padding: 0 5px; border-radius: 3px; background: var(--surface-3); color: var(--ink-2); font-size: 10px; font-weight: var(--fw-medium); line-height: 1.5; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root .terminal-shell .hot-sector-leader-name { flex: 1 1 auto; min-width: 0; color: var(--ink-1); font-size: var(--fs-xs); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :root .terminal-shell .hot-sector-leader-pct { flex: 0 0 auto; font-style: normal; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--ink-2); }
 :root .terminal-shell .hot-sector-leader-pct.up { color: var(--up); }

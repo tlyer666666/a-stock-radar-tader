@@ -288,6 +288,12 @@ async function main() {
         await page.locator('#sector-stock-code').fill('');
         await page.locator('.main > .page').evaluate(e => e.scrollTo(0, 0));
         await page.waitForTimeout(30);
+        // 主题切换会触发全局颜色过渡；等过渡走完再量对比度，否则量到的是混色中间值而间歇失败。
+        // 只等 CSS 过渡（有限时长）；骨架屏、转圈等无限循环动画永远不会结束，不能等。另设 1 秒上限兜底。
+        await page.evaluate(() => Promise.race([
+          Promise.all(document.getAnimations().filter(a => "transitionProperty" in a).map(a => a.finished.catch(() => {}))),
+          new Promise(resolve => setTimeout(resolve, 1000))
+        ]));
         const layout = await page.evaluate(() => ({
           viewport: innerWidth, documentWidth: document.documentElement.scrollWidth,
           bodyWidth: document.body.scrollWidth,

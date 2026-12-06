@@ -555,13 +555,6 @@ tbody tr:hover {
 }
 
 /* ---- 5.3 发现列表表头（styles.css 域 sticky 表头字面色 → 令牌） ---- */
-.discover-table .th {
-  background-color: var(--surface-3);
-}
-
-[data-theme="light"] .discover-table .th {
-  background-color: var(--surface-3);
-}
 
 /* ---- 5.4 纸面持仓表格容器 ---- */
 .paper-position-table {

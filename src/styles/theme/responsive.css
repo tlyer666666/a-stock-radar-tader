@@ -104,16 +104,6 @@
     flex: 0 0 auto;
   }
 
-  :root .app-shell.terminal-shell .strategy-quick-menu {
-    position: fixed;
-    top: auto;
-    left: var(--space-md);
-    right: var(--space-md);
-    width: auto;
-    max-height: 60vh;
-    overflow-y: auto;
-  }
-
   :root .app-shell.terminal-shell .terminal-statusbar .quota-text {
     display: none;
   }

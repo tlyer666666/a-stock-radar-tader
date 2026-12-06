@@ -140,14 +140,6 @@
   cursor: progress;
 }
 
-:root .terminal-shell .skeleton {
-  border-radius: var(--radius-sm);
-  background-color: var(--skeleton-base);
-  background-image: linear-gradient(90deg, transparent 0%, var(--skeleton-shine) 50%, transparent 100%);
-  background-size: 200% 100%;
-  animation: skeleton-shimmer 1.4s linear infinite;
-}
-
 :root .terminal-shell .toast {
   animation: pop-in var(--dur-base) var(--ease-out);
 }
@@ -157,10 +149,6 @@
   :root .terminal-shell details[open] > :not(summary),
   :root .terminal-shell :is(.suggestions, .strategy-quick-menu, .toast, .spin, .review-spin, .trend-spin, .skeleton) {
     animation: none;
-  }
-
-  :root .terminal-shell .skeleton {
-    background-image: none;
   }
 
   :root .terminal-shell :is(.strategy-signal-loading, .review-loading, .chart-loading)::after {

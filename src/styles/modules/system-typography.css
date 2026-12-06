@@ -60,9 +60,6 @@ html body {
  *          .return-bar / .quota-text / .strategy-signal-summary 等数值面缺失。
  *    新值：表格族 + 数值容器两批全量启用，并提供 .tabular-nums 工具类供 TSX 侧按需挂载。
  * ============================================================ */
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
-}
 
 /* 1.1 表格族：全部行情/持仓/回测/复盘表整体启用（含 th/td 继承） */
 :root .app-shell.terminal-shell

@@ -388,12 +388,6 @@
 .review-stock-price span { color: var(--rv-muted); font-size: var(--fs-2xs); }
 .review-stock-price b { font-size: var(--fs-2xl); }
 .review-stock-price em { font-style: normal; font-size: var(--fs-xs); }
-.review-stock-grade {
-  width: 72px; height: 72px; display: grid; place-content: center; text-align: center; border-radius: var(--radius-lg);
-  background: var(--rv-red-soft); border: 1px solid var(--up-border);
-}
-.review-stock-grade strong { font-size: var(--fs-2xl); }
-.review-stock-grade span { color: var(--up-strong); font-size: var(--fs-2xs); }
 .review-factor-overview {
   display: grid;
   grid-template-columns: minmax(260px, 1fr) auto minmax(260px, .72fr);
@@ -948,10 +942,6 @@ select { font: inherit; }
 .professional-review .review-section-label { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin:20px 0 12px; }
 .professional-review .review-section-label h3 { margin:0; font-size: var(--fs-base); }
 .professional-review .review-section-label span, .professional-review .review-observations h4 span, .professional-review .review-evidence h4 span { color:var(--rv-muted); font-size: var(--fs-2xs); font-weight:400; }
-.professional-review .review-measure-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-bottom:22px; }
-.professional-review .review-measure-grid article { min-width:0; padding:14px; border:1px solid var(--rv-line); border-radius: var(--radius-md); background:var(--rv-panel-strong); }
-.professional-review .review-measure-grid article > span { display:block; color:var(--rv-muted); font-size: var(--fs-2xs); }
-.professional-review .review-measure-grid strong { display:block; margin:9px 0; font-size: var(--fs-xl); font-variant-numeric:tabular-nums; }
 .professional-review .review-measure-grid small, .professional-review .review-observations small { display:block; color:var(--rv-muted); font-size: var(--fs-2xs); line-height:1.65; }
 .professional-review .review-context h4, .professional-review .review-observations h4, .professional-review .review-evidence h4 { margin:18px 0 10px; font-size: var(--fs-sm); }
 .professional-review .review-context > div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
@@ -978,8 +968,6 @@ select { font: inherit; }
 
 @media(max-width:850px) {
   .professional-review .review-stock-hero { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; }
-  .professional-review .review-stock-grade { grid-column:1/-1; display:flex; flex-direction:row; gap:7px; width:fit-content; height:auto; min-height:0; padding:5px 9px; border-radius: var(--radius-sm); }
-  .professional-review .review-stock-grade strong { font-size: var(--fs-sm); }
   .professional-review .review-stock-hero h2 { flex-wrap:wrap; }
 }
 
