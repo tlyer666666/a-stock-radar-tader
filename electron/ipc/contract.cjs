@@ -430,6 +430,5 @@ module.exports = {
   VALIDATORS,
   OPTIONAL_OBJECT_CHANNELS,
   NO_ARG_CHANNELS,
-  validateIpcPayload,
-  invalidPayload
+  validateIpcPayload
 };

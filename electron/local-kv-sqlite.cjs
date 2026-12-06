@@ -480,8 +480,6 @@ module.exports = {
   DEFAULT_DB_FILENAME,
   KEY_PATTERN,
   MAX_KEY_LENGTH,
-  MAX_KEYS,
-  MAX_TOTAL_BYTES,
   MAX_VALUE_BYTES,
   createLocalKvStore,
   isSqliteCorruptionError

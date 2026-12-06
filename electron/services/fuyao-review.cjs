@@ -184,13 +184,9 @@ async function fuyaoHotLists(value, signal) {
 }
 
 module.exports = {
-  fuyaoReviewCache,
-  limitUpReasonGroups,
-  fuyaoClock,
   isPreOpenEmptyPool,
   fuyaoLastGood,
   fuyaoDataMayChange,
   getFuyaoReviewData,
-  getFuyaoReviewSnapshot,
-  fuyaoHotLists
+  getFuyaoReviewSnapshot
 };

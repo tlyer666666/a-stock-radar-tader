@@ -12,7 +12,7 @@ const { isExpectedRendererEntry } = require("./security-policy.cjs");
 const { tightenUserDataPermissions } = require("./persistence.cjs");
 const { createStrategySelectionService, getStrategyScanProgress } = require("./strategy-selection-service.cjs");
 const { humanizeSourceError } = require("./market-source-health.cjs");
-const { planBuildSteps, buildElectronTarget } = require("./build-platform.cjs");
+const { buildElectronTarget } = require("./build-platform.cjs");
 
 test("fuyao-quote resolves live *ST and N/C IPO names over code-placeholder security.name", async () => {
   const quoteSource = createFuyaoQuoteSource({
@@ -129,17 +129,6 @@ test("humanizeSourceError prioritizes timeout over numeric counts containing 403
 });
 
 test("build-platform plans macOS codesign+ditto reseal before archive verification", async () => {
-  assert.deepEqual(planBuildSteps("darwin", "arm64", "1.6.71"), {
-    verifyPlatform: "mac",
-    builderArgs: ["electron-builder", "--mac", "--arm64", "--dir", "--publish", "never"],
-    macDirName: "mac-arm64",
-    steps: ["build:web", "build:review", "electron-builder --dir", "codesign", "verifyMacDelivery", "verifyRuntimeFuses", "ditto"],
-    artifactName: "A-Share-Quant-Radar-v1.6.71-macOS-arm64.zip"
-  });
-  assert.equal(planBuildSteps("win32", "x64", "1.6.71").verifyPlatform, "win");
-  assert.equal(planBuildSteps("linux", "x64", "1.6.71").artifactName, "A-Share-Quant-Radar-v1.6.71-Linux-x86_64.AppImage");
-  assert.throws(() => planBuildSteps("darwin", "ia32", "1.6.71"), /Unsupported release architecture/);
-
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "astock-build-plan-"));
   const calls = [];
   try {

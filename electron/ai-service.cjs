@@ -1174,4 +1174,4 @@ function marketFromEcology(data, indices = null) {
   };
 }
 
-module.exports = { createAiService, combineRankings, compactProfiles, marketFromEcology, isAiStore, evaluateRowsOutcome };
+module.exports = { createAiService, combineRankings, marketFromEcology, isAiStore, evaluateRowsOutcome };

@@ -92,4 +92,4 @@ function createStockIndustryIndex({ listIndustries, loadMembers, store = null, n
   return { ensure, lookup, shutdown: reason => runtime.shutdown(reason), status: () => state ? { builtAt: state.builtAt, source: state.source, stocks: Object.keys(state.industries).length } : null };
 }
 
-module.exports = { createStockIndustryIndex, knownIndustry, UNCLASSIFIED };
+module.exports = { createStockIndustryIndex, knownIndustry };

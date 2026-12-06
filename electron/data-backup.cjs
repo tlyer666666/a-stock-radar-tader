@@ -664,4 +664,4 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
   };
 }
 
-module.exports = { BACKUP_STORES, FILE_PATTERN, MIN_PASSWORD_LENGTH, buildBackup, encryptPayload, decryptPayload, encodeBackup, decodeBackup, sanitizeStore, mergeForRestore, backupFileName, suggestFolders, createBackupService, isAppLocalKey };
+module.exports = { BACKUP_STORES, FILE_PATTERN, buildBackup, decryptPayload, encodeBackup, decodeBackup, sanitizeStore, mergeForRestore, suggestFolders, createBackupService, isAppLocalKey };

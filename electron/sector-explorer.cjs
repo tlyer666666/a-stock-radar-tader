@@ -618,5 +618,5 @@ function createSectorExplorer({ fetchHtml = defaultFetchHtml, loadIndustryQuotes
     };
 }
 module.exports = {
-    createSectorExplorer, parseCatalog, parseQuotePage, parseClassifications, summarizeTrend, ANONYMOUS_PAGE_LIMIT
+    createSectorExplorer, parseCatalog, parseQuotePage, parseClassifications
 };

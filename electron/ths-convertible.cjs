@@ -535,11 +535,7 @@ function createConvertibleSource({
 }
 
 module.exports = {
-  CODE_RANGES,
-  FEED_URL,
-  ACTIVE_WITHIN_DAYS,
   bondMarket,
-  isConvertibleCode,
   parseFeed,
   normalizeBondQuote,
   remainingYears,

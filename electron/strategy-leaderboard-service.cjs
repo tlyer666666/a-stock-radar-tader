@@ -147,4 +147,4 @@ function createStrategyLeaderboardService({
   return { load, getProgress: () => ({ ...progress }) };
 }
 
-module.exports = { createStrategyLeaderboardService, LEADERBOARD_CHUNK_SIZE };
+module.exports = { createStrategyLeaderboardService };

@@ -424,4 +424,4 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
   };
 }
 
-module.exports = { createEtfMarket, classifyEtf, classifySinaEtf, premiumPercent, normalizeRow, normalizeSinaRow, isT0Category, CATEGORY_ORDER, HIGH_PREMIUM_PERCENT };
+module.exports = { createEtfMarket, classifyEtf, premiumPercent, normalizeRow, isT0Category };

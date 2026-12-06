@@ -1371,7 +1371,6 @@ module.exports = {
   clampScore,
   edgeGateFromStats,
   analyzeHistory,
-  relativeSectorText,
   strategyDefinitionsFor,
   dataByProvider,
   analyzeSecurity

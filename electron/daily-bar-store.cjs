@@ -621,4 +621,4 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
   return { prepareDay, history, peek, listLocalCodes, readLocal, cleanupStaleBars, clearAllBars, getStorageStats, getStorageStatsAsync, getCoverageSummary, getCoverageSummaryAsync, shutdown, stats: () => ({ ...stats }) };
 }
 
-module.exports = { createDailyBarStore, STORE_VERSION, lotsConsistent };
+module.exports = { createDailyBarStore, lotsConsistent };

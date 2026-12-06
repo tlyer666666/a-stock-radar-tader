@@ -245,4 +245,4 @@ function createBeijingSectorSource({ readUniverse = loadBeijingUniverse, readQuo
 
   return { load };
 }
-module.exports = { BEIJING_BOARD, isBeijingSector, normalizeMembers, summarize, readThsQuote, validateRoster, createBeijingSectorSource };
+module.exports = { BEIJING_BOARD, isBeijingSector, summarize, createBeijingSectorSource };

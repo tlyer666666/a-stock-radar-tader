@@ -362,4 +362,4 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { main, targetDirectory, verifyBuildReceipt, pidsUsingExecutable, releaseGateSummary };
+module.exports = { main, pidsUsingExecutable };

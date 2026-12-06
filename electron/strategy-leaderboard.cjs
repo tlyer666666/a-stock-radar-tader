@@ -233,4 +233,4 @@ function summarizeStrategyLeaderboard(chunks, rawOptions = {}) {
   };
 }
 
-module.exports = { PRIMARY_HORIZON, DEFAULTS, mergeLeaderboardChunks, summarizeStrategyLeaderboard, dailyMeans, dayWeightedEdge, basicStats };
+module.exports = { DEFAULTS, mergeLeaderboardChunks, summarizeStrategyLeaderboard, dayWeightedEdge, basicStats };

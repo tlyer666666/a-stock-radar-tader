@@ -437,7 +437,6 @@ module.exports = {
   isAllowedRendererNavigation,
   isExpectedRendererEntry,
   isSameOriginUrl,
-  isStorageLocked,
   isTrustedMainFrameIpcEvent,
   migrateLegacyStoredSecrets,
   normalizeExternalHttpsUrl,

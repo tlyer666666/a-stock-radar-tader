@@ -395,66 +395,6 @@ async function findThsConcept(fetchImpl, needle, { signal } = {}) {
 
 
 /**
- * 同花顺 v4 按年历史 K 线（`v4/line/bk_{code}/01/{year}.js`）。
- *
- * 与 `v6/line/.../last.js` 的区别：
- *   · v6 只给「最近 N 根」，v4 可以精确取某一整年
- *   · v4 需要 `Cookie: v=<hexin-v>`，v6 不需要
- * 好处是可以按年回溯很久（实测 2024~2026 三年共 674 根），
- * 用于计算 1/3/5 日超额与更长周期的延续性指标。
- */
-async function fetchThsYearlyHistory(fetchImpl, code, year, { market = "bk", signal } = {}) {
-  const prefix = market === "bk" ? "bk" : market;
-  const url = `${THS_QUOTE_HOST}/v4/line/${prefix}_${code}/01/${year}.js`;
-  const text = await fetchThsText(fetchImpl, url, "utf-8", "https://q.10jqka.com.cn", 8000, { signal });
-  const payload = unwrapJsonp(text);
-  const raw = String(payload?.data || "");
-  if (!raw) return [];
-  const rows = [];
-  for (const line of raw.split(";")) {
-    const cells = line.split(",");
-    if (cells.length < 7) continue;
-    const date = cells[0];
-    if (!/^\d{8}$/.test(date)) continue;
-    const row = {
-      date: `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}`,
-      open: num(cells[1]), high: num(cells[2]), low: num(cells[3]), close: num(cells[4]),
-      volume: num(cells[5]), amount: num(cells[6])
-    };
-    if (![row.open, row.high, row.low, row.close].every((v) => v !== null && v > 0)) continue;
-    rows.push(row);
-  }
-  rows.sort((a, b) => a.date.localeCompare(b.date));
-  return rows;
-}
-
-/** 取最近若干年的日线（默认 2 年，够算 1/3/5 日超额与 20 日均量） */
-async function fetchThsMultiYearHistory(fetchImpl, code, { years = 2, market = "bk", signal } = {}) {
-  signal?.throwIfAborted();
-  const currentShanghaiYear = new Date(Date.now() + 8 * 3600_000).getUTCFullYear();
-  const startYear = currentShanghaiYear - years + 1;
-  const all = [];
-  const seen = new Set();
-  for (let year = startYear; year <= currentShanghaiYear; year += 1) {
-    signal?.throwIfAborted();
-    try {
-      const rows = await fetchThsYearlyHistory(fetchImpl, code, year, { market, signal });
-      for (const row of rows) {
-        if (seen.has(row.date)) continue;
-        seen.add(row.date);
-        all.push(row);
-      }
-    } catch {
-      signal?.throwIfAborted();
-      // 某一年取不到不影响其它年份
-    }
-  }
-  all.sort((a, b) => a.date.localeCompare(b.date));
-  return all;
-}
-
-
-/**
  * 同花顺数据中心 `data.10jqka.com.cn` 的**板块资金流**。
  *
  * 这是之前完全缺失的一块：板块页的实时榜只给涨跌幅/涨跌家数，
@@ -570,11 +510,7 @@ async function fetchThsFundFlow(fetchImpl, kind = "industry", { maxPages = 3, ti
 
 module.exports = {
   drainThsQuoteRequests,
-  THS_MAX_RESPONSE_BYTES,
-  numCn,
   DEFAULT_TIMEOUT_MS,
-  THS_QUOTE_HOST,
-  THS_SECTOR_PAGE,
   thsHeaders,
   unwrapJsonp,
   normalizeRealhead,
@@ -588,8 +524,6 @@ module.exports = {
   fetchThsConceptBoard,
   findThsConcept,
   fetchThsText,
-  fetchThsYearlyHistory,
-  fetchThsMultiYearHistory,
   fetchThsFundFlow,
   parseThsFundFlowTable
 };

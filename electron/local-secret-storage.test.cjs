@@ -51,25 +51,6 @@ test("legacy plaintext settings migrate into the local store", () => {
   assert.equal(decryptStoredSecret(result.settings.refreshToken, storage), "legacy-refresh");
 });
 
-test('new writes use secure OS storage, old AS1 remains readable and can be rewrapped after unlocking', () => {
-  const { createProtectedSecretStorage } = require('./local-secret-storage.cjs');
-  const legacy = createLocalSecretStorage({keyPath:tempKey()});
-  const original = encryptSecretForStorage('synthetic-old', legacy);
-  let unlocked = false;
-  const system = { isEncryptionAvailable: () => unlocked, getSelectedStorageBackend: () => 'keychain',
-    encryptString: v => Buffer.from('OS:' + v), decryptString: b => b.toString().slice(3) };
-  const storage = createProtectedSecretStorage(system, legacy);
-  assert.equal(decryptStoredSecret(original, storage), 'synthetic-old');
-  assert.throws(() => encryptSecretForStorage('new', storage), {code:'SAFE_STORAGE_UNAVAILABLE'});
-  assert.equal(migrateLegacyStoredSecrets({key:original}, ['key'], storage).settings.key, original);
-  unlocked = true;
-  const migrated = migrateLegacyStoredSecrets({key:original}, ['key'], storage);
-  assert.equal(Buffer.from(migrated.settings.key.slice(5), 'base64').toString(), 'OS:synthetic-old');
-  assert.equal(decryptStoredSecret(migrated.settings.key, storage), 'synthetic-old');
-  system.getSelectedStorageBackend = () => 'basic_text';
-  assert.throws(() => encryptSecretForStorage('new', storage), {code:'SAFE_STORAGE_UNAVAILABLE'});
-});
-
 test('AI profile migration never reports an uncommitted write and retries after storage recovers', () => {
   const { createAiProfileStore } = require('./ai-profile-store.cjs');
   let stored = null, reads = 0, failRead = true, failWrite = true;

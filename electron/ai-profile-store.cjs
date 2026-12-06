@@ -177,4 +177,4 @@ function createAiProfileStore({ read, write, encrypt, decrypt, legacy = () => nu
   };
 }
 
-module.exports = { sameOrigin, createAiProfileStore, isAiProfileStore, MAX_PROFILES };
+module.exports = { sameOrigin, createAiProfileStore, isAiProfileStore };

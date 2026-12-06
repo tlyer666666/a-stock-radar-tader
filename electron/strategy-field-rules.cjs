@@ -161,5 +161,5 @@ function measuredFactorSnapshot(input = {}) {
     ma20ExtensionPercent, return60Percent, ma60GapPercent, limitMa20ExtensionPercent, limitReturn60Percent };
 }
 
-module.exports = { OVERHEAT, LOW_FIRST_BOARD, ENTRY_GAP, ENTRY_GAP_TEXT, DEEP_BASE, overheatFlags, overheatAssessment, isLowPositionBoard,
+module.exports = { OVERHEAT, LOW_FIRST_BOARD, ENTRY_GAP_TEXT, DEEP_BASE, overheatFlags, overheatAssessment, isLowPositionBoard,
   fieldSignalStrength, entryGapOutOfRange, measuredFactorSnapshot };

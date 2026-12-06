@@ -329,27 +329,6 @@ function createLocalSecretStorage({
   };
 }
 
-function createProtectedSecretStorage(system, legacy) {
-  const isLegacy = bytes => bytes.length >= MAGIC.length + IV_BYTES + TAG_BYTES
-    && bytes.subarray(0, MAGIC.length).equals(MAGIC);
-  const available = () => Boolean(system?.isEncryptionAvailable()
-    && system.getSelectedStorageBackend?.() !== "basic_text");
-  return {
-    isEncryptionAvailable: available,
-    isLegacyCiphertext: isLegacy,
-    canDecrypt: bytes => isLegacy(bytes) || available(),
-    encryptString: value => {
-      if (!available()) throw new Error("系统安全存储不可用");
-      return system.encryptString(value);
-    },
-    decryptString: bytes => {
-      if (isLegacy(bytes)) return legacy.decryptString(bytes);
-      if (!available()) throw new Error("系统安全存储不可用");
-      return system.decryptString(bytes);
-    }
-  };
-}
-
 /**
  * 1.6.49：本机优先的密钥存储。
  * 软件每次更新都会重新签名（ad-hoc），macOS 钥匙串按签名识别程序，存在钥匙串里的密钥
@@ -395,4 +374,4 @@ function hasSystemCiphertext(value) {
   return false;
 }
 
-module.exports = { createLocalSecretStorage, createProtectedSecretStorage, createLocalFirstSecretStorage, hasSystemCiphertext };
+module.exports = { createLocalSecretStorage, createLocalFirstSecretStorage, hasSystemCiphertext };

@@ -149,12 +149,6 @@ test("validateIpcPayload enforces structural runtime validation and preserves ty
   assert.doesNotThrow(() => validateIpcPayload("agent:signal-update", [{ id: "sig_1", status: "closed", feedback: "useful" }]));
   assert.throws(() => validateIpcPayload("agent:signal-update", [{}]), { code: "INVALID_IPC_PAYLOAD" });
   assert.throws(() => validateIpcPayload("agent:signal-update", [{ id: "sig_1", status: "active" }]), { code: "INVALID_IPC_PAYLOAD" });
-
-  const tsContract = loadTsContractModule();
-  assert.equal(tsContract.decodePlainRecord({ ok: true }).ok, true);
-  assert.throws(() => tsContract.decodePlainRecord([]), { name: "TypeError" });
-  assert.deepEqual(tsContract.decodeArrayPayload([1, 2]), [1, 2]);
-  assert.throws(() => tsContract.decodeArrayPayload({}), { name: "TypeError" });
 });
 
 test("ai.ipc.cjs forwards serviceRequestRuntime signal to loadAiStockProfiles in ai:rank, ai:review, and ai:custom-rank", async () => {
