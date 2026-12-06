@@ -106,24 +106,9 @@ html .terminal-shell .trend-strategy-coverage > div { padding: 8px; border-radiu
 
 /* Signals use a narrow catalog and a wide result table; evidence stays below. */
 html .terminal-shell .strategy-signals-view > .page-heading > div:first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; }
-html .terminal-shell .strategy-signals-view .signal-purpose-details { font-size: var(--fs-xs); color: var(--terminal-muted); }
-html .terminal-shell .strategy-signals-view .signal-purpose-details summary { cursor: pointer; }
-html .terminal-shell .strategy-signals-view .signal-purpose-details[open] { flex-basis: 100%; }
-html .terminal-shell .strategy-signals-view .signal-purpose-details p { margin: 6px 0 0; font-size: var(--fs-xs); }
 html .terminal-shell .strategy-signals-view > .warning-banner { padding: 8px 10px; margin-bottom: 8px; font-size: var(--fs-xs); border-radius: var(--radius-xs); background: var(--terminal-panel); }
-html .terminal-shell .strategy-signals-view > .signal-test-disclosure { margin-bottom: 8px; }
-html .terminal-shell .strategy-signals-view .signal-stock-tester { padding: 10px; border: 0; border-radius: 0; }
 html .terminal-shell .strategy-signals-view .terminal-strategy-workspace { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 html .terminal-shell .strategy-signals-view .terminal-strategy-primary { gap: 8px; }
-html .terminal-shell .strategy-signals-view .strategy-signal-summary { grid-template-columns: repeat(5, minmax(0, 1fr)); border-radius: var(--radius-xs); }
-html .terminal-shell .strategy-signals-view .strategy-signal-summary > .panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; align-items: baseline; gap: 3px 8px; min-height: 0; padding: 7px 10px; border-radius: 0; grid-column: auto; }
-html .terminal-shell .strategy-signals-view .strategy-signal-summary > .panel:nth-last-child(-n+2) { grid-column: auto; }
-html .terminal-shell .strategy-signals-view .strategy-signal-summary svg { display: none; }
-html .terminal-shell .strategy-signals-view .strategy-signal-summary b { font-size: var(--fs-lg); line-height: 1.4; }
-html .terminal-shell .strategy-signals-view .strategy-signal-summary span { font-size: var(--fs-xs); }
-html .terminal-shell .strategy-signals-view .strategy-signal-summary small { grid-column: 1 / -1; font-size: var(--fs-xs); line-height: 1.4; }
-html .terminal-shell .strategy-signals-view .strategy-quality-standard { padding: 6px 10px; margin: 0; border-radius: var(--radius-xs); font-size: var(--fs-xs); }
-html .terminal-shell .strategy-signals-view .strategy-quality-standard summary { font-size: var(--fs-xs); }
 html .terminal-shell .strategy-signals-view .strategy-signal-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); align-items: start; gap: 8px; }
 html .terminal-shell .strategy-signals-view .strategy-signal-tabs { position: sticky; top: 0; max-height: calc(100dvh - 120px); border-radius: var(--radius-xs); }
 html .terminal-shell .strategy-signals-view .strategy-signal-tabs > header { padding: 8px; }
@@ -139,25 +124,16 @@ html .terminal-shell .strategy-signals-view .strategy-signal-tab-section { paddi
 html .terminal-shell .strategy-signals-view .strategy-signal-main { gap: 8px; }
 html .terminal-shell .strategy-signals-view .strategy-signal-group-head { padding: 10px; gap: 0; }
 html .terminal-shell .strategy-signals-view .strategy-signal-group-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; }
-html .terminal-shell .strategy-signals-view .strategy-signal-active-kicker { grid-column: 1; font-size: var(--fs-xs); }
 html .terminal-shell .strategy-signals-view .strategy-signal-title-line { grid-column: 1; grid-row: 1; }
 html .terminal-shell .strategy-signals-view .strategy-signal-group-head h2 { font-size: var(--fs-lg); }
 html .terminal-shell .strategy-signals-view .strategy-signal-group-head p { grid-column: 1; grid-row: 2; margin: 0; font-size: var(--fs-xs); line-height: 1.45; }
-html .terminal-shell .strategy-signals-view .strategy-group-backtest-btn { grid-column: 2; grid-row: 1 / 3; margin: 0; font-size: var(--fs-xs); }
 html .terminal-shell .strategy-signals-view .strategy-stock-panel-title { padding: 8px 10px; align-items: center; }
 html .terminal-shell .strategy-signals-view .strategy-stock-panel-title small { font-size: var(--fs-xs); }
 html .terminal-shell .strategy-signals-view .strategy-stock-table { overflow-x: auto; scrollbar-width: thin; }
-html .terminal-shell .strategy-signals-view .strategy-stock-row { grid-template-columns: 145px 115px 100px minmax(145px, 1fr) 175px; min-width: 730px; padding: 8px 10px; gap: 8px; font-size: var(--fs-base); }
-html .terminal-shell .strategy-signals-view .strategy-stock-row :is(small, em, button) { font-size: var(--fs-xs); }
 html .terminal-shell .strategy-signals-view .strategy-stock-reasons { display: block; min-width: 0; font-size: var(--fs-xs); }
 html .terminal-shell .strategy-signals-view .strategy-stock-reasons > summary { cursor: pointer; color: var(--terminal-text); }
 html .terminal-shell .strategy-signals-view .strategy-stock-reasons[open] > summary { margin-bottom: 6px; }
-html .terminal-shell .strategy-signals-view .strategy-evidence-disclosures { display: grid; gap: 8px; }
-html .terminal-shell .strategy-signals-view .signal-validation-details > .strategy-validation { margin: 8px; }
 html .terminal-shell .strategy-signals-view .signal-rule-details > .strategy-rule-panel { margin: 8px; }
-html .terminal-shell .strategy-signals-view .terminal-strategy-audit { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-html .terminal-shell .strategy-signals-view .strategy-validation-disclosure { border: 0; padding: 10px; }
-html .terminal-shell .strategy-signals-view .optimized-strategy-panel { border: 0; padding: 10px; }
 html .terminal-shell .strategy-signals-view .strategy-method-note { margin-top: 8px; padding: 8px 0; font-size: var(--fs-xs); }
 
 @media (max-width: 1180px) {
@@ -177,9 +153,6 @@ html .terminal-shell .strategy-signals-view .strategy-method-note { margin-top: 
   html .terminal-shell .trend-result-strategy { flex: 0 1 auto; }
   html .terminal-shell .trend-workbench-head > .trend-btn { margin: 0; }
   html .terminal-shell .strategy-signals-view > .page-heading { flex-direction: row; flex-wrap: wrap; align-items: center; }
-  html .terminal-shell .strategy-signals-view .strategy-signal-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   html .terminal-shell .strategy-signals-view .strategy-signal-tab-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  html .terminal-shell .strategy-signals-view .terminal-strategy-audit { grid-template-columns: minmax(0, 1fr); }
   html .terminal-shell .strategy-signals-view .strategy-signal-group-copy { grid-template-columns: minmax(0, 1fr); }
-  html .terminal-shell .strategy-signals-view .strategy-group-backtest-btn { grid-column: 1; grid-row: 3; justify-self: start; }
 }

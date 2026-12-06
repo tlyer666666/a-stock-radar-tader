@@ -92,9 +92,6 @@ textarea {
  * §4 工具类
  *    .anim-fade-in-up —— 弹层/卡片进场：挂上即用，fill:both 保证首帧即隐
  * ============================================================ */
-.anim-fade-in-up {
-  animation: fade-in-up var(--dur-slow) var(--ease-out) both;
-}
 
 /* ============================================================
  * §5 减动效保护（prefers-reduced-motion: reduce）

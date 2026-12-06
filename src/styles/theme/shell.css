@@ -363,15 +363,6 @@ body:has([data-workspace="trend-screener"]) {
   background: var(--hover-bg);
 }
 
-:root .app-shell.terminal-shell .strategy-quick-menu > button.active {
-  background: var(--selected-bg);
-  box-shadow: inset 3px 0 var(--accent);
-}
-
-:root .app-shell.terminal-shell .strategy-quick-menu em {
-  color: var(--accent);
-}
-
 :root .app-shell.terminal-shell .main > .page {
   padding: var(--content-pad) var(--content-pad) var(--space-2xl);
   background: var(--page);

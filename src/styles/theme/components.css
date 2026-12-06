@@ -35,10 +35,6 @@
   letter-spacing: .1em;
 }
 
-:root .app-shell.terminal-shell .page-actions {
-  gap: var(--space-sm);
-}
-
 :root .terminal-shell :is(.primary-btn, .secondary-btn, .ghost-btn, .danger-btn) {
   min-height: var(--control-h);
   height: auto;
@@ -428,13 +424,7 @@
 }
 
 /* 策略信号：可下钻行、历史参考、按股票汇总（2026-10-21 策略质量优化） */
-html .terminal-shell .strategy-signals-view .strategy-stock-row { grid-template-columns: minmax(150px, 1.3fr) 105px 128px 62px 150px minmax(170px, 1.2fr); min-width: 860px; }
-html .terminal-shell .strategy-signals-view .strategy-stock-row.clickable { cursor: pointer; }
-html .terminal-shell .strategy-signals-view .strategy-stock-row.clickable:hover,
-html .terminal-shell .strategy-signals-view .strategy-stock-row.clickable:focus-visible { background: var(--research-elevated); outline: none; box-shadow: inset 3px 0 0 var(--research-accent); }
-.strategy-signals-view .strategy-stock-row .strategy-stock-name { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .strategy-signals-view .strategy-stock-reasons { display: block; overflow: hidden; color: var(--research-muted); text-overflow: ellipsis; white-space: nowrap; }
-.strategy-signals-view .strategy-stock-row .strategy-stock-notes { overflow: hidden; color: var(--terminal-warning); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .strategy-signals-view .strategy-hit-chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
 .strategy-signals-view .strategy-hit-chip { padding: 1px 7px; border: 1px solid var(--research-line); border-radius: var(--radius-full); background: var(--research-elevated); color: var(--research-accent); font-size: var(--fs-2xs); line-height: 1.6; cursor: pointer; }
 .strategy-signals-view .strategy-mode-switch { display: inline-flex; overflow: hidden; border: 1px solid var(--research-line); border-radius: var(--radius-sm); }
@@ -1133,22 +1123,6 @@ html .terminal-shell .sector-explorer-entry strong {
   overflow-wrap: anywhere;
 }
 
-.fy-rank {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.fy-rank li {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.fy-rank li > span {
-  min-width: 20px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
 .fy-rank button,
 .fy-table button,
 .fy-anomalies button {
@@ -1507,11 +1481,6 @@ html .terminal-shell .chart-panel .time-share-chart > svg.time-share-volume { he
   padding: 12px 14px;
 }
 
-.ai-picks-table .ai-text-cell {
-  min-width: 160px;
-  max-width: 320px;
-}
-
 .ai-picks-table th[scope="row"] {
   min-width: 140px;
   max-width: 240px;
@@ -1572,23 +1541,6 @@ html .terminal-shell .chart-panel .time-share-chart > svg.time-share-volume { he
 .ai-picks-draft textarea {
   width: 100%;
   resize: vertical;
-}
-
-.ai-picks-link {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--accent-soft);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  color: var(--ink-2);
-  font-size: var(--fs-sm);
-}
-
-.ai-picks-link > span {
-  flex: 1 1 auto;
 }
 
 .link-btn {
@@ -2189,11 +2141,6 @@ html .terminal-shell .chart-panel .time-share-chart > svg.time-share-volume { he
 
 .ai-picks-table tbody tr.selected > * {
   background: var(--accent-soft);
-}
-
-.ai-picks-table .ai-profile-cell {
-  color: var(--ink-2);
-  font-size: var(--fs-xs);
 }
 
 /* 个股页「AI 点评」 */
@@ -4251,19 +4198,6 @@ html .terminal-shell .member-row.no-funds {
   color: var(--ink-1);
 }
 
-.cockpit-review-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-sm);
-}
-
-.cockpit-posture {
-  margin: 2px 0;
-  color: var(--accent);
-  font-weight: var(--fw-medium);
-}
-
 .cockpit-list-block ul,
 .cockpit-compact-list,
 .cockpit-news-list,
@@ -4641,12 +4575,6 @@ html .terminal-shell .member-row.no-funds {
   font-size: var(--fs-xs);
 }
 
-.cockpit-leaderboard-mini {
-  margin-top: var(--space-sm);
-  padding-top: var(--space-sm);
-  border-top: 1px dashed var(--line-2);
-}
-
 /* Phase 3B: AI 问股对话检索与长期记忆候选项 */
 .ai-agent-thread-search {
   display: flex;
@@ -4998,66 +4926,6 @@ html .terminal-shell .member-row.no-funds {
 
 .ai-agent-note-match small {
   color: var(--ink-3);
-  font-size: var(--fs-2xs);
-}
-
-.copilot-launch-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-xs) var(--space-sm);
-  margin: 0 var(--space-lg) var(--space-sm);
-  padding: 6px var(--space-md);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  color: var(--ink-2);
-  font-size: var(--fs-xs);
-  max-width: 100%;
-  box-sizing: border-box;
-}
-
-.copilot-launch-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs) var(--space-sm);
-  min-width: 0;
-}
-
-.copilot-launch-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: var(--radius-sm);
-  font-size: var(--fs-2xs);
-}
-
-.copilot-launch-pill.phase {
-  background: var(--accent-soft);
-  color: var(--ink-1);
-}
-
-.copilot-launch-pill.regime {
-  background: var(--warn-soft);
-  color: var(--ink-2);
-}
-
-.copilot-launch-stats {
-  color: var(--ink-3);
-}
-
-.copilot-launch-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
-.copilot-launch-actions .secondary-btn {
-  padding: 3px 9px;
   font-size: var(--fs-2xs);
 }
 

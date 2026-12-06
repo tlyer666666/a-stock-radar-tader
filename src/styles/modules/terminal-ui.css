@@ -42,7 +42,6 @@ html .app-shell.terminal-shell { background: var(--terminal-bg); color: var(--te
 html .terminal-shell .window-dragbar { height: 32px; background: var(--terminal-sidebar); border-bottom: 1px solid var(--terminal-line); color: var(--terminal-muted); font-size: var(--fs-sm); letter-spacing: .02em; }
 html .terminal-shell .sidebar { background: var(--terminal-sidebar); padding: 18px 10px 12px; border-color: var(--terminal-line); gap: 18px; overflow-y: auto; scrollbar-width: thin; }
 html .terminal-shell .brand { gap: 10px; padding: 0 5px 17px; border-bottom: 1px solid var(--terminal-line); }
-html .terminal-shell .brand-mark { width: 32px; height: 32px; border-radius: var(--radius-sm); flex: 0 0 32px; background: var(--terminal-accent-soft); color: var(--terminal-accent); border: 1px solid var(--terminal-line); box-shadow: none; }
 html .terminal-shell .brand strong { color: var(--terminal-text); font-size: var(--fs-lg) !important; letter-spacing: 0; }
 html .terminal-shell .brand span { color: var(--terminal-muted); font-size: var(--fs-xs) !important; letter-spacing: 0; display: block; white-space: normal; margin-top: 4px; line-height: 1.6; }
 html .terminal-shell .nav-caption { color: var(--terminal-muted); font-size: var(--fs-sm); letter-spacing: .02em; margin: 0 10px 10px; }
@@ -83,7 +82,6 @@ html .terminal-shell .page-heading { align-items: center; gap: 16px; flex-wrap: 
 html .terminal-shell .page-heading h1 { font-size: var(--fs-2xl); line-height: 1.35; letter-spacing: -.02em; color: var(--terminal-text); }
 html .terminal-shell .page-heading p { font-size: var(--fs-base); line-height: 1.65; max-width: 850px; }
 html .terminal-shell .eyebrow { color: var(--terminal-accent); font-size: var(--fs-xs); letter-spacing: .13em; margin-bottom: 7px; }
-html .terminal-shell .page-actions { gap: 8px; flex-wrap: wrap; }
 html .terminal-shell :is(.primary-btn,.secondary-btn) { border-radius: var(--radius-sm); height: auto; min-height: 35px; padding: 8px 12px; font-size: var(--fs-base); line-height: 1.4; box-shadow: none; }
 html .terminal-shell .primary-btn { background: var(--terminal-accent); color: var(--ink-on-accent); border-color: var(--terminal-accent); }
 html .terminal-shell .secondary-btn { background: var(--terminal-panel); color: var(--terminal-text); border-color: var(--terminal-line); }

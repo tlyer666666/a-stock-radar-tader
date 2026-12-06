@@ -564,7 +564,6 @@ function strategyMatched(id, feature) {
 const LEGACY_DAILY_FACTORS = Object.freeze(["support", "avwap", "trend", "contraction", "volatility", "exactNode", "lowFirstBoard",
   "originBreakout", "vcpCompression", "chipLock", "secondBreakout", "weakToStrong", "riskVeto",
   "notOverheated", "lowPositionBoard", "deepBase"]);
-const LEGACY_EXTERNAL_FACTORS = Object.freeze(["sector", "sectorLeader", "sectorLadder", "information", "marketEmotion", "firstBoardQuality"]);
 const limitEventsByHistory = new WeakMap();
 
 /**
@@ -1194,7 +1193,6 @@ function computeRegimeWeightProfile(snapshot = null) {
 
 module.exports = {
   LEGACY_DAILY_FACTORS,
-  LEGACY_EXTERNAL_FACTORS,
   legacyFactorSnapshot,
   decorateLimitPoolItem,
   isRiskSecurityName,

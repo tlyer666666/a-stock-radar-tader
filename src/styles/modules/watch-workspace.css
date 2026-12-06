@@ -55,8 +55,6 @@ html .terminal-shell .ten-day-workspace .watch-stock-panel { display:flex; flex-
 }
 
 /* Fifteen combinations remain reachable within a bounded menu. */
-html .terminal-shell .strategy-quick-menu { width:min(380px,calc(100vw - 40px)); max-height:min(650px,calc(100vh - 120px)); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
-html .terminal-shell .strategy-quick-menu > strong { position:sticky; top:-10px; padding:10px 5px; background:var(--terminal-elevated); z-index:1; }
 html .terminal-shell .strategy-presets { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:stretch; gap:8px; }
 html .terminal-shell .strategy-presets > span { grid-column:1/-1; font-size: var(--fs-base); margin-bottom:3px; }
 html .terminal-shell .strategy-presets button { text-align:left; color:var(--terminal-text); padding:10px; background:var(--terminal-soft); border:1px solid var(--terminal-line); }

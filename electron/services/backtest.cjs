@@ -40,8 +40,6 @@ const EAST_QUOTE = "https://push2.eastmoney.com/api/qt";
 
 const EAST_HISTORY = "https://push2his.eastmoney.com/api/qt";
 
-const SEARCH_API = "https://searchapi.eastmoney.com/api/suggest/get";
-
 const marketSourceHealth = sharedMarketSourceHealth;
 
 // 策略引擎约 150KB，计算已在 worker 里做；主进程只在用到定义表时才加载（启动更快）。
@@ -3175,7 +3173,6 @@ module.exports = {
   THS_BASE,
   EAST_QUOTE,
   EAST_HISTORY,
-  SEARCH_API,
   marketSourceHealth,
   strategyDefinitionsCache,
   strategyDefinitions,

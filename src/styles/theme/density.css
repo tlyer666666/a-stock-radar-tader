@@ -103,17 +103,9 @@
 :root .terminal-shell .multi-compare-view .compare-cell .compare-essential-metric { overflow: visible; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
 :root .terminal-shell .multi-compare-view .compare-primary-value .up { color: var(--up); }
 :root .terminal-shell .multi-compare-view .compare-primary-value .down { color: var(--down); }
-:root .app-shell.terminal-shell .strategy-stock-row > span { flex-direction: row; align-items: center; gap: 6px; white-space: nowrap; }
-:root .app-shell.terminal-shell .strategy-stock-row .strategy-stock-name > b { flex-wrap: nowrap; font-size: var(--fs-xs); }
 :root .app-shell.terminal-shell .strategy-stock-row .strategy-stock-name > em,
 :root .app-shell.terminal-shell .strategy-stock-quote > small,
 :root .app-shell.terminal-shell .strategy-stock-score > em { display: none; }
-:root .app-shell.terminal-shell .strategy-stock-row .strategy-stock-row-actions { display: flex; flex-direction: row; flex-wrap: nowrap; gap: 4px; }
-:root .app-shell.terminal-shell .strategy-stock-row-actions button { min-height: 22px; height: 22px; padding: 1px 5px; line-height: 18px; white-space: nowrap; }
-:root .app-shell.terminal-shell .strategy-stock-action > small { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-:root .app-shell.terminal-shell .strategy-stock-action .no-risk { color: var(--ink-2); }
-:root .app-shell.terminal-shell .strategy-stock-action .has-risk { color: var(--warn); }
-:root .app-shell.terminal-shell .strategy-secondary-facts { display: block; margin: 6px 0; color: var(--ink-2); font-size: var(--fs-2xs); line-height: 1.6; white-space: normal; }
 :root .terminal-shell .strategy-stock-pagination { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; padding: 6px 8px; border-top: 1px solid var(--line-1); font-size: var(--fs-xs); }
 :root .terminal-shell .strategy-stock-pagination > span { margin-right: auto; color: var(--ink-2); }
 :root .terminal-shell .strategy-stock-pagination > button { min-height: 26px; font-size: var(--fs-xs); }
@@ -123,7 +115,6 @@ body[data-standalone-review] { margin: 0; min-width: 0; min-height: 0; padding: 
 body[data-standalone-review] #root { min-height: calc(100dvh - 24px); }
 
 /* Rule selection uses quote columns only; keep dates visible at compact widths. */
-:root .app-shell.terminal-shell .strategy-selection-only .strategy-stock-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* 涨停池表格铺满宽度（行业、涨停原因列自动加宽），表头「操作」与其他表头对齐。 */
 :root .terminal-shell .compact-limit-grid { width: auto; }
 :root .terminal-shell .limit-analysis-head > div:not(:has(button)) { display: flex; align-items: center; padding: 2px 7px; }
