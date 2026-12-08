@@ -115,7 +115,8 @@ test("prefers the most recently active sibling profile when multiple legacy dire
     const targetDir = path.join(root, "A股雷达");
     write(path.join(olderDir, "settings.json"), JSON.stringify({ marker: "older" }));
     write(path.join(newerDir, "settings.json"), JSON.stringify({ marker: "newer" }));
-    const past = new Date(Date.now() - 86_400_000);
+    const newerMtime = fs.statSync(path.join(newerDir, "settings.json")).mtimeMs;
+    const past = new Date(newerMtime - 86_400_000);
     fs.utimesSync(path.join(olderDir, "settings.json"), past, past);
 
     const result = migrateLegacyUserData({ userDataDir: targetDir });
@@ -194,8 +195,9 @@ test("migrates radar-store.sqlite together with -wal and -shm sidecar files and 
       write(path.join(older, "settings.json"), JSON.stringify({ marker: "older" }));
       write(path.join(newerWal, "settings.json"), JSON.stringify({ marker: "newer-via-wal" }));
       write(path.join(newerWal, "radar-store.sqlite-wal"), "fresh-wal-frame");
-      const past = new Date(Date.now() - 86_400_000);
-      const olderTime = new Date(Date.now() - 43_200_000);
+      const walMtime = fs.statSync(path.join(newerWal, "radar-store.sqlite-wal")).mtimeMs;
+      const past = new Date(walMtime - 86_400_000);
+      const olderTime = new Date(walMtime - 43_200_000);
       fs.utimesSync(path.join(newerWal, "settings.json"), past, past);
       fs.utimesSync(path.join(older, "settings.json"), olderTime, olderTime);
       const migrated = migrateLegacyUserData({ userDataDir: target });

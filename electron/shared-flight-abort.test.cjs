@@ -42,7 +42,8 @@ async function abandonThenAskAgain(start) {
   return { abandoned: await abandoned, again };
 }
 
-test("a caller arriving right after the last subscriber cancelled starts a fresh request instead of inheriting the cancellation", async () => {
+test("a caller arriving right after the last subscriber cancelled starts a fresh request instead of inheriting the cancellation", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-04T07:30:00.000Z") });
   const funds = slowTransport("<table><tbody><tr><td>1</td><td>半导体</td><td>1.20</td><td>3.5亿</td></tr></tbody></table>");
   const flow = createMarketFundFlow({ fetchText: funds.run });
   const flowRun = await abandonThenAskAgain(signal => flow.load({ scope: "industry", signal }));
@@ -97,8 +98,10 @@ test("a caller arriving right after the last subscriber cancelled starts a fresh
   const bondFeed = slowTransport({
     list: [{ bond_code: "123288", bond_name: "隆新转债", code: "301149", name: "隆华新材料", market_id: 35, stock_market_id: 33, sub_date: "2026-09-29", listing_date: "2026-10-19", expire_date: "2032-09-29" }]
   });
+  const convertibleNow = Date.parse("2026-12-04T07:30:00.000Z");
   const convertible = createConvertibleSource({
-    store: { read: () => ({ schema: 1, discoveredAt: new Date().toISOString(), bonds: [] }), write: () => {} },
+    now: () => convertibleNow,
+    store: { read: () => ({ schema: 1, discoveredAt: new Date(convertibleNow).toISOString(), bonds: [] }), write: () => {} },
     readFeed: signal => bondFeed.run("https://example.com/bonds", { signal }),
     readQuote: async (_market, code) => normalizeBondQuote(code, { items: { 5: code, 10: "131.5", 6: "130.9", 7: "130.2", 8: "132.6", 9: "130.1", 13: "9000", 19: "1200000", 199112: "0.5", 1968584: "2.1", name: "隆新转债", updateTime: "2026-12-04 15:00" } })
   });
@@ -107,7 +110,8 @@ test("a caller arriving right after the last subscriber cancelled starts a fresh
   assert.ok(convertibleRun.again.value?.members?.length >= 1, `convertible: ${convertibleRun.again.error?.name}`);
 });
 
-test("callers that overlap a live request still share it", async () => {
+test("callers that overlap a live request still share it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-04T07:30:00.000Z") });
   const reports = slowTransport({ result: { data: [{ SECURITY_CODE: "600519", SECURITY_NAME_ABBR: "贵州茅台", REPORTDATE: "2026-09-30 00:00:00", DATATYPE: "2026年 三季报", BASIC_EPS: 51.53 }] } });
   const fundamentals = createFundamentals({ fetchJson: reports.run });
   const leaving = new AbortController();

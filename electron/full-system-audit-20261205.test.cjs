@@ -458,7 +458,8 @@ test("daily-bar-store retains verified file stamp across write() and index-strea
   }
 });
 
-test("Tencent fallback uses /appstock/app/newfqkline/get with Referer and paginates >640 qfq bars", async () => {
+test("Tencent fallback uses /appstock/app/newfqkline/get with Referer and paginates >640 qfq bars", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-04T07:30:00Z") });
   const { loadServices } = require("../qa/service-fixture.cjs");
   const { createTrendMarketData } = require("./trend-screener-adapter.cjs");
   const makeDate = (daysAgo) => new Date(Date.now() - daysAgo * 86400_000).toISOString().slice(0, 10);

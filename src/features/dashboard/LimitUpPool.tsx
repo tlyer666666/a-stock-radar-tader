@@ -38,16 +38,40 @@ function buildLimitUpAiPrompt(item: LimitUpStock, dataDate?: string): string {
 /** 把实时封单合并进涨停池行：封单额、封单/流通、现价、涨幅用实时值；炸板时封单额为空（不是 0）。 */
 function withLiveSeal(item: LimitUpStock, live: LimitSealRecord | undefined): LimitUpStock {
   if (!live) return item;
+  const nextLatest = live.latest ?? item.latest;
+  const nextChangePct = live.changePct ?? item.changePct;
+  const nextSealedAmount = live.status === 'sealed' || live.status === 'contested' ? live.sealAmount : null;
+  const nextSealFloatRatio = live.status === 'sealed' || live.status === 'contested' ? live.sealFloatRatio : null;
+  if (
+    Object.is(item.latest, nextLatest)
+    && Object.is(item.changePct, nextChangePct)
+    && Object.is(item.sealedAmount, nextSealedAmount)
+    && Object.is(item.sealFloatRatio, nextSealFloatRatio)
+    && item.liveSealStatus === live.status
+    && item.liveSealLabel === live.statusLabel
+    && Object.is(item.liveSealChange1mPct, live.change1mPct)
+  ) {
+    return item;
+  }
   return {
     ...item,
-    latest: live.latest ?? item.latest,
-    changePct: live.changePct ?? item.changePct,
-    sealedAmount: live.status === 'sealed' || live.status === 'contested' ? live.sealAmount : null,
-    sealFloatRatio: live.status === 'sealed' || live.status === 'contested' ? live.sealFloatRatio : null,
+    latest: nextLatest,
+    changePct: nextChangePct,
+    sealedAmount: nextSealedAmount,
+    sealFloatRatio: nextSealFloatRatio,
     liveSealStatus: live.status,
     liveSealLabel: live.statusLabel,
     liveSealChange1mPct: live.change1mPct
   };
+}
+const limitAnalysisMemo = new WeakMap<LimitUpStock, ReturnType<typeof limitUpMarketAnalysis>>();
+function cachedLimitAnalysis(item: LimitUpStock) {
+  let hit = limitAnalysisMemo.get(item);
+  if (!hit) {
+    hit = limitUpMarketAnalysis(item);
+    limitAnalysisMemo.set(item, hit);
+  }
+  return hit;
 }
 const percent = (value: unknown, signed = false) => {
   const n = nullableNumber(value);
@@ -128,12 +152,23 @@ export default memo(function LimitUpPool({
   const grid = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const head = useRef<HTMLDivElement>(null);
+  const rowHeightRef = useRef(28);
   const [viewport, setViewport] = useState({top: 0, height: 480, rowHeight: 28});
   const measureViewport = useCallback(() => {
     const node = scroll.current;
     if (!node) return;
-    const box = { top: node.scrollTop, height: node.clientHeight, rowHeight: head.current?.getBoundingClientRect().height || 28 };
+    const measuredRowHeight = head.current?.getBoundingClientRect().height || 28;
+    rowHeightRef.current = measuredRowHeight;
+    const box = { top: node.scrollTop, height: node.clientHeight, rowHeight: measuredRowHeight };
     setViewport(previous => previous.top === box.top && previous.height === box.height && previous.rowHeight === box.rowHeight ? previous : box);
+  }, []);
+  const handleScroll = useCallback(() => {
+    const node = scroll.current;
+    if (!node) return;
+    const top = node.scrollTop;
+    const height = node.clientHeight;
+    const rowHeight = rowHeightRef.current;
+    setViewport(previous => previous.top === top && previous.height === height && previous.rowHeight === rowHeight ? previous : { top, height, rowHeight });
   }, []);
   const hasItems = items.length > 0;
   useLayoutEffect(() => {
@@ -154,7 +189,7 @@ export default memo(function LimitUpPool({
     diverged: filterLimitPoolSlice(items, 'diverged').length
   }), [items]);
   const slicedItems = useMemo(() => filterLimitPoolSlice(items, slice), [items, slice]);
-  const insights = useMemo(() => new Map(items.map(item => [item.code, limitUpMarketAnalysis(item)])), [items]);
+  const insights = useMemo(() => new Map(items.map(item => [item.code, cachedLimitAnalysis(item)])), [items]);
   const { filtered, visible } = useMemo(() => selectLimitUpRows(slicedItems, { query, sort, insights }), [slicedItems, query, sort, insights]);
   const columns = useMemo(() => LIMIT_COLUMNS.filter(column => preferences.visible.includes(column.key)), [preferences.visible]);
   const windowRows = limitPoolWindow(visible.length, viewport.top, viewport.height, viewport.rowHeight);
@@ -272,7 +307,7 @@ export default memo(function LimitUpPool({
       </div></details>
       {storageError && <small role="status">列设置未能保存，当前会话仍可使用。</small>}
     </div>
-    <div className="limit-grid-scroll" ref={scroll} onScroll={measureViewport}>
+    <div className="limit-grid-scroll" ref={scroll} onScroll={handleScroll}>
       <div className="limit-analysis-table compact-limit-grid" ref={grid} tabIndex={0} role="grid" aria-label="涨停池表格：方向键选择，回车打开个股复盘" aria-rowcount={filtered.length + 1} aria-colcount={columns.length + 1} aria-activedescendant={selected && mountedSelection ? `${rowPrefix}-${selected.code}` : undefined} style={{ minWidth }} onKeyDown={event => {
         if (event.target !== event.currentTarget || !visible.length) return;
         const index = mountedSelection ? selectedIndex : Math.min(visible.length - 1, Math.floor(viewport.top / viewport.rowHeight));

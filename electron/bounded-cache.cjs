@@ -7,13 +7,14 @@ const { createHash } = require('node:crypto');
 // Accounting and expiry are snapshots taken by set(), not process RSS. Replace
 // an entry via set() when its value settles or its expiry metadata changes.
 class BoundedCache extends Map {
-  constructor({ maxEntries = 128, maxBytes = Infinity, maxEntryBytes = maxBytes, staleTtlMs = 0, now = Date.now } = {}) {
+  constructor({ maxEntries = 128, maxBytes = Infinity, maxEntryBytes = maxBytes, staleTtlMs = 0, now = Date.now, estimateBytes = null } = {}) {
     super();
     this.maxEntries = Math.max(1, Math.floor(Number(maxEntries) || 128));
     this.maxBytes = Math.max(0, Number(maxBytes) || 0);
     this.maxEntryBytes = Math.min(this.maxBytes, Math.max(0, Number(maxEntryBytes) || 0));
     this.staleTtlMs = Math.max(0, Number(staleTtlMs) || 0);
     this.now = now;
+    this.estimateBytes = typeof estimateBytes === 'function' ? estimateBytes : null;
     this.entryBytes = new Map();
     this.valueByteMemo = new WeakMap();
     this.accountedBytes = 0;
@@ -58,28 +59,32 @@ class BoundedCache extends Map {
   set(key, value) {
     this.delete(key);
     let bytes = 0;
-    if (!value?.promise) {
+    if (!value?.promise && (Number.isFinite(this.maxBytes) || Number.isFinite(this.maxEntryBytes))) {
       try {
-        const wrappedPayload = value !== null
-          && typeof value === 'object'
-          && Object.hasOwn(value, 'value')
-          && Object.hasOwn(value, 'expiresAt')
-          && typeof value.toJSON !== 'function'
-          && value.value !== null
-          && typeof value.value === 'object'
-          && Object.isFrozen(value.value)
-          ? value.value
-          : null;
-        if (wrappedPayload) {
-          let payloadBytes = this.valueByteMemo.get(wrappedPayload);
-          if (payloadBytes === undefined) {
-            payloadBytes = Buffer.byteLength(JSON.stringify(wrappedPayload), 'utf8');
-            this.valueByteMemo.set(wrappedPayload, payloadBytes);
-          }
-          const envelopeBytes = Buffer.byteLength(JSON.stringify([key, { ...value, value: 0 }]), 'utf8');
-          bytes = envelopeBytes - 1 + payloadBytes;
+        if (this.estimateBytes) {
+          bytes = Math.max(0, Math.trunc(Number(this.estimateBytes(key, value)) || 0));
         } else {
-          bytes = Buffer.byteLength(JSON.stringify([key, value]), 'utf8');
+          const wrappedPayload = value !== null
+            && typeof value === 'object'
+            && Object.hasOwn(value, 'value')
+            && Object.hasOwn(value, 'expiresAt')
+            && typeof value.toJSON !== 'function'
+            && value.value !== null
+            && typeof value.value === 'object'
+            && Object.isFrozen(value.value)
+            ? value.value
+            : null;
+          if (wrappedPayload) {
+            let payloadBytes = this.valueByteMemo.get(wrappedPayload);
+            if (payloadBytes === undefined) {
+              payloadBytes = Buffer.byteLength(JSON.stringify(wrappedPayload), 'utf8');
+              this.valueByteMemo.set(wrappedPayload, payloadBytes);
+            }
+            const envelopeBytes = Buffer.byteLength(JSON.stringify([key, { ...value, value: 0 }]), 'utf8');
+            bytes = envelopeBytes - 1 + payloadBytes;
+          } else {
+            bytes = Buffer.byteLength(JSON.stringify([key, value]), 'utf8');
+          }
         }
       }
       catch {

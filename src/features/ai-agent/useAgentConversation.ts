@@ -367,22 +367,53 @@ export function useAgentConversation(
         }
       } finally { inFlight = false; }
     });
+    let rafId: number | null = null;
+    let pendingTokenText: string | null = null;
+    const flushToken = () => {
+      rafId = null;
+      if (stopped || pendingTokenText === null) return;
+      const text = pendingTokenText;
+      pendingTokenText = null;
+      const prev = currentRun.current;
+      if (!prev || prev.runId !== runId || prev.status !== "running") return;
+      if (prev.streamText !== text) setRun({ ...prev, streamText: text });
+    };
+    const cancelPendingToken = () => {
+      if (rafId !== null && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(rafId);
+      }
+      rafId = null;
+      pendingTokenText = null;
+    };
     const unsubscribeStream = typeof window !== "undefined" && window.stockApi?.ai?.onStream
       ? window.stockApi.ai.onStream(event => {
           if (!ownsRun() || event.channel !== "agent" || event.runId !== runId) return;
           const prev = currentRun.current;
           if (!prev || prev.runId !== runId || prev.status !== "running") return;
           if (event.phase === "step" && Array.isArray(event.steps)) {
-            setRun({ ...prev, steps: event.steps });
+            if (pendingTokenText !== null) {
+              const latestText = pendingTokenText;
+              cancelPendingToken();
+              setRun({ ...prev, streamText: latestText, steps: event.steps });
+            } else {
+              setRun({ ...prev, steps: event.steps });
+            }
           } else if (event.phase === "token" && typeof event.text === "string" && event.text) {
-            setRun({ ...prev, streamText: event.text });
+            pendingTokenText = event.text;
+            if (rafId === null) {
+              if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+                rafId = window.requestAnimationFrame(flushToken);
+              } else {
+                flushToken();
+              }
+            }
           }
         })
       : undefined;
     // Active AI run progress continues polling briefly while minimized so completed replies are ready on return.
     timer = window.setInterval(() => { void tick(); }, POLL_MS);
     void tick();
-    return () => { stopped = true; window.clearInterval(timer); unsubscribeStream?.(); };
+    return () => { stopped = true; cancelPendingToken(); window.clearInterval(timer); unsubscribeStream?.(); };
     // run's progress fields may change without replacing the polling owner.
   }, [api, run?.runId, run?.status, sending, isCurrent, refreshState, setRun]);
 

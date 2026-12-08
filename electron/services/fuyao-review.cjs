@@ -92,6 +92,7 @@ async function getFuyaoReviewSnapshot(options = {}) {
       if (["limitUp", "limitBreak", "limitDown"].includes(name) && isPreOpenEmptyPool(result.reason)) { value[name] = { rows: [], total: 0, fetchedAt: "" }; return; }
       const reason = String(result.reason?.message || result.reason).slice(0, 80);
       const last = fuyaoLastGood.get(name);
+      if (last && last.date !== clock.date) fuyaoLastGood.delete(name);
       if (anySucceeded && last && last.date === clock.date && last.live === live) { value[name] = last.value; warnings.push(`${labels[name]}本次刷新失败，沿用 ${last.hhmm} 的数据（${reason}）`); return; }
       value[name] = null; warnings.push(`${labels[name]}暂不可用：${reason}`);
     });

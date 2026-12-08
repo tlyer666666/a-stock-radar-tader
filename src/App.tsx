@@ -61,9 +61,7 @@ import { useAutoBackup } from "./features/backup/backupClient";
 import { NoteReminderStack } from "./features/notes/NoteReminderStack";
 import { WorkspaceErrorBoundary } from "./components/AppErrorBoundary";
 import { MemoWorkspaceNavigation as WorkspaceNavigation } from "./components/WorkspaceNavigation";
-import { QuickMonitorModal } from "./components/QuickMonitorModal";
 import type { StockMonitorConfig } from "./stockMonitorRules";
-import { MasterPasswordUnlockModal } from "./components/MasterPasswordUnlockModal";
 import { useReportHsgtOverlay } from "./features/hsgt/overlayContext";
 import { applySavedVisualPreferences, applyUiScale, normalizeSettingsCategory, normalizeUiScale, stepUiScale, UI_SCALE_STORAGE_KEY } from "./domain/visualPreferences";
 import { initialSettings, normalizeSettings } from "./domain/settings";
@@ -101,6 +99,8 @@ export const closeAllPaperTradesAction = (
 
 const LazyNewsView = lazy(() => import("./features/information/NewsView").then(module => ({ default: module.NewsView })));
 const QuickPaletteModal = lazy(() => import("./components/terminal/QuickPaletteModal"));
+const LazyQuickMonitorModal = lazy(() => import("./components/QuickMonitorModal").then(module => ({ default: module.QuickMonitorModal })));
+const LazyMasterPasswordUnlockModal = lazy(() => import("./components/MasterPasswordUnlockModal").then(module => ({ default: module.MasterPasswordUnlockModal })));
 const LazyFavoritesView = lazy(() => import("./features/collections/CollectionViews").then(module => ({ default: module.FavoritesView })));
 const LazyWatchlistView = lazy(() => import("./features/collections/CollectionViews").then(module => ({ default: module.WatchlistView })));
 
@@ -1164,32 +1164,40 @@ function App() {
         />
       </WorkspaceErrorBoundary>
       <ConfirmDialog request={confirmRequest} onResolve={resolveConfirm} />
-      <QuickMonitorModal
-        stock={quickMonitorTarget}
-        config={quickMonitorTarget ? stockMonitors.configs[quickMonitorTarget.code] : undefined}
-        onSave={async (security, next) => {
-          const ok = stockMonitors.save(security.code, next);
-          if (ok && !favoriteCodes.has(security.code) && !holdings.some(h => h.code === security.code)) {
-            await addFavoriteSecurity(security);
-          }
-          if (ok) showToast(`已更新 ${security.name} 盯盘条件`);
-          return ok;
-        }}
-        onClose={() => setQuickMonitorTarget(null)}
-      />
-      <MasterPasswordUnlockModal
-        open={masterLocked}
-        onUnlocked={() => {
-          setMasterLocked(false);
-          void Promise.resolve().then(() => window.stockApi?.resetMarketSourceHealth?.()).catch(() => undefined);
-          void refreshSettings();
-          reconnectRefreshRef.current?.();
-          if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
-            window.dispatchEvent(new CustomEvent("a-stock-radar:master-unlocked"));
-          }
-          showToast("密钥库已解锁");
-        }}
-      />
+      {quickMonitorTarget && (
+        <Suspense fallback={null}>
+          <LazyQuickMonitorModal
+            stock={quickMonitorTarget}
+            config={stockMonitors.configs[quickMonitorTarget.code]}
+            onSave={async (security, next) => {
+              const ok = stockMonitors.save(security.code, next);
+              if (ok && !favoriteCodes.has(security.code) && !holdings.some(h => h.code === security.code)) {
+                await addFavoriteSecurity(security);
+              }
+              if (ok) showToast(`已更新 ${security.name} 盯盘条件`);
+              return ok;
+            }}
+            onClose={() => setQuickMonitorTarget(null)}
+          />
+        </Suspense>
+      )}
+      {masterLocked && (
+        <Suspense fallback={null}>
+          <LazyMasterPasswordUnlockModal
+            open={masterLocked}
+            onUnlocked={() => {
+              setMasterLocked(false);
+              void Promise.resolve().then(() => window.stockApi?.resetMarketSourceHealth?.()).catch(() => undefined);
+              void refreshSettings();
+              reconnectRefreshRef.current?.();
+              if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+                window.dispatchEvent(new CustomEvent("a-stock-radar:master-unlocked"));
+              }
+              showToast("密钥库已解锁");
+            }}
+          />
+        </Suspense>
+      )}
       {paletteOpen && (
         <Suspense fallback={null}>
           <QuickPaletteModal

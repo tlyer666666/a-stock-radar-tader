@@ -888,10 +888,15 @@ test('strategy scan reads only completed candidate histories and runs pure selec
   const adapterOverride = { createTrendMarketData: () => ({ fetchBenchmark: async () => { calls.push('000985'); return rows; }, fetchHistory: async security => { calls.push(security.code); return { rows, source: 'fixture-raw' }; },
     prepareHistories: async () => ({ requested: 0, received: 0 }),
     fetchUniversePage: async ({ filter }) => filter === 'm:1+t:2' ? { total: 2, rows: [{ code: '600001', name: '选股样本', secid: '1.600001', industry: '电子' }, { code: '600002', name: 'ST样本', secid: '1.600002', industry: '电子' }] } : { total: 0, rows: [] } }) };
+  const selectionNow = Date.parse('2026-10-21T02:00:00Z');
+  class SelectionPinnedDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [selectionNow])); }
+    static now() { return selectionNow; }
+  }
   const selectionService = require('./strategy-selection-service.cjs');
-  const api = loadServices(append, { historyCalls: calls, fixtureRows: rows }, {
+  const api = loadServices(append, { Date: SelectionPinnedDate, historyCalls: calls, fixtureRows: rows }, {
     './trend-screener-adapter.cjs': adapterOverride,
-    './strategy-selection-service.cjs': { ...selectionService, createStrategySelectionService: deps => selectionService.createStrategySelectionService({ ...deps, now: () => new Date('2026-10-21T02:00:00Z') }) }
+    './strategy-selection-service.cjs': { ...selectionService, createStrategySelectionService: deps => selectionService.createStrategySelectionService({ ...deps, now: () => new Date(selectionNow) }) }
   });
   try {
     // 夹具是横盘后的首板，只命中（已下线的）低位首板等规则：按 id 明确指定完整策略库来检查选股流程。

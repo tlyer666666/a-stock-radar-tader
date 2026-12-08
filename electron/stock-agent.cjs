@@ -210,7 +210,9 @@ const FIXED_KEYS = ["question", "focus", "skills", "instruction", "remainingRoun
 const TOP_TOOL_ARRAY_KEYS = new Set(["initialData", "toolResults"]);
 const TAIL_SLICE_ARRAY_KEYS = new Set(["bars", "rows", "history", "daily", "weekly", "monthly", "points"]);
 function fitJson(value, limit = 16000) {
-  if (isRecord(value) && Object.keys(value).some(key => FIXED_KEYS.includes(key)) && JSON.stringify(value).length > limit) {
+  let text = JSON.stringify(value);
+  if (!text || text.length <= limit) return text;
+  if (isRecord(value) && Object.keys(value).some(key => FIXED_KEYS.includes(key))) {
     const fixed = Object.fromEntries(Object.entries(value).filter(([key]) => FIXED_KEYS.includes(key)));
     const rest = Object.fromEntries(Object.entries(value).filter(([key]) => !FIXED_KEYS.includes(key)));
     const budget = Math.max(2000, limit - JSON.stringify(fixed).length - 20);
@@ -219,7 +221,6 @@ function fitJson(value, limit = 16000) {
     catch { return JSON.stringify({ ...fixed, data: packed }); }
   }
   let data = value;
-  let text = JSON.stringify(data);
   for (const [keep, strCap, topToolCap] of [[40, 120, 48], [24, 120, 36], [12, 100, 28], [8, 80, 24], [5, 60, 22], [3, 45, 20]]) {
     if (text.length <= limit) return text;
     const shrink = (item, parentKey = "") => {
@@ -551,15 +552,6 @@ async function runAgentTurn({ ai, tools, history = [], question, focus = null, p
     const names = [...new Set(prefetchCalls.map(call => toolName(call.tool)))].join("、");
     initialData = packResults(await execute(`按「${intent.label}」先读取${focus ? focus.name : !focus && marketIntent ? "大盘与外围" : ""}${activePrefetchSkills.length ? `（按${activePrefetchSkills.map(skill => `「${skill.name}」`).join("")}）` : ""}的${names}`, prefetchCalls, "prefetch"));
   }
-  const turns = history.filter(item => item && (item.role === "user" || item.role === "assistant") && String(item.content || "").trim())
-    .slice(-(HISTORY_TURNS * 2))
-    .map(item => ({ role: item.role, content: clip(item.content, item.role === "assistant" ? 1200 : 600) }));
-  const messages = [...turns, { role: "user", content: fitJson({ question: clip(question, MAX_QUESTION), ...(focus ? { focus } : {}),
-    ...(cleanContext ? { userContext: cleanContext } : {}),
-    ...(adviceHistory ? { adviceHistory } : {}),
-    ...(initialData ? { initialData } : {}),
-    instruction: "只回答 question 本身问的内容；initialData 是备查素材，只引用和这个问题直接相关的部分，不要逐项罗列，也不要沿用历史回答的报告格式。",
-    remainingRounds: MAX_TOOL_ROUNDS }, mode === "roundtable" ? 30000 : mode === "deep" ? 24000 : 18000) }];
   const effectiveContextChars = Number.isFinite(Number(maxContextChars)) && Number(maxContextChars) > 0
     ? Number(maxContextChars)
     : MAX_CONTEXT_CHARS;
@@ -666,6 +658,16 @@ async function runAgentTurn({ ai, tools, history = [], question, focus = null, p
       return finish(multiFinal);
     }
   }
+
+  const turns = history.filter(item => item && (item.role === "user" || item.role === "assistant") && String(item.content || "").trim())
+    .slice(-(HISTORY_TURNS * 2))
+    .map(item => ({ role: item.role, content: clip(item.content, item.role === "assistant" ? 1200 : 600) }));
+  const messages = [...turns, { role: "user", content: fitJson({ question: clip(question, MAX_QUESTION), ...(focus ? { focus } : {}),
+    ...(cleanContext ? { userContext: cleanContext } : {}),
+    ...(adviceHistory ? { adviceHistory } : {}),
+    ...(initialData ? { initialData } : {}),
+    instruction: "只回答 question 本身问的内容；initialData 是备查素材，只引用和这个问题直接相关的部分，不要逐项罗列，也不要沿用历史回答的报告格式。",
+    remainingRounds: MAX_TOOL_ROUNDS }, mode === "roundtable" ? 30000 : mode === "deep" ? 24000 : 18000) }];
 
   let salvagedPlainMarkdown = "";
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
@@ -962,7 +964,7 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
         if (timer && typeof timer.unref === "function") timer.unref();
       }, { flush, close });
     })();
-    controller.signal.addEventListener("abort", () => streamPump.close(false), { once: true });
+    signal.addEventListener("abort", () => streamPump.close(false), { once: true });
     // 单轮对话 12 分钟预算：推理模型多轮工具调用的上限。不传 timeoutMs 会继承 selection 的 25 分钟——
     // 那是给全市场日线库首建设计的，聊天轮次顶到那个死线时用户已付了 20 多分钟 token，且文案指引无意义。
     const task = runtime.run("selection", run.id, { signal, timeoutMs: 12 * 60_000 }, () => {

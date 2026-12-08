@@ -615,16 +615,33 @@ async function quoteFederation(security, core, settings) {
           )
     );
   } else if (requestedThs && !String(settings.refreshToken || "").trim()) {
-    // 同花顺免费行情本轮没有成功（主源已由东方财富/腾讯接力）：再试一次，把真实状态展示出来。
-    secondaryPromise = timedQuoteSource(
-      () => trackedThsFreeQuote(security),
-      {
-        id: "ths",
-        name: "同花顺免费行情",
-        kind: "同花顺官方网页行情 · 免费",
-        role: "主数据源"
-      }
-    );
+    // 同花顺免费行情本轮没有成功（主源已由东方财富/腾讯接力）：若当次链路已试过 ths_free 则直接复用其失败诊断，避免再阻塞一次超时并翻倍熔断计数。
+    const priorThsAttempt = Array.isArray(core.attempts)
+      ? core.attempts.find(item => item?.id === "ths_free" && item.ok === false)
+      : null;
+    secondaryPromise = priorThsAttempt
+      ? Promise.resolve({
+          id: "ths",
+          name: "同花顺免费行情",
+          kind: "同花顺官方网页行情 · 免费",
+          role: "主数据源",
+          enabled: true,
+          ok: false,
+          realtime: true,
+          latencyMs: Number.isFinite(priorThsAttempt.latencyMs) ? priorThsAttempt.latencyMs : null,
+          message: priorThsAttempt.skipped
+            ? "连续失败，正在等待自动重试"
+            : (priorThsAttempt.error === "AbortError" ? "请求超时" : String(priorThsAttempt.error || "请求失败"))
+        })
+      : timedQuoteSource(
+          () => trackedThsFreeQuote(security),
+          {
+            id: "ths",
+            name: "同花顺免费行情",
+            kind: "同花顺官方网页行情 · 免费",
+            role: "主数据源"
+          }
+        );
   } else if (settings.refreshToken) {
     secondaryPromise = timedQuoteSource(
       () => thsQuote(security, settings),

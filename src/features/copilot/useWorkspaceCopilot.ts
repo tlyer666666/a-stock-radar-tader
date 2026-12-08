@@ -143,6 +143,7 @@ export function useWorkspaceCopilot({
     items: monitorItems,
     live,
     refreshSeconds: Number(settings.quoteRefreshSeconds) || 5,
+    trackRefreshing: view === "favorites",
     onAlert: alert => {
       const msg = `${alert.name}（${alert.code}）：${alert.detail}`;
       showToast(msg);

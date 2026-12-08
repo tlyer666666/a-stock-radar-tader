@@ -599,6 +599,7 @@ function createSectorExplorer({ fetchHtml = defaultFetchHtml, loadIndustryQuotes
             if (disposal)
                 return disposal;
             disposed = true;
+            latestQuotes = null;
             for (const controller of controllers)
                 controller.abort(abortError());
             pump();

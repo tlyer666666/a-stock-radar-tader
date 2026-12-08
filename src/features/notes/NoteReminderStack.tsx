@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { ArrowDownUp, BellRing, Bot, Check, Crosshair, Loader2, MessageSquareText, Star, X } from "lucide-react";
 import { formatRemind, mentionedStockCodes, type Note, type NoteCondition, type NoteStock } from "./notesModel";
-import { AgentMarkdown } from "../ai-agent/AnswerMarkdown";
 import { stanceTone } from "../ai-agent/agentModel";
 import { openAgentConversation } from "../ai-agent/useAgentConversation";
 import { inferAssetType } from "../../domain/securityIdentifiers";
 import type { NotesApi } from "./useNotes";
+
+const LazyAgentMarkdown = lazy(() => import("../ai-agent/AnswerMarkdown").then(m => ({ default: m.AgentMarkdown })));
 
 export const securityOf = (stock: NoteStock): Security => ({ code: stock.code, name: stock.name, secid: stock.secid, assetType: inferAssetType(stock.code) });
 
@@ -45,7 +46,7 @@ export function AiResult({ note, api, now, compact = false, onOpenStock }: { not
         )}
       </p>
     )}
-    {ai.status === "done" && <div className={open ? "notes-ai-body" : "notes-ai-body clipped"}><AgentMarkdown text={ai.answer} /></div>}
+    {ai.status === "done" && <div className={open ? "notes-ai-body" : "notes-ai-body clipped"}><Suspense fallback={<div>{ai.answer}</div>}><LazyAgentMarkdown text={ai.answer} /></Suspense></div>}
   </div>;
 }
 

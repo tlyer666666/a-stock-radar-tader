@@ -26,11 +26,16 @@ function validIndex(value) {
 function createStockIndustryIndex({ listIndustries, loadMembers, store = null, now = () => Date.now(), maxAgeMs = DAY_MS, concurrency = 3,
   minIndustries = 40, minStocks = 2000 } = {}) {
   let state = null;
-  try { const stored = store?.read?.(); if (validIndex(stored)) state = stored; } catch { state = null; }
+  let hydrated = false;
+  const hydrate = () => {
+    if (hydrated) return;
+    hydrated = true;
+    try { const stored = store?.read?.(); if (validIndex(stored)) state = stored; } catch { state = null; }
+  };
   const runtime = createServiceRuntime({ jobOptions: { maxActive: 1, maxQueued: 0 } });
   let lastFailureAt = -Infinity;
 
-  const fresh = () => state && now() - Number(state.builtAt) < maxAgeMs;
+  const fresh = () => { hydrate(); return state && now() - Number(state.builtAt) < maxAgeMs; };
 
   async function build({ signal, track }) {
     const industries = (await track(() => listIndustries({ signal, track })) || [])
@@ -61,6 +66,7 @@ function createStockIndustryIndex({ listIndustries, loadMembers, store = null, n
     if (ok !== industries.length || ok < minIndustries || stocks < minStocks) throw new Error(`同花顺行业成分不完整（${ok}/${industries.length} 个行业、${stocks} 只股票）`);
     const next = { builtAt: now(), source: "同花顺行业板块成分（扶摇）", industryCount: ok, industries: map };
     state = next;
+    hydrated = true;
     try { store?.write?.(next); } catch { /* 本机保存失败不影响本次使用 */ }
     return next;
   }
@@ -86,10 +92,11 @@ function createStockIndustryIndex({ listIndustries, loadMembers, store = null, n
   }
 
   function lookup(code) {
+    hydrate();
     return state?.industries?.[String(code || "")] || "";
   }
 
-  return { ensure, lookup, shutdown: reason => runtime.shutdown(reason), status: () => state ? { builtAt: state.builtAt, source: state.source, stocks: Object.keys(state.industries).length } : null };
+  return { ensure, lookup, shutdown: reason => runtime.shutdown(reason), status: () => { hydrate(); return state ? { builtAt: state.builtAt, source: state.source, stocks: Object.keys(state.industries).length } : null; } };
 }
 
 module.exports = { createStockIndustryIndex, knownIndustry };

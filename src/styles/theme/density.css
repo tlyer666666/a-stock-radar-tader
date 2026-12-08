@@ -58,7 +58,7 @@
 }
 :root .terminal-shell .holdings-table .tr:not(.th) {
   content-visibility: auto;
-  contain-intrinsic-size: auto 76px;
+  contain-intrinsic-size: auto var(--terminal-row-h);
 }
 :root .terminal-shell .limit-analysis-row > div { min-width: 0; padding: 2px 7px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 :root .terminal-shell .limit-analysis-row > .num { text-align: right; }

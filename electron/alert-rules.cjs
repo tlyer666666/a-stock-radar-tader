@@ -34,7 +34,12 @@ const cnParts = ms => { const d = new Date(ms + 8 * 3600_000); return { date: d.
 // ---------- 指标（纯函数，输入升序的已收盘日线） ----------
 
 const ema = (values, period) => { const k = 2 / (period + 1); const out = []; let prev = null; for (const value of values) { prev = prev === null ? value : value * k + prev * (1 - k); out.push(prev); } return out; };
-const sma = (values, period) => values.map((_, index) => index + 1 < period ? null : values.slice(index + 1 - period, index + 1).reduce((a, b) => a + b, 0) / period);
+const smaAt = (values, index, period) => {
+  if (index + 1 < period) return null;
+  let sum = 0;
+  for (let i = index + 1 - period; i <= index; i += 1) sum += values[i];
+  return sum / period;
+};
 
 /** Wilder RSI：先用前 period 个涨跌幅的简单均值起算，再按 (avg×(period−1)+当前)/period 递推。预热期为 null。 */
 function rsi(closes, period) {
@@ -102,7 +107,8 @@ const crossDown = (prev, current, threshold) => prev !== null && current !== nul
  * 对一只股票评估一条指标规则。rows：已收盘日线（升序）。
  * 返回 { status: "triggered" | "not_triggered" | "degraded", detail, observed, date }。
  */
-function evaluateIndicator(rule, rows) {
+function normalizeEvalBars(rows) {
+  if (Array.isArray(rows) && rows._normalizedAlertBars === true) return rows;
   const byDate = new Map();
   for (const row of Array.isArray(rows) ? rows : []) {
     const date = String(row?.date || "").slice(0, 10);
@@ -110,22 +116,29 @@ function evaluateIndicator(rule, rows) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || close === null || close <= 0 || high === null || high <= 0 || low === null || low <= 0) continue;
     byDate.set(date, { date, close, high, low });
   }
-  const bars = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const bars = [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  Object.defineProperty(bars, "_normalizedAlertBars", { value: true, enumerable: false });
+  return bars;
+}
+
+function evaluateIndicator(rule, rows) {
+  const bars = normalizeEvalBars(rows);
   const need = requiredBars(rule);
   if (bars.length < need) return { status: "degraded", detail: `日线只有 ${bars.length} 根，至少需要 ${need} 根`, observed: null, date: bars.at(-1)?.date || "" };
-  const closes = bars.map(row => row.close);
   const last = bars.length - 1;
   const p = rule.params;
   const dir = p.direction;
   const date = bars[last].date;
   const fmt = value => Number(value.toFixed(2));
   if (rule.type === "ma_cross") {
-    const ma = sma(closes, p.window);
-    const prev = closes[last - 1] - ma[last - 1], current = closes[last] - ma[last];
+    const closes = bars.map(row => row.close);
+    const maPrev = smaAt(closes, last - 1, p.window), maCur = smaAt(closes, last, p.window);
+    const prev = closes[last - 1] - maPrev, current = closes[last] - maCur;
     const hit = dir === "above" ? crossUp(prev, current, 0) : crossDown(prev, current, 0);
     return { status: hit ? "triggered" : "not_triggered", observed: fmt(closes[last]), date,
-      detail: `收盘 ${fmt(closes[last])}${hit ? (dir === "above" ? " 上穿 " : " 跌破 ") : "，"}${p.window} 日线 ${fmt(ma[last])}` };
+      detail: `收盘 ${fmt(closes[last])}${hit ? (dir === "above" ? " 上穿 " : " 跌破 ") : "，"}${p.window} 日线 ${fmt(maCur)}` };
   }
+  const closes = bars.map(row => row.close);
   if (rule.type === "rsi") {
     const series = rsi(closes, p.period);
     const hit = dir === "above" ? crossUp(series[last - 1], series[last], p.threshold) : crossDown(series[last - 1], series[last], p.threshold);
@@ -373,12 +386,18 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
       const rules = snapshot.rules.filter(rule => dryRuleId ? rule.id === dryRuleId : rule.enabled && (!onlyMarket || rule.type === "market_light"));
       const at = now();
       const iso = new Date(at).toISOString();
+      const maxRequired = Math.min(400, Math.max(80, ...rules.map(rule => requiredBars(rule) + 15)));
       const barCache = new Map();
       const barsOf = async target => {
-        if (!barCache.has(target.code)) barCache.set(target.code, Promise.resolve().then(() => loadBars(target, { signal: runSignal })).then(closedBars, error => { if (isAbortError(error, runSignal)) throw error; return null; }));
+        if (!barCache.has(target.code)) {
+          barCache.set(target.code, Promise.resolve()
+            .then(() => loadBars(target, { signal: runSignal, limit: maxRequired }))
+            .then(rows => normalizeEvalBars(closedBars(rows)), error => { if (isAbortError(error, runSignal)) throw error; return null; }));
+        }
         return barCache.get(target.code);
       };
       let targets = null;
+      let transientFailure = false;
       const results = [];
       const notices = [];
       for (const rule of rules) {
@@ -386,7 +405,7 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
         if (rule.type === "market_light") {
           let light = null;
           try { light = marketLight(await loadBoard({ signal: runSignal })); } catch (error) { if (isAbortError(error, runSignal)) throw error; light = null; }
-          if (!light) { results.push({ ruleId: rule.id, target: "大盘", code: "", status: "degraded", detail: "大盘数据没取到" }); continue; }
+          if (!light) { transientFailure = true; results.push({ ruleId: rule.id, target: "大盘", code: "", status: "degraded", detail: "大盘数据没取到" }); continue; }
           const hit = rule.params.statuses.includes(light.status);
           // 行情没带交易日时用北京时间的今天，保证「同一天只记一次」的去重始终生效。
           results.push({ ruleId: rule.id, target: "大盘", code: "", status: hit ? "triggered" : "not_triggered", detail: `${light.label}（${light.score} 分）：${light.detail}${light.partial ? "（数据不全）" : ""}`, observed: light.score, date: light.tradingDate || cnParts(at).date });
@@ -409,6 +428,7 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
           for (let index = 0; index < chunk.length; index += 1) {
             const target = chunk[index];
             const rows = rowsList[index];
+            if (rows === null) transientFailure = true;
             const outcome = rows === null ? { status: "degraded", detail: "日线没取到", observed: null, date: "" } : evaluateIndicator(rule, rows);
             results.push({ ruleId: rule.id, target: target.name || target.code, code: target.code, ...outcome });
           }
@@ -443,8 +463,8 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
           state.history.unshift(entry); // 数据不足每天每只只记一次（按北京日期去重）
         }
       }
-      // 只有确实评出过结果（或根本没有启用规则）才算「今天评估过」；全部降级时不算，调度稍后会重试。
-      const anyEvaluated = results.length === 0 || results.some(item => item.status !== "degraded");
+      // 只有确实评出过结果（或根本没有启用规则，或所有降级均为名单为空/新股样本不足等非网络瞬时原因）才算「今天评估过」；网络取数全部降级时不记，稍后重试。
+      const anyEvaluated = results.length === 0 || results.some(item => item.status !== "degraded") || !transientFailure;
       if (!onlyMarket && anyEvaluated) state.lastRunAt = iso;
       save(state);
       if (notices.length) {

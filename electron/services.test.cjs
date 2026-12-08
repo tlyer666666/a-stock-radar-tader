@@ -1273,7 +1273,8 @@ test("verified runBacktest returns only the safe strategy profile whitelist", as
   assert.ok(requestedUrls.every((url) => url.includes("push2his.eastmoney.com/") || url.includes("d.10jqka.com.cn/")), "only THS (primary) and the Eastmoney emergency source are requested");
 });
 
-test("portfolio backtest service keeps a no-signal basket as an all-cash diagnostic", async () => {
+test("portfolio backtest service keeps a no-signal basket as an all-cash diagnostic", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-22T07:30:00Z") });
   const rows = Array.from({ length: 150 }, (_, index) => {
     const date = new Date(Date.UTC(2025, 0, 1 + index));
     const close = 10 + index * 0.001;
@@ -1390,7 +1391,8 @@ test("portfolio amount strategies use the verified fallback only when enabled", 
   assert.equal(result.metrics.totalSignals, 0);
 });
 
-test("strategy-derived portfolio is labeled separately from a manual basket", async () => {
+test("strategy-derived portfolio is labeled separately from a manual basket", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-22T07:30:00Z") });
   const rows = Array.from({ length: 150 }, (_, index) => ({
     date: new Date(Date.UTC(2025, 0, 1 + index)).toISOString().slice(0, 10),
     open: 10,
@@ -1563,7 +1565,8 @@ test("回测余量：15:10 前多取 1 根，收盘后与非交易日为 0", () 
   assert.equal(at("2026-10-25T10:00:00+08:00"), 0, "周日不取余量");
 });
 
-test("portfolio service accepts one stock and fixes the return window at 120 bars with warmup", async () => {
+test("portfolio service accepts one stock and fixes the return window at 120 bars with warmup", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-22T07:30:00Z") });
   const rows = Array.from({ length: 340 }, (_, index) => {
     const date = new Date(Date.UTC(2025, 0, 1 + index));
     return {
@@ -1608,7 +1611,8 @@ test("portfolio service accepts one stock and fixes the return window at 120 bar
   assert.deepEqual(requestedBars, [200 + allowance, 200 + allowance]);
 });
 
-test("portfolio service lists a strategy-hit stock by signal date even when entry is rejected", async () => {
+test("portfolio service lists a strategy-hit stock by signal date even when entry is rejected", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-22T07:30:00Z") });
   const stockRows = Array.from({ length: 320 }, (_, index) => {
     const date = new Date(Date.UTC(2025, 0, 1 + index));
     let open = 10;

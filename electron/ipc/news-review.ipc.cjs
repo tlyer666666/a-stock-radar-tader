@@ -8,6 +8,8 @@ function registerNewsReviewIpc({
   normalizeWatchlist,
   usableHoldings,
   usableWatchlist,
+  loadStoredHoldings = null,
+  loadStoredWatchlist = null,
   settingsForService,
   getSectorStrengthBoard,
   getNewsFeed,
@@ -53,8 +55,12 @@ function registerNewsReviewIpc({
 
   const enrichNewsInput = input => {
     const raw = aiPayload(input);
-    const holdings = Array.isArray(raw.holdings) ? raw.holdings : normalizeHoldings(readJson("holdings", [], usableHoldings));
-    const watchlist = Array.isArray(raw.watchlist) ? raw.watchlist : normalizeWatchlist(readJson("watchlist", [], usableWatchlist));
+    const holdings = Array.isArray(raw.holdings)
+      ? raw.holdings
+      : (typeof loadStoredHoldings === "function" ? loadStoredHoldings() : normalizeHoldings(readJson("holdings", [], usableHoldings)));
+    const watchlist = Array.isArray(raw.watchlist)
+      ? raw.watchlist
+      : (typeof loadStoredWatchlist === "function" ? loadStoredWatchlist() : normalizeWatchlist(readJson("watchlist", [], usableWatchlist)));
     return { ...raw, holdings, watchlist };
   };
   const normalizeSectorRows = board => {

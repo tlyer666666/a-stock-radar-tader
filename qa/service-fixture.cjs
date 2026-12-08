@@ -12,6 +12,19 @@ const { createRequire } = require("node:module");
 
 const ELECTRON_DIR = path.join(__dirname, "..", "electron");
 const SERVICES_DIR = path.join(ELECTRON_DIR, "services");
+const SCRIPT_CACHE = new Map();
+const REBIND_SEAM = `\n;module.exports.__rebind = (name, fn) => { try { eval(name + " = fn"); module.exports[name] = fn; return true; } catch (e) { return false; } };`;
+
+function getCompiledScript(filename, append, nestedAppend) {
+  const cacheKey = `${filename}\0${append}\0${nestedAppend}`;
+  let script = SCRIPT_CACHE.get(cacheKey);
+  if (!script) {
+    const code = fs.readFileSync(filename, "utf8") + "\n" + append + nestedAppend + REBIND_SEAM;
+    script = new vm.Script(code, { filename });
+    SCRIPT_CACHE.set(cacheKey, script);
+  }
+  return script;
+}
 
 function loadServiceModule(filename, requires = {}, globals = {}, append = "", cache = new Map(), nestedAppends = new Map()) {
   if (cache.has(filename)) return cache.get(filename);
@@ -33,8 +46,9 @@ function loadServiceModule(filename, requires = {}, globals = {}, append = "", c
   const sandbox = {
     module, exports: module.exports, require: customRequire,
     __dirname: path.dirname(filename), __filename: filename,
-    process, console, URL, URLSearchParams, DOMException, AbortController, AbortSignal, TextDecoder,
-    Headers, setTimeout, clearTimeout, setImmediate, queueMicrotask, Buffer,
+    process, console, Date, URL, URLSearchParams, DOMException, AbortController, AbortSignal, TextDecoder,
+    Headers, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, queueMicrotask, Buffer,
+    ...(typeof performance !== "undefined" ? { performance } : {}),
     fetch: async () => { throw new Error("Unexpected network"); },
     ...(typeof Response !== "undefined" ? { Response } : {}),
     ...(typeof ReadableStream !== "undefined" ? { ReadableStream } : {}),
@@ -44,9 +58,8 @@ function loadServiceModule(filename, requires = {}, globals = {}, append = "", c
   // 旧单体夹具靠同名重绑定打桩。这里给每个被加载模块统一注入 __rebind 测试缝：
   // 对函数声明/可变绑定重赋值并同步刷新该模块 exports，配合各模块间的转发函数
   // 声明，重绑定会沿「声明处 -> exports -> 转发调用」传播到所有消费方。
-  const REBIND_SEAM = `\n;module.exports.__rebind = (name, fn) => { try { eval(name + " = fn"); module.exports[name] = fn; return true; } catch (e) { return false; } };`;
   const nestedAppend = nestedAppends.get(filename) || "";
-  vm.runInNewContext(fs.readFileSync(filename, "utf8") + "\n" + append + nestedAppend + REBIND_SEAM, sandbox, { filename });
+  getCompiledScript(filename, append, nestedAppend).runInNewContext(sandbox);
   cache.set(filename, module.exports);
   Object.defineProperty(module.exports, "__modules", { value: cache, enumerable: false, configurable: true });
   return module.exports;

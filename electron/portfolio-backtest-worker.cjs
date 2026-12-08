@@ -28,7 +28,13 @@ try {
       workerData?.benchmarkHistory,
       workerData?.portfolioOptions
     );
-    parentPort.postMessage({ ok: true, value: { replay, portfolio } });
+    const slimReplay = Array.isArray(replay?.perSecurity)
+      ? {
+          ...replay,
+          perSecurity: replay.perSecurity.map(({ samples: _s, rejections: _r, pendingSignals: _p, ...rest }) => rest)
+        }
+      : replay;
+    parentPort.postMessage({ ok: true, value: { replay: slimReplay, portfolio } });
   }
 } catch (error) {
   parentPort.postMessage({

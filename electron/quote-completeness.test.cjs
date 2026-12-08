@@ -244,7 +244,8 @@ test("weekly/monthly history aggregation preserves null amount when absent and c
   assert.equal(typeof qc.scoreAnnouncement("重大合同中标公告").score, "number");
 });
 
-test("H-4 & M-8: Eastmoney f292 trade status maps suspended accurately and convertible bond volumes divide by 10 across THS and Sina", async () => {
+test("H-4 & M-8: Eastmoney f292 trade status maps suspended accurately and convertible bond volumes divide by 10 across THS and Sina", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-22T07:30:00Z") });
   // Eastmoney f292 status: 2 -> trading (suspended: false), 5 -> suspended (true), absent -> undefined
   services.fixture.setResponse({ data: { f57: "600000", f58: "离线样本", f43: 1000, f51: 1100, f52: 900, f86: 1792545900, f170: 0, f168: 100, f48: 50000, f292: 2 } });
   const eastTrading = await services.fixture.eastQuote(security);

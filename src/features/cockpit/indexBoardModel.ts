@@ -121,15 +121,23 @@ export function applyIndexTick(snapshot: IndexBoardSnapshot | null, tick: Pick<I
   const indices = snapshot.indices.map(quote => {
     const update = byCode.get(quote.code);
     if (!update) return quote;
+    let rowChanged = false;
     const next: IndexBoardQuote = { ...quote };
     for (const key of MERGE_KEYS) {
       const value = update[key];
       if (value === null || value === undefined || value === "") continue;
-      (next as Record<string, unknown>)[key] = value;
+      if (!Object.is((quote as Record<string, unknown>)[key], value)) {
+        (next as Record<string, unknown>)[key] = value;
+        rowChanged = true;
+      }
     }
     if (finite(next.latest) && next.trend.length && (!update.date || update.date === quote.date)) {
-      next.trend = [...next.trend.slice(0, -1), next.latest];
+      if (!Object.is(next.trend[next.trend.length - 1], next.latest)) {
+        next.trend = [...next.trend.slice(0, -1), next.latest];
+        rowChanged = true;
+      }
     }
+    if (!rowChanged) return quote;
     changed = true;
     return next;
   });

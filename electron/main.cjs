@@ -27,6 +27,7 @@ const { migrateLegacyUserData } = require("./user-data-migration.cjs");
 const {
   capItemsPreservingFavorites,
   readJsonWithBackup,
+  renameWithRetryAsync,
   renameWithRetrySync,
   tightenUserDataPermissions,
   writeJsonAtomic,
@@ -71,7 +72,11 @@ const keychainMigrationPending = (() => {
       "backup-config",
       "backup-config.last-good"
     ].some(name => {
-      try { return hasSystemCiphertext(JSON.parse(fs.readFileSync(path.join(app.getPath("userData"), `${name}.json`), "utf8"))); }
+      try {
+        const raw = fs.readFileSync(path.join(app.getPath("userData"), `${name}.json`), "utf8");
+        if (!raw.includes('"safe:') || !/"safe:(?!QVMx)/.test(raw)) return false;
+        return hasSystemCiphertext(JSON.parse(raw));
+      }
       catch { return false; }
     });
   } catch { return false; }
@@ -337,8 +342,11 @@ function writeJson(name, value, validator, synchronizeBackup = false, options = 
   if (typeof restoreCommitting !== "undefined" && restoreCommitting && options?.allowDuringRestoreCommit !== true) {
     throw Object.assign(new Error("正在恢复备份，请稍后再试"), { code: "BACKUP_BUSY" });
   }
-  return writeJsonAtomic(jsonPath(name), backupJsonPath(name), value, validator,
+  invalidateStoredListCache(name);
+  const written = writeJsonAtomic(jsonPath(name), backupJsonPath(name), value, validator,
     error => runtimeErrorLog("persistence-backup-degraded", error, name), { synchronizeBackup });
+  invalidateStoredListCache(name);
+  return written;
 }
 
 // —— 热存储异步写 ——
@@ -412,8 +420,8 @@ function isConvertibleRoster(value) {
 
 // 可转债在市名单：同花顺逐码核对的结果缓存在本机，避免每次启动都重新核对。
 configureConvertibleRosterStore({
-  read: () => readJson("convertible-roster", null, isConvertibleRoster),
-  write: value => writeJson("convertible-roster", value, isConvertibleRoster)
+  read: () => readJsonHot("convertible-roster", null, isConvertibleRoster),
+  write: value => writeJsonHot("convertible-roster", value, isConvertibleRoster)
 });
 
 // 本地日线库：全市场选股与趋势扫描的不复权日线存在本机，每天只补最新一根。
@@ -421,8 +429,8 @@ configureDailyBarStore({ directory: () => path.join(app.getPath("userData"), "da
 
 // 个股 → 同花顺行业索引：保存在本机，每天最多重建一次（炸板观察等补行业用）。
 configureStockIndustryStore({
-  read: () => readJson("stock-industry-index", null, isStockIndustryIndex),
-  write: value => writeJson("stock-industry-index", value, isStockIndustryIndex)
+  read: () => readJsonHot("stock-industry-index", null, isStockIndustryIndex),
+  write: value => writeJsonHot("stock-industry-index", value, isStockIndustryIndex)
 });
 
 function isStockIndustryIndex(value) {
@@ -553,6 +561,52 @@ function usableWatchlist(value) {
 }
 function usableHoldings(value) {
   return Array.isArray(value) && (value.length === 0 || normalizeHoldings(value).length > 0);
+}
+
+function fileStampForCache(filePath) {
+  try {
+    const stat = fs.statSync(filePath);
+    return `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  } catch {
+    return "missing";
+  }
+}
+
+function invalidateStoredListCache(name) {
+  if (!name || name === "watchlist") loadStoredWatchlist.cached = null;
+  if (!name || name === "holdings") loadStoredHoldings.cached = null;
+}
+
+function loadStoredWatchlist() {
+  const primaryStamp = fileStampForCache(jsonPath("watchlist"));
+  const backupStamp = fileStampForCache(backupJsonPath("watchlist"));
+  const cached = loadStoredWatchlist.cached;
+  if (cached && cached.primaryStamp === primaryStamp && cached.backupStamp === backupStamp) {
+    return cached.rows.map(item => ({ ...item }));
+  }
+  const rows = normalizeWatchlist(readJson("watchlist", [], usableWatchlist));
+  loadStoredWatchlist.cached = {
+    primaryStamp: fileStampForCache(jsonPath("watchlist")),
+    backupStamp: fileStampForCache(backupJsonPath("watchlist")),
+    rows
+  };
+  return rows.map(item => ({ ...item }));
+}
+
+function loadStoredHoldings() {
+  const primaryStamp = fileStampForCache(jsonPath("holdings"));
+  const backupStamp = fileStampForCache(backupJsonPath("holdings"));
+  const cached = loadStoredHoldings.cached;
+  if (cached && cached.primaryStamp === primaryStamp && cached.backupStamp === backupStamp) {
+    return cached.rows.map(item => ({ ...item }));
+  }
+  const rows = normalizeHoldings(readJson("holdings", [], usableHoldings));
+  loadStoredHoldings.cached = {
+    primaryStamp: fileStampForCache(jsonPath("holdings")),
+    backupStamp: fileStampForCache(backupJsonPath("holdings")),
+    rows
+  };
+  return rows.map(item => ({ ...item }));
 }
 
 // 新写入用本机 AS1 加密；系统安全存储只用于把 1.6.48 存进钥匙串的旧密文迁回（见文件开头）。
@@ -885,12 +939,33 @@ function noteWatcher() {
   if (!noteWatcherInstance) {
     const { createNoteWatcher, inTradingSession } = require("./note-watch.cjs");
     const { tradingDateStatus } = require("./market-time-rules.cjs");
+    const { readTencentBatchQuotes } = require("./tencent-batch-quote.cjs");
+    const isOpenDate = date => tradingDateStatus(date) !== false;
     noteWatcherInstance = createNoteWatcher({
       getQuote: security => getQuoteSnapshot(security, settingsForService()).catch(error => {
         throw Object.assign(new Error(redactRuntimeText(error?.message || error)), { code: error?.code });
       }),
+      getQuotes: async list => {
+        const settings = settingsForService();
+        if (settings.fuyaoApiKey) {
+          const out = new Map();
+          await Promise.all(list.map(async entry => {
+            try {
+              const snap = await getQuoteSnapshot(entry, settings);
+              if (snap?.quote) out.set(entry.key, snap.quote);
+            } catch { /* fallback to per-item getQuote for error tracking */ }
+          }));
+          return out;
+        }
+        if (list.length >= 5) {
+          const batch = await readTencentBatchQuotes(list);
+          return batch?.quotes instanceof Map ? batch.quotes : null;
+        }
+        return null;
+      },
       notify: message => showSystemNotification(message),
-      inSession: ms => inTradingSession(ms, date => tradingDateStatus(date) !== false)
+      inSession: ms => inTradingSession(ms, isOpenDate),
+      isTradingDate: isOpenDate
     });
   }
   return noteWatcherInstance;
@@ -1158,7 +1233,13 @@ function createWindow() {
   debugLog(`createWindow packaged=${app.isPackaged} dirname=${__dirname}`);
   // Window appearance needs no credentials. Keychain authorization must not
   // delay constructing the window simply to read a non-sensitive preference.
-  applyWindowTheme(normalizeSettings(readJson("settings", {}, isSettingsRecord)).theme);
+  const hasCachedTheme = typeof loadStoredSettings === "function" && loadStoredSettings.cached;
+  const initialTheme = hasCachedTheme
+    ? loadStoredSettings.cached.theme
+    : (typeof loadStoredSettings === "function" && typeof keychainMigrationPending !== "undefined" && !keychainMigrationPending
+      ? loadStoredSettings().theme
+      : normalizeSettings(readJson("settings", {}, isSettingsRecord)).theme);
+  applyWindowTheme(initialTheme);
   const dark = nativeTheme.shouldUseDarkColors;
   const hiddenE2E = process.env.A_STOCK_E2E_HIDDEN === "1";
   let primaryWorkArea;
@@ -1245,10 +1326,28 @@ function createWindow() {
       }
     } catch { /* best-effort window bounds persistence */ }
   };
+  const saveMainBoundsAsync = async () => {
+    if (!boundsFile || createdWindow.isDestroyed() || createdWindow.isMinimized?.() || createdWindow.isMaximized?.()) return;
+    try {
+      const next = createdWindow.getBounds?.();
+      if (!next || !(next.width >= 600 && next.height >= 400)) return;
+      const tmpBoundsFile = `${boundsFile}.${process.pid}.${crypto.randomUUID()}.tmp`;
+      try {
+        await fs.promises.writeFile(
+          tmpBoundsFile,
+          JSON.stringify({ x: next.x, y: next.y, width: next.width, height: next.height }),
+          { mode: 0o600, flag: "wx" }
+        );
+        await renameWithRetryAsync(tmpBoundsFile, boundsFile);
+      } finally {
+        await fs.promises.rm(tmpBoundsFile, { force: true }).catch(() => {});
+      }
+    } catch { /* best-effort window bounds persistence */ }
+  };
   const scheduleSaveMainBounds = () => {
     if (!boundsFile || createdWindow.isDestroyed()) return;
     if (boundsTimer) clearTimeout(boundsTimer);
-    boundsTimer = setTimeout(() => { boundsTimer = null; saveMainBounds(); }, 250);
+    boundsTimer = setTimeout(() => { boundsTimer = null; void saveMainBoundsAsync(); }, 250);
     boundsTimer.unref?.();
   };
   createdWindow.on?.("resize", scheduleSaveMainBounds);
@@ -1260,6 +1359,14 @@ function createWindow() {
   if (hiddenE2E) {
     createdWindow.on("show", () => {
       if (!createdWindow.isDestroyed()) setImmediate(() => createdWindow.hide());
+    });
+  } else {
+    createdWindow.on?.("hide", () => {
+      try { indexStreamInstance?.subscribe({ active: false }); } catch { /* ignore */ }
+      try { createdWindow.webContents?.setBackgroundThrottling?.(true); } catch { /* ignore */ }
+    });
+    createdWindow.on?.("show", () => {
+      try { createdWindow.webContents?.setBackgroundThrottling?.(false); } catch { /* ignore */ }
     });
   }
   mainWindow = createdWindow;
@@ -2035,12 +2142,13 @@ function alertRules() {
     alertRulesInstance = createAlertRules({
       store: { read: () => readJson("alert-rules", null, isAlertStore), write: value => writeJson("alert-rules", value, isAlertStore) },
       loadBars: async (target, options = {}) => {
-        const chart = await getChart(buildChartSecurity(target.code, target.name), "101", { limit: 400 }, { signal: options.signal }); // 年线（250 日）规则需要 251 根
+        const limit = Math.min(400, Math.max(80, Math.trunc(Number(options?.limit)) || 400));
+        const chart = await getChart(buildChartSecurity(target.code, target.name), "101", { limit }, { signal: options.signal }); // 年线（250 日）规则需要 251 根
         return chart?.rows || [];
       },
       loadTargets: async () => ({
-        watchlist: normalizeWatchlist(readJson("watchlist", [], usableWatchlist)).filter(item => item.favorite || !item.autoAdded).map(item => ({ code: item.code, name: item.name })),
-        holdings: normalizeHoldings(readJson("holdings", [], usableHoldings)).map(item => ({ code: item.code, name: item.name }))
+        watchlist: loadStoredWatchlist().filter(item => item.favorite || !item.autoAdded).map(item => ({ code: item.code, name: item.name })),
+        holdings: loadStoredHoldings().map(item => ({ code: item.code, name: item.name }))
       }),
       loadBoard: ({ signal } = {}) => getIndexBoard({ withTrends: false, signal }),
       notify: showSystemNotification
@@ -2087,7 +2195,8 @@ function decisionSignals() {
       store: { read: () => readJson("decision-signals", null, isSignalStore), write: value => writeJson("decision-signals", value, isSignalStore) },
       loadBars: async (security, options = {}) => {
         // 不复权：建议里的参考价、止损、目标都是当时的实际价格，和前复权 K 线比会在除权后出错；保留 open / preClose / changePct 供低吸成交价与除权断点识别。
-        const chart = await getChart(buildChartSecurity(security.code, security.code, security.assetType), "101", { limit: 80, adjustment: 0 }, { signal: options.signal });
+        const limit = Math.min(400, Math.max(80, Math.trunc(Number(options?.limit)) || 80));
+        const chart = await getChart(buildChartSecurity(security.code, security.code, security.assetType), "101", { limit, adjustment: 0 }, { signal: options.signal });
         return (chart?.rows || []).map(row => ({
           date: String(row.date || "").slice(0, 10),
           open: row.open != null && row.open !== "" ? Number(row.open) : null,
@@ -2167,14 +2276,16 @@ function stockAgent() {
     globalNews: (args, lifecycle) => getGlobalNews({ hours: args?.hours, limit: args?.limit, signal: lifecycle?.signal }),
     marketNews: lifecycle => getNewsFeed({ scope: "all", limit: 80 }, settingsForService(), { signal: lifecycle?.signal }),
     myPortfolio: code => {
-      const holdingsValidator = typeof usableHoldings !== "undefined" ? usableHoldings : undefined;
-      const watchlistValidator = typeof usableWatchlist !== "undefined" ? usableWatchlist : undefined;
-      const holdings = typeof readJson === "function" && typeof normalizeHoldings === "function"
-        ? normalizeHoldings(readJson("holdings", [], holdingsValidator))
-        : [];
-      const watchlist = typeof readJson === "function" && typeof normalizeWatchlist === "function"
-        ? normalizeWatchlist(readJson("watchlist", [], watchlistValidator))
-        : [];
+      const holdings = typeof loadStoredHoldings === "function"
+        ? loadStoredHoldings()
+        : (typeof readJson === "function" && typeof normalizeHoldings === "function"
+          ? normalizeHoldings(readJson("holdings", [], typeof usableHoldings !== "undefined" ? usableHoldings : undefined))
+          : []);
+      const watchlist = typeof loadStoredWatchlist === "function"
+        ? loadStoredWatchlist()
+        : (typeof readJson === "function" && typeof normalizeWatchlist === "function"
+          ? normalizeWatchlist(readJson("watchlist", [], typeof usableWatchlist !== "undefined" ? usableWatchlist : undefined))
+          : []);
       const aiCustomStocks = typeof readAiCustomList === "function" ? readAiCustomList() : [];
       return { holdings, watchlist, aiCustomStocks, focusCode: String(code || "") };
     },
@@ -2495,10 +2606,14 @@ if (!hasSingleInstanceLock) {
     strategyLeaderboard,
     getStrategyLeaderboardProgress,
     getDailyBarCoverage: async () => (
-      typeof dailyBarStore?.getCoverageSummaryAsync === "function"
-        ? await dailyBarStore.getCoverageSummaryAsync()
-        : (dailyBarStore?.getCoverageSummary?.() || null)
+      typeof dailyBarStore?.getCoverageQuickAsync === "function"
+        ? await dailyBarStore.getCoverageQuickAsync()
+        : (typeof dailyBarStore?.getCoverageSummaryAsync === "function"
+          ? await dailyBarStore.getCoverageSummaryAsync()
+          : (dailyBarStore?.getCoverageSummary?.() || null))
     ),
+    loadStoredWatchlist,
+    loadStoredHoldings,
     cancelServiceJob: request => {
       const cancelledService = cancelServiceJob(request);
       const cancelledTracked = cancelAbortableRequest(request);

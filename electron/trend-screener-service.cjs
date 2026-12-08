@@ -3,7 +3,7 @@
 const { createHash, randomUUID } = require("node:crypto");
 const { performance: clock } = require("node:perf_hooks");
 const { BoundedCache } = require("./bounded-cache.cjs");
-const { createTradingCalendar } = require("./trend-trading-calendar.cjs");
+const { createTradingCalendar, validDate } = require("./trend-trading-calendar.cjs");
 const { isBseAshareCode } = require("./price-limit-rules.cjs");
 
 const BOARDS = Object.freeze([
@@ -77,10 +77,16 @@ function knownSuspended(row) {
   return row?.suspended === true || row?.isSuspended === true || row?.tradingStatus === "suspended";
 }
 
-function isoDate(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const epoch = Date.parse(`${value}T00:00:00Z`);
-  return Number.isFinite(epoch) && new Date(epoch).toISOString().slice(0, 10) === value;
+const isoDate = validDate;
+
+function sortBarsAscending(rows) {
+  for (let i = 1; i < rows.length; i += 1) {
+    if (rows[i].date < rows[i - 1].date) {
+      rows.sort((left, right) => (left.date < right.date ? -1 : left.date > right.date ? 1 : 0));
+      break;
+    }
+  }
+  return rows;
 }
 
 function validBars(input, cutoff, priceOnly = false) {
@@ -105,7 +111,7 @@ function validBars(input, cutoff, priceOnly = false) {
     seen.add(date);
     rows.push({ ...row, date, open, high, low, close, volume, amount });
   }
-  return rows.sort((left, right) => left.date.localeCompare(right.date));
+  return sortBarsAscending(rows);
 }
 
 function clone(value) { return structuredClone(value); }
@@ -175,9 +181,9 @@ function createTrendScreenerService(deps) {
     const sources = deps.getDiagnostics({ signal: token.controller.signal })?.sources;
     if (Array.isArray(sources)) status.diagnostics.sources = clone(sources);
   };
-  const publish = (token) => {
+  const publish = (token, withSources = false) => {
     if (current(token)) {
-      refreshSources(token);
+      if (withSources) refreshSources(token);
       status.updatedAt = stamp();
       status.performance.elapsedMs = elapsed(token);
     }
@@ -421,6 +427,7 @@ function createTrendScreenerService(deps) {
     if (!expectedDates || rows.slice(-MIN_BENCHMARK_BARS).some((row,index)=>row.date!==expectedDates[index])) throw new Error("指数日期与独立交易日历不齐，不能用两个共同缺页的行情源互相证明完整");
     status.asOf = asOf;
     token.asOf = asOf;
+    token.requiredDates = calendar.sessionsThrough(asOf, MIN_STOCK_BARS);
     const closes = rows.slice(-60).map((row) => row.close);
     const ma60 = closes.reduce((sum, close) => sum + close, 0) / 60;
     status.marketGate = rows.at(-1).close >= ma60 ? "open" : "blocked";
@@ -467,7 +474,7 @@ function createTrendScreenerService(deps) {
       if (rawRows.length < MIN_STOCK_BARS || rawRows.at(-1)?.date !== status.asOf) {
         throw new Error(`不复权日线不足或日期不齐：${rawRows.length}/${MIN_STOCK_BARS}，最新 ${rawRows.at(-1)?.date || "无"}`);
       }
-      const requiredDates = calendar.sessionsThrough(token.asOf, MIN_STOCK_BARS);
+      const requiredDates = token.requiredDates || calendar.sessionsThrough(token.asOf, MIN_STOCK_BARS);
       if (!requiredDates || rawRows.slice(-MIN_STOCK_BARS).some((row,index)=>row.date!==requiredDates[index])) {
         throw new Error("最近250根日线与独立交易日历不齐，存在缺页、停牌或无效交易日期");
       }
@@ -715,7 +722,7 @@ function createTrendScreenerService(deps) {
       status.note = status.coverageComplete
         ? "全市场名单和日线已处理；候选为规则推算、待核验，策略收益未经验证。"
         : "部分覆盖：存在名单缺页或日线不可用；无候选不代表全市场无机会。公开行情规则推算，待核验。";
-      publish(token);
+      publish(token, true);
     } catch (error) {
       if (!current(token)) return;
       status.phase = "failed";
@@ -726,7 +733,7 @@ function createTrendScreenerService(deps) {
       fail(token, status.asOf ? "scan" : status.universeLoaded ? "benchmark" : "universe", errorMessage(error));
       status.note = `扫描失败：${errorMessage(error)}。无法据此判断全市场。`;
       token.controller.abort(error);
-      publish(token);
+      publish(token, true);
     } finally {
       if (active === token) active = null;
     }

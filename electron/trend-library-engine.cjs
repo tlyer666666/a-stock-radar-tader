@@ -36,25 +36,41 @@ function prepareTrendLibrary(input, base, getAligned = null) {
   const params = id => entryById.get(id).parameters;
   const m = params("macd-zero-cross-v1"), b = params("boll-squeeze-breakout-v1");
   const d = params("dmi-trend-strength-v1"), k = params("kdj-trend-cross-v1");
-  const series = {
-    macd: indicators.macd(closes, m.fastPeriod, m.slowPeriod, m.signalPeriod),
-    boll: indicators.boll(closes, b.bollPeriod, b.bollMultiplier),
-    dmi: indicators.dmi(prices, d.dmiPeriod, d.adxPeriod),
-    obv: indicators.obv(prices),
-    kdj: indicators.kdj(prices, k.rsvPeriod, k.kPeriod, k.dPeriod),
-    rsi: indicators.rsi(closes, params("rsi-midline-recovery-v1").period),
-    cci: indicators.cci(prices, params("cci-strength-breakout-v1").period),
-    roc: indicators.roc(closes, params("roc-zero-recovery-v1").period),
-    emv: indicators.emv(prices, params("emv-zero-recovery-v1").period, params("emv-zero-recovery-v1").volumeDivisor),
-    mfi: indicators.mfi(prices, params("mfi-midline-recovery-v1").period),
-    donchian: indicators.donchian(prices, params("donchian-55-breakout-v1").channelPeriod), ma,
-    // 经典技术策略（v1.5）：海龟20日通道、120日收盘新高。
-    turtle: indicators.donchian(prices, params("turtle-20-breakout-v1").channelPeriod),
-    priorHighClose: closes.map((_, i) => {
-      const lookback = params("new-high-120-v1").highLookback;
-      return i >= lookback ? Math.max(...closes.slice(i - lookback, i)) : null;
-    })
+  const series = { ma };
+  const defineLazy = (key, compute) => {
+    let memo;
+    let computed = false;
+    Object.defineProperty(series, key, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        if (!computed) { memo = compute(); computed = true; }
+        return memo;
+      }
+    });
   };
+  defineLazy("macd", () => indicators.macd(closes, m.fastPeriod, m.slowPeriod, m.signalPeriod));
+  defineLazy("boll", () => indicators.boll(closes, b.bollPeriod, b.bollMultiplier));
+  defineLazy("dmi", () => indicators.dmi(prices, d.dmiPeriod, d.adxPeriod));
+  defineLazy("obv", () => indicators.obv(prices));
+  defineLazy("kdj", () => indicators.kdj(prices, k.rsvPeriod, k.kPeriod, k.dPeriod));
+  defineLazy("rsi", () => indicators.rsi(closes, params("rsi-midline-recovery-v1").period));
+  defineLazy("cci", () => indicators.cci(prices, params("cci-strength-breakout-v1").period));
+  defineLazy("roc", () => indicators.roc(closes, params("roc-zero-recovery-v1").period));
+  defineLazy("emv", () => indicators.emv(prices, params("emv-zero-recovery-v1").period, params("emv-zero-recovery-v1").volumeDivisor));
+  defineLazy("mfi", () => indicators.mfi(prices, params("mfi-midline-recovery-v1").period));
+  defineLazy("donchian", () => indicators.donchian(prices, params("donchian-55-breakout-v1").channelPeriod));
+  // 经典技术策略（v1.5）：海龟20日通道、120日收盘新高。
+  defineLazy("turtle", () => indicators.donchian(prices, params("turtle-20-breakout-v1").channelPeriod));
+  defineLazy("priorHighClose", () => {
+    const lookback = params("new-high-120-v1").highLookback;
+    return closes.map((_, i) => {
+      if (i < lookback) return null;
+      let maxC = -Infinity;
+      for (let j = i - lookback; j < i; j++) if (closes[j] > maxC) maxC = closes[j];
+      return maxC;
+    });
+  });
   return { base, prices, raw, last, today, series, aligned21, previousAtr, atrKnown, extensionAtr,
     relativeStrength20, marketOpen: end.close >= maAt(benchmark, benchmark.length - 1, 60),
     ma60Rising: ma[60][last] >= ma[60][last - 5],

@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import {
   formatAmount,
@@ -13,10 +13,10 @@ import {
   type IndexBoardSnapshot
 } from "./indexBoardModel";
 
-function Sparkline({ quote }: { quote: IndexBoardQuote }) {
-  const path = sparklinePath(quote.trend, quote.preClose);
+const Sparkline = memo(function Sparkline({ trend, preClose, changePct }: { trend: number[]; preClose: number | null; changePct: number | null }) {
+  const path = useMemo(() => sparklinePath(trend, preClose), [trend, preClose]);
   if (!path) return <div className="index-card-spark empty" aria-hidden="true" />;
-  const tone = indexTone(quote.changePct);
+  const tone = indexTone(changePct);
   return (
     <svg className={`index-card-spark tone-${tone}`} viewBox="0 0 120 36" preserveAspectRatio="none" aria-hidden="true">
       <line x1="0" x2="120" y1={path.baseline} y2={path.baseline} className="base" />
@@ -24,7 +24,7 @@ function Sparkline({ quote }: { quote: IndexBoardQuote }) {
       <path d={path.line} className="line" />
     </svg>
   );
-}
+});
 
 function Breadth({ up, down, flat }: { up: number | null; down: number | null; flat: number | null }) {
   if (up === null || down === null) return null;
@@ -38,11 +38,11 @@ function Breadth({ up, down, flat }: { up: number | null; down: number | null; f
   );
 }
 
-function IndexCard({ quote, trendText, selected, onSelect }: {
+const IndexCard = memo(function IndexCard({ quote, trendText, selected, onSelectCode }: {
   quote: IndexBoardQuote;
   trendText?: string | undefined;
   selected: boolean;
-  onSelect: () => void;
+  onSelectCode: (code: string) => void;
 }) {
   const tone = indexTone(quote.changePct);
   // 价格跳动时闪一下（涨红跌绿），和行情软件一样一眼看出哪个指数在动。
@@ -63,7 +63,7 @@ function IndexCard({ quote, trendText, selected, onSelect }: {
   ].join("\n");
   return (
     <button type="button" className={`index-card tone-${tone}${quote.major ? " major" : ""}${selected ? " selected" : ""}${flash ? ` ${flash}` : ""}`}
-      onClick={onSelect} title={tooltip} aria-pressed={selected}
+      onClick={() => onSelectCode(quote.code)} title={tooltip} aria-pressed={selected}
       aria-label={`${quote.name} ${quote.latest?.toFixed(2) ?? "未取到"}，${formatSigned(quote.changePct, 2, "%")}`}>
       <span className="index-card-head">
         <b>{quote.name}</b>
@@ -74,14 +74,14 @@ function IndexCard({ quote, trendText, selected, onSelect }: {
         <em>{formatSigned(quote.change)}</em>
         <em>{formatSigned(quote.changePct, 2, "%")}</em>
       </span>
-      <Sparkline quote={quote} />
+      <Sparkline trend={quote.trend} preClose={quote.preClose} changePct={quote.changePct} />
       <span className="index-card-foot">
         <small>{formatAmount(quote.amount)}</small>
         <Breadth up={quote.up} down={quote.down} flat={quote.flat} />
       </span>
     </button>
   );
-}
+});
 
 function updatedText(fetchedAt: string): string {
   const ms = Date.parse(fetchedAt);
@@ -115,6 +115,9 @@ function IndexBoard({ snapshot, state, today, trendByName, tickAt = 0, defaultCo
     const timer = window.setTimeout(() => setLiveExpired(value => value + 1), Math.max(0, remaining) + 50);
     return () => window.clearTimeout(timer);
   }, [tickAt]);
+  const handleSelectCode = useCallback((code: string) => {
+    setSelectedCode(current => current === code ? null : code);
+  }, []);
   const liveTick = tickAt > 0 && Date.now() - tickAt < 60_000;
 
   if (!snapshot) {
@@ -191,7 +194,7 @@ function IndexBoard({ snapshot, state, today, trendByName, tickAt = 0, defaultCo
         {visibleIndices.map(quote => (
           <div role="listitem" key={quote.code}>
             <IndexCard quote={quote} trendText={trendByName?.[quote.name]} selected={quote.code === selectedCode}
-              onSelect={() => setSelectedCode(current => current === quote.code ? null : quote.code)} />
+              onSelectCode={handleSelectCode} />
           </div>
         ))}
       </div>

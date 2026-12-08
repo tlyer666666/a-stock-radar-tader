@@ -36,7 +36,18 @@ function encodeRows(rows) {
 }
 
 function decodeRows(rows) {
-  return rows.map(values => Object.fromEntries(FIELDS.map((key, index) => [key, values[index]]).filter(([, value]) => value !== null)));
+  const fieldCount = FIELDS.length;
+  const out = new Array(rows.length);
+  for (let i = 0; i < rows.length; i += 1) {
+    const values = rows[i];
+    const row = {};
+    for (let f = 0; f < fieldCount; f += 1) {
+      const value = values[f];
+      if (value !== null && value !== undefined) row[FIELDS[f]] = value;
+    }
+    out[i] = row;
+  }
+  return out;
 }
 
 function storedRows(value, { validate = true } = {}) {
@@ -87,6 +98,8 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
   let writeSequence = 0;
   let ensuredDir = null;
   let prepared = { asOf: "", quotes: new Map() };
+  let quickCoverageMemo = null;
+  let universeCountMemo = null;
   const stats = { hits: 0, appended: 0, downloads: 0, writeFailures: 0 };
 
   const dir = () => (typeof directory === "function" ? directory() : directory) || null;
@@ -162,6 +175,7 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
   async function write(code, entry) {
     remember(code, entry);
     verified.delete(code);
+    quickCoverageMemo = null;
     const file = fileFor(code);
     if (!file) return;
     const temp = `${file}.${process.pid}.${++writeSequence}.tmp`;
@@ -460,12 +474,14 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
         // Ignore concurrently removed or inaccessible files.
       }
     }
+    if (removedOrphans > 0) quickCoverageMemo = null;
     return { removedTmp, removedOrphans };
   }
 
   async function clearAllBars() {
     memory.clear();
     verified.clear();
+    quickCoverageMemo = null;
     ensuredDir = null;
     prepared = { asOf: "", quotes: new Map() };
     stats.hits = 0;
@@ -534,6 +550,52 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
       }
     }));
     return { fileCount, totalBytes };
+  }
+
+  async function readUniverseCountCached(base) {
+    const universeFile = path.join(base, "selection-universe.json");
+    try {
+      const stat = await fs.promises.stat(universeFile);
+      if (
+        universeCountMemo
+        && universeCountMemo.file === universeFile
+        && universeCountMemo.size === stat.size
+        && universeCountMemo.mtimeMs === stat.mtimeMs
+      ) {
+        return universeCountMemo.count;
+      }
+      const codes = await readUniverseCodes(base);
+      const count = codes ? codes.size : 0;
+      universeCountMemo = { file: universeFile, size: stat.size, mtimeMs: stat.mtimeMs, count };
+      return count;
+    } catch {
+      universeCountMemo = null;
+      return 0;
+    }
+  }
+
+  async function getCoverageQuickAsync() {
+    const base = dir();
+    if (!base) return { fileCount: 0, estimatedRatio: 0 };
+    const currentMs = now();
+    if (quickCoverageMemo && quickCoverageMemo.base === base && currentMs - quickCoverageMemo.at < 3000) {
+      return quickCoverageMemo.value;
+    }
+    const [names, universeCount] = await Promise.all([
+      fs.promises.readdir(base).catch(() => []),
+      readUniverseCountCached(base)
+    ]);
+    let fileCount = 0;
+    for (let i = 0; i < names.length; i += 1) {
+      if (/^\d{6}\.json$/.test(names[i])) fileCount += 1;
+    }
+    const denominator = universeCount > 0 ? universeCount : DEFAULT_UNIVERSE_ESTIMATE;
+    const estimatedRatio = fileCount > 0
+      ? Math.min(1, Math.round((fileCount / denominator) * 1000) / 1000)
+      : 0;
+    const value = { fileCount, estimatedRatio };
+    quickCoverageMemo = { base, at: currentMs, value };
+    return value;
   }
 
   async function getCoverageSummaryAsync() {
@@ -618,7 +680,7 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
     return entry ? { rows: entry.rows.map(row => ({ ...row })), lastDate: entry.rows.at(-1)?.date || null, source: entry.source || "local-store" } : null;
   }
 
-  return { prepareDay, history, peek, listLocalCodes, readLocal, cleanupStaleBars, clearAllBars, getStorageStats, getStorageStatsAsync, getCoverageSummary, getCoverageSummaryAsync, shutdown, stats: () => ({ ...stats }) };
+  return { prepareDay, history, peek, listLocalCodes, readLocal, cleanupStaleBars, clearAllBars, getStorageStats, getStorageStatsAsync, getCoverageSummary, getCoverageSummaryAsync, getCoverageQuickAsync, shutdown, stats: () => ({ ...stats }) };
 }
 
 module.exports = { createDailyBarStore, lotsConsistent };

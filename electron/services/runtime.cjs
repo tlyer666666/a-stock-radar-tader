@@ -435,7 +435,15 @@ const sectorLimitCounts = require("../sector-limit-counts.cjs").createSectorLimi
     if (!fuyao.configured()) throw new Error("实时涨停池尚未配置");
     const { createTradingCalendar, shanghaiClock } = require("../trend-trading-calendar.cjs");
     const clock = shanghaiClock(Date.now());
-    const expectedDate = createTradingCalendar().previousSession(clock.date, true);
+    const cal = createTradingCalendar();
+    let expectedDate = cal.previousSession(clock.date, true);
+    if (!expectedDate && clock.date > cal.coveredTo) {
+      let ms = Date.parse(`${clock.date}T00:00:00Z`);
+      for (let g = 0; g < 7 && !expectedDate; g += 1, ms -= 86400000) {
+        const wd = new Date(ms).getUTCDay();
+        if (wd !== 0 && wd !== 6) expectedDate = new Date(ms).toISOString().slice(0, 10);
+      }
+    }
     if (!expectedDate) throw new Error("无法确定最近交易日");
     let result;
     try {
