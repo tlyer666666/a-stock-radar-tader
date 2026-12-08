@@ -1431,7 +1431,16 @@ function createHotSectorBoards({
     if (flight?.controller.signal.aborted) flight = null;
     if (!flight) {
       const generation = (generations.get(cacheKey) || 0) + 1;
+      generations.delete(cacheKey);
       generations.set(cacheKey, generation);
+      if (generations.size > 64) {
+        for (const oldKey of generations.keys()) {
+          if (!inflight.has(oldKey)) {
+            generations.delete(oldKey);
+            if (generations.size <= 64) break;
+          }
+        }
+      }
       const controller = new AbortController();
       const promise = (async () => {
         let fetched;
@@ -1453,7 +1462,9 @@ function createHotSectorBoards({
           })
         };
         if (!controller.signal.aborted && generations.get(cacheKey) === generation) {
+          cache.delete(cacheKey);
           cache.set(cacheKey, entry);
+          if (cache.size > 32) cache.delete(cache.keys().next().value);
         }
         return entry;
       })().finally(() => {

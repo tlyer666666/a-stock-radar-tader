@@ -135,6 +135,7 @@ async function main() {
 
   let built = path.join(repo, "release-builder", primaryMacDir, APP_NAME);
   if (!process.argv.includes("--from-build")) {
+    process.env.ASTOCK_DESKTOP_BUILD = "1";
     log("构建主应用界面");
     node([path.join(repo, "node_modules", "vite", "bin", "vite.js"), "build"]);
     log("构建复盘界面");

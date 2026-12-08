@@ -9,12 +9,20 @@ const os = require('node:os');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 function deferred() { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
+const ANCHOR_MS = Date.parse('2026-10-21T02:00:00Z');
+const BOOT_MS = performance.now();
+const clockNow = () => ANCHOR_MS + Math.floor(performance.now() - BOOT_MS);
+class TickingDate extends Date {
+  constructor(...args) { super(...(args.length ? args : [clockNow()])); }
+  static now() { return clockNow(); }
+}
 // P0-2b 拆分后改为共享夹具：'./services/*.cjs' 递归加载，require 覆盖对子模块同样生效。
 function loadFile(name, append = '', globals = {}, requires = {}) {
-  return loadServiceModule(path.join(__dirname, name), requires, globals, append);
+  return loadServiceModule(path.join(__dirname, name), requires, { Date: TickingDate, ...globals }, append);
 }
 function payload(close = 10) {
-  return { data: { klines: Array.from({ length: 90 }, (_, i) => `${new Date(Date.now() - (89 - i) * 86400000).toISOString().slice(0, 10)},${close},${close},${close + 0.1},${close - 0.1},100000,100000000,1,0,0,1`) } };
+  const nowMs = clockNow();
+  return { data: { klines: Array.from({ length: 90 }, (_, i) => `${new Date(nowMs - (89 - i) * 86400000).toISOString().slice(0, 10)},${close},${close},${close + 0.1},${close - 0.1},100000,100000000,1,0,0,1`) } };
 }
 function response(value) { return { ok: true, status: 200, json: async () => value }; }
 function service({ fetch, requires = {}, append = '' } = {}) {

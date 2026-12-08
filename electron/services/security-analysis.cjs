@@ -883,6 +883,7 @@ async function dataByProvider(security, settings = {}) {
       warning: freeQuote.warning,
       verificationQuote: freeQuote.actualProvider === "eastmoney" ? null : verification,
       verificationProvider: verification ? "eastmoney" : "",
+      attempts: freeQuote.attempts,
       providerLatencyMs: Date.now() - startedAt
     };
   }
@@ -929,6 +930,7 @@ async function dataByProvider(security, settings = {}) {
         `同花顺 QuantAPI 连接失败，已切换${QUOTE_SOURCE_LABELS[publicQuote.actualProvider] || "免费行情"}：${error.message}`,
         publicQuote.warning
       ].filter(Boolean).join(" "),
+      attempts: publicQuote.attempts,
       providerLatencyMs: Date.now() - startedAt
     };
   }

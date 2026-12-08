@@ -52,6 +52,14 @@ const composite = (group: StrategySignalGroup) => group.type === "composite" || 
 const families = [["all", "全部"], ["bottom_trend", "底部趋势"], ["youzi", "游资打法"], ["first_board", "首板"], ["relay", "接力"], ["breakout", "突破"], ["pullback", "回踩"], ["contraction", "收缩"], ["repair", "修复"]];
 const familyLabel = { ...Object.fromEntries(families), custom: "我的策略" } as Record<string, string>;
 const rememberedPages = new Map<string, number>();
+function rememberPage(key: string, page: number) {
+  rememberedPages.delete(key);
+  rememberedPages.set(key, page);
+  if (rememberedPages.size > 100) {
+    const oldest = rememberedPages.keys().next().value;
+    if (oldest !== undefined) rememberedPages.delete(oldest);
+  }
+}
 let rememberedStrategyId = "";
 let rememberedMode: "strategy" | "stock" = "strategy";
 let rememberedHideEmpty = true;
@@ -177,8 +185,8 @@ function usePage(key: string, total: number) {
   const totalPages = Math.max(1, Math.ceil(total / 20));
   const page = Math.min(requestedPage, totalPages);
   // 结果变少时把页码真正收回到末页，避免之后结果变多时又跳回已失效的旧页码。
-  useEffect(() => { if (requestedPage > totalPages) { rememberedPages.set(key, totalPages); setPage(totalPages); } }, [key, requestedPage, totalPages]);
-  const go = (next: number) => { rememberedPages.set(key, next); setPage(next); };
+  useEffect(() => { if (requestedPage > totalPages) { rememberPage(key, totalPages); setPage(totalPages); } }, [key, requestedPage, totalPages]);
+  const go = (next: number) => { rememberPage(key, next); setPage(next); };
   return { page, totalPages, go };
 }
 

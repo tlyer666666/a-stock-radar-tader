@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTradingDay } from "./features/notes/notesModel";
 import { loadSafeLocalJson, saveSafeLocalJson } from "./safeStorage";
 import { startVisibleInterval, whenVisible } from "./visiblePolling";
@@ -147,10 +147,11 @@ export function loadMonitors(): MonitorStorage {
   return { configs: normalizeStockMonitorRules(value.configs), alerts };
 }
 
-export default function useStockMonitors({ items, live, refreshSeconds, onAlert }: {
+export default function useStockMonitors({ items, live, refreshSeconds, trackRefreshing = true, onAlert }: {
   items: Security[];
   live: boolean;
   refreshSeconds: number;
+  trackRefreshing?: boolean | undefined;
   onAlert?: (alert: StockMonitorAlert) => void;
 }) {
   const [saved, setSaved] = useState<MonitorStorage>(loadMonitors);
@@ -158,6 +159,11 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
   const [latestQuotes, setLatestQuotes] = useState<Record<string, StockMonitorSnapshot>>({});
   const [storageError, setStorageError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const trackRefreshingRef = useRef(trackRefreshing);
+  trackRefreshingRef.current = trackRefreshing;
+  useEffect(() => {
+    if (!trackRefreshing) setRefreshing(prev => (prev ? false : prev));
+  }, [trackRefreshing]);
   const savedRef = useRef(saved);
   const runtimeRef = useRef(runtimes);
   const alertRef = useRef(onAlert);
@@ -214,7 +220,10 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
   useEffect(() => () => flushRef.current?.cancel(), []);
   if (!pollerRef.current) pollerRef.current = createStockMonitorPolling({
     getSnapshot: item => window.stockApi.getQuoteSnapshot(item),
-    onRefreshing: setRefreshing,
+    onRefreshing: next => {
+      if (trackRefreshingRef.current) setRefreshing(next);
+      else if (!next) setRefreshing(prev => (prev ? false : prev));
+    },
     onSnapshot: (item, snapshot, fallbackConfig) => {
       const config = savedRef.current.configs[item.code] ?? fallbackConfig;
       if (!config) return;
@@ -413,5 +422,8 @@ export default function useStockMonitors({ items, live, refreshSeconds, onAlert 
     void pollerRef.current?.poll();
   }, []);
 
-  return { configs: saved.configs, runtimes, latestQuotes, alerts: saved.alerts, save, remove, ackAlert, clearAlerts, refresh, storageError, refreshing };
+  return useMemo(
+    () => ({ configs: saved.configs, runtimes, latestQuotes, alerts: saved.alerts, save, remove, ackAlert, clearAlerts, refresh, storageError, refreshing }),
+    [saved.configs, runtimes, latestQuotes, saved.alerts, save, remove, ackAlert, clearAlerts, refresh, storageError, refreshing]
+  );
 }

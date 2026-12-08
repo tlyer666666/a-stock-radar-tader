@@ -332,15 +332,35 @@ function createFactorScreen({ fetchJson, readQuotes, loadBars, now = () => Date.
   }
 
   async function fetchPeriod(period, flightSignal) {
+    if (flightSignal?.aborted) throw makeAbortError(flightSignal);
+    const makeUrl = page => `${REPORT_URL}?reportName=RPT_LICO_FN_CPD&columns=${REPORT_COLUMNS}&filter=(REPORTDATE%3D%27${period}%27)&pageSize=500&pageNumber=${page}&sortColumns=SECURITY_CODE&sortTypes=1`;
+    const firstJson = await fetchJson(makeUrl(1), { signal: flightSignal, headers: { Referer: "https://data.eastmoney.com/" } }, 12000);
+    if (flightSignal?.aborted) throw makeAbortError(flightSignal);
+    const firstData = Array.isArray(firstJson?.result?.data) ? firstJson.result.data : [];
+    if (!firstData.length) return [];
+    const totalPages = Math.min(16, Math.max(1, Math.trunc(Number(firstJson?.result?.pages) || 1)));
+    if (totalPages <= 1) return [...firstData];
+    const pages = new Array(totalPages);
+    pages[0] = firstData;
+    let nextPage = 2;
+    let stopAt = totalPages + 1;
+    await Promise.all(Array.from({ length: Math.min(3, totalPages - 1) }, async () => {
+      while (nextPage < stopAt) {
+        if (flightSignal?.aborted) throw makeAbortError(flightSignal);
+        const page = nextPage;
+        nextPage += 1;
+        const json = await fetchJson(makeUrl(page), { signal: flightSignal, headers: { Referer: "https://data.eastmoney.com/" } }, 12000);
+        if (flightSignal?.aborted) throw makeAbortError(flightSignal);
+        const data = Array.isArray(json?.result?.data) ? json.result.data : [];
+        pages[page - 1] = data;
+        if (!data.length && page < stopAt) stopAt = page;
+      }
+    }));
     const rows = [];
-    for (let page = 1; page <= 16; page += 1) {
-      if (flightSignal?.aborted) throw makeAbortError(flightSignal);
-      const url = `${REPORT_URL}?reportName=RPT_LICO_FN_CPD&columns=${REPORT_COLUMNS}&filter=(REPORTDATE%3D%27${period}%27)&pageSize=500&pageNumber=${page}&sortColumns=SECURITY_CODE&sortTypes=1`;
-      const json = await fetchJson(url, { signal: flightSignal, headers: { Referer: "https://data.eastmoney.com/" } }, 12000);
-      if (flightSignal?.aborted) throw makeAbortError(flightSignal);
-      const data = Array.isArray(json?.result?.data) ? json.result.data : [];
-      rows.push(...data);
-      if (!data.length || page >= Number(json?.result?.pages || 1)) break;
+    for (let i = 0; i < totalPages && i < stopAt - 1; i += 1) {
+      const pageRows = pages[i];
+      if (!Array.isArray(pageRows) || !pageRows.length) break;
+      rows.push(...pageRows);
     }
     return rows;
   }
@@ -401,18 +421,34 @@ function createFactorScreen({ fetchJson, readQuotes, loadBars, now = () => Date.
       const promise = (async () => {
         const map = new Map();
         let failed = 0;
-        for (let offset = 0; offset < codes.length; offset += 1000) {
-          if (flightSignal.aborted) throw makeAbortError(flightSignal);
-          try {
-            const result = await readQuotes(codes.slice(offset, offset + 1000).map(code => ({ code })), { signal: flightSignal });
+        const offsets = [];
+        for (let offset = 0; offset < codes.length; offset += 1000) offsets.push(offset);
+        let cursor = 0;
+        const chunkResults = new Array(offsets.length);
+        await Promise.all(Array.from({ length: Math.min(2, offsets.length) }, async () => {
+          while (cursor < offsets.length) {
             if (flightSignal.aborted) throw makeAbortError(flightSignal);
-            for (const [code, quote] of result.quotes) map.set(code, quote);
-            failed += Number(result.failedChunks) || 0; // 一批里部分分片失败也要算进提示
+            const idx = cursor;
+            cursor += 1;
+            const offset = offsets[idx];
+            try {
+              const result = await readQuotes(codes.slice(offset, offset + 1000).map(code => ({ code })), { signal: flightSignal });
+              if (flightSignal.aborted) throw makeAbortError(flightSignal);
+              chunkResults[idx] = { ok: true, result };
+            } catch (error) {
+              if (isAbortError(error, flightSignal)) throw (flightSignal.aborted ? makeAbortError(flightSignal) : error);
+              chunkResults[idx] = { ok: false, error };
+            }
           }
-          catch (error) {
-            if (isAbortError(error, flightSignal)) throw (flightSignal.aborted ? makeAbortError(flightSignal) : error);
+        }));
+        for (const entry of chunkResults) {
+          if (!entry) continue;
+          if (entry.ok) {
+            for (const [code, quote] of entry.result.quotes) map.set(code, quote);
+            failed += Number(entry.result.failedChunks) || 0;
+          } else {
             failed += 1;
-            log(`factor-screen quotes ${error?.message || error}`);
+            log(`factor-screen quotes ${entry.error?.message || entry.error}`);
           }
         }
         if (flightSignal.aborted) throw makeAbortError(flightSignal);

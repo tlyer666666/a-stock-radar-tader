@@ -80,7 +80,16 @@ export function cnTime(date: string, minutes: number): number {
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
 const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
 
-const closed: Array<[string, string]> = (marketCalendar as unknown as { closedRanges: Array<[string, string]> }).closedRanges;
+const calendarSpec = marketCalendar as unknown as {
+  coveredFrom?: string;
+  coveredTo?: string;
+  closedRanges: Array<[string, string]>;
+};
+const closed: Array<[string, string]> = calendarSpec.closedRanges;
+export function isCalendarCovered(date: string): boolean {
+  if (!calendarSpec.coveredFrom || !calendarSpec.coveredTo) return true;
+  return date >= calendarSpec.coveredFrom && date <= calendarSpec.coveredTo;
+}
 export function isTradingDay(date: string): boolean {
   const weekday = weekdayOf(date);
   if (weekday === 0 || weekday === 6) return false;

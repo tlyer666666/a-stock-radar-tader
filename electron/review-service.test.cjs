@@ -355,13 +355,18 @@ test('nested settings identities stay distinct and repeated reset cannot evade a
 function offlineReviewServices({ tencentFallback = false } = {}) {
   const { loadServices, loadServiceModule, ELECTRON_DIR } = require('../qa/service-fixture.cjs');
   const path = require('node:path');
+  const FIXED_NOW = Date.parse('2026-09-29T07:30:00Z');
+  class PinnedDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [FIXED_NOW])); }
+    static now() { return FIXED_NOW; }
+  }
   const urls = [];
-  const service = loadServices('', {}, { './http-client.cjs': { fetchJsonWithPolicy: async url => {
+  const service = loadServices('', { Date: PinnedDate }, { './http-client.cjs': { fetchJsonWithPolicy: async url => {
     const endpoint = new URL(url); urls.push(endpoint);
     if (tencentFallback && endpoint.hostname === 'web.ifzq.gtimg.cn') {
       assert.equal(endpoint.searchParams.get('param'), 'sh000001,day,,,210,');
       return { data: { sh000001: { day: Array.from({length:90}, (_, i) =>
-        [new Date(Date.now() - (90 - i) * 86400_000).toISOString().slice(0,10), '3100', '3100', '3101', '3099', '1000']) } } };
+        [new Date(FIXED_NOW - (90 - i) * 86400_000).toISOString().slice(0,10), '3100', '3100', '3101', '3099', '1000']) } } };
     }
     assert.equal(endpoint.pathname, '/api/qt/stock/kline/get');
     if (tencentFallback) return { data: { klines: [] } };
@@ -374,7 +379,7 @@ function offlineReviewServices({ tencentFallback = false } = {}) {
     currentLadderPools: async () => ({}), getLimitUpSectorBoard: async () => [],
     discoverLimitUps: async () => ({ rows: [] })
   });
-  return { service, review: loadServiceModule(path.join(ELECTRON_DIR, 'review-service.cjs'), { './services.cjs': service }), urls };
+  return { service, review: loadServiceModule(path.join(ELECTRON_DIR, 'review-service.cjs'), { './services.cjs': service }, { Date: PinnedDate }), urls };
 }
 
 test('professional review loads all five real index identities through chart caches and keeps stock 000001 separate', async () => {

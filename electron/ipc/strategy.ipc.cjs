@@ -13,6 +13,8 @@ function registerStrategyIpc({
   normalizeHoldings,
   usableWatchlist,
   usableHoldings,
+  loadStoredWatchlist = null,
+  loadStoredHoldings = null,
   scanStrategySignals,
   getStrategyScanProgress = defaultGetStrategyScanProgress,
   strategyLeaderboard,
@@ -45,8 +47,10 @@ function registerStrategyIpc({
     const runtime = serviceRequestRuntime(event, safeOptions);
     const settings = settingsForService();
     const customStrategies = customStrategiesForScan();
+    const readWatchlist = () => (typeof loadStoredWatchlist === "function" ? loadStoredWatchlist() : normalizeWatchlist(readJson("watchlist", [], usableWatchlist)));
+    const readHoldings = () => (typeof loadStoredHoldings === "function" ? loadStoredHoldings() : normalizeHoldings(readJson("holdings", [], usableHoldings)));
     const watchlistSecurities = customStrategies.some(item => item.universe === "watchlist")
-      ? [...normalizeWatchlist(readJson("watchlist", [], usableWatchlist)), ...normalizeHoldings(readJson("holdings", [], usableHoldings))]
+      ? [...readWatchlist(), ...readHoldings()]
         .map(({ code, name, secid }) => ({ code, name, secid }))
       : [];
     return scanStrategySignals({

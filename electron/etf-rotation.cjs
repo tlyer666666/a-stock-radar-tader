@@ -118,8 +118,8 @@ function metrics(equity, dates) {
  * 回测。seriesByCode：代码 → 升序已收盘日线 [{ date, close }]（前复权）。
  * 返回 { equity, benchmark, dates, rebalances, holdings(当前规则持仓), firstIndex }，数据不够返回 null。
  */
-function backtest(seriesByCode, config) {
-  const { dates, prices } = alignPrices(seriesByCode);
+function backtest(seriesByCode, config, preAligned = null) {
+  const { dates, prices } = preAligned || alignPrices(seriesByCode);
   if (dates.length < config.lookback + 10) return null;
   const safe = config.safeAsset && prices[config.safeAsset] ? config.safeAsset : "";
   let cash = 1;
@@ -221,7 +221,8 @@ function buildReport(seriesInput, rawConfig = {}, { names = {}, failed = [], una
   if (pool.length < 2) return { config, warnings: [...warnings, "风险池里有行情的 ETF 不到 2 只，无法计算"], signal: null, performance: null, yearly: [], sweep: [], rebalances: [], asOf: "" };
   const effectiveTopN = Math.min(config.topN, pool.length);
   const effective = { ...config, pool, topN: effectiveTopN };
-  const result = backtest(series, effective);
+  const aligned = alignPrices(series);
+  const result = backtest(series, effective, aligned);
   if (!result) return { config, warnings: [...warnings, `历史不够（至少要 ${config.lookback + 10} 个交易日）`], signal: null, performance: null, yearly: [], sweep: [], rebalances: [], asOf: "" };
   const lastIndex = result.allDates.length - 1;
   const asOf = result.allDates[lastIndex];
@@ -252,7 +253,7 @@ function buildReport(seriesInput, rawConfig = {}, { names = {}, failed = [], una
   const sweep = [];
   if (!short) {
     const windows = [...new Set([...SWEEP, config.lookback])].sort((a, b) => a - b);
-    const runs = windows.map(lookback => ({ lookback, run: backtest(series, { ...effective, lookback }) })).filter(item => item.run);
+    const runs = windows.map(lookback => ({ lookback, run: backtest(series, { ...effective, lookback }, aligned) })).filter(item => item.run);
     const start = runs.map(item => item.run.dates[0]).sort().at(-1);
     for (const { lookback, run } of runs) {
       const from = run.dates.findIndex(date => date >= start);
@@ -269,7 +270,11 @@ function buildReport(seriesInput, rawConfig = {}, { names = {}, failed = [], una
     sweep,
     rebalances: result.rebalances.slice(-10).reverse().map(item => ({ ...item, out: item.out.map(label), in: item.in.map(label), holdings: item.holdings.map(label) })),
     rebalanceCount: result.rebalances.length,
-    curve: result.dates.filter((_, index) => index % step === 0 || index === result.dates.length - 1).map(date => { const index = result.dates.indexOf(date); return { date, strategy: round(result.equity[index], 4), benchmark: round(result.benchmark[index], 4) }; })
+    curve: result.dates
+      .map((date, index) => (index % step === 0 || index === result.dates.length - 1
+        ? { date, strategy: round(result.equity[index], 4), benchmark: round(result.benchmark[index], 4) }
+        : null))
+      .filter(Boolean)
   };
 }
 

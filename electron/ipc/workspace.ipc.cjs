@@ -70,16 +70,22 @@ function registerWorkspaceIpc({
   setRestoredProfilePendingRestart,
   setRestoreInProgress = () => {},
   setRestoreCommitting = () => {},
+  loadStoredWatchlist = null,
+  loadStoredHoldings = null,
   sameOrigin,
   isSameOriginUrl
 }) {
-  handleTrustedIpc("watchlist:get", () => normalizeWatchlist(readJson("watchlist", [], usableWatchlist)));
+  handleTrustedIpc("watchlist:get", () => (
+    typeof loadStoredWatchlist === "function" ? loadStoredWatchlist() : normalizeWatchlist(readJson("watchlist", [], usableWatchlist))
+  ));
   handleTrustedIpc("watchlist:save", (_, items) => {
     if (!Array.isArray(items)) throw Object.assign(new TypeError("观察池保存参数必须为数组"), { code: "INVALID_IPC_PAYLOAD" });
     if (!usableWatchlist(items)) throw Object.assign(new Error("自选列表没有有效股票"), { code: "INVALID_IPC_PAYLOAD" });
     return writeJson("watchlist", normalizeWatchlist(items), usableWatchlist);
   });
-  handleTrustedIpc("holdings:get", () => normalizeHoldings(readJson("holdings", [], usableHoldings)));
+  handleTrustedIpc("holdings:get", () => (
+    typeof loadStoredHoldings === "function" ? loadStoredHoldings() : normalizeHoldings(readJson("holdings", [], usableHoldings))
+  ));
   handleTrustedIpc("diagnostics:corrupted-on-load", () => getCorruptedOnLoad());
   const rendererErrorTimestamps = [];
   const RENDERER_ERROR_WINDOW_MS = 60_000;
@@ -208,7 +214,7 @@ function registerWorkspaceIpc({
     ...(localKvMirror ? { localMirror: localKvMirror } : {})
   });
   const backupStatus = async () => {
-    const base = backup.status();
+    const base = typeof backup.statusAsync === "function" ? await backup.statusAsync() : backup.status();
     let storageSummary = base?.storageSummary;
     if (!storageSummary && typeof getStorageSummary === "function") {
       try {

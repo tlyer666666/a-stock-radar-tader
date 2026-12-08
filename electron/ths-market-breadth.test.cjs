@@ -6,13 +6,18 @@ const assert = require('node:assert/strict');
 const { loadServices, rebindAll } = require('../qa/service-fixture.cjs');
 
 const ALL_A_ROWS = ['2026-10-20', '2026-10-21', '2026-10-22'].map((date, i) => ({ date, open: 1800, high: 1810, low: 1790, close: [1780, 1761.513, 1714.472][i], volume: 1, amount: 1 }));
+const DEFAULT_NOW = Date.parse('2026-10-22T07:30:00Z');
+class DefaultPinnedDate extends Date {
+  constructor(...args) { super(...(args.length ? args : [DEFAULT_NOW])); }
+  static now() { return DEFAULT_NOW; }
+}
 
 // P0-2b 拆分后改为共享夹具：services/*.cjs 子模块每次 load 都是全新实例；
 // fetchJson 已迁到 services/runtime.cjs，用 rebindAll 在声明处重绑定（跨模块传播）。
-function load({ fetchJson, quote = async () => ({ changePct: -2.67 }), history = async () => ALL_A_ROWS } = {}) {
+function load({ fetchJson, quote = async () => ({ changePct: -2.67 }), history = async () => ALL_A_ROWS, globals = {} } = {}) {
   const ths = { ...require('./ths-free-market.cjs'), thsFreeQuote: quote, thsFreeDailyHistory: history };
   const service = loadServices(`
-    module.exports.probe = { wholeMarketSnapshot, marketEmotionSnapshot, topicPoolForDate, recentTradingDates, fuyao: _runtime.fuyao };`, {}, { './ths-free-market.cjs': ths });
+    module.exports.probe = { wholeMarketSnapshot, marketEmotionSnapshot, topicPoolForDate, recentTradingDates, fuyao: _runtime.fuyao };`, { Date: DefaultPinnedDate, ...globals }, { './ths-free-market.cjs': ths });
   rebindAll(service, 'fetchJson', fetchJson);
   return service;
 }
@@ -73,8 +78,9 @@ test('market emotion uses THS limit-up statistics for the latest trading day', a
   } finally { await s.shutdownServiceResources(); }
 });
 
-test('THS limit statistics for another day are not used as the latest day', async () => {
-  const s = load({ fetchJson: async (url) => {
+test('THS limit statistics for another day are not used as the latest day', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-23T02:00:00Z') });
+  const s = load({ globals: { Date }, fetchJson: async (url) => {
     if (url.includes('10jqka')) return { status_code: 0, data: { date: '20261021', limit_up_count: { today: { num: 1 }, yesterday: { num: 1 } }, limit_down_count: { today: { num: 1 } } } };
     if (url.includes('kline')) return { data: { code: '000985', klines: Array.from({ length: 10 }, (_, i) => `2026-10-${String(13 + i).padStart(2, '0')},10,10,10,10,1,1,0,0,0,0`) } };
     return { data: { pool: [] } };
@@ -127,7 +133,7 @@ function loadWithFuyao(fake) {
   // P0-2b：fuyao 单例在 services/runtime.cjs 创建，拦截必须递归生效（共享夹具）。
   const ths = { ...require('./ths-free-market.cjs'), thsFreeDailyHistory: async () => { throw Object.assign(new Error('free THS must not be used'), { code: 'THS_FREE_UNSUPPORTED' }); }, thsFreeQuote: async () => null };
   const service = loadServices(`
-    module.exports.probe = { eastHistory: _backtest.eastHistory, loadBacktestHistory, serviceRuntime };`, {}, {
+    module.exports.probe = { eastHistory: _backtest.eastHistory, loadBacktestHistory, serviceRuntime };`, { Date: DefaultPinnedDate }, {
     './ths-free-market.cjs': ths,
     './fuyao-client.cjs': { ...require('./fuyao-client.cjs'), createFuyaoClient: () => fake }
   });
@@ -135,7 +141,7 @@ function loadWithFuyao(fake) {
   return service;
 }
 
-const WEEKDAYS = Array.from({ length: 60 }, (_, i) => new Date(Date.now() - (59 - i) * 86400000)).filter((d) => d.getUTCDay() % 6 !== 0).map((d) => d.toISOString().slice(0, 10)).slice(-30);
+const WEEKDAYS = Array.from({ length: 60 }, (_, i) => new Date(DEFAULT_NOW - (59 - i) * 86400000)).filter((d) => d.getUTCDay() % 6 !== 0).map((d) => d.toISOString().slice(0, 10)).slice(-30);
 const fuyaoBars = (n, index = false) => Object.assign(WEEKDAYS.slice(0, n).map((date, i) => ({ date, open: 10, high: 20, low: 9, close: 10 + i / 10, volume: 100, volumeUnit: 'lots', amount: 1e5 })), { thscode: index ? '000985.SH' : '600000.SH', index, adjustment: index ? 0 : 1 });
 
 test('with a Fuyao API key, daily history for stocks and 中证全指 comes from Fuyao first', async () => {

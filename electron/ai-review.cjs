@@ -14,12 +14,60 @@ const { skillCatalogText } = require("./review-skills.cjs");
 
 const clip = (value, max) => {
   const text = String(value ?? "").replace(/\s+/g, " ").trim();
-  return [...text].length > max ? `${[...text].slice(0, max - 1).join("")}…` : text;
+  if (text.length <= max) return text;
+  const chars = [...text];
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : text;
 };
 const clipMultiline = (value, max) => {
   const text = String(value ?? "").replace(/\r\n?/g, "\n").trim();
-  return [...text].length > max ? `${[...text].slice(0, max - 1).join("")}…` : text;
+  if (text.length <= max) return text;
+  const chars = [...text];
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : text;
 };
+
+function createReviewStreamPump(onProgress, computeText, buildEvent, signal = null) {
+  if (typeof onProgress !== "function") return null;
+  let pendingFull = "";
+  let pendingMeta = null;
+  let hasPending = false;
+  let lastPreview = "";
+  let timer = null;
+  let closed = false;
+  const flush = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (closed || !hasPending) return;
+    const full = pendingFull;
+    const meta = pendingMeta;
+    hasPending = false;
+    pendingFull = "";
+    pendingMeta = null;
+    const text = computeText(full, meta);
+    if (text && text !== lastPreview) {
+      lastPreview = text;
+      onProgress(buildEvent(text));
+    }
+  };
+  const close = (flushPending = false) => {
+    if (closed) return;
+    if (flushPending) flush();
+    if (timer) { clearTimeout(timer); timer = null; }
+    hasPending = false;
+    pendingFull = "";
+    pendingMeta = null;
+    closed = true;
+  };
+  if (signal) signal.addEventListener("abort", () => close(false), { once: true });
+  return Object.assign((_delta, full, meta) => {
+    if (closed) return;
+    pendingFull = typeof full === "string" ? full : "";
+    pendingMeta = meta || null;
+    hasPending = true;
+    if (!timer) {
+      timer = setTimeout(flush, 120);
+      timer?.unref?.();
+    }
+  }, { flush, close, resetRound() { if (timer) { clearTimeout(timer); timer = null; } hasPending = false; pendingFull = ""; pendingMeta = null; } });
+}
 const finite = value => typeof value === "number" && Number.isFinite(value) ? value : null;
 const round = (value, digits = 2) => finite(value) === null ? null : Number(value.toFixed(digits));
 const pct = value => finite(value) === null ? null : round(value * 100, 1);
@@ -409,17 +457,13 @@ function createAiReview({ ai }) {
   const stamp = (asOfDate, value) => ({ asOfDate, model: ai.model(), generatedAt: new Date().toISOString(), ...value });
 
   async function writeDeepReport({ input, review, results = [], instructions, signal, onProgress }) {
+    const pump = createReviewStreamPump(
+      onProgress,
+      full => clipMultiline(full, 12000),
+      text => ({ channel: "market-review", asOfDate: input.date, phase: "token", text }),
+      signal
+    );
     try {
-      let lastPreview = "";
-      const onToken = typeof onProgress === "function"
-        ? (_delta, full) => {
-            const text = clipMultiline(full, 12000);
-            if (text && text !== lastPreview) {
-              lastPreview = text;
-              onProgress({ channel: "market-review", asOfDate: input.date, phase: "token", text });
-            }
-          }
-        : undefined;
       const payload = boundedJson({
         overview: input,
         structuredReview: review,
@@ -432,10 +476,12 @@ function createAiReview({ ai }) {
         temperature: 0.35,
         maxTokens: 5200,
         signal,
-        ...(onToken ? { onToken } : {})
+        ...(pump ? { onToken: pump } : {})
       });
+      pump?.close(true);
       return clipMultiline(raw, 16000);
     } catch (error) {
+      pump?.close(false);
       if (error?.name === "AbortError" || signal?.aborted) throw error;
       return "";
     }
@@ -445,17 +491,20 @@ function createAiReview({ ai }) {
     const input = compactMarketSnapshot(snapshot);
     if (!input.date) throw Object.assign(new Error("市场复盘数据还没准备好，请先刷新复盘页"), { code: "AI_NO_INPUT" });
     if (skills?.runSkill) return skillReview(input, skills, instructions, signal, onProgress, deepReport);
-    let lastPreview = "";
-    const onToken = typeof onProgress === "function"
-      ? (_delta, full, meta) => {
-          const text = extractReviewStreamPreview(full) || String(meta?.reasoning || "").trim();
-          if (text && text !== lastPreview) {
-            lastPreview = text;
-            onProgress({ channel: "market-review", asOfDate: input.date, phase: "token", text });
-          }
-        }
-      : undefined;
-    const result = await ai.chat({ system: withInstructions(MARKET_SYSTEM, instructions), user: JSON.stringify(input), json: true, temperature: 0.4, maxTokens: 6000, signal, onToken });
+    const pump = createReviewStreamPump(
+      onProgress,
+      (full, meta) => extractReviewStreamPreview(full) || String(meta?.reasoning || "").trim(),
+      text => ({ channel: "market-review", asOfDate: input.date, phase: "token", text }),
+      signal
+    );
+    let result;
+    try {
+      result = await ai.chat({ system: withInstructions(MARKET_SYSTEM, instructions), user: JSON.stringify(input), json: true, temperature: 0.4, maxTokens: 6000, signal, ...(pump ? { onToken: pump } : {}) });
+      pump?.close(true);
+    } catch (error) {
+      pump?.close(false);
+      throw error;
+    }
     const validated = validateMarketReview(result, input);
     const reportText = deepReport ? await writeDeepReport({ input, review: validated, results: [], instructions, signal, onProgress }) : "";
     return stamp(input.date, { ...validated, ...(reportText ? { deepReport: reportText } : {}) });
@@ -557,17 +606,20 @@ function createAiReview({ ai }) {
     if (!spec) throw Object.assign(new TypeError("不支持的解读类型"), { code: "INVALID_IPC_PAYLOAD" });
     const user = boundedJson(data);
     if (user.length < 10) throw Object.assign(new Error("页面数据还没加载好，请稍后再试"), { code: "AI_NO_INPUT" });
-    let lastPreview = "";
-    const onToken = typeof onProgress === "function"
-      ? (_delta, full, meta) => {
-          const text = extractReviewStreamPreview(full) || String(meta?.reasoning || "").trim();
-          if (text && text !== lastPreview) {
-            lastPreview = text;
-            onProgress({ channel: "interpret", kind, asOfDate: String(asOfDate || ""), phase: "token", text });
-          }
-        }
-      : undefined;
-    const result = await ai.chat({ system: withInstructions(`${spec.system}\n${INTERPRET_RULES}`, instructions), user, json: true, temperature: 0.4, maxTokens: 2800, signal, onToken });
+    const pump = createReviewStreamPump(
+      onProgress,
+      (full, meta) => extractReviewStreamPreview(full) || String(meta?.reasoning || "").trim(),
+      text => ({ channel: "interpret", kind, asOfDate: String(asOfDate || ""), phase: "token", text }),
+      signal
+    );
+    let result;
+    try {
+      result = await ai.chat({ system: withInstructions(`${spec.system}\n${INTERPRET_RULES}`, instructions), user, json: true, temperature: 0.4, maxTokens: 2800, signal, ...(pump ? { onToken: pump } : {}) });
+      pump?.close(true);
+    } catch (error) {
+      pump?.close(false);
+      throw error;
+    }
     return stamp(String(asOfDate || ""), { kind, title: spec.title, ...validateInterpret(result) });
   }
 

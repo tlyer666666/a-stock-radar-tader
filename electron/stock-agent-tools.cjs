@@ -516,7 +516,8 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
     },
 
     async sector_rank(args) {
-      const result = await source("reviewSkill", "sector_strength", args || {});
+      const safeArgs = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+      const result = await cached(`skill:sector_strength:${JSON.stringify(safeArgs)}`, () => source("reviewSkill", "sector_strength", safeArgs));
       if (!result?.ok) throw toolError(result?.summary || "板块排行暂不可用");
       return { summary: result.summary, data: result.data };
     },
@@ -545,17 +546,24 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
 
     async multi_timeframe(args) {
       const security = securityArg(args);
-      const rows = await cached(`daily:${security.code}`, () => source("dailyRows", security, 120));
-      const bars = cleanRows(rows);
-      if (bars.length < 15) throw toolError("日线不足 15 根，暂时无法合成周线多周期结构");
-      const p = buildStockProfile({ code: security.code, name: nameOf(security.code) || security.name, rows: bars });
-      const weekly = p?.weekly || buildWeeklyStructure(bars, p?.alignment || "");
+      let p = null;
+      let bars = null;
+      if (cache.has(`profile:${security.code}`)) {
+        try { p = await profileOf(security); } catch { p = null; }
+      }
+      if (!p?.weekly) {
+        const rows = await cached(`daily:${security.code}`, () => source("dailyRows", security, 120));
+        bars = cleanRows(rows);
+        if (bars.length < 15) throw toolError("日线不足 15 根，暂时无法合成周线多周期结构");
+        p = p || buildStockProfile({ code: security.code, name: nameOf(security.code) || security.name, rows: bars });
+      }
+      const weekly = p?.weekly || (bars ? buildWeeklyStructure(bars, p?.alignment || "") : null);
       if (!weekly) throw toolError("周线样本不足，暂时无法判断多周期共振");
       const data = {
         code: security.code,
         name: clip(p?.name || nameOf(security.code) || security.code, 12),
-        asOfDate: p?.asOfDate || bars.at(-1).date,
-        latest: p?.latest ?? round(bars.at(-1).close),
+        asOfDate: p?.asOfDate || bars?.at(-1)?.date || "",
+        latest: p?.latest ?? (bars?.length ? round(bars.at(-1).close) : null),
         dailyAlignment: p?.alignment || "",
         dailyTrend: p?.ma ? { ma5: p.ma.ma5, ma10: p.ma.ma10, ma20: p.ma.ma20, ma60: p.ma.ma60, bias5: p.bias5, macdCross: p.macd?.cross || "", rsi14: p.rsi14 } : null,
         weekly,
@@ -570,17 +578,24 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
 
     async chip_and_rr(args) {
       const security = securityArg(args);
-      const rows = await cached(`daily:${security.code}`, () => source("dailyRows", security, 120));
-      const bars = cleanRows(rows);
-      if (bars.length < 10) throw toolError("日线不足 10 根，无法测算筹码与盈亏比");
-      const p = buildStockProfile({ code: security.code, name: nameOf(security.code) || security.name, rows: bars });
-      const chip = p?.chip || buildChipProfile(bars);
-      const riskReward = p?.riskReward || buildRiskReward(bars, p?.support || [], p?.resistance || []);
+      let p = null;
+      let bars = null;
+      if (cache.has(`profile:${security.code}`)) {
+        try { p = await profileOf(security); } catch { p = null; }
+      }
+      if (!p?.chip || !p?.riskReward) {
+        const rows = await cached(`daily:${security.code}`, () => source("dailyRows", security, 120));
+        bars = cleanRows(rows);
+        if (bars.length < 10) throw toolError("日线不足 10 根，无法测算筹码与盈亏比");
+        p = p || buildStockProfile({ code: security.code, name: nameOf(security.code) || security.name, rows: bars });
+      }
+      const chip = p?.chip || (bars ? buildChipProfile(bars) : null);
+      const riskReward = p?.riskReward || (bars ? buildRiskReward(bars, p?.support || [], p?.resistance || []) : null);
       const data = {
         code: security.code,
         name: clip(p?.name || nameOf(security.code) || security.code, 12),
-        asOfDate: p?.asOfDate || bars.at(-1).date,
-        latest: p?.latest ?? round(bars.at(-1).close),
+        asOfDate: p?.asOfDate || bars?.at(-1)?.date || "",
+        latest: p?.latest ?? (bars?.length ? round(bars.at(-1).close) : null),
         chip,
         riskReward,
         support: take(p?.support, 3),
@@ -597,6 +612,7 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
     async peer_compare(args) {
       const security = securityArg(args);
       if (security.assetType === "etf") throw toolError("ETF 没有所属个股行业成分，请用 etf_rank 做同类 ETF 横向比较");
+      const stockRowsPromise = cached(`daily:${security.code}`, () => source("dailyRows", security, 120)).catch(() => []);
       const industry = await cached(`industry:${security.code}`, async () => {
         const value = await source("industry", security.code).catch(() => "");
         return value || quoteOf(security).then(item => String(item.quote.industry || "")).catch(() => "");
@@ -605,7 +621,7 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
       const [detail, board, stockRows, indexCharts] = await Promise.all([
         cached(`sector:${industry}`, () => source("sectorDetail", industry)).catch(() => null),
         within(cached("sector-board", () => source("sectorBoard")), 12_000),
-        cached(`daily:${security.code}`, () => source("dailyRows", security, 120)).catch(() => []),
+        stockRowsPromise,
         typeof sources.indexCharts === "function" ? within(cached("index-overview", () => source("indexCharts")), 10_000) : Promise.resolve(null)
       ]);
       const members = take(detail?.constituents, 600).filter(item => /^\d{6}$/.test(String(item?.code || "")) && finite(item.changePct) !== null);

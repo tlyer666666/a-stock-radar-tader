@@ -8,8 +8,10 @@ const bar=date=>({date,open:10,high:11,low:9,close:10,volume:1000,amount:1000000
 const quote=patch=>({code:'600001',preClose:10,latest:10,open:10,high:11,low:9,volume:1000,volumeUnit:'lots',amount:1000000,quoteAt:'2026-10-30T07:00:00Z',quoteAtIsTradeTime:true,...patch});
 function serviceFixture(snapshot){
  // P0-2b 拆分后：fuyao-client 拦截经共享夹具递归作用于 services/*.cjs 子模块。
+ const pinnedMs=Date.parse(snapshot?.quoteAt||'2026-10-30T07:00:00Z');
+ class PinnedDate extends Date{constructor(...a){super(...(a.length?a:[pinnedMs]));}static now(){return pinnedMs;}}
  const fake={configured:()=>true,dailyHistory:async()=>Object.assign([bar('2026-10-29'),bar('2026-10-30')],{index:false,adjustment:0}),snapshot:async()=>new Map([['600001.SH',snapshot]])};
- return loadServices('',{},{'./fuyao-client.cjs':{...require('./fuyao-client.cjs'),createFuyaoClient:()=>fake}});
+ return loadServices('',{Date:PinnedDate},{'./fuyao-client.cjs':{...require('./fuyao-client.cjs'),createFuyaoClient:()=>fake}});
 }
 
 test('snapshot output time cannot stand in for actual stock trading evidence when appending daily bars',()=>{

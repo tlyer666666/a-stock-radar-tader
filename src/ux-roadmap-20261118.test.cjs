@@ -193,7 +193,8 @@ test("persistence and daily-bar-store tighten permissions, sweep tmp files, and 
     fs.mkdirSync(barDir, { recursive: true });
     fs.writeFileSync(path.join(barDir, "600519.json.12345.1.tmp"), "{}");
     fs.writeFileSync(path.join(barDir, "selection-universe.json.tmp"), "{}");
-    const store = createDailyBarStore({ directory: barDir, previousSession: () => "2026-01-01" });
+    const freshTmpMtime = fs.statSync(path.join(barDir, "selection-universe.json.tmp")).mtimeMs;
+    const store = createDailyBarStore({ directory: barDir, previousSession: () => "2026-01-01", now: () => freshTmpMtime + 100 });
     const cleaned = await store.cleanupStaleBars({ activeCodes: new Set(), maxAgeDays: 180 });
     assert.equal(cleaned.removedTmp, 1);
     assert.equal(fs.existsSync(path.join(barDir, "selection-universe.json.tmp")), true);

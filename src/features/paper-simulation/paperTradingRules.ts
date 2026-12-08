@@ -161,7 +161,7 @@ export const paperMatchBlock = (position: PaperPosition, side: "buy" | "sell", e
   if (position.settlementBlockedReason) {
     return `${position.settlementBlockedReason}（待行情核实除权/前收后自动解除，也可在持仓行手动确认）`;
   }
-  const today = shanghaiDateTag();
+  const today = at && Number.isFinite(at.getTime()) ? shanghaiDateTag(at) : shanghaiDateTag();
   // 只认今天的报价时间：非今天的 quoteAt 已过期，交给下面的「缺少今日有效行情」判定，
   // 否则前一晚存下的报价时间会把次日盘中的强平/止损误判为非交易时段。
   const quoteAtMs = position.quoteAt ? Date.parse(position.quoteAt) : NaN;

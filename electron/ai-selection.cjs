@@ -67,7 +67,9 @@ const RATINGS = ["重点关注", "关注", "观望", "回避"];
 const HARD_ACTIONS = ["现在可买", "只等低吸", "只持不加", "坚决回避"];
 const clip = (value, max) => {
   const text = String(value ?? "").replace(/\s+/g, " ").trim();
-  return [...text].length > max ? `${[...text].slice(0, max - 1).join("")}…` : text;
+  if (text.length <= max) return text;
+  const chars = [...text];
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : text;
 };
 const finite = value => typeof value === "number" && Number.isFinite(value) ? value : null;
 const round = (value, digits = 2) => finite(value) === null ? null : Number(value.toFixed(digits));

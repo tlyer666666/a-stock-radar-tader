@@ -5,7 +5,11 @@ const { loadServices, rebindAll } = require('../qa/service-fixture.cjs');
 
 // P0-2b 拆分后改为共享夹具：services/*.cjs 子模块每次 fixture 都是全新实例。
 // 通过 rebindAll 在各子模块声明处重绑定（sectors / backtest / limit-pool / runtime）。
+const FIXED_NOW = Date.parse('2026-11-12T02:30:00Z');
+
 function fixture(t, members, read, quoteFallback = null) {
+  try { t.mock.timers.reset(); } catch { /* not yet enabled */ }
+  t.mock.timers.enable({ apis: ['Date'], now: FIXED_NOW });
   const service = loadServices(`
     module.exports.fixture = {
       close: () => serviceRuntime.shutdown()
@@ -20,7 +24,7 @@ function fixture(t, members, read, quoteFallback = null) {
   return options => service.analyzeSector({ code: '881270', name: '元件', ...options });
 }
 const member = (code, extra = {}) => ({ code, name: code, latest: 10, changePct: 1, ...extra });
-const epoch = Math.floor(Date.now() / 1000) - 10;
+const epoch = Math.floor(FIXED_NOW / 1000) - 10;
 const payload = rows => ({ rc: 0, data: { total: rows.length, diff: rows } });
 const money = (code, value, market = 1) => ({ f12: code, f13: market, f62: value, f124: epoch });
 
@@ -154,7 +158,7 @@ test('live quotes from the same request replace the member page values (pre-open
 
 test('Eastmoney outage falls back to Tencent live quotes while keeping mainNetInflow null, and cooldown skips repeated resets', async t => {
   let eastCalls = 0, tencentCalls = 0;
-  const nowIso = new Date().toISOString();
+  const nowIso = new Date(FIXED_NOW).toISOString();
   const load = fixture(
     t,
     [member('600519', { latest: 10, changePct: 1, amount: 1e8, turnover: 1 })],

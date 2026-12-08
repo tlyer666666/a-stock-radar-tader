@@ -284,25 +284,33 @@ function evaluatePeriod(prepared, from, to, options, execution, account) {
   const calendar = prepared.calendar.filter(date => date <= to);
   const lookback = STRATEGY_LIBRARY.find(entry => entry.id === options.strategyId)?.marketCalendarLookback ?? 65;
   const benchmarkDates = new Set(prepared.benchmarkRows.map(row => row.date));
-  const rawCursors = new Int32Array(prepared.securities.length);
-  const adjCursors = new Int32Array(prepared.securities.length);
+  const secCount = prepared.securities.length;
+  const rawCursors = new Int32Array(secCount);
+  const adjCursors = new Int32Array(secCount);
+  const alignedStreaks = new Int32Array(secCount);
+  let benchStreak = 0;
   let benchCursor = 0;
+  const checkAligned250 = options.strategyId !== "classic-v1";
   const samples = []; const accountSamples = []; const coverage = { evaluations: 0, candidates: 0, watch: 0, excluded: 0, unavailable: 0, reasons: {} };
   for (let index = 0; index < calendar.length; index++) {
-    const asOf = calendar[index]; if (asOf < from) continue;
+    const asOf = calendar[index];
+    benchStreak = benchmarkDates.has(asOf) ? benchStreak + 1 : 0;
+    for (let sIdx = 0; sIdx < secCount; sIdx++) {
+      const st = prepared.securities[sIdx];
+      alignedStreaks[sIdx] = (st.rawByDate.has(asOf) && st.adjustedByDate.has(asOf)) ? alignedStreaks[sIdx] + 1 : 0;
+    }
+    if (asOf < from) continue;
     // Stock and benchmark can share the same missing pages. Their mutual alignment
     // is insufficient: the supplied market calendar is the independent clock.
-    const recentSessions = calendar.slice(Math.max(0, index - lookback + 1), index + 1);
-    const benchmarkGap = recentSessions.length < lookback || recentSessions.some(date => !benchmarkDates.has(date));
+    const benchmarkGap = benchStreak < lookback;
     while (benchCursor < prepared.benchmarkRows.length && prepared.benchmarkRows[benchCursor].date <= asOf) benchCursor++;
-    const benchmarkRows = prepared.benchmarkRows.slice(0, benchCursor);
-    for (let sIdx = 0; sIdx < prepared.securities.length; sIdx++) {
+    const benchmarkRows = prepared.benchmarkRows.slice(Math.max(0, benchCursor - 260), benchCursor);
+    for (let sIdx = 0; sIdx < secCount; sIdx++) {
       const stock = prepared.securities[sIdx];
       coverage.evaluations++;
       const identity = identityAt(stock, asOf);
-      const calendarGap = benchmarkGap || recentSessions.some(date => !stock.rawByDate.has(date) || !stock.adjustedByDate.has(date));
-      const alignedSessions = options.strategyId === "classic-v1" ? [] : calendar.slice(Math.max(0, index - 249), index + 1);
-      const alignedGap = alignedSessions.some(date => !stock.rawByDate.has(date) || !stock.adjustedByDate.has(date));
+      const calendarGap = benchmarkGap || alignedStreaks[sIdx] < lookback;
+      const alignedGap = checkAligned250 && alignedStreaks[sIdx] < 250;
       let outcome;
       if (stock.invalidFrom && asOf >= stock.invalidFrom) outcome = { kind: "unavailable", reason: "invalid_security_data" };
       else if (identity.listed === false) outcome = { kind: "excluded", reason: "Not listed at signal date" };
@@ -313,8 +321,8 @@ function evaluatePeriod(prepared, from, to, options, execution, account) {
         while (adjCursors[sIdx] < stock.adjustedRows.length && stock.adjustedRows[adjCursors[sIdx]].date <= asOf) adjCursors[sIdx]++;
         outcome = evaluateTrendStrategy({
           security: identity,
-          rawRows: stock.rawRows.slice(0, rawCursors[sIdx]),
-          adjustedRows: stock.adjustedRows.slice(0, adjCursors[sIdx]),
+          rawRows: stock.rawRows.slice(Math.max(0, rawCursors[sIdx] - 260), rawCursors[sIdx]),
+          adjustedRows: stock.adjustedRows.slice(Math.max(0, adjCursors[sIdx] - 260), adjCursors[sIdx]),
           benchmarkRows,
           asOf
         }, options);

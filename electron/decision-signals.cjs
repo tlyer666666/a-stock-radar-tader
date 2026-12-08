@@ -417,6 +417,15 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
           })
           .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
         const codes = [...new Set(pending.map(item => item.code))].slice(0, 60);
+        const oldestCreatedMs = pending.length ? Date.parse(pending[0].createdAt) : currentMs;
+        const ageDays = Number.isFinite(oldestCreatedMs) ? Math.max(0, Math.ceil((currentMs - oldestCreatedMs) / DAY_MS)) : 0;
+        const barLimit = Math.min(400, Math.max(80, ageDays + 30));
+        const pendingByCode = new Map();
+        for (const item of pending) {
+          let group = pendingByCode.get(item.code);
+          if (!group) { group = []; pendingByCode.set(item.code, group); }
+          group.push(item);
+        }
         const updates = new Map(); // id → 新评出的结果
         let failed = 0;
         // 4 路并发读日线；一只失败不影响其他，所有订阅者都取消时立刻停。
@@ -424,7 +433,8 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
           if (runSignal.aborted) break;
           const chunk = codes.slice(start, start + 4);
           const loaded = await Promise.all(chunk.map(async code => {
-            try { return { code, bars: closedBars(await loadBars({ code, assetType: pending.find(item => item.code === code)?.assetType || "stock" }, { signal: runSignal })) }; }
+            const group = pendingByCode.get(code);
+            try { return { code, bars: closedBars(await loadBars({ code, assetType: group?.[0]?.assetType || "stock" }, { signal: runSignal, limit: barLimit })) }; }
             catch (error) {
               if (runSignal.aborted || error?.name === "AbortError") return { code, aborted: true };
               return { code, failed: true };
@@ -434,7 +444,7 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
           for (const item of loaded) {
             if (item.failed) { failed += 1; continue; }
             if (!item.bars) continue;
-            for (const signal of pending.filter(entry => entry.code === item.code)) {
+            for (const signal of pendingByCode.get(item.code) || []) {
               const outcomes = evaluateSignal(signal, item.bars);
               if (Object.keys(outcomes).length) updates.set(signal.id, outcomes);
             }

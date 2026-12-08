@@ -300,6 +300,66 @@ function suggestFolders({ home = os.homedir(), platform = process.platform, exis
   return list;
 }
 
+async function writeTempFileDurableAsync(fsApi, tempPath, content) {
+  const fsp = fsApi === fs ? fsApi?.promises : null;
+  if (fsp && typeof fsp.open === "function") {
+    const handle = await fsp.open(tempPath, "wx", 0o600);
+    try {
+      await handle.writeFile(content, "utf8");
+      if (typeof handle.sync === "function") await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    return;
+  }
+  if (fsp && typeof fsp.writeFile === "function") {
+    await fsp.writeFile(tempPath, content, { mode: 0o600, flag: "wx" });
+    return;
+  }
+  writeTempFileDurableSync(fsApi, tempPath, content);
+}
+
+async function renameWithRetryIfAsync(fsApi, fromPath, toPath) {
+  const fsp = fsApi === fs ? fsApi?.promises : null;
+  if (fsp && typeof fsp.rename === "function") {
+    let lastError;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        await fsp.rename(fromPath, toPath);
+        return;
+      } catch (error) {
+        lastError = error;
+        if (!["EBUSY", "EPERM", "EACCES"].includes(error?.code) || attempt === 4) throw error;
+        await new Promise(resolve => setTimeout(resolve, 25 * (attempt + 1)));
+      }
+    }
+    throw lastError;
+  }
+  renameWithRetrySync(fsApi, fromPath, toPath);
+}
+
+async function resolveUniqueBackupNameAsync(fsApi, folder, baseName) {
+  const fsp = fsApi === fs ? fsApi?.promises : null;
+  if (!fsp || typeof fsp.access !== "function") {
+    return resolveUniqueBackupName(fsApi, folder, baseName);
+  }
+  const exists = async name => {
+    try {
+      await fsp.access(path.join(folder, name));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!(await exists(baseName))) return baseName;
+  const stem = baseName.replace(/\.json$/, "");
+  for (let index = 1; index <= 999; index += 1) {
+    const candidate = `${stem}-${index}.json`;
+    if (!(await exists(candidate))) return candidate;
+  }
+  throw fail("BACKUP_COLLISION", "同一秒内的备份文件数量过多，请稍后重试");
+}
+
 function writeTempFileDurableSync(fsApi, tempPath, content) {
   if (
     typeof fsApi.openSync === "function"
@@ -396,23 +456,55 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
     }
     return fsApi.readFileSync(file, "utf8");
   };
-  const status = () => {
-    const current = config();
-    let storageSummary;
-    if (typeof getStorageSummary === "function") {
+  const listFilesAsync = async folder => {
+    if (!folder) return [];
+    const fsp = fsApi === fs ? fsApi?.promises : null;
+    if (!fsp || typeof fsp.readdir !== "function") return listFiles(folder);
+    let names = [];
+    try { names = await fsp.readdir(folder); } catch { return []; }
+    const items = [];
+    for (const name of names.filter(item => FILE_PATTERN.test(item)).sort(compareBackupNamesDesc)) {
+      const fullPath = path.join(folder, name);
       try {
-        const raw = getStorageSummary();
-        if (isRecord(raw)) {
-          storageSummary = {
-            userDataBytes: Math.max(0, Math.trunc(Number(raw.userDataBytes) || 0)),
-            dailyBarsBytes: Math.max(0, Math.trunc(Number(raw.dailyBarsBytes) || 0)),
-            dailyBarsCount: Math.max(0, Math.trunc(Number(raw.dailyBarsCount) || 0)),
-            webCacheBytes: Math.max(0, Math.trunc(Number(raw.webCacheBytes) || 0))
-          };
-        }
+        const stat = typeof fsp.lstat === "function" ? await fsp.lstat(fullPath) : await fsp.stat(fullPath);
+        if (stat?.isSymbolicLink?.()) continue;
+        if (typeof stat?.isFile === "function" && !stat.isFile()) continue;
+        items.push({ name, size: Number(stat?.size) || 0 });
       } catch {
-        storageSummary = undefined;
+        // Skip unreadable or vanished entries instead of exposing symlinks or broken files.
       }
+    }
+    return items;
+  };
+  const readBackupFileAsync = async file => {
+    const fsp = fsApi === fs ? fsApi?.promises : null;
+    if (!fsp || typeof fsp.readFile !== "function") return readBackupFile(file);
+    const lstat = typeof fsp.lstat === "function" ? await fsp.lstat(file) : null;
+    if (lstat?.isSymbolicLink?.()) {
+      throw fail("BACKUP_INVALID", "拒绝读取符号链接备份文件");
+    }
+    const stat = typeof fsp.stat === "function" ? await fsp.stat(file) : lstat;
+    if (stat?.isSymbolicLink?.()) {
+      throw fail("BACKUP_INVALID", "拒绝读取符号链接备份文件");
+    }
+    if (lstat && typeof lstat.isFile === "function" && !lstat.isFile()) {
+      throw fail("BACKUP_INVALID", "备份路径不是普通文件");
+    }
+    const size = stat?.size ?? lstat?.size;
+    if (typeof size === "number" && size > MAX_FILE_BYTES) {
+      throw fail("BACKUP_TOO_LARGE", "备份文件超过 64MB，无法读取");
+    }
+    return fsp.readFile(file, "utf8");
+  };
+  const buildStatusPayload = (current, files, rawStorageSummary) => {
+    let storageSummary;
+    if (isRecord(rawStorageSummary)) {
+      storageSummary = {
+        userDataBytes: Math.max(0, Math.trunc(Number(rawStorageSummary.userDataBytes) || 0)),
+        dailyBarsBytes: Math.max(0, Math.trunc(Number(rawStorageSummary.dailyBarsBytes) || 0)),
+        dailyBarsCount: Math.max(0, Math.trunc(Number(rawStorageSummary.dailyBarsCount) || 0)),
+        webCacheBytes: Math.max(0, Math.trunc(Number(rawStorageSummary.webCacheBytes) || 0))
+      };
     }
     return {
       folder: current.folder,
@@ -421,9 +513,27 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
       lastBackupAt: current.lastBackupAt,
       lastError: current.lastError,
       hasPassword: Boolean(current.password),
-      files: listFiles(current.folder),
+      files,
       ...(storageSummary ? { storageSummary } : {})
     };
+  };
+  const status = () => {
+    const current = config();
+    let raw;
+    if (typeof getStorageSummary === "function") {
+      try { raw = getStorageSummary(); } catch { raw = undefined; }
+    }
+    return buildStatusPayload(current, listFiles(current.folder), raw);
+  };
+  const statusAsync = async () => {
+    const current = config();
+    const [files, raw] = await Promise.all([
+      listFilesAsync(current.folder),
+      typeof getStorageSummary === "function"
+        ? Promise.resolve().then(() => getStorageSummary()).catch(() => undefined)
+        : Promise.resolve(undefined)
+    ]);
+    return buildStatusPayload(current, files, raw);
   };
 
   function planStores(backup) {
@@ -480,7 +590,7 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
     const current = config();
     if (!current.folder) throw fail("BACKUP_FOLDER", "还没有选择备份文件夹");
     const file = safeFile(current.folder, name);
-    const text = readBackupFile(file);
+    const text = await readBackupFileAsync(file);
     const backup = await decodeBackup(text, resolveSavedPassword(current, password));
     planStores(backup);
     const local = Object.fromEntries(Object.entries(backup.local).filter(([key, value]) => isAppLocalKey(key) && typeof value === "string"));
@@ -547,6 +657,7 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
 
   return {
     status,
+    statusAsync,
     suggestions: () => suggestFolders(),
     configure(patch) {
       const current = config();
@@ -580,7 +691,8 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
       if (current.password && secretLocked()) throw lockedError();
       runInFlight = true;
       try {
-        fsApi.mkdirSync(current.folder, { recursive: true });
+        if (fsApi === fs && fsApi?.promises?.mkdir) await fsApi.promises.mkdir(current.folder, { recursive: true });
+        else fsApi.mkdirSync(current.folder, { recursive: true });
         const stores = {};
         for (const name of BACKUP_STORES) stores[name] = readStore(name);
         const mergedLocal = {};
@@ -616,25 +728,31 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
         const content = await encodeBackup(backup, password);
         const contentBytes = Buffer.byteLength(content);
         if (contentBytes > MAX_FILE_BYTES) throw fail("BACKUP_TOO_LARGE", "备份超过 64MB，请先清理 AI 对话或回测历史");
-        const name = resolveUniqueBackupName(fsApi, current.folder, backupFileName(now()));
+        const name = await resolveUniqueBackupNameAsync(fsApi, current.folder, backupFileName(now()));
         const file = path.join(current.folder, name);
         const temp = path.join(current.folder, `.${name}.${process.pid}.${crypto.randomUUID()}.part`);
         try {
-          writeTempFileDurableSync(fsApi, temp, content);
-          renameWithRetrySync(fsApi, temp, file);
+          await writeTempFileDurableAsync(fsApi, temp, content);
+          await renameWithRetryIfAsync(fsApi, temp, file);
         } finally {
           try {
-            if (!fsApi.existsSync || fsApi.existsSync(temp)) fsApi.unlinkSync?.(temp);
+            if (fsApi === fs && fsApi?.promises?.rm) await fsApi.promises.rm(temp, { force: true });
+            else if (!fsApi.existsSync || fsApi.existsSync(temp)) fsApi.unlinkSync?.(temp);
           } catch { /* 清理临时文件失败不覆盖原始错误 */ }
         }
         // 只保留最近 keep 份（只删本软件按规则命名的备份文件）。
         const keepLimit = config().keep;
-        for (const old of listFiles(current.folder).slice(keepLimit)) {
-          try { fsApi.unlinkSync(path.join(current.folder, old.name)); } catch { /* 网盘占用时下次再删 */ }
+        const currentFiles = await listFilesAsync(current.folder);
+        for (const old of currentFiles.slice(keepLimit)) {
+          try {
+            const oldPath = path.join(current.folder, old.name);
+            if (fsApi === fs && fsApi?.promises?.unlink) await fsApi.promises.unlink(oldPath);
+            else fsApi.unlinkSync(oldPath);
+          } catch { /* 网盘占用时下次再删 */ }
         }
         const latest = config();
         writeConfig({ ...latest, lastBackupAt: new Date(now()).toISOString(), lastError: "" });
-        return { name, size: contentBytes, reason, status: status() };
+        return { name, size: contentBytes, reason, status: await statusAsync() };
       } catch (error) {
         if (error?.code !== "SECRET_STORAGE_LOCKED") {
           try {
@@ -654,7 +772,7 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
       const current = config();
       if (!current.folder) throw fail("BACKUP_FOLDER", "还没有选择备份文件夹");
       const file = safeFile(current.folder, name);
-      const text = readBackupFile(file);
+      const text = await readBackupFileAsync(file);
       const backup = await decodeBackup(text, resolveSavedPassword(current, password));
       return { createdAt: backup.createdAt, appVersion: backup.appVersion, stores: Object.keys(backup.stores), localKeys: Object.keys(backup.local).length };
     },

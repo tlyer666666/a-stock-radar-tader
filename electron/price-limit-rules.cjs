@@ -46,23 +46,55 @@ function mainBoardStRateEffective(env = process.env) {
   return cachedEffectiveDate;
 }
 
+const RULE_MONTH_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const SHANGHAI_DATE_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit"
+});
+
 function currentShanghaiDate() {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).format(new Date());
+  return SHANGHAI_DATE_FMT.format(new Date());
+}
+
+function validYmdNumbers(y, m, d) {
+  if (m < 1 || m > 12 || d < 1) return false;
+  const maxDay = m === 2 && ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 29 : RULE_MONTH_DAYS[m];
+  return d <= maxDay;
 }
 
 function normalizeRuleDate(value) {
+  if (typeof value === "string") {
+    if (value.length === 10 && value.charCodeAt(4) === 45 && value.charCodeAt(7) === 45) {
+      let y = 0, m = 0, d = 0, ok = true;
+      for (let i = 0; i < 10; i += 1) {
+        if (i === 4 || i === 7) continue;
+        const c = value.charCodeAt(i) - 48;
+        if (c < 0 || c > 9) { ok = false; break; }
+        if (i < 4) y = y * 10 + c;
+        else if (i < 7) m = m * 10 + c;
+        else d = d * 10 + c;
+      }
+      if (ok) return validYmdNumbers(y, m, d) ? value : "";
+    } else if (value.length === 8) {
+      let y = 0, m = 0, d = 0, ok = true;
+      for (let i = 0; i < 8; i += 1) {
+        const c = value.charCodeAt(i) - 48;
+        if (c < 0 || c > 9) { ok = false; break; }
+        if (i < 4) y = y * 10 + c;
+        else if (i < 6) m = m * 10 + c;
+        else d = d * 10 + c;
+      }
+      if (ok) return validYmdNumbers(y, m, d) ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}` : "";
+    }
+  }
   const digits = String(value || "").replace(/\D/g, "");
   if (digits.length !== 8) return "";
-  const date = `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}`;
-  const parsed = new Date(`${date}T00:00:00Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date
-    ? date
-    : "";
+  const y = Number(digits.slice(0, 4));
+  const m = Number(digits.slice(4, 6));
+  const d = Number(digits.slice(6, 8));
+  return validYmdNumbers(y, m, d) ? `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}` : "";
 }
 
 function isBseAshareCode(code) {

@@ -409,7 +409,7 @@ function AnswerCard({ message, latest, disabled, savedMemory, onSaveMemory, onOp
             <details key={expert.id} className={`ai-expert-drawer-item${expert.ok ? "" : " failed"}`}>
               <summary>
                 <b>{expert.title || expert.name}</b>
-                <span>{expert.ok ? `${[...(expert.content || "")].length} 字笔记` : `未返回：${expert.error || "接口超时"}`}</span>
+                <span>{expert.ok ? `${(expert.content || "").length} 字笔记` : `未返回：${expert.error || "接口超时"}`}</span>
               </summary>
               {expert.ok && expert.content
                 ? <div className="ai-expert-drawer-body"><AgentMarkdown text={expert.content} /></div>

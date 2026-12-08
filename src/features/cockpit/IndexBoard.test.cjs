@@ -5,7 +5,7 @@ const { after, before, test } = require("node:test");
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { registerTypeScript } = require("../../../qa/register-typescript.cjs");
-const { createHookHarness, text } = require("../../../qa/research-hook-harness.cjs");
+const { createHookHarness, find, text } = require("../../../qa/research-hook-harness.cjs");
 
 let restoreTypeScript;
 let IndexBoard;
@@ -191,8 +191,10 @@ test("IndexBoard schedules a single one-shot setTimeout to expire the live badge
   }
 });
 
-test("TodayCockpitView throttles failed getIndexBoard retries to 5m off-session and 60s in-session instead of 2s", async () => {
-  const TodayCockpitView = require("./TodayCockpitView.tsx").default;
+test("TodayCockpitView isolates CockpitIndexBoardSection and throttles failed getIndexBoard retries to 5m off-session and 60s in-session instead of 2s", async () => {
+  const CockpitMod = require("./TodayCockpitView.tsx");
+  const TodayCockpitView = CockpitMod.default;
+  const { CockpitIndexBoardSection } = CockpitMod;
   const prevWindow = global.window;
   const prevDocument = global.document;
   const prevNow = Date.now;
@@ -222,7 +224,8 @@ test("TodayCockpitView throttles failed getIndexBoard retries to 5m off-session 
     }
   };
   try {
-    const harness = createHookHarness(TodayCockpitView, {
+    const parentHarness = createHookHarness(TodayCockpitView, {
+      runEffects: false,
       props: {
         phase: { id: "closed", label: "休市", hint: "" },
         holdings: [],
@@ -239,6 +242,19 @@ test("TodayCockpitView throttles failed getIndexBoard retries to 5m off-session 
         onToggleDefaultView() {},
         onOpenStock() {},
         onNavigate() {}
+      }
+    });
+    const parentTree = parentHarness.render();
+    const sectionNode = find(parentTree, node => node?.type === CockpitIndexBoardSection);
+    assert.equal(sectionNode.props.live, true);
+
+    const harness = createHookHarness(CockpitIndexBoardSection, {
+      props: {
+        live: true,
+        today: "2026-11-25",
+        trendByName: {},
+        syncNonce: 0,
+        onHasBoardChange() {}
       }
     });
     harness.render();

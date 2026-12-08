@@ -19,12 +19,39 @@ export function averageAt(data: readonly PriceBar[], days: number, index: number
   return sum / days;
 }
 
+export function rollingAverageSeries(data: readonly PriceBar[], days: number, field = "close"): number[] {
+  const len = data.length;
+  const out = new Array<number>(len).fill(Number.NaN);
+  if (days <= 0 || len < days) return out;
+  let runningSum = 0;
+  let invalidCount = 0;
+  for (let i = 0; i < len; i += 1) {
+    const val = numericField(data[i], field);
+    if (Number.isFinite(val)) runningSum += val;
+    else invalidCount += 1;
+    if (i >= days) {
+      const oldVal = numericField(data[i - days], field);
+      if (Number.isFinite(oldVal)) runningSum -= oldVal;
+      else invalidCount -= 1;
+    }
+    if (i + 1 >= days && invalidCount === 0) {
+      if ((i & 255) === 0) {
+        let exact = 0;
+        for (let k = i - days + 1; k <= i; k += 1) exact += numericField(data[k], field);
+        runningSum = exact;
+      }
+      out[i] = runningSum / days;
+    }
+  }
+  return out;
+}
+
 export function calculatePriceMovingAverages(data: readonly PriceBar[]) {
   return {
-    ma5: data.map((_, index: number) => averageAt(data, 5, index)),
-    ma10: data.map((_, index: number) => averageAt(data, 10, index)),
-    ma20: data.map((_, index: number) => averageAt(data, 20, index)),
-    ma60: data.map((_, index: number) => averageAt(data, 60, index))
+    ma5: rollingAverageSeries(data, 5),
+    ma10: rollingAverageSeries(data, 10),
+    ma20: rollingAverageSeries(data, 20),
+    ma60: rollingAverageSeries(data, 60)
   };
 }
 

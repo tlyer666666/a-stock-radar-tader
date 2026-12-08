@@ -5,50 +5,153 @@ const bundled = loadNamedConfig('a-share-market-calendar');
 // observed index series. A stale series must not stand in for "today".
 const MAX_INFERRED_STALENESS_DAYS = 10;
 const EXPIRY_NOTICE_DAYS = 60;
+const MONTH_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const SHANGHAI_CLOCK_FMT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23'
+});
+
 function validDate(date) {
-  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
-  const time = Date.parse(`${date}T00:00:00Z`);
-  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date;
+  if (typeof date !== 'string' || date.length !== 10 || date.charCodeAt(4) !== 45 || date.charCodeAt(7) !== 45) return false;
+  let y = 0, m = 0, d = 0;
+  for (let i = 0; i < 10; i++) {
+    if (i === 4 || i === 7) continue;
+    const c = date.charCodeAt(i) - 48;
+    if (c < 0 || c > 9) return false;
+    if (i < 4) y = y * 10 + c;
+    else if (i < 7) m = m * 10 + c;
+    else d = d * 10 + c;
+  }
+  if (m < 1 || m > 12 || d < 1) return false;
+  const maxDay = m === 2 && ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 29 : MONTH_DAYS[m];
+  return d <= maxDay;
 }
+
 function shanghaiClock(value) {
-  const date = new Date(value);
+  const date = value instanceof Date ? value : new Date(value);
   if (!Number.isFinite(date.getTime())) throw new TypeError('无效检查时间');
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(date).filter(x => x.type !== 'literal').map(x => [x.type, x.value]));
-  return { date: `${p.year}-${p.month}-${p.day}`, minute: Number(p.hour) * 60 + Number(p.minute), second: Number(p.second) };
+  let year = '', month = '', day = '', hour = 0, minute = 0, second = 0;
+  for (const part of SHANGHAI_CLOCK_FMT.formatToParts(date)) {
+    if (part.type === 'year') year = part.value;
+    else if (part.type === 'month') month = part.value;
+    else if (part.type === 'day') day = part.value;
+    else if (part.type === 'hour') hour = Number(part.value);
+    else if (part.type === 'minute') minute = Number(part.value);
+    else if (part.type === 'second') second = Number(part.value);
+  }
+  return { date: `${year}-${month}-${day}`, minute: hour * 60 + minute, second };
 }
+
 const dayDiff = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
+let bundledIndexMemo = null;
+
+function buildBundledOpenIndex(data, ranges) {
+  const sortedRanges = [...ranges].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const sessions = [];
+  const startMs = Date.parse(`${data.coveredFrom}T00:00:00Z`);
+  const endMs = Date.parse(`${data.coveredTo}T00:00:00Z`);
+  let rangeCursor = 0;
+  let weekday = new Date(startMs).getUTCDay();
+  for (let ms = startMs; ms <= endMs; ms += 86400000) {
+    if (weekday !== 0 && weekday !== 6) {
+      const iso = new Date(ms).toISOString().slice(0, 10);
+      while (rangeCursor < sortedRanges.length && sortedRanges[rangeCursor][1] < iso) rangeCursor += 1;
+      let closed = false;
+      for (let r = rangeCursor; r < sortedRanges.length && sortedRanges[r][0] <= iso; r += 1) {
+        if (iso <= sortedRanges[r][1]) { closed = true; break; }
+      }
+      if (!closed) sessions.push(iso);
+    }
+    weekday = (weekday + 1) % 7;
+  }
+  const index = new Map();
+  for (let i = 0; i < sessions.length; i += 1) index.set(sessions[i], i);
+  return { sessions, index };
+}
+
 function createTradingCalendar(data = bundled, { observedSessions = [] } = {}) {
-  if (!data || !validDate(data.coveredFrom) || !validDate(data.coveredTo) || data.coveredFrom > data.coveredTo || !Array.isArray(data.closedRanges)) throw new TypeError('交易日历覆盖范围无效');
-  const ranges = data.closedRanges.map(range => {
-    if (!Array.isArray(range) || range.length !== 2 || !range.every(validDate) || range[0] > range[1] || range[0] < data.coveredFrom || range[1] > data.coveredTo) throw new TypeError('交易日历休市日期无效');
-    return [...range];
-  });
+  const isBundled = data === bundled;
+  if (!isBundled) {
+    if (!data || !validDate(data.coveredFrom) || !validDate(data.coveredTo) || data.coveredFrom > data.coveredTo || !Array.isArray(data.closedRanges)) throw new TypeError('交易日历覆盖范围无效');
+  }
+  const ranges = isBundled && bundledIndexMemo
+    ? data.closedRanges
+    : data.closedRanges.map(range => {
+        if (!Array.isArray(range) || range.length !== 2 || !range.every(validDate) || range[0] > range[1] || range[0] < data.coveredFrom || range[1] > data.coveredTo) throw new TypeError('交易日历休市日期无效');
+        return [...range];
+      });
   // Observed weekday sessions after the bundled range (CSI All Share bars).
   // Inside the bundled range the exchange calendar always wins.
   const observed = new Set((Array.isArray(observedSessions) ? observedSessions : [])
     .map(String).filter(date => validDate(date) && date > data.coveredTo && ![0, 6].includes(new Date(`${date}T00:00:00Z`).getUTCDay())));
-  const observedTo = observed.size ? [...observed].sort().at(-1) : null;
+  const observedSorted = observed.size ? [...observed].sort() : [];
+  const observedTo = observedSorted.length ? observedSorted[observedSorted.length - 1] : null;
   const effectiveTo = observedTo || data.coveredTo;
   const version = observedTo ? `${data.version}+observed-${observedTo}` : data.version;
+
+  let openSessions;
+  let openIndex;
+  if (isBundled) {
+    if (!bundledIndexMemo) bundledIndexMemo = buildBundledOpenIndex(data, ranges);
+    if (!observedSorted.length) {
+      openSessions = bundledIndexMemo.sessions;
+      openIndex = bundledIndexMemo.index;
+    } else {
+      openSessions = [...bundledIndexMemo.sessions, ...observedSorted];
+      openIndex = new Map(bundledIndexMemo.index);
+      for (let i = bundledIndexMemo.sessions.length; i < openSessions.length; i += 1) openIndex.set(openSessions[i], i);
+    }
+  } else {
+    const built = buildBundledOpenIndex(data, ranges);
+    openSessions = observedSorted.length ? [...built.sessions, ...observedSorted] : built.sessions;
+    openIndex = built.index;
+    for (let i = built.sessions.length; i < openSessions.length; i += 1) openIndex.set(openSessions[i], i);
+  }
+
+  const lowerBound = target => {
+    let lo = 0, hi = openSessions.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (openSessions[mid] < target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const upperBoundLTE = target => {
+    let lo = 0, hi = openSessions.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (openSessions[mid] <= target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo - 1;
+  };
+
   const covered = date => validDate(date) && date >= data.coveredFrom && date <= effectiveTo;
   const isSession = date => {
     if (!covered(date)) return null;
-    if (date > data.coveredTo) return observed.has(date);
-    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-    return weekday !== 0 && weekday !== 6 && !ranges.some(([from, to]) => date >= from && date <= to);
+    return openIndex.has(date);
   };
-  const shift = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
-  const search = (date, direction, inclusive = false) => {
+  const previousSession = (date, inclusive = false) => {
     if (!covered(date)) return null;
-    let current = inclusive ? date : shift(date, direction);
-    while (covered(current)) {
-      if (isSession(current)) return current;
-      current = shift(current, direction);
+    if (inclusive) {
+      const idx = upperBoundLTE(date);
+      return idx >= 0 ? openSessions[idx] : null;
     }
-    return null;
+    const idx = lowerBound(date) - 1;
+    return idx >= 0 ? openSessions[idx] : null;
   };
-  const previousSession = (date, inclusive = false) => search(date, -1, inclusive);
-  const nextSession = date => search(date, 1);
+  const nextSession = date => {
+    if (!covered(date)) return null;
+    const idx = upperBoundLTE(date) + 1;
+    return idx < openSessions.length ? openSessions[idx] : null;
+  };
   const expectedCloseDate = (now = new Date()) => {
     const clock = shanghaiClock(now);
     const afterClose = clock.minute >= 15 * 60 + 10;
@@ -58,7 +161,7 @@ function createTradingCalendar(data = bundled, { observedSessions = [] } = {}) {
         reason: date ? `按独立交易日历使用${date}完整收盘数据` : `交易日历未覆盖检查日期或此前交易日（${data.coveredFrom}至${data.coveredTo}），请更新日历` };
     }
     if (clock.date > data.coveredTo && observedTo) {
-      const candidates = [...observed].filter(date => date < clock.date || (date === clock.date && afterClose)).sort();
+      const candidates = observedSorted.filter(date => date < clock.date || (date === clock.date && afterClose));
       const date = candidates.at(-1) || previousSession(data.coveredTo, true);
       if (date && dayDiff(date, clock.date) <= MAX_INFERRED_STALENESS_DAYS) {
         return { date, state: 'known', inferred: true, calendarVersion: version,
@@ -70,15 +173,12 @@ function createTradingCalendar(data = bundled, { observedSessions = [] } = {}) {
   };
   const tradingSessionsBetween = (from, to) => {
     if (!covered(from) || !covered(to) || from > to) return null;
-    let count = 0;
-    for (let date = from; date <= to; date = shift(date, 1)) count += Number(isSession(date));
-    return count;
+    return upperBoundLTE(to) - lowerBound(from) + 1;
   };
   const sessionsThrough = (date, count) => {
     if (!covered(date) || !Number.isSafeInteger(count) || count < 1 || count > 1500) return null;
-    const dates=[];
-    for (let current=previousSession(date,true); current && dates.length<count; current=previousSession(current)) dates.push(current);
-    return dates.length===count?dates.reverse():null;
+    const endIdx = upperBoundLTE(date);
+    return endIdx + 1 >= count ? openSessions.slice(endIdx + 1 - count, endIdx + 1) : null;
   };
   const executionWindow = (signalDate, now = new Date()) => {
     const clock = shanghaiClock(now), expectedSignalDate = previousSession(clock.date);

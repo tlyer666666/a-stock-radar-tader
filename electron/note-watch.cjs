@@ -69,26 +69,62 @@ function sameWatchCondition(left, right) {
     left.condition.op === right.condition.op && left.condition.value === right.condition.value);
 }
 
-function createNoteWatcher({ getQuote, notify = () => undefined, inSession, now = () => Date.now(), intervalMs = 15_000,
-  setTimer = (fn, ms) => setInterval(fn, ms), clearTimer = id => clearInterval(id) } = {}) {
+function createNoteWatcher({ getQuote, getQuotes = null, notify = () => undefined, inSession, isTradingDate = null, now = () => Date.now(), intervalMs = 15_000,
+  setTimer = null, clearTimer = null } = {}) {
+  const customTimer = typeof setTimer === "function";
+  const scheduleInterval = customTimer ? setTimer : (fn, ms) => setInterval(fn, ms);
+  const cancelInterval = typeof clearTimer === "function" ? clearTimer : id => clearInterval(id);
   let items = [];
   let hits = [];
   let systemNotify = true;
   let timer = null;
+  let sleepTimer = null;
   let inflight = null;
   let lastError = "";
   let lastCheckAt = 0;
 
-  const stopTimer = () => { if (timer !== null) { clearTimer(timer); timer = null; } };
+  const stopTimer = () => {
+    if (timer !== null) { cancelInterval(timer); timer = null; }
+    if (sleepTimer !== null) { clearTimeout(sleepTimer); sleepTimer = null; }
+  };
   const ensureTimer = () => {
     if (!items.length) { stopTimer(); return; }
-    if (timer === null) { timer = setTimer(() => { void tick(); }, intervalMs); timer?.unref?.(); }
+    if (!customTimer && typeof isTradingDate === "function") {
+      const current = now();
+      if (!inSession(current)) {
+        if (timer !== null) { cancelInterval(timer); timer = null; }
+        if (sleepTimer === null) {
+          const delay = Math.min(Math.max(1000, nextSessionStart(current, isTradingDate) - current), 86_400_000);
+          sleepTimer = setTimeout(() => {
+            sleepTimer = null;
+            ensureTimer();
+            if (items.length && inSession(now())) void tick();
+          }, delay);
+          sleepTimer?.unref?.();
+        }
+        return;
+      }
+      if (sleepTimer !== null) { clearTimeout(sleepTimer); sleepTimer = null; }
+    }
+    if (timer === null) {
+      timer = scheduleInterval(() => {
+        if (!customTimer && typeof isTradingDate === "function" && !inSession(now())) {
+          ensureTimer();
+          return;
+        }
+        void tick();
+      }, intervalMs);
+      timer?.unref?.();
+    }
   };
 
   /** 一轮检查；上一轮还没结束时返回同一轮（不并发取报价）。 */
   function tick() {
     if (inflight) return inflight;
-    if (!items.length || !inSession(now())) return Promise.resolve();
+    if (!items.length || !inSession(now())) {
+      if (!customTimer && typeof isTradingDate === "function") ensureTimer();
+      return Promise.resolve();
+    }
     inflight = check().finally(() => { inflight = null; });
     return inflight;
   }
@@ -99,9 +135,29 @@ function createNoteWatcher({ getQuote, notify = () => undefined, inSession, now 
     const keys = [...securities.keys()];
     const quotes = new Map();
     let failed = 0;
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, keys.length) }, async () => {
-      while (keys.length) {
-        const key = keys.shift();
+    let remainingKeys = keys;
+    if (typeof getQuotes === "function" && keys.length > 1) {
+      try {
+        const batchList = keys.map(key => {
+          const { code, name, secid, assetType } = securities.get(key);
+          return { key, code, name, secid, assetType };
+        });
+        const batchResult = await getQuotes(batchList);
+        if (batchResult instanceof Map) {
+          remainingKeys = [];
+          for (const entry of batchList) {
+            const q = batchResult.get(entry.key) ?? batchResult.get(entry.code) ?? null;
+            if (q && Number(q.latest) > 0) quotes.set(entry.key, q);
+            else remainingKeys.push(entry.key);
+          }
+        }
+      } catch {
+        remainingKeys = keys;
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, remainingKeys.length) }, async () => {
+      while (remainingKeys.length) {
+        const key = remainingKeys.shift();
         const { code, name, secid, assetType } = securities.get(key);
         try { const snapshot = await getQuote({ code, name, secid, assetType }); quotes.set(key, snapshot?.quote || null); }
         catch (error) { failed += 1; lastError = String(error?.message || error).slice(0, 120); }

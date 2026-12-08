@@ -31,15 +31,20 @@ const manifestScript = path.join(__dirname, "test-manifest.cjs");
 const manifestCheck = spawnSync(process.execPath, [manifestScript, "--check"], { stdio: "inherit", cwd: root });
 if (manifestCheck.error) throw manifestCheck.error;
 if (manifestCheck.status !== 0) process.exit(manifestCheck.status ?? 1);
-const files = execFileSync(process.execPath, [manifestScript, "unit"], { cwd: root, encoding: "utf8" })
+const os = require("node:os");
+const { orderUnitTestsLjf } = require("./run-unit-tests.cjs");
+
+const rawFiles = execFileSync(process.execPath, [manifestScript, "unit"], { cwd: root, encoding: "utf8" })
   .trim()
   .split(/\r?\n/)
   .filter(Boolean);
-if (!files.length) throw new Error("test manifest returned no unit test files");
+if (!rawFiles.length) throw new Error("test manifest returned no unit test files");
+const files = orderUnitTestsLjf(rawFiles, root);
 
 const args = [
   "--require", "./qa/test-env.cjs",
   "--test",
+  `--test-concurrency=${Math.max(1, os.availableParallelism())}`,
   "--experimental-test-coverage",
   "--test-coverage-include=electron/**/*.cjs",
   "--test-coverage-include=src/**/*.{ts,tsx}",

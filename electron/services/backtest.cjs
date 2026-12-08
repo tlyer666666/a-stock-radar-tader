@@ -681,11 +681,18 @@ function raceSnapshotWithSignal(promise, signal) {
 function cachedFuyaoSnapshot(security, { signal, index } = {}) {
   signal?.throwIfAborted();
   serviceController.signal.throwIfAborted();
+  const nowMs = Date.now();
   const key = `${index ? "i" : "s"}:${fuyaoThscode(security)}`;
   const hit = fuyaoSnapshotCache.get(key);
-  if (hit && Date.now() - hit.at < 8000) return raceSnapshotWithSignal(hit.promise, signal);
+  if (hit && nowMs - hit.at < 8000) return raceSnapshotWithSignal(hit.promise, signal);
+  if (fuyaoSnapshotCache.size >= 128) {
+    for (const [k, entry] of fuyaoSnapshotCache) {
+      if (nowMs - entry.at >= 8000) fuyaoSnapshotCache.delete(k);
+    }
+    if (fuyaoSnapshotCache.size >= 128) fuyaoSnapshotCache.delete(fuyaoSnapshotCache.keys().next().value);
+  }
   const promise = fuyao.snapshot([security], { signal: serviceController.signal, index }).then((quotes) => quotes.get(fuyaoThscode(security)) || null);
-  fuyaoSnapshotCache.set(key, { at: Date.now(), promise });
+  fuyaoSnapshotCache.set(key, { at: nowMs, promise });
   promise.catch(() => { if (fuyaoSnapshotCache.get(key)?.promise === promise) fuyaoSnapshotCache.delete(key); });
   if (fuyaoSnapshotCache.size > 64) fuyaoSnapshotCache.delete(fuyaoSnapshotCache.keys().next().value);
   return raceSnapshotWithSignal(promise, signal);

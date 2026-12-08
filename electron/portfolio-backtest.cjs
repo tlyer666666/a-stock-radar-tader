@@ -79,12 +79,13 @@ function normalizeHistory(code, rawRows) {
     }
     return { ...raw, date, open, close };
   }).sort((left, right) => cmpAscii(left.date, right.date));
-  for (let index = 1; index < rows.length; index += 1) {
-    if (rows[index].date === rows[index - 1].date) {
+  for (let index = 0; index < rows.length; index += 1) {
+    if (index > 0 && rows[index].date === rows[index - 1].date) {
       throw new TypeError(`股票 ${code} 历史行情存在重复日期 ${rows[index].date}`);
     }
+    rows[index].index = index;
   }
-  const byDate = new Map(rows.map((row, index) => [row.date, { ...row, index }]));
+  const byDate = new Map(rows.map(row => [row.date, row]));
   return { code, rows, byDate };
 }
 

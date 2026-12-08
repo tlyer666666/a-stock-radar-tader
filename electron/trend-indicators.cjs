@@ -17,11 +17,18 @@ const ema = (values, period) => smooth(values, 2 / (period + 1));
 const sma = (values, period, seed) => smooth(values, 1 / period, seed);
 
 function rollingMean(values, period) {
-  return values.map((_, i) => {
-    if (i < period - 1) return null;
-    const window = values.slice(i - period + 1, i + 1);
-    return window.every(finite) ? window.reduce((a, b) => a + b, 0) / period : null;
-  });
+  const out = new Array(values.length);
+  for (let i = 0; i < values.length; i++) {
+    if (i < period - 1) { out[i] = null; continue; }
+    let sum = 0, valid = true;
+    for (let j = i - period + 1; j <= i; j++) {
+      const v = values[j];
+      if (!finite(v)) { valid = false; break; }
+      sum += v;
+    }
+    out[i] = valid ? sum / period : null;
+  }
+  return out;
 }
 
 function macd(closes, fast = 12, slow = 26, signal = 9) {
@@ -39,8 +46,10 @@ function boll(closes, period = 20, multiplier = 2) {
       upper.push(null); lower.push(null); width.push(null); continue;
     }
     // Population variance, denominator N (STDP), not TDX's sample STD.
-    const variance = closes.slice(i - period + 1, i + 1)
-      .reduce((sum, value) => sum + (value - middle[i]) ** 2, 0) / period;
+    const mid = middle[i];
+    let sqSum = 0;
+    for (let j = i - period + 1; j <= i; j++) sqSum += (closes[j] - mid) ** 2;
+    const variance = sqSum / period;
     const halfWidth = multiplier * Math.sqrt(variance);
     upper.push(middle[i] + halfWidth); lower.push(middle[i] - halfWidth);
     width.push(2 * halfWidth / middle[i]);
@@ -84,9 +93,16 @@ function kdj(rows, period = 9, kPeriod = 3, dPeriod = 3) {
   const rsv = [], k = [], d = [], j = [];
   let previousK = 50, previousD = 50;
   for (let i = 0; i < rows.length; i++) {
-    const window = rows.slice(Math.max(0, i - period + 1), i + 1);
-    const low = Math.min(...window.map(row => row.low)), high = Math.max(...window.map(row => row.high));
-    if (window.length < period || high <= low) {
+    if (i + 1 < period) {
+      rsv.push(null); k.push(null); d.push(null); j.push(null); continue;
+    }
+    let low = Infinity, high = -Infinity;
+    for (let idx = i - period + 1; idx <= i; idx++) {
+      const r = rows[idx];
+      if (r.low < low) low = r.low;
+      if (r.high > high) high = r.high;
+    }
+    if (high <= low) {
       rsv.push(null); k.push(null); d.push(null); j.push(null); continue;
     }
     const value = 100 * (rows[i].close - low) / (high - low);
@@ -113,9 +129,12 @@ function cci(rows, period = 14) {
   const typical = rows.map(row => (row.high + row.low + row.close) / 3);
   const means = rollingMean(typical, period);
   return typical.map((value, i) => {
-    if (!finite(means[i])) return null;
-    const deviation = typical.slice(i - period + 1, i + 1).reduce((sum, x) => sum + Math.abs(x - means[i]), 0) / period;
-    return deviation > 0 ? (value - means[i]) / (.015 * deviation) : null;
+    const mid = means[i];
+    if (!finite(mid)) return null;
+    let devSum = 0;
+    for (let j = i - period + 1; j <= i; j++) devSum += Math.abs(typical[j] - mid);
+    const deviation = devSum / period;
+    return deviation > 0 ? (value - mid) / (.015 * deviation) : null;
   });
 }
 function roc(closes, period = 12) {
@@ -146,13 +165,19 @@ function emv(rows, period = 14, volumeDivisor = 100000000) {
   return rollingMean(values, period);
 }
 function donchian(rows, period = 55) {
-  const upper = [], lower = [];
-  rows.forEach((_, i) => {
-    const window = rows.slice(Math.max(0, i - period), i);
-    const valid = window.length === period && window.every(row => finite(row.high) && finite(row.low));
-    upper.push(valid ? Math.max(...window.map(row => row.high)) : null);
-    lower.push(valid ? Math.min(...window.map(row => row.low)) : null);
-  });
+  const upper = new Array(rows.length), lower = new Array(rows.length);
+  for (let i = 0; i < rows.length; i++) {
+    if (i < period) { upper[i] = null; lower[i] = null; continue; }
+    let maxH = -Infinity, minL = Infinity, valid = true;
+    for (let j = i - period; j < i; j++) {
+      const r = rows[j];
+      if (!finite(r.high) || !finite(r.low)) { valid = false; break; }
+      if (r.high > maxH) maxH = r.high;
+      if (r.low < minL) minL = r.low;
+    }
+    upper[i] = valid ? maxH : null;
+    lower[i] = valid ? minL : null;
+  }
   return { upper, lower };
 }
 

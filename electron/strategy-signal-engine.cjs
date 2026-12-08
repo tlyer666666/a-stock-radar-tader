@@ -466,11 +466,15 @@ function volumeReboundHoldAt(history, index) {
 const YOUZI = Object.freeze({ minStreak: 2, reclaimMinReturnPercent: 5, w2sMinClosePosition: 0.7,
   dragonMinStreak: 3, dragonMinDays: 3, dragonMaxDays: 20, dragonMinPullback: 15, dragonMaxPullback: 40, dragonMaxVolumeRatio: 1.2, dragonMinClosePosition: 0.6 });
 
-function youziPatternsAt(history, index, code, name) {
+function youziPatternsAt(history, index, code, name, precomputedLimitStreak = null) {
   const none = { firstNegativeReclaim: null, brokenBoardWeakToStrong: null, firstToSecondBoard: null, dragonPullback: null };
   if (index < 25) return none;
-  const limitAt = i => isLimitUpAt(history, i, code, name);
-  const streakEndingAt = i => { let count = 0; for (let k = i; k >= 1 && limitAt(k); k -= 1) count += 1; return count; };
+  const limitAt = precomputedLimitStreak
+    ? (i => i >= 1 && i < precomputedLimitStreak.length && precomputedLimitStreak[i] > 0)
+    : (i => isLimitUpAt(history, i, code, name));
+  const streakEndingAt = precomputedLimitStreak
+    ? (i => (i >= 1 && i < precomputedLimitStreak.length ? precomputedLimitStreak[i] : 0))
+    : (i => { let count = 0; for (let k = i; k >= 1 && limitAt(k); k -= 1) count += 1; return count; });
   const today = history[index], yesterday = history[index - 1];
   const num = value => Number(value);
   const result = { ...none };
@@ -502,7 +506,11 @@ function youziPatternsAt(history, index, code, name) {
     let peakIndex = end;
     for (let at = end + 1; at < index; at += 1) if (num(history[at].high) > num(history[peakIndex].high)) peakIndex = at;
     const peak = num(history[peakIndex].high);
-    const trough = Math.min(...history.slice(peakIndex + 1, index + 1).map(row => num(row.low)));
+    let trough = Infinity;
+    for (let at = peakIndex + 1; at <= index; at += 1) {
+      const lowVal = num(history[at].low);
+      if (lowVal < trough) trough = lowVal;
+    }
     const pullback = peak > 0 && Number.isFinite(trough) && num(today.high) < peak ? (1 - trough / peak) * 100 : null;
     const base = volumeAverage(history, index - 5, index);
     const volumeRatio = base && finite(today.volume) ? num(today.volume) / base : null;
@@ -584,7 +592,8 @@ function featureSnapshot(
   name,
   limitIndicesThroughCurrent = null,
   combinationTimeline = null,
-  rangeHasBasisIssue = null
+  rangeHasBasisIssue = null,
+  precomputedLimitStreak = null
 ) {
   const current = history[index];
   if (!current || index < 1) return null;
@@ -889,7 +898,7 @@ function featureSnapshot(
     eventVolumeRatio <= 3;
 
   const volumeReboundHold = volumeReboundHoldAt(history, index);
-  const youzi = youziPatternsAt(history, index, code, name);
+  const youzi = youziPatternsAt(history, index, code, name, precomputedLimitStreak);
   const result = {
     firstNegativeReclaim: Boolean(youzi.firstNegativeReclaim),
     brokenBoardWeakToStrong: Boolean(youzi.brokenBoardWeakToStrong),
@@ -1059,6 +1068,15 @@ function buildFeatureTimeline(history, code, name, benchmark = []) {
   };
   const combinationTimeline = priceSafeCombinationTimeline(history, code, name, benchmark, issues);
   const allLimitIndices = detectLimitIndices(history, code, name);
+  const limitMask = new Uint8Array(len);
+  for (let i = 0; i < allLimitIndices.length; i += 1) {
+    const idx = allLimitIndices[i];
+    if (idx >= 1 && idx < len) limitMask[idx] = 1;
+  }
+  const limitStreak = new Int16Array(len);
+  for (let i = 1; i < len; i += 1) {
+    if (limitMask[i]) limitStreak[i] = limitStreak[i - 1] + 1;
+  }
   const visibleLimitIndices = [];
   let limitCursor = 0;
   for (let index = 0; index < len; index += 1) {
@@ -1076,7 +1094,8 @@ function buildFeatureTimeline(history, code, name, benchmark = []) {
       name,
       visibleLimitIndices,
       combinationTimeline,
-      rangeHasBasisIssue
+      rangeHasBasisIssue,
+      limitStreak
     );
   }
   return timeline;

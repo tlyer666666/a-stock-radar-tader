@@ -562,28 +562,81 @@ const TICKS: Array<[number, string]> = [[0, "09:30"], [60, "10:30"], [120, "11:3
 /** 分时 + 均价线 + 当前上下轨与目标价 + 成交标记。 */
 function TChart({ share, analysis, trades, markers }: { share: TimeShare; analysis: TAnalysis; trades: TTrade[]; markers: TMarker[] }) {
   const [hover, setHover] = useState<number | null>(null);
+  const rectRef = useRef<{ left: number; width: number } | null>(null);
+  const hoverRafRef = useRef<number | null>(null);
+  const pendingSlotRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (hoverRafRef.current !== null && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(hoverRafRef.current);
+    }
+  }, []);
   const { points, preClose } = share;
   const { levels } = analysis;
   const d = analysis.priceDigits ?? 2;
-  const lines = [levels.upper, levels.lower, levels.sellTarget, levels.buyTarget, levels.stop].filter((value): value is number => typeof value === "number" && value > 0);
-  const values = [...points.map(point => point.price), ...points.map(point => point.average), preClose, ...lines];
-  const minRaw = Math.min(...values), maxRaw = Math.max(...values);
-  const pad = Math.max((maxRaw - minRaw) * 0.08, preClose * 0.002);
-  const min = minRaw - pad, max = maxRaw + pad;
+  const { min, max, priceLine, averageLine, lastSlot, ticks } = useMemo(() => {
+    const lines = [levels.upper, levels.lower, levels.sellTarget, levels.buyTarget, levels.stop].filter((value): value is number => typeof value === "number" && value > 0);
+    let minRaw = preClose;
+    let maxRaw = preClose;
+    for (const v of lines) {
+      if (v < minRaw) minRaw = v;
+      if (v > maxRaw) maxRaw = v;
+    }
+    for (const p of points) {
+      if (p.price < minRaw) minRaw = p.price;
+      if (p.price > maxRaw) maxRaw = p.price;
+      if (p.average < minRaw) minRaw = p.average;
+      if (p.average > maxRaw) maxRaw = p.average;
+    }
+    const pad = Math.max((maxRaw - minRaw) * 0.08, preClose * 0.002);
+    const lo = minRaw - pad, hi = maxRaw + pad;
+    const xAt = (slot: number) => PX + (slot / (TIME_SHARE_SLOTS - 1)) * (W - PX * 2);
+    const yAt = (price: number) => PY + ((hi - price) / Math.max(1e-9, hi - lo)) * (H - PY * 2);
+    return {
+      min: lo,
+      max: hi,
+      priceLine: points.map(point => `${xAt(point.slot).toFixed(1)},${yAt(point.price).toFixed(1)}`).join(" "),
+      averageLine: points.map(point => `${xAt(point.slot).toFixed(1)},${yAt(point.average).toFixed(1)}`).join(" "),
+      lastSlot: points.at(-1)!.slot,
+      ticks: Array.from({ length: 5 }, (_, index) => lo + ((hi - lo) * index) / 4)
+    };
+  }, [points, preClose, levels.upper, levels.lower, levels.sellTarget, levels.buyTarget, levels.stop]);
   const x = (slot: number) => PX + (slot / (TIME_SHARE_SLOTS - 1)) * (W - PX * 2);
   const y = (price: number) => PY + ((max - price) / Math.max(1e-9, max - min)) * (H - PY * 2);
-  const priceLine = points.map(point => `${x(point.slot).toFixed(1)},${y(point.price).toFixed(1)}`).join(" ");
-  const averageLine = points.map(point => `${x(point.slot).toFixed(1)},${y(point.average).toFixed(1)}`).join(" ");
-  const lastSlot = points.at(-1)!.slot;
-  const ticks = Array.from({ length: 5 }, (_, index) => min + ((max - min) * index) / 4);
   const selected = hover === null ? null : points.reduce((best, point) => Math.abs(point.slot - hover) < Math.abs(best.slot - hover) ? point : best, points[0]!);
+  const cacheRect = (event: MouseEvent<SVGSVGElement>) => {
+    const r = event.currentTarget.getBoundingClientRect();
+    rectRef.current = { left: r.left, width: r.width };
+    return rectRef.current;
+  };
   const move = (event: MouseEvent<SVGSVGElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
+    const rect = rectRef.current && rectRef.current.width > 0 ? rectRef.current : cacheRect(event);
     if (rect.width <= 0) return;
     const slot = Math.round((((event.clientX - rect.left) / rect.width) * W - PX) / (W - PX * 2) * (TIME_SHARE_SLOTS - 1));
-    setHover(Math.max(0, Math.min(lastSlot, slot)));
+    pendingSlotRef.current = Math.max(0, Math.min(lastSlot, slot));
+    if (hoverRafRef.current === null) {
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        hoverRafRef.current = window.requestAnimationFrame(() => {
+          hoverRafRef.current = null;
+          setHover(pendingSlotRef.current);
+        });
+      } else {
+        setHover(pendingSlotRef.current);
+      }
+    }
   };
-  const userMarks = trades.map(trade => ({ trade, slot: timeShareSlot(trade.time) })).filter((entry): entry is { trade: TTrade; slot: number } => entry.slot !== null);
+  const leave = () => {
+    rectRef.current = null;
+    pendingSlotRef.current = null;
+    if (hoverRafRef.current !== null && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(hoverRafRef.current);
+      hoverRafRef.current = null;
+    }
+    setHover(null);
+  };
+  const userMarks = useMemo(
+    () => trades.map(trade => ({ trade, slot: timeShareSlot(trade.time) })).filter((entry): entry is { trade: TTrade; slot: number } => entry.slot !== null),
+    [trades]
+  );
   const level = (value: number | null, className: string, label: string) => value && value > 0 ? <g className={`t-chart-level ${className}`}>
     <line x1={PX} x2={W - PX} y1={y(value)} y2={y(value)} />
     <text x={W - PX + 4} y={y(value) + 4}>{label}</text>
@@ -595,7 +648,7 @@ function TChart({ share, analysis, trades, markers }: { share: TimeShare; analys
         <span>均价 <em>{fmt(selected.average, d)}</em></span><span>偏离 <em>{signed((selected.price / selected.average - 1) * 100)}%</em></span><span>量 <em>{fmtMoney(selected.volume)}手</em></span>
       </> : <><b>{analysis.time}</b><span>现价 <em className={toneOf(analysis.changePct)}>{fmt(analysis.price, d)}</em></span><span>偏离均价 <em>{signed(analysis.deviationPct)}%</em></span><span>昨收 <em>{fmt(preClose, d)}</em></span></>}
     </div>
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="分时走势与做T区间" onMouseMove={move} onMouseLeave={() => setHover(null)}>
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="分时走势与做T区间" onMouseEnter={cacheRect} onMouseMove={move} onMouseLeave={leave}>
       <rect x={PX} y={y(levels.upper)} width={W - PX * 2} height={Math.max(0, y(levels.lower) - y(levels.upper))} className="t-chart-band" />
       {ticks.map((value, index) => <g key={index}>
         <line x1={PX} x2={W - PX} y1={y(value)} y2={y(value)} className="t-chart-grid" />

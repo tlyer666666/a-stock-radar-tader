@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { RefreshCw, X } from 'lucide-react';
 import TimeShareChart from '../market/TimeShareChart';
@@ -219,7 +219,30 @@ function Detail({ security, signalDate, data, error, loading, refresh, close }: 
     )}
   </dialog>, document.body);
 }
-export function SelectionKline({ security, signalDate }: { security: Security; signalDate?: string | undefined }) {
+let sharedKlineObserver: IntersectionObserver | null = null;
+const klineObserverCallbacks = new WeakMap<Element, (visible: boolean) => void>();
+
+function observeKlineVisibility(element: Element, onChange: (visible: boolean) => void): () => void {
+  if (typeof IntersectionObserver === 'undefined') {
+    onChange(true);
+    return () => {};
+  }
+  if (!sharedKlineObserver) {
+    sharedKlineObserver = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        klineObserverCallbacks.get(entry.target)?.(entry.isIntersecting);
+      }
+    });
+  }
+  klineObserverCallbacks.set(element, onChange);
+  sharedKlineObserver.observe(element);
+  return () => {
+    klineObserverCallbacks.delete(element);
+    sharedKlineObserver?.unobserve(element);
+  };
+}
+
+export const SelectionKline = memo(function SelectionKline({ security, signalDate }: { security: Security; signalDate?: string | undefined }) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [open, setOpen] = useState(false);
@@ -231,9 +254,8 @@ export function SelectionKline({ security, signalDate }: { security: Security; s
   const error = state.key === key ? state.error : '';
   const loading = state.key !== key || state.loading;
   useEffect(() => {
-    const observer = new IntersectionObserver(entries => setVisible(Boolean(entries[0]?.isIntersecting)));
-    if (ref.current) observer.observe(ref.current);
-    return () => observer.disconnect();
+    if (!ref.current) return undefined;
+    return observeKlineVisibility(ref.current, setVisible);
   }, []);
   useEffect(() => {
     if (!visible && !open) return;
@@ -266,4 +288,9 @@ export function SelectionKline({ security, signalDate }: { security: Security; s
     </button>
     {open && <Detail key={key} security={security} signalDate={signalDate} data={data} error={error} loading={loading} refresh={() => { pendingForce.current = true; setRevision(value => value + 1); }} close={() => setOpen(false)} />}
   </div>;
-}
+}, (prev, next) => (
+  prev.security.code === next.security.code
+  && prev.security.secid === next.security.secid
+  && prev.security.name === next.security.name
+  && prev.signalDate === next.signalDate
+));

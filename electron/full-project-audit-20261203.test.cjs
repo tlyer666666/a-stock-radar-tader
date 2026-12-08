@@ -299,7 +299,7 @@ test("[Track D & E / P0 & P1] monitor cross-day/auction rules, ETF fees & T+0 pa
   assert.equal(calcAshareSellFee(100000, 0.03, "513180"), 30, "ETF sell exempts 0.05% stamp tax & transfer fee");
   assert.ok(calcAshareSellFee(100000, 0.03, "600519") > 80, "A-share stock sell includes stamp tax");
 
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });
+  const today = "2026-11-19";
   const t0EtfPos = {
     code: "513180",
     name: "恒生科技ETF",

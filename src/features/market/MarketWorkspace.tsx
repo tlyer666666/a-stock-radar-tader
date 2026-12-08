@@ -45,7 +45,7 @@ import { tradeSignalLabel } from "../../domain/executionLabels";
 import { limitPoolProviderLabel } from "./marketLabels";
 import { startVisibleInterval } from "../../visiblePolling";
 import { formatShanghaiDateTime } from "../../dateUtils";
-import { averageAt, calculateBollingerBands, calculatePriceMovingAverages } from "../../priceChartSeries";
+import { calculateBollingerBands, calculatePriceMovingAverages, rollingAverageSeries } from "../../priceChartSeries";
 import TimeShareChart, { type TimeShareBigTrade } from "./TimeShareChart";
 import QuickNote from "../notes/QuickNote";
 import { userErrorText } from "../../userErrorText";
@@ -331,6 +331,15 @@ export function Dashboard({
       }
     };
   }, [mode, onNextStock, onPrevStock]);
+  const normalizedLimitUps = useMemo<Array<LimitUpStock & BoardStock>>(() => (
+    (limitUps || []).map((row) => ({
+      ...row,
+      code: String(row.code || ""),
+      name: String(row.name || row.code || ""),
+      secid: String(row.secid || ""),
+      consecutiveBoards: Number(row.consecutiveBoards || 0)
+    }))
+  ), [limitUps]);
   if (mode === "analysis" && !payload) {
     const targetName = typeof analysisTarget === "string"
       ? analysisTarget
@@ -372,15 +381,8 @@ export function Dashboard({
         <LimitEcologyPanel onOpen={onOpen} live={live} />
         {/* 连板梯队与涨停池同源（同一份涨停池快照），放在涨停监控右侧随池子一起刷新。 */}
         {/* 开盘前（或当日涨停池还没取到）只显示一行说明，不把空的连板梯队撑满整行。 */}
-        {limitUps.length ? (() => {
-          const normalizedLimitUps: Array<LimitUpStock & BoardStock> = limitUps.map((row) => ({
-            ...row,
-            code: String(row.code || ""),
-            name: String(row.name || row.code || ""),
-            secid: String(row.secid || ""),
-            consecutiveBoards: Number(row.consecutiveBoards || 0)
-          }));
-          return <div className="limit-pool-columns">
+        {limitUps.length ? (
+          <div className="limit-pool-columns">
             <LimitUpPool
               items={normalizedLimitUps}
               meta={limitPoolMeta}
@@ -392,8 +394,8 @@ export function Dashboard({
               onShowToast={onShowToast}
             />
             <aside className="limit-ladder-sidebar"><ConsecutiveBoardLadder rows={normalizedLimitUps} onOpen={(stock) => onOpen({ code: String(stock.code || ""), name: String(stock.name || stock.code || ""), secid: String(stock.secid || "") })} /></aside>
-          </div>;
-        })() : <p className="limit-pool-empty" role="status">当日涨停池还没有数据：交易日开盘后自动刷新，也可以点右上角「刷新涨停池」。涨停池和连板梯队有数据后显示在这里。</p>}
+          </div>
+        ) : <p className="limit-pool-empty" role="status">当日涨停池还没有数据：交易日开盘后自动刷新，也可以点右上角「刷新涨停池」。涨停池和连板梯队有数据后显示在这里。</p>}
         {loading ? <LoadingState /> : error ? <ErrorState message={error} /> : limitUps.length ? <EmptyInline text="请选择涨停池股票查看详细分析。" /> : null}
       </div>
     );
@@ -2617,8 +2619,8 @@ type IndicatorSeries = { bars: number[]; series: Array<{ name: string; values: n
 function fullIndicatorSeries(fullData: ChartCandleRow[], type: string): IndicatorSeries {
   if (type === "VOL") {
     return { bars: fullData.map((item) => Number(item.volume || 0)), fixedRange: null, series: [
-      { name: "VOL MA5", values: fullData.map((_, i: number) => averageAt(fullData, 5, i, "volume")), className: "indicator-yellow" },
-      { name: "VOL MA10", values: fullData.map((_, i: number) => averageAt(fullData, 10, i, "volume")), className: "indicator-blue" }
+      { name: "VOL MA5", values: rollingAverageSeries(fullData, 5, "volume"), className: "indicator-yellow" },
+      { name: "VOL MA10", values: rollingAverageSeries(fullData, 10, "volume"), className: "indicator-blue" }
     ] };
   }
   if (type === "MACD") {

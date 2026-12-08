@@ -10,7 +10,7 @@ function load(name, append = "", requires = {}) {
   const filename = path.join(__dirname, name), module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(filename, "utf8") + "\n" + append, {
     module, exports: module.exports, require: id => requires[id] || createRequire(filename)(id), __dirname, __filename: filename,
-    process, console, URL, DOMException, AbortController, AbortSignal, TextDecoder,
+    process, console, Date, URL, DOMException, AbortController, AbortSignal, TextDecoder,
     setTimeout, clearTimeout, setImmediate, queueMicrotask, Buffer,
     fetch: async () => { throw Error("Unexpected network"); }
   }, { filename });
@@ -37,7 +37,8 @@ test("P0-01 missing Eastmoney prices are rejected instead of becoming zero, and 
   );
   assert.doesNotMatch(strategies.find(item => item.id === "riskVeto").detail, /跌破/);
 });
-test("invalid Eastmoney candles trigger the next chart source", async () => {
+test("invalid Eastmoney candles trigger the next chart source", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-22T06:30:00Z") });
   const s = services();
   const today = new Date().toISOString().slice(0, 10);
   s.fixture.setFetch(async (url) => {
@@ -55,7 +56,8 @@ test("invalid Eastmoney candles trigger the next chart source", async () => {
   assert.equal(chart.dataSource, "tencent_unadjusted");
   assert.equal(chart.rows.at(-1).close, 11);
 });
-test("short Eastmoney minute charts retain intraday timestamps", async () => {
+test("short Eastmoney minute charts retain intraday timestamps", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-22T06:30:00Z") });
   const s = services();
   const today = new Date().toISOString().slice(0, 10);
   s.fixture.setFetch(async () => ({ data: { klines: [

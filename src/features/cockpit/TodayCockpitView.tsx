@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowDownUp,
@@ -156,6 +156,156 @@ export interface TodayCockpitProps {
   onOpenSettings?: ((category?: string) => void) | undefined;
 }
 
+export const CockpitIndexBoardSection = memo(function CockpitIndexBoardSection({
+  live,
+  today,
+  trendByName,
+  syncNonce,
+  onAskAi,
+  onHasBoardChange
+}: {
+  live: boolean;
+  today: string;
+  trendByName: Record<string, string>;
+  syncNonce: number;
+  onAskAi?: (() => void) | undefined;
+  onHasBoardChange: (hasBoard: boolean) => void;
+}) {
+  const [indexBoard, setIndexBoard] = useState<IndexBoardSnapshot | null>(null);
+  const [indexBoardState, setIndexBoardState] = useState<"loading" | "ready" | "error">("loading");
+  const [indexTickAt, setIndexTickAt] = useState(0);
+  const indexSeqRef = useRef(0);
+  const indexTickRef = useRef(0);
+  const indexFullRef = useRef(0);
+  const indexTryRef = useRef(0);
+  const indexLoadingRef = useRef(false);
+  const indexLastFailedRef = useRef(false);
+  const hasBoardRef = useRef(false);
+  const onHasBoardChangeRef = useRef(onHasBoardChange);
+  onHasBoardChangeRef.current = onHasBoardChange;
+
+  const updateHasBoard = useCallback((next: boolean) => {
+    if (hasBoardRef.current !== next) {
+      hasBoardRef.current = next;
+      onHasBoardChangeRef.current(next);
+    }
+  }, []);
+
+  const loadIndexBoard = useCallback(async (refresh = false) => {
+    const api = typeof window !== "undefined" ? window.stockApi : undefined;
+    if (typeof api?.getIndexBoard !== "function") { setIndexBoardState("error"); return; }
+    if (!refresh && indexLoadingRef.current) return;
+    const seq = ++indexSeqRef.current;
+    indexTryRef.current = Date.now();
+    indexLoadingRef.current = true;
+    try {
+      const next = await api.getIndexBoard({ forceRefresh: refresh });
+      if (indexSeqRef.current !== seq) return;
+      if (next && Array.isArray(next.indices)) {
+        indexFullRef.current = Date.now();
+        indexLastFailedRef.current = false;
+        setIndexBoard(prev => mergeIndexSnapshot(prev, next));
+        setIndexBoardState("ready");
+        updateHasBoard(true);
+      } else {
+        indexLastFailedRef.current = true;
+        setIndexBoardState("error");
+      }
+    } catch {
+      if (indexSeqRef.current === seq) {
+        indexLastFailedRef.current = true;
+        setIndexBoardState("error");
+      }
+    } finally {
+      if (indexSeqRef.current === seq) indexLoadingRef.current = false;
+    }
+  }, [updateHasBoard]);
+
+  useEffect(() => {
+    void loadIndexBoard(false);
+    return () => {
+      indexSeqRef.current += 1;
+      indexLoadingRef.current = false;
+    };
+  }, [loadIndexBoard]);
+
+  const prevSyncNonceRef = useRef(syncNonce);
+  useEffect(() => {
+    if (prevSyncNonceRef.current !== syncNonce) {
+      prevSyncNonceRef.current = syncNonce;
+      void loadIndexBoard(true);
+    }
+  }, [syncNonce, loadIndexBoard]);
+
+  useEffect(() => {
+    if (!live) return;
+    const api = typeof window !== "undefined" ? window.stockApi : undefined;
+    const canStream = typeof api?.subscribeIndexStream === "function" && typeof api?.onIndexTick === "function";
+    const unlisten = canStream ? api!.onIndexTick!(tick => {
+      if (!tick || !Array.isArray(tick.quotes)) return;
+      indexTickRef.current = Number(tick.atMs) || Date.now();
+      setIndexBoard(prev => {
+        const merged = applyIndexTick(prev, tick);
+        if (merged !== prev) setIndexTickAt(indexTickRef.current);
+        return merged;
+      });
+    }) : () => {};
+    const renew = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (canStream && inMarketStreamWindow(Date.now())) {
+        void api!.subscribeIndexStream!({ active: true }).catch(() => undefined);
+      }
+    };
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && document.hidden && canStream) {
+        void api!.subscribeIndexStream!({ active: false }).catch(() => undefined);
+      }
+    };
+    const canListenVis = typeof document !== "undefined" && typeof document.addEventListener === "function";
+    if (canListenVis) document.addEventListener("visibilitychange", onVisibility);
+    renew();
+    const stopRenew = startVisibleInterval(renew, 10_000, { resumeOnVisible: true });
+    const stopFallback = startVisibleInterval(() => {
+      if (indexLoadingRef.current) return;
+      const at = Date.now();
+      if (!inMarketStreamWindow(at)) {
+        if (at - indexFullRef.current > 5 * 60_000 && at - indexTryRef.current > 5 * 60_000) void loadIndexBoard(false);
+        return;
+      }
+      if (indexLastFailedRef.current) {
+        if (at - indexTryRef.current > 60_000) void loadIndexBoard(false);
+        return;
+      }
+      const pushQuiet = at - indexTickRef.current > 8_000;
+      if (pushQuiet || at - indexFullRef.current > 60_000) void loadIndexBoard(false);
+    }, 2_000, { resumeOnVisible: true });
+    return () => {
+      if (canListenVis) document.removeEventListener("visibilitychange", onVisibility);
+      unlisten();
+      stopRenew();
+      stopFallback();
+      if (canStream) void api!.subscribeIndexStream!({ active: false }).catch(() => undefined);
+    };
+  }, [live, loadIndexBoard]);
+
+  const handleRetry = useCallback(() => { void loadIndexBoard(true); }, [loadIndexBoard]);
+
+  return (
+    <section className="panel index-board" aria-label="主要指数">
+      <IndexBoard
+        snapshot={indexBoard}
+        state={indexBoardState}
+        today={today}
+        trendByName={trendByName}
+        tickAt={live ? indexTickAt : 0}
+        defaultCompact
+        onRetry={handleRetry}
+        onAskAi={onAskAi}
+      />
+    </section>
+  );
+});
+
 export default function TodayCockpitView({
   phase,
   holdings,
@@ -227,16 +377,8 @@ export default function TodayCockpitView({
   const pulseSeqRef = useRef(0);
   const pulseLastOkRef = useRef(0);
   const pulseLastTryRef = useRef(0);
-  const [indexBoard, setIndexBoard] = useState<IndexBoardSnapshot | null>(null);
-  const [indexBoardState, setIndexBoardState] = useState<"loading" | "ready" | "error">("loading");
+  const [hasIndexBoard, setHasIndexBoard] = useState(false);
   const [marketSyncNonce, setMarketSyncNonce] = useState(0);
-  const indexSeqRef = useRef(0);
-  const [indexTickAt, setIndexTickAt] = useState(0);
-  const indexTickRef = useRef(0);
-  const indexFullRef = useRef(0);
-  const indexTryRef = useRef(0);
-  const indexLoadingRef = useRef(false);
-  const indexLastFailedRef = useRef(false);
 
   const activePlans = useMemo(() => plans.filter(item => !item.archivedAt), [plans]);
   const planByCode = useMemo(() => new Map(activePlans.map(plan => [plan.candidate.security.code, plan])), [activePlans]);
@@ -587,103 +729,13 @@ export default function TodayCockpitView({
     }
   }, []);
 
-  // 指数条：先读一次完整快照（含分时）；盘中再订阅主进程的实时推送，行情一变立刻合并进来。
-  // 推送 8 秒没动静就退回每 2 秒读一次快照；分时每 60 秒整体刷新一次；接口失败时按 60 秒（盘内）/ 5 分钟（盘外）节流。
-  const loadIndexBoard = useCallback(async (refresh = false) => {
-    const api = typeof window !== "undefined" ? window.stockApi : undefined;
-    if (typeof api?.getIndexBoard !== "function") { setIndexBoardState("error"); return; }
-    if (!refresh && indexLoadingRef.current) return;
-    const seq = ++indexSeqRef.current;
-    indexTryRef.current = Date.now();
-    indexLoadingRef.current = true;
-    try {
-      const next = await api.getIndexBoard({ forceRefresh: refresh });
-      if (indexSeqRef.current !== seq) return;
-      if (next && Array.isArray(next.indices)) {
-        indexFullRef.current = Date.now();
-        indexLastFailedRef.current = false;
-        setIndexBoard(prev => mergeIndexSnapshot(prev, next));
-        setIndexBoardState("ready");
-      } else {
-        indexLastFailedRef.current = true;
-        setIndexBoardState("error");
-      }
-    } catch {
-      if (indexSeqRef.current === seq) {
-        indexLastFailedRef.current = true;
-        setIndexBoardState("error");
-      }
-    } finally {
-      if (indexSeqRef.current === seq) indexLoadingRef.current = false;
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadIndexBoard(false);
-    return () => {
-      indexSeqRef.current += 1;
-      indexLoadingRef.current = false;
-    };
-  }, [loadIndexBoard]);
-
-  useEffect(() => {
-    if (!live) return;
-    const api = typeof window !== "undefined" ? window.stockApi : undefined;
-    const canStream = typeof api?.subscribeIndexStream === "function" && typeof api?.onIndexTick === "function";
-    const unlisten = canStream ? api!.onIndexTick!(tick => {
-      if (!tick || !Array.isArray(tick.quotes)) return;
-      indexTickRef.current = Number(tick.atMs) || Date.now();
-      setIndexTickAt(indexTickRef.current);
-      setIndexBoard(prev => applyIndexTick(prev, tick));
-    }) : () => {};
-    const renew = () => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      if (canStream && inMarketStreamWindow(Date.now())) {
-        void api!.subscribeIndexStream!({ active: true }).catch(() => undefined);
-      }
-    };
-    const onVisibility = () => {
-      if (typeof document !== "undefined" && document.hidden && canStream) {
-        void api!.subscribeIndexStream!({ active: false }).catch(() => undefined);
-      }
-    };
-    const canListenVis = typeof document !== "undefined" && typeof document.addEventListener === "function";
-    if (canListenVis) document.addEventListener("visibilitychange", onVisibility);
-    renew();
-    const stopRenew = startVisibleInterval(renew, 10_000, { resumeOnVisible: true });
-    const stopFallback = startVisibleInterval(() => {
-      if (indexLoadingRef.current) return;
-      const at = Date.now();
-      // 非交易窗口（与主进程 marketStreamLive 同口径）指数不会动：成功或失败都最多 5 分钟对一次表。
-      if (!inMarketStreamWindow(at)) {
-        if (at - indexFullRef.current > 5 * 60_000 && at - indexTryRef.current > 5 * 60_000) void loadIndexBoard(false);
-        return;
-      }
-      // 盘内上次快照请求失败时按 60 秒节流，避免网络故障时每 2 秒狂刷。
-      if (indexLastFailedRef.current) {
-        if (at - indexTryRef.current > 60_000) void loadIndexBoard(false);
-        return;
-      }
-      const pushQuiet = at - indexTickRef.current > 8_000;
-      if (pushQuiet || at - indexFullRef.current > 60_000) void loadIndexBoard(false);
-    }, 2_000, { resumeOnVisible: true });
-    return () => {
-      if (canListenVis) document.removeEventListener("visibilitychange", onVisibility);
-      unlisten();
-      stopRenew();
-      stopFallback();
-      if (canStream) void api!.subscribeIndexStream!({ active: false }).catch(() => undefined);
-    };
-  }, [live, loadIndexBoard]);
-
   const indexTrendByName = useMemo(
     () => Object.fromEntries((marketPulse?.indices || []).filter(item => item.trend).map(item => [item.name, item.trend])),
     [marketPulse]
   );
 
-  const cockpitCallbacksRef = useRef({ onOpenStock, onNavigate, loadIndexBoard, loadMarketPulse });
-  cockpitCallbacksRef.current = { onOpenStock, onNavigate, loadIndexBoard, loadMarketPulse };
-  const handleIndexRetry = useCallback(() => { void cockpitCallbacksRef.current.loadIndexBoard(true); }, []);
+  const cockpitCallbacksRef = useRef({ onOpenStock, onNavigate, loadMarketPulse });
+  cockpitCallbacksRef.current = { onOpenStock, onNavigate, loadMarketPulse };
   const handlePulseRetry = useCallback(() => { void cockpitCallbacksRef.current.loadMarketPulse(true); }, []);
   const handleOpenReview = useCallback(() => cockpitCallbacksRef.current.onNavigate("review"), []);
   const handleAskAiMarket = useCallback(() => { void openAgentForMarket(); }, []);
@@ -1857,7 +1909,6 @@ export default function TodayCockpitView({
               onClick={() => {
                 void refreshCockpit(true, true);
                 void loadMarketPulse(true);
-                void loadIndexBoard(true);
                 setMarketSyncNonce(n => n + 1);
               }}
               disabled={refreshing || pulseLoading}
@@ -2007,18 +2058,14 @@ export default function TodayCockpitView({
         </div>
       </section>
 
-      <section className="panel index-board" aria-label="主要指数">
-        <IndexBoard
-          snapshot={indexBoard}
-          state={indexBoardState}
-          today={todayDate}
-          trendByName={indexTrendByName}
-          tickAt={live ? indexTickAt : 0}
-          defaultCompact
-          onRetry={handleIndexRetry}
-          onAskAi={canOpenAgent() ? handleAskAiMarket : undefined}
-        />
-      </section>
+      <CockpitIndexBoardSection
+        live={live}
+        today={todayDate}
+        trendByName={indexTrendByName}
+        syncNonce={marketSyncNonce}
+        onAskAi={canOpenAgent() ? handleAskAiMarket : undefined}
+        onHasBoardChange={setHasIndexBoard}
+      />
 
       {showPersonalDeskFirst && personalDeskSection}
 
@@ -2048,10 +2095,10 @@ export default function TodayCockpitView({
         onNavigate={handleStableNavigate}
       />
 
-      <section className={`panel cockpit-pulse${indexBoard ? " is-compact" : ""}`} aria-label="今日大盘">
+      <section className={`panel cockpit-pulse${hasIndexBoard ? " is-compact" : ""}`} aria-label="今日大盘">
         <MarketPulseCard
-          showIndices={!indexBoard}
-          compact={Boolean(indexBoard)}
+          showIndices={!hasIndexBoard}
+          compact={hasIndexBoard}
           pulse={marketPulse}
           state={pulseState}
           onRetry={handlePulseRetry}

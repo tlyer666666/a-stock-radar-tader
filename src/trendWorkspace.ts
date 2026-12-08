@@ -1,7 +1,7 @@
 import type { TrendCandidate, TrendScanStatus, TrendScanRequest } from "./trendScreenerTypes";
 import { validStrategySnapshot, libraryDefinition, strategyName, sameTrendStrategy } from "./trendStrategyConfig";
 import { inferSecid } from "./domain/securityIdentifiers";
-import { isTradingDay } from "./features/notes/notesModel";
+import { isCalendarCovered, isTradingDay } from "./features/notes/notesModel";
 import { areSafeLocalWritesPaused } from "./safeStorage";
 
 export const TREND_PLAN_STORAGE_KEY = "a-stock-radar:trend-plans:v1";
@@ -194,18 +194,22 @@ function shanghaiDate(value: string | number | Date): string {
   return new Date(new Date(value).getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 }
 
-function tradingDaysAfter(from: string, to: string): number {
+function tradingDaysAfter(from: string, to: string, cap = Infinity): number {
   let count = 0;
   for (let day = Date.parse(`${from}T00:00:00Z`) + 86_400_000, end = Date.parse(`${to}T00:00:00Z`); day <= end; day += 86_400_000) {
-    if (isTradingDay(new Date(day).toISOString().slice(0, 10))) count += 1;
+    if (isTradingDay(new Date(day).toISOString().slice(0, 10))) {
+      count += 1;
+      if (count > cap) return count;
+    }
   }
   return count;
 }
 
 export function expireStaleTrendPlans(storage: PlanStorage, today = shanghaiDate(Date.now()), now = new Date().toISOString(), keep = PLAN_COCKPIT_TRADING_DAYS): number {
+  if (!isCalendarCovered(today)) return 0;
   const read = readTrendPlans(storage);
   if (read.error) return 0;
-  const stale = new Set(read.plans.filter(plan => !plan.archivedAt && tradingDaysAfter(shanghaiDate(plan.restoredAt || plan.savedAt), today) > keep).map(plan => plan.id));
+  const stale = new Set(read.plans.filter(plan => !plan.archivedAt && tradingDaysAfter(shanghaiDate(plan.restoredAt || plan.savedAt), today, keep) > keep).map(plan => plan.id));
   if (!stale.size) return 0;
   const ok = writeTrendPlans(storage, read.plans.map(plan => stale.has(plan.id) ? { ...plan, archivedAt: now, archivedReason: "到期自动移出" } : plan));
   return ok ? stale.size : 0;

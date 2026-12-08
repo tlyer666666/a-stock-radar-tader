@@ -33,6 +33,22 @@ function simulateSharedAccount({ samples, calendar, securities, execution, confi
   let cash = config.initialCash; let totalFees = 0; let peak = cash; let drawdown = 0; let evidenceComplete = true;
   const ordered = [...samples].sort((a, b) => (a.entryDate || a.signalDate).localeCompare(b.entryDate || b.signalDate) || a.code.localeCompare(b.code) || a.signalDate.localeCompare(b.signalDate));
   const values = () => [...positions.values()].reduce((sum, item) => sum + item.shares * item.mark, 0);
+  const samplesByEntryDate = new Map();
+  for (const item of ordered) {
+    if (!item.entryDate) continue;
+    let bucket = samplesByEntryDate.get(item.entryDate);
+    if (!bucket) { bucket = []; samplesByEntryDate.set(item.entryDate, bucket); }
+    bucket.push(item);
+  }
+  const upperBoundDate = (rows, targetDate) => {
+    let lo = 0, hi = rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (rows[mid].date <= targetDate) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
   for (const date of calendar) {
     // Only actual modeled open exits release funds. Suspended/locked/unresolved positions stay reserved.
     for (const [code, position] of positions) {
@@ -44,7 +60,7 @@ function simulateSharedAccount({ samples, calendar, securities, execution, confi
       position.netReturnPercent = Number(((position.exitProceeds / position.entryCost - 1) * 100).toFixed(6));
       positions.delete(code);
     }
-    for (const sample of ordered.filter(item => item.entryDate === date)) {
+    for (const sample of samplesByEntryDate.get(date) || []) {
       const reject = reason => rejections.push({ code: sample.code, signalDate: sample.signalDate, entryDate: date, reason });
       if (positions.has(sample.code)) { reject("already_holding_security"); continue; }
       if (positions.size >= config.maxPositions) { reject("max_positions"); continue; }
@@ -57,7 +73,8 @@ function simulateSharedAccount({ samples, calendar, securities, execution, confi
       const equity = cash + values();
       const industryValue = [...positions.values()].filter(item => item.industry === industry).reduce((sum, item) => sum + item.shares * item.mark, 0);
       const riskUsed = [...positions.values()].reduce((sum, item) => sum + item.riskReserved, 0);
-      const amounts = stock.rawRows.filter(row => row.date <= sample.signalDate).slice(-20).map(row => row.amount).sort((a, b) => a - b);
+      const endIdx = upperBoundDate(stock.rawRows, sample.signalDate);
+      const amounts = stock.rawRows.slice(Math.max(0, endIdx - 20), endIdx).map(row => row.amount).sort((a, b) => a - b);
       const medianAmount = amounts.length ? (amounts[Math.floor((amounts.length - 1) / 2)] + amounts[Math.floor(amounts.length / 2)]) / 2 : 0;
       const maxValue = Math.max(0, Math.min(cash, equity * config.maxPositionPercent,
         equity * config.maxIndustryPercent - industryValue, equity * config.maxGrossExposurePercent - values(), medianAmount * config.maxParticipationPercent));
