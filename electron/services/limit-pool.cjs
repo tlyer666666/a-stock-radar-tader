@@ -38,6 +38,16 @@ function thsAllAHistory(limit = 20, options = {}) {
   return thsIndexHistory(thsFreeMarket.THS_ALL_A, limit, options);
 }
 
+function shanghaiClock(nowMs = Date.now()) {
+  const iso = new Date(nowMs + 8 * 3600_000).toISOString();
+  return { date: iso.slice(0, 10), hm: iso.slice(11, 16) };
+}
+
+function isPreOpenShanghai(targetDate, nowMs = Date.now()) {
+  const { date, hm } = shanghaiClock(nowMs);
+  return Boolean(date && displayDate(targetDate) === date && isTradingDayCn(date) && hm < "09:30");
+}
+
 async function recentTradingDates(count = 10) {
   let benchmark;
   try {
@@ -52,9 +62,20 @@ async function recentTradingDates(count = 10) {
       20 * 60 * 1000
     );
   }
-  return benchmark
+  const dates = benchmark.map((item) => item.date);
+  // 同花顺当年日线文件偶发把上一已收盘交易日存为 0 成交量占位行，若实时快照瞬时超时会少最后一天；用内置交易所日历兜底补齐该单日缺口。
+  const { date: todayCn, hm: hmCn } = shanghaiClock();
+  const cal = _backtest.dailyBarCalendar;
+  if (cal && typeof cal.isSession === "function" && typeof cal.previousSession === "function" && dates.length > 0) {
+    const mustInclude = cal.isSession(todayCn) && hmCn >= "15:00" ? todayCn : cal.previousSession(todayCn);
+    const last = dates.at(-1);
+    if (mustInclude && last && last < mustInclude && cal.previousSession(mustInclude) === last) {
+      dates.push(mustInclude);
+    }
+  }
+  return dates
     .slice(-count)
-    .map((item) => item.date.replaceAll("-", ""))
+    .map((date) => date.replaceAll("-", ""))
     .reverse();
 }
 
@@ -497,7 +518,12 @@ async function recentLimitUpPools(count = 1, options = {}) {
     }
   }
   const benchmarkDates = await recentTradingDates(targetCount + 2);
-  const dates = selectLimitUpTradingDates(today, dateConfirmationPool, benchmarkDates, targetCount);
+  // 交易日 09:30 开盘前上游源（东财/同花顺）会提前把当日专题池置为空表（qdate=今日，pool=[]）。
+  // 只要当日尚未产生任何涨停记录且处于盘前，不应把空表当作已开盘的 0 涨停日覆盖掉昨日涨停池。
+  const hasTodayRows = (Array.isArray(currentPool?.pool) && currentPool.pool.length > 0)
+    || (Array.isArray(currentEastmoneyPool?.pool) && currentEastmoneyPool.pool.length > 0);
+  const effectiveConfirmationPool = (!hasTodayRows && isPreOpenShanghai(today)) ? null : dateConfirmationPool;
+  const dates = selectLimitUpTradingDates(today, effectiveConfirmationPool, benchmarkDates, targetCount);
   if (!dates.length && currentError) throw currentError;
   const pools = await Promise.all(dates.map((date) => {
     if (currentPool && displayDate(currentPool.date) === date) return dateConfirmationPool || currentPool;
@@ -616,8 +642,13 @@ async function discoverRecentLimitUpSnapshot(days = 10, options = {}) {
   const todayUnconfirmed = Boolean(latestPoolDate && latestPoolDate < todayCn && isTradingDayCn(todayCn));
   const unique = new Map();
   for (const [poolIndex, day] of pools.entries()) {
-    // 池日期是已确认序列里的第 poolIndex 个最近交易日；今天未确认时它距今天还要再多隔一天。
-    const tradingDaysSince = poolIndex + (todayUnconfirmed ? 1 : 0);
+    // 优先用独立交易日历精确计算距今交易日间隔（避免某日空池或缺失导致后续天数的 T+N 整体前移），
+    // 超出日历覆盖范围时回退到按已确认池序列推算。
+    const dayIso = displayDate(day.date || "");
+    const calendarSessions = dayIso ? _backtest.dailyBarCalendar?.tradingSessionsBetween?.(dayIso, todayCn) : null;
+    const tradingDaysSince = Number.isInteger(calendarSessions) && calendarSessions >= 1
+      ? calendarSessions - 1
+      : poolIndex + (todayUnconfirmed ? 1 : 0);
     for (const item of day.pool) {
       const code = String(item.code || "");
       const name = String(item.name || "");
@@ -664,6 +695,8 @@ module.exports = {
   recentLimitUpPools,
   currentLadderPools,
   conceptRootName,
+  isTradingDayCn,
+  isPreOpenShanghai,
   discoverLimitUps,
   discoverRecentLimitUpSnapshot,
   discoverRecentLimitUps

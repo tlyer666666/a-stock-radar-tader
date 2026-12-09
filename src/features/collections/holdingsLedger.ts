@@ -3,6 +3,8 @@ import {
   type StockMonitorConfig
 } from "../../stockMonitorRules";
 import { areSafeLocalWritesPaused } from "../../safeStorage";
+import { shanghaiDateTag } from "../../dateUtils";
+import { nextTradingDay } from "../notes/notesModel";
 import { userErrorText } from "../../userErrorText";
 
 export type HoldingTradeSide = "buy" | "sell";
@@ -88,6 +90,45 @@ export function clampHoldingCostPrice(value: number): number {
 }
 
 /**
+ * 实盘持仓跨交易日 T+1 可卖股数自动解锁：
+ * - 可转债（T+0）始终等于总持仓；
+ * - 股票 / ETF 的 `sellableShares < shares` 时，只要当前上海日期已到达或超过 `nextTradingDay(sellableAsOf)`，
+ *   自动解锁 `sellableShares = shares`（周末与节假日不会提前解锁）。
+ */
+export function settleHoldingsForDay(
+  items: HoldingItem[],
+  today = shanghaiDateTag()
+): { items: HoldingItem[]; changed: boolean } {
+  if (!Array.isArray(items) || !items.length || !/^\d{4}-\d{2}-\d{2}$/.test(today)) {
+    return { items, changed: false };
+  }
+  let changed = false;
+  const next = items.map(item => {
+    if (
+      typeof item.sellableShares !== "number"
+      || !Number.isFinite(item.sellableShares)
+      || item.sellableShares >= item.shares
+    ) {
+      return item;
+    }
+    if (item.assetType === "convertibleBond") {
+      changed = true;
+      return { ...item, sellableShares: item.shares, sellableAsOf: today };
+    }
+    const rawAsOf = typeof item.sellableAsOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.sellableAsOf)
+      ? item.sellableAsOf
+      : shanghaiDateTag(item.updatedAt || item.createdAt, new Date(Number.NaN));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawAsOf)) return item;
+    if (nextTradingDay(rawAsOf) <= today) {
+      changed = true;
+      return { ...item, sellableShares: item.shares, sellableAsOf: today };
+    }
+    return item;
+  });
+  return { items: changed ? next : items, changed };
+}
+
+/**
  * 按真实交易记录重算持仓数量与加权摊薄成本价：
  * - 加仓：合并原有持仓与本次买入股数，重新计算每股持仓成本。
  * - 减仓：扣减对应股数并估算当笔已实现盈亏；若剩余 <= 0 视为清仓移除。
@@ -108,6 +149,8 @@ export function applyHoldingTrade(input: HoldingTradeInput): HoldingTradeResult 
   }
 
   const now = input.now || new Date().toISOString();
+  const rawTradeDay = shanghaiDateTag(now, new Date(Number.NaN));
+  const validTradeDay = /^\d{4}-\d{2}-\d{2}$/.test(rawTradeDay) ? rawTradeDay : undefined;
   const existing = input.items.find(item => item.code === code);
   const noteTrimmed = typeof input.note === "string" ? input.note.trim().slice(0, 160) : "";
 
@@ -128,6 +171,7 @@ export function applyHoldingTrade(input: HoldingTradeInput): HoldingTradeResult 
     const resolvedName = String(input.name || existing?.name || code).trim().slice(0, 24) || code;
     const resolvedThscode = existing?.thscode || input.thscode || meta.thscode;
     const resolvedMarketName = existing?.marketName || input.marketName || meta.marketName;
+    const hasExistingSellable = typeof existing?.sellableShares === "number" && Number.isFinite(existing.sellableShares);
     const nextItem: HoldingItem = {
       ...meta,
       ...(existing || {}),
@@ -137,6 +181,7 @@ export function applyHoldingTrade(input: HoldingTradeInput): HoldingTradeResult 
       ...(resolvedThscode ? { thscode: resolvedThscode } : {}),
       ...(resolvedMarketName ? { marketName: resolvedMarketName } : {}),
       shares: totalShares,
+      ...(hasExistingSellable && validTradeDay ? { sellableAsOf: validTradeDay } : {}),
       costPrice: weightedCost,
       note: noteTrimmed || existing?.note || "",
       createdAt: existing?.createdAt || now,
@@ -194,7 +239,10 @@ export function applyHoldingTrade(input: HoldingTradeInput): HoldingTradeResult 
     ...existing,
     shares: remainingShares,
     ...(typeof existing.sellableShares === "number" && Number.isFinite(existing.sellableShares)
-      ? { sellableShares: Math.max(0, Math.min(remainingShares, existing.sellableShares - shares)) }
+      ? {
+          sellableShares: Math.max(0, Math.min(remainingShares, existing.sellableShares - shares)),
+          ...(validTradeDay ? { sellableAsOf: validTradeDay } : {})
+        }
       : {}),
     costPrice: nextCost,
     note: noteTrimmed || existing.note || "",
@@ -805,6 +853,8 @@ export function mergeImportedHoldings(
   resolvedNames?: Record<string, Security>,
   now = new Date().toISOString()
 ): HoldingItemWithSellable[] {
+  const rawImportDay = shanghaiDateTag(now, new Date(Number.NaN));
+  const validImportDay = /^\d{4}-\d{2}-\d{2}$/.test(rawImportDay) ? rawImportDay : undefined;
   const byCode = new Map<string, HoldingItemWithSellable>(existing.map(item => [item.code, item]));
   for (const row of entries) {
     const prev = byCode.get(row.code);
@@ -825,7 +875,7 @@ export function mergeImportedHoldings(
       name: resolvedName,
       secid: looked?.secid || prev?.secid || meta.secid,
       shares: row.shares,
-      ...(sellableShares !== undefined ? { sellableShares } : {}),
+      ...(sellableShares !== undefined ? { sellableShares, ...(validImportDay ? { sellableAsOf: validImportDay } : {}) } : {}),
       costPrice: row.costPrice,
       note: row.note || prev?.note || "",
       createdAt: prev?.createdAt || now,

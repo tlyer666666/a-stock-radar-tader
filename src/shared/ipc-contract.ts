@@ -396,7 +396,7 @@ export type MarketAnomalySnapshot = {
 export type StockTapeLevel = { price: number; volume: number | null };
 export type StockTapeTick = { seq: number; time: string; price: number; change: number | null; volume: number | null; amount: number | null; side: "buy" | "sell" | "neutral"; big: boolean };
 export type StockTapeSnapshot = {
-  code: string; name: string; fetchedAt: string; time: string;
+  code: string; name: string; fetchedAt: string; time: string; tradingDate?: string; phase?: string;
   latest: number | null; preClose: number | null; changePct: number | null;
   bids: StockTapeLevel[]; asks: StockTapeLevel[];
   outerVolume: number | null; innerVolume: number | null; commissionRatio: number | null;
@@ -406,7 +406,7 @@ export type StockTapeSnapshot = {
 };
 export type StockPeer = { code: string; name: string; secid: string; latest: number | null; changePct: number; amount: number | null; turnover: number | null };
 export type StockPeersSnapshot = { sectorCode: string; sectorName: string; fetchedAt: string; members: StockPeer[]; rank: number | null; total: number; up: number; down: number; averageChangePct: number; complete: boolean; source: string };
-export type DayBigTrades = { code: string; fetchedAt: string; pages: number; trades: StockTapeTick[]; summary?: StockTapeSnapshot["tickSummary"]; threshold: number; markerThreshold?: number };
+export type DayBigTrades = { code: string; fetchedAt: string; tradingDate?: string; pages: number; trades: StockTapeTick[]; summary?: StockTapeSnapshot["tickSummary"]; threshold: number; markerThreshold?: number };
 export type HotStockItem = { rank: number; code: string; name: string; changePct: number | null; heat: number | null; rankChange: number | null; reason: string; detail: string; concepts: string[]; popularity: string };
 export type HotStockList = { period: "hour" | "day"; fetchedAt: string; items: HotStockItem[]; source: string };
 export type HotSectorCategory = "industry" | "concept" | "style" | "region" | "index" | "stock";
@@ -460,7 +460,7 @@ export type HotSectorBoardSnapshot = {
   summary: HotSectorBoardSummary;
 };
 export type MarketBreadthBucket = { id: string; label: string; tone: "up" | "down" | "flat"; count: number };
-export type MarketBreadthSnapshot = { date: string; fetchedAt: string; buckets: MarketBreadthBucket[]; up: number; down: number; flat: number; total: number; limitUp: number; limitDown: number; temperature: number; mood: string; source: string };
+export type MarketBreadthSnapshot = { date: string; fetchedAt: string; buckets: MarketBreadthBucket[]; up: number; down: number; flat: number; total: number; limitUp: number; limitDown: number; temperature: number | null; mood: string; preOpenPending?: boolean; source: string };
 export type MarketFundFlowScope = "industry" | "concept" | "stock";
 export type MarketFundFlowTier = { id: string; label: string; inflow: number | null; outflow: number | null; net: number };
 export type MarketFundFlowStructure = {

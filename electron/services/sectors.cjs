@@ -156,16 +156,18 @@ async function thsWholeMarketSnapshot() {
   const validCount = upCount + downCount + flatCount;
   // 全市场 5000+ 只；明显偏少说明返回的是残缺数据，交给应急源。
   if (validCount < 1000) throw new Error(`同花顺涨跌分布家数异常（${validCount}）`);
+  const preOpenPending = upCount === 0 && downCount === 0 && flatCount > 0;
   const indexChangePct = finiteOrNull(allMarketQuote?.changePct);
   return {
     stockCount: validCount,
     listedCount: validCount + (suspended && suspended > 0 ? suspended : 0),
     unavailableCount: suspended && suspended > 0 ? suspended : 0,
-    available: true,
+    available: !preOpenPending,
+    preOpenPending,
     upCount,
     downCount,
     flatCount,
-    breadth: upCount / validCount,
+    breadth: preOpenPending ? null : upCount / validCount,
     averageReturn: indexChangePct,
     indexReturn: indexChangePct,
     pagesSampled: 1,
@@ -245,15 +247,17 @@ async function wholeMarketSnapshot(options = {}) {
   // 该值经 sectorStrength({ marketAverageReturn }) 参与 relativeReturn = 个股收益 − 市场收益，
   // 0% 会被当成"市场真的没动"。现在与 breadth 同口径：未知 → null。
   const indexChangePct = finiteOrNull(allMarketQuote?.changePct);
+  const preOpenPending = upCount === 0 && downCount === 0 && flatCount > 0;
   const value = {
     stockCount: validCount,
     listedCount: total,
     unavailableCount: Math.max(0, total - validCount),
-    available: validCount > 0,
+    available: validCount > 0 && !preOpenPending,
+    preOpenPending,
     upCount,
     downCount,
     flatCount,
-    breadth: validCount ? upCount / validCount : null,
+    breadth: validCount && !preOpenPending ? upCount / validCount : null,
     averageReturn: indexChangePct,
     indexReturn: indexChangePct,
     pagesSampled: pages.size,

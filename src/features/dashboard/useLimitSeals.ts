@@ -28,8 +28,19 @@ export function useLimitSeals(codes: string[], { owner, enabled = true, withHist
       const items = Array.isArray(tick?.items) ? tick.items.filter(item => wanted.has(item.code)) : [];
       if (!alive || !items.length) return;
       for (const item of items) liveSeen.add(item.code);
-      // 合并后裁掉这批不再盯的代码：换股票、删自选留下的旧记录不留在内存里。
-      setRecords(previous => prune(mergeSealTick(previous, items, 400, withHistory)));
+      const tickDate = items
+        .map(item => item.quoteDate)
+        .filter((d): d is string => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d))
+        .sort()
+        .at(-1) || "";
+      // 合并后裁掉这批不再盯的代码与跨日过期封单记录：换股票、删自选或跨午夜留下的旧记录不留在内存里。
+      setRecords(previous => {
+        if (!tickDate) return prune(mergeSealTick(previous, items, 400, withHistory));
+        const sameDayPrev = Object.fromEntries(
+          Object.entries(previous).filter(([, rec]) => !rec.quoteDate || rec.quoteDate >= tickDate)
+        );
+        return prune(mergeSealTick(sameDayPrev, items, 400, withHistory));
+      });
       setLastTickAt(Number(tick.atMs) || Date.now());
     });
     const renew = (first: boolean) => {

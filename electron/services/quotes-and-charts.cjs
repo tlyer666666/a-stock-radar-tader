@@ -846,13 +846,25 @@ async function timeShareForSecurity(security, options) {
         thsFreeMarket.thsFreeTimeShare(security, { signal: serviceSignal() }))), options);
       const clock = shanghaiClock(new Date());
       const share = thsFreeMarket.rebaseStaleTimeShare(fetched, clock, dailyBarCalendar.previousSession(clock.date));
+      let resolvedPreClose = share.preClose;
+      if (share.date && fetched.date && share.date !== fetched.date) {
+        const dailyBars = await eastChartCached(security, "101", 5, 0, 60000).catch(() => []);
+        const idx = Array.isArray(dailyBars) ? dailyBars.findIndex((row) => String(row?.date || "").slice(0, 10) === share.date) : -1;
+        if (idx >= 0) {
+          const matched = dailyBars[idx];
+          const priorClose = idx > 0 ? Number(dailyBars[idx - 1]?.close) : NaN;
+          if (Number(matched?.preClose) > 0) resolvedPreClose = Number(matched.preClose);
+          else if (Number.isFinite(priorClose) && priorClose > 0) resolvedPreClose = priorClose;
+        }
+      }
       marketSourceHealth.recordSuccess("ths_free_time", Date.now() - startedAt);
       return { rows: share.rows, interval: "time", range: "1d", visibleLimit: share.rows.length, source: "同花顺实时分时",
-        sourceClass: "public_web", dataSource: "ths_free_time", adjustment: "不复权", preClose: share.preClose, tradingDate: share.date,
+        sourceClass: "public_web", dataSource: "ths_free_time", adjustment: "不复权", preClose: resolvedPreClose, tradingDate: share.date,
         updatedAt: new Date().toISOString(), availableFrom: share.rows[0]?.date || "", availableTo: share.rows.at(-1)?.date || "", isPartial: false, note: "" };
     } catch (error) {
       if (chainShouldStop()) throw error;
-      marketSourceHealth.recordFailure("ths_free_time", error, Date.now() - startedAt);
+      const preOpenEmpty = error?.code === "THS_FREE_EMPTY_HISTORY" && shanghaiClock(new Date()).minute < 9 * 60 + 30;
+      if (!preOpenEmpty) marketSourceHealth.recordFailure("ths_free_time", error, Date.now() - startedAt);
     }
   }
   const fallback = await chartForSecurity(security, "1", { ...options, range: "1d", adjustment: "none" });

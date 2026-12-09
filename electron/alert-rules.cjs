@@ -403,6 +403,11 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
       for (const rule of rules) {
         if (runSignal?.aborted) throw makeAbortError(runSignal);
         if (rule.type === "market_light") {
+          const clockNow = cnParts(at);
+          if (onlyMarket && !dryRuleId && clockNow.minutes < 9 * 60 + 30) {
+            const wd = new Date(at + 8 * 3600_000).getUTCDay();
+            if (wd !== 0 && wd !== 6) continue;
+          }
           let light = null;
           try { light = marketLight(await loadBoard({ signal: runSignal })); } catch (error) { if (isAbortError(error, runSignal)) throw error; light = null; }
           if (!light) { transientFailure = true; results.push({ ruleId: rule.id, target: "大盘", code: "", status: "degraded", detail: "大盘数据没取到" }); continue; }
@@ -456,7 +461,11 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
             if (mark.cooldownDate !== result.date) { state.history.unshift({ ...entry, status: "cooldown", detail: `${entry.detail}（冷却中，不重复提醒）` }); state.cooldowns[key] = { ...mark, cooldownDate: result.date }; }
             continue;
           }
-          state.cooldowns[key] = { until: at + rule.cooldownHours * 3600_000, date: result.date };
+          const barCloseMs = rule.type !== "market_light" && /^\d{4}-\d{2}-\d{2}$/.test(String(result.date || ""))
+            ? Date.parse(`${result.date}T15:00:00+08:00`)
+            : NaN;
+          const anchorMs = Number.isFinite(barCloseMs) ? Math.min(at, barCloseMs) : at;
+          state.cooldowns[key] = { until: anchorMs + rule.cooldownHours * 3600_000, date: result.date };
           state.history.unshift(entry);
           notices.push(`${result.target}：${entry.detail}`);
         } else if (!state.history.some(item => item.ruleId === entry.ruleId && item.code === entry.code && item.status === "degraded" && itemDateCn(item.at) === todayCn)) {

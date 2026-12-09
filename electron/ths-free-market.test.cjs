@@ -244,3 +244,21 @@ test("parseThsTimeShare keeps amount and volume unswapped around 1.00 CNY when V
   assert.equal(parsed.rows[1].amount, 10400);
   assert.equal(parsed.rows[1].volume, 100, "10,000 shares = 100 lots");
 });
+
+test("mergeQuoteIntoDailyRows skips pre-09:30 call-auction quotes so daily bars stay clean until continuous trading", () => {
+  const baseRows = [{ date: "2026-10-20", open: 11, high: 11.5, low: 10.9, close: 11.44, volume: 500000, volumeUnit: "lots" }];
+  const auctionQuote = market.normalizeThsFreeQuote(
+    security,
+    realheadItems({ time: "2026-10-21 09:22:10 北京时间", updateTime: "2026-10-21 09:22", 7: "12.58", 10: "12.58" })
+  );
+  const preOpenMerged = market.mergeQuoteIntoDailyRows(baseRows, auctionQuote);
+  assert.equal(preOpenMerged.length, 1, "09:22 un-matched auction quote must not append a fake daily bar");
+
+  const intradayQuote = market.normalizeThsFreeQuote(
+    security,
+    realheadItems({ time: "2026-10-21 09:35:10 北京时间", updateTime: "2026-10-21 09:35", 7: "11.50", 8: "11.65", 9: "11.45", 10: "11.60" })
+  );
+  const liveMerged = market.mergeQuoteIntoDailyRows(baseRows, intradayQuote);
+  assert.equal(liveMerged.length, 2, "09:35 continuous-session quote appends today's forming bar");
+  assert.equal(liveMerged[1].close, 11.6);
+});

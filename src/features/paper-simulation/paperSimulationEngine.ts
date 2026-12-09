@@ -1452,7 +1452,9 @@ export const advancePaperSimulationByQuote = (
       : undefined;
     const barProgress = advancePaperHoldingBars(position, payload.history, undefined, observedTradingDate);
     const holdingBars = barProgress.holdingBars;
-    const observedHigh = paperDate(position.openedAt) < todayTag() ? Number(payload.quote?.high) : latest;
+    const openedDay = paperDate(position.openedAt);
+    const quoteDay = quoteEvidence.quoteDate || todayTag();
+    const observedHigh = openedDay && quoteDay > openedDay ? Number(payload.quote?.high) : latest;
     const highWaterMark = Math.max(position.highWaterMark, latest, Number.isFinite(observedHigh) ? observedHigh : latest);
     const trailingStopPrice = trailingStopPercent > 0
       ? highWaterMark * (1 - trailingStopPercent / 100)

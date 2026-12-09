@@ -9,6 +9,7 @@ import { fmt, fmtMoney, nullableNumber, subtractNullable } from "../../domain/fo
 import { inferSecid } from "../../domain/securityIdentifiers";
 import { safeNumber } from "../../domain/settings";
 import { formatShanghaiDateTime } from "../../dateUtils";
+import { inTradingSession } from "../notes/notesModel";
 import { startVisibleInterval } from "../../visiblePolling";
 import { ariaSortOf, sortButtonLabel, sortGlyph, sortRowsBy, toggleColumnSort, type ColumnSort } from "../../domain/columnSort";
 import { consumePendingSector, OPEN_SECTOR_EVENT, type OpenSectorDetail } from "./sectorNavigation";
@@ -743,12 +744,13 @@ type DetailCountEntry = {
   limitCount?: SectorLimitCount | null | undefined;
 };
 
-function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, favoriteCodes, onToggleFavorite, onAddFavorite, onOpenMonitor, onShowToast, dedicatedSector, aiPanel }: {
+function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, favoriteCodes, onToggleFavorite, onAddFavorite, onOpenMonitor, onShowToast, dedicatedSector, live = false, aiPanel }: {
   /** 板块强度页标题下方的「AI 解读」。 */
   aiPanel?: ReactNode;
   /** 概念榜、今日涨停主线（1.6.43 起与行业榜一起取回）。 */
   extra?: { concepts: SectorConceptRow[]; themes: SectorTheme[]; warnings: string[]; conceptLimitUpSource: string; limitUpTotal: number | null } | null | undefined;
   dedicatedSector?: "北交所";
+  live?: boolean | undefined;
   rows: BoardSnapshotRef;
   loading: boolean;
   loadError: string;
@@ -1061,6 +1063,26 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
     }, 1500);
     return () => { stopped = true; stopTimer(); };
   }, [dedicatedSector, customSector?.quoteCoverage?.pending]);
+
+  useEffect(() => {
+    if (!live || !dedicatedSector || customSector?.quoteCoverage?.pending) return;
+    let stopped = false;
+    let busy = false;
+    const stopTimer = startVisibleInterval(() => {
+      if (busy || !inTradingSession()) return;
+      busy = true;
+      const activeRequestId = sectorAnalysisRequest.current;
+      void window.stockApi.analyzeSector({ code: "THS:BJ", name: dedicatedSector, waitForQuotes: false })
+        .then(result => {
+          if (!stopped && activeRequestId === sectorAnalysisRequest.current) {
+            setCustomSector(normalizeSectorViewRow(result));
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => { busy = false; });
+    }, 45_000);
+    return () => { stopped = true; stopTimer(); };
+  }, [live, dedicatedSector, customSector?.quoteCoverage?.pending]);
 
   const selectedSector = customSector || boardRows.find((item) => item.name === selectedName) || normalizedRows.find((item) => item.name === selectedName) || boardRows[0] || normalizedRows[0];
   // B-10：缓存归一化结果，成员列表的 useMemo 才能保持引用稳定（否则每次渲染都换新数组 → 全量重排）。

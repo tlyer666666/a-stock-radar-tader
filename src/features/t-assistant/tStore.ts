@@ -161,6 +161,30 @@ export function collectRolledTradeIdsThrough(store: Pick<TStore, "trades">, code
 }
 
 /**
+ * 当分时仍停留在上一交易日（如次日盘前）时，若该日成交已被 `rolloverTStoreForDay`
+ * 滚入 `item.config.baseShares`（记录在 `item.rolledTradeIds`），还原该日开盘前的底仓配置，
+ * 避免次日盘前复盘或点击「同步成本到持仓」时将已滚入底仓的净股数二次叠加/扣减。
+ */
+export function configBeforeRolledTradesForDate(item: TItem, trades: ReadonlyArray<TTrade>, date: string | undefined): TConfig {
+  if (!date || !trades.length || !item.rolledTradeIds?.length) return item.config;
+  const rolledSet = new Set(item.rolledTradeIds);
+  let rolledDelta = 0;
+  let anyRolled = false;
+  for (const trade of trades) {
+    if (!rolledSet.has(`${date}:${trade.id}`)) continue;
+    anyRolled = true;
+    rolledDelta += trade.side === "buy" ? trade.shares : -trade.shares;
+  }
+  if (!anyRolled) return item.config;
+  const preRollBase = Math.max(0, item.config.baseShares - rolledDelta);
+  return normalizeTConfig({
+    ...item.config,
+    baseShares: preRollBase,
+    sellableShares: preRollBase
+  }, item.code, item.name);
+}
+
+/**
  * 新交易日 T+1 底仓自动滚动：
  * - 对上次滚动日之后、今天之前已登记的昨日买卖计算净股数变化，滚入今日底仓与可卖股数（买回的今日解锁可卖）；
  * - 若未填写持仓成本且本机持仓已有成本价，顺手补齐成本价（不覆盖用户手工修改）。

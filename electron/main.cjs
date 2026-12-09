@@ -476,6 +476,10 @@ function collectNormalizedHoldings(value) {
     const createdAt = Number.isFinite(Date.parse(row?.createdAt)) ? row.createdAt : now;
     const updatedAt = Number.isFinite(Date.parse(row?.updatedAt)) ? row.updatedAt : createdAt;
     const rawSellable = Number(row?.sellableShares);
+    const hasSellable = Number.isFinite(rawSellable) && rawSellable >= 0;
+    const rawSellableAsOf = typeof row?.sellableAsOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.sellableAsOf)
+      ? row.sellableAsOf
+      : undefined;
     const maxShares = Math.min(shares, 1_000_000_000);
     const holding = {
       ...normalizeSecurityIdentity(row, code),
@@ -485,7 +489,8 @@ function collectNormalizedHoldings(value) {
           ? "convertibleBond"
           : "stock",
       shares: maxShares,
-      ...(Number.isFinite(rawSellable) && rawSellable >= 0 ? { sellableShares: Math.min(Math.floor(rawSellable), maxShares) } : {}),
+      ...(hasSellable ? { sellableShares: Math.min(Math.floor(rawSellable), maxShares) } : {}),
+      ...(hasSellable && rawSellableAsOf ? { sellableAsOf: rawSellableAsOf } : {}),
       costPrice: Math.min(costPrice, 10_000_000),
       createdAt,
       updatedAt,
@@ -1791,7 +1796,7 @@ function normalizeAiCustomItems(items) {
   return list;
 }
 const readAiCustomList = () => normalizeAiCustomItems(readJson("ai-custom-stocks", { items: [] }, isAiCustomList).items);
-async function loadAiStockProfiles(securities, { signal, track = factory => factory() } = {}) {
+async function loadAiStockProfiles(securities, { signal, asOfDate = "", track = factory => factory() } = {}) {
   signal?.throwIfAborted();
   const list = normalizeAiCustomItems(securities);
   const industries = await track(() => resolveStockIndustries(list.map(item => item.code), { signal })).catch(() => { signal?.throwIfAborted(); return new Map(); });
@@ -1929,17 +1934,25 @@ async function loadAiStockProfiles(securities, { signal, track = factory => fact
         reason: String(rawDragon.reason || "").slice(0, 24)
       } : null;
       const raw = notices.get(item.code);
+      const cleanAsOf = /^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate || "")) ? String(asOfDate) : "";
+      const rawChartRows = Array.isArray(chart?.rows)
+        ? (cleanAsOf ? chart.rows.filter(row => String(row?.date || "").slice(0, 10) <= cleanAsOf) : chart.rows)
+        : chart?.rows;
+      const rawBenchRows = Array.isArray(benchmarkRows)
+        ? (cleanAsOf ? benchmarkRows.filter(row => String(row?.date || "").slice(0, 10) <= cleanAsOf) : benchmarkRows)
+        : null;
       const profile = buildStockProfile({
         code: item.code,
         name: item.name,
         industry: indName,
-        rows: chart?.rows,
-        benchmarkRows: Array.isArray(benchmarkRows) ? benchmarkRows : null,
+        rows: rawChartRows,
+        benchmarkRows: rawBenchRows,
         benchName: "沪深300",
         fundamentals: fundamentalsMap.get(item.code) || null,
         announcements: raw || null,
         sectorInfo: secInfo,
-        dragonTiger
+        dragonTiger,
+        nowMs: cleanAsOf ? null : Date.now()
       });
       if (!profile) throw new Error("日线数据不足");
       const summarizedNotices = summarizeAnnouncements(raw || [], profile.asOfDate);
@@ -2046,7 +2059,9 @@ async function getEtfRotation(rawConfig = {}, options = {}) {
   if (callerSignal?.aborted) throw callerSignal.reason ?? createCancelError();
   const { buildReport, normalizeConfig } = require("./etf-rotation.cjs");
   const config = normalizeConfig(rawConfig);
-  const key = JSON.stringify(config);
+  const cnKey = new Date(Date.now() + 8 * 3600_000);
+  const sessionSlot = `${cnKey.toISOString().slice(0, 10)}:${cnKey.getUTCHours() * 60 + cnKey.getUTCMinutes() >= 15 * 60 + 5 ? "closed" : "intraday"}`;
+  const key = `${sessionSlot}:${JSON.stringify(config)}`;
   const hit = etfRotationCache.get(key);
   if (hit && hit.expiresAt > Date.now()) return hit.value;
   let flight = etfRotationPending.get(key);
@@ -2168,8 +2183,7 @@ function startAlertRulesSchedule() {
       const state = hub.list();
       if (!state.rules.some(rule => rule.enabled)) return;
       const now = Date.now();
-      if (inTradingSession(now, isTradingDate)) { void hub.run({ onlyMarket: true, signal: alertRulesAbortController.signal }).catch(() => undefined); return; }
-      // 找到最近一个已经收盘的交易日的 15:10：上次完整评估早于它就补跑一次（包括昨晚没开软件、今天开盘前才打开的情况）。
+      // 找到最近一个已经收盘的交易日的 15:10：上次完整评估早于它就立即补跑（即使当前正好处于次日盘中，也不把昨天的日线交叉和建议验证拖到午休）。
       let lastClose = 0;
       for (let back = 0; back < 15 && !lastClose; back += 1) {
         const day = new Date(now + 8 * 3600_000 - back * 86_400_000).toISOString().slice(0, 10);
@@ -2177,7 +2191,15 @@ function startAlertRulesSchedule() {
         if (isTradingDate(day) && closeAt <= now) lastClose = closeAt;
       }
       const lastRun = state.lastRunAt ? Date.parse(state.lastRunAt) : 0;
-      if (lastClose && !(lastRun >= lastClose)) void hub.run({ signal: alertRulesAbortController.signal }).catch(() => undefined);
+      const missedClose = Boolean(lastClose && !(lastRun >= lastClose));
+      if (missedClose) {
+        void hub.run({ signal: alertRulesAbortController.signal }).catch(() => undefined);
+        void decisionSignals().evaluatePending({ signal: alertRulesAbortController.signal }).catch(() => undefined);
+        return;
+      }
+      if (inTradingSession(now, isTradingDate)) {
+        void hub.run({ onlyMarket: true, signal: alertRulesAbortController.signal }).catch(() => undefined);
+      }
     } catch (error) { debugLog(`alert-rules ${error?.message || error}`); }
   };
   alertRulesTimer = setInterval(tick, 10 * 60_000);

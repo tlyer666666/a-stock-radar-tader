@@ -5,9 +5,10 @@ const { after, before, test } = require("node:test");
 const { registerTypeScript } = require("../qa/register-typescript.cjs");
 
 let mergeObservationPool;
+let refreshObservationDays;
 let sameWatchlist;
 let restoreTypeScript;
-before(() => { restoreTypeScript = registerTypeScript(); ({ mergeObservationPool, sameWatchlist } = require("./observationPool.ts")); });
+before(() => { restoreTypeScript = registerTypeScript(); ({ mergeObservationPool, refreshObservationDays, sameWatchlist } = require("./observationPool.ts")); });
 after(() => restoreTypeScript?.());
 
 test("用户自选的 ST/退市股保留，自动加入的涨停观察排除 ST/退", () => {
@@ -52,4 +53,25 @@ test("同一批涨停数据重复合并内容不变，交易日变化才算不�
     recent.map(item => item.code === "600005" ? { ...item, tradingDaysSince: 2 } : item)
   );
   assert.equal(sameWatchlist(moved, first), false);
+});
+
+test("refreshObservationDays advances T+N across trading days, skips weekends, and retires >T+10 non-favorites", () => {
+  const fridayPool = mergeObservationPool([], [
+    { code: "600005", name: "周五首板", limitDate: "2026-12-04", tradingDaysSince: 1 }, // Friday
+    { code: "600006", name: "过期非自选", limitDate: "2026-11-18", tradingDaysSince: 10 },
+    { code: "600007", name: "过期兼自选", limitDate: "2026-11-18", tradingDaysSince: 10 }
+  ]);
+  fridayPool[2].favorite = true;
+
+  // Monday 2026-12-07: 2026-12-04 -> T+1; Tuesday 2026-12-08 -> T+2 (weekend Sat/Sun skipped!)
+  const monday = refreshObservationDays(fridayPool, "2026-12-07");
+  assert.equal(monday.items.find(i => i.code === "600005")?.observationNode, "T+1");
+  assert.equal(monday.items.find(i => i.code === "600006"), undefined, ">T+10 pure observation item retired");
+  const keptFav = monday.items.find(i => i.code === "600007");
+  assert.equal(keptFav?.favorite, true, ">T+10 favorite item preserved as favorite");
+  assert.equal(keptFav?.autoAdded, false);
+
+  const tuesday = refreshObservationDays(monday.items, "2026-12-08");
+  assert.equal(tuesday.changed, true);
+  assert.equal(tuesday.items.find(i => i.code === "600005")?.observationNode, "T+2");
 });

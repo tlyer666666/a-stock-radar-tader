@@ -33,10 +33,11 @@ function fuyaoClock(now = Date.now()) {
 }
 
 /**
- * 扶摇在每天约 9:00 清空各池、开盘前对空池返回 code=5003「missing required pagination」（2026-11-06 实测：
- * 08:57 正常，09:00 起跌停池报这个错，涨停池同时返回 0 只）。9:25 之前当日池子按定义就是空的，按空池处理、不报警。
+ * 扶摇在每天约 9:00 清空各池、连续竞价开盘前对空池返回 code=5003「missing required pagination」（2026-11-06 实测：
+ * 08:57 正常，09:00 起跌停池报这个错，涨停池同时返回 0 只；09:25–09:30 竞价撮合后仍未进入连续竞价）。
+ * 9:30 之前当日池子按定义就是空的，按空池处理、不报警。
  */
-const isPreOpenEmptyPool = (reason, now = Date.now()) => /missing required pagination/i.test(String(reason?.message || reason || "")) && fuyaoClock(now).minute < 9 * 60 + 25;
+const isPreOpenEmptyPool = (reason, now = Date.now()) => /missing required pagination/i.test(String(reason?.message || reason || "")) && fuyaoClock(now).minute < 9 * 60 + 30;
 
 /** 各分块最近一次成功的数据（同一天内）：某块单次刷新失败时沿用，并在提示里写明时间，不让整块消失。 */
 const fuyaoLastGood = new Map();
@@ -64,8 +65,42 @@ async function getFuyaoReviewSnapshot(options = {}) {
   // 交易时段 60 秒刷新；收盘后、午休和休市日数据不再变化，改为 20 分钟，避免页面定时刷新反复调用按次计费的扶摇接口。
   // 两种时段各用一个固定键：开盘时不沿用休市缓存或订阅尚未完成的休市请求。
   const cacheKey = fuyaoDataMayChange() ? "review:live" : "review:closed";
-  return serviceRuntime.cached(fuyaoReviewCache, cacheKey, () => (fuyaoDataMayChange() ? 60 * 1000 : 20 * 60 * 1000), async () => {
+  const resolveTtl = (result) => {
+    if (fuyaoDataMayChange()) return 60 * 1000;
+    const clock = fuyaoClock();
+    const { tradingDateStatus } = require("../market-time-rules.cjs");
+    const dtDate = String(result?.review?.dragonTiger?.date || "").replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+    if (tradingDateStatus(clock.date) !== false && clock.minute >= 15 * 60 + 10 && clock.minute <= 18 * 60 && (!dtDate || dtDate < clock.date)) {
+      return 3 * 60 * 1000;
+    }
+    return 20 * 60 * 1000;
+  };
+  return serviceRuntime.cached(fuyaoReviewCache, cacheKey, resolveTtl, async () => {
     const signal = serviceSignal();
+    const loadDragonTiger = async () => {
+      const resolvePrevSession = () => {
+        const { createTradingCalendar } = require("../trend-trading-calendar.cjs");
+        return createTradingCalendar().previousSession(fuyaoClock().date, false);
+      };
+      try {
+        const primary = await fuyao.dragonTiger({ signal });
+        if (!primary?.stocks?.length) {
+          const prevSession = resolvePrevSession();
+          if (prevSession && primary?.date !== prevSession) {
+            const fallback = await fuyao.dragonTiger({ date: prevSession, signal }).catch(() => { signal?.throwIfAborted?.(); return null; });
+            if (fallback?.stocks?.length) return fallback;
+          }
+        }
+        return primary;
+      } catch (error) {
+        signal?.throwIfAborted?.();
+        if (/missing required pagination/i.test(String(error?.message || error || ""))) {
+          const prevSession = resolvePrevSession();
+          if (prevSession) return fuyao.dragonTiger({ date: prevSession, signal });
+        }
+        throw error;
+      }
+    };
     const parts = {
       limitUp: () => fuyao.limitUpPool({ signal }),
       limitBreak: () => fuyao.limitBreakPool({ signal }),
@@ -75,7 +110,7 @@ async function getFuyaoReviewSnapshot(options = {}) {
       skyrocket: () => fuyao.skyrocket({ period: "day", signal }),
       hotHour: () => fuyao.hotStocks({ period: "hour", signal }),
       skyrocketHour: () => fuyao.skyrocket({ period: "hour", signal }),
-      dragonTiger: () => fuyao.dragonTiger({ signal }),
+      dragonTiger: loadDragonTiger,
       anomalies: () => fuyao.anomalies({ tags: ["LIMIT_UP", "SHARP_RISE", "RAPID_RALLY", "LIMIT_DOWN", "SHARP_FALL"], signal })
     };
     const names = Object.keys(parts);
@@ -83,7 +118,7 @@ async function getFuyaoReviewSnapshot(options = {}) {
     signal.throwIfAborted();
     const labels = { limitUp: "涨停池", limitBreak: "炸板池", limitDown: "跌停池", ladder: "连板天梯", hot: "24小时热股榜", skyrocket: "24小时飙升榜", hotHour: "1小时热股榜", skyrocketHour: "1小时飙升榜", dragonTiger: "龙虎榜", anomalies: "异动解读" };
     const clock = fuyaoClock(), live = fuyaoDataMayChange();
-    // 只在本轮有其他分块成功时才沿用：全部失败仍按失败处理；也只沿用同一天、同一时段（盘中/休市）的数据，开盘时不拿开盘前的数据顶替。
+    // 只在本轮有其他分块成功时才沿用：全部失败仍按失败处理；开盘时不拿开盘前休市数据顶替，但午休/收盘后允许沿用同日盘中最后一次成功数据。
     const anySucceeded = settled.some((result) => result.status === "fulfilled");
     const value = {}, warnings = [];
     names.forEach((name, index) => {
@@ -93,7 +128,7 @@ async function getFuyaoReviewSnapshot(options = {}) {
       const reason = String(result.reason?.message || result.reason).slice(0, 80);
       const last = fuyaoLastGood.get(name);
       if (last && last.date !== clock.date) fuyaoLastGood.delete(name);
-      if (anySucceeded && last && last.date === clock.date && last.live === live) { value[name] = last.value; warnings.push(`${labels[name]}本次刷新失败，沿用 ${last.hhmm} 的数据（${reason}）`); return; }
+      if (anySucceeded && last && last.date === clock.date && (last.live === live || !live)) { value[name] = last.value; warnings.push(`${labels[name]}本次刷新失败，沿用 ${last.hhmm} 的数据（${reason}）`); return; }
       value[name] = null; warnings.push(`${labels[name]}暂不可用：${reason}`);
     });
     if (names.every((name) => value[name] === null)) {

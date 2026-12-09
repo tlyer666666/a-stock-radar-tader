@@ -767,8 +767,15 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
     return { config, instructions, key: reviewKey(kind, asOfDate, config, extra, instructions) };
   };
   async function keyedReview(kind, asOfDate, extra, force, produce, snap = {}, options = {}) {
+    const isExpiredIntradayHit = (hit, targetDate) => {
+      if (!hit || !/^\d{4}-\d{2}-\d{2}$/.test(String(targetDate || ""))) return false;
+      const savedMs = Date.parse(String(hit.savedAt || hit.value?.generatedAt || ""));
+      const dayStartMs = Date.parse(`${targetDate}T00:00:00+08:00`);
+      const closeMs = Date.parse(`${targetDate}T15:10:00+08:00`);
+      return Number.isFinite(savedMs) && savedMs >= dayStartMs && savedMs < closeMs && Date.now() >= closeMs;
+    };
     const { config, instructions, key } = keyedCacheKey(kind, asOfDate, extra, snap);
-    if (!force) { const hit = readEntries().find(entry => entry.key === key); if (hit) return { ...hit.value, cached: true }; }
+    if (!force) { const hit = readEntries().find(entry => entry.key === key); if (hit && !isExpiredIntradayHit(hit, asOfDate)) return { ...hit.value, cached: true }; }
     return shared(flightKey(key, force === true), async () => {
       // 生产侧用 flight 自己的信号（producerContext 此时就是 flight 上下文）：全部订阅者取消或超时才中止。
       // 调用方的 options.signal 只属于订阅层——传给 produce 会让「第一个调用方取消」杀掉共享 flight、搭车者陪葬。
@@ -781,6 +788,12 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
   const cachedKeyed = (kind, asOfDate, extra = "", snap = {}) => {
     const { key } = keyedCacheKey(kind, asOfDate, extra, snap);
     const hit = readEntries().find(entry => entry.key === key);
+    if (hit && /^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate || ""))) {
+      const savedMs = Date.parse(String(hit.savedAt || hit.value?.generatedAt || ""));
+      const dayStartMs = Date.parse(`${asOfDate}T00:00:00+08:00`);
+      const closeMs = Date.parse(`${asOfDate}T15:10:00+08:00`);
+      if (Number.isFinite(savedMs) && savedMs >= dayStartMs && savedMs < closeMs && Date.now() >= closeMs) return null;
+    }
     return hit ? { ...hit.value, cached: true } : null;
   };
   /** 最近一次（数据日早于 beforeDate）的 AI 市场复盘，任何模型都算；给「回看」用。 */

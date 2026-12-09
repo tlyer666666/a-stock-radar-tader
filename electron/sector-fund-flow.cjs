@@ -11,8 +11,17 @@ const numberOrNull = value => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
-/** 北京时间的日期（YYYY-MM-DD）。 */
+const positiveOrNull = value => {
+  const parsed = numberOrNull(value);
+  return parsed !== null && parsed > 0 ? parsed : null;
+};
+
+/** 北京时间的日期（YYYY-MM-DD）与分钟数。 */
 const shanghaiDate = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
+const shanghaiMinute = ms => {
+  const cn = new Date(ms + 8 * 3600000);
+  return cn.getUTCHours() * 60 + cn.getUTCMinutes();
+};
 
 /**
  * 板块成分的「主力净流入」，同一个请求顺带取实时行情（最新价、涨跌幅、成交额、换手、昨收）。
@@ -42,10 +51,10 @@ function createSectorFundFlowSource({ fetchJson, readQuoteFallback = null, runti
           changePct: numberOrNull(q.changePct),
           amount: numberOrNull(q.amount),
           turnover: numberOrNull(q.turnover),
-          preClose: numberOrNull(q.preClose),
-          high: numberOrNull(q.high),
-          low: numberOrNull(q.low),
-          open: numberOrNull(q.open),
+          preClose: positiveOrNull(q.preClose),
+          high: positiveOrNull(q.high),
+          low: positiveOrNull(q.low),
+          open: positiveOrNull(q.open),
           asOf,
           source: '腾讯实时行情'
         }
@@ -79,7 +88,10 @@ function createSectorFundFlowSource({ fetchJson, readQuoteFallback = null, runti
             if (!raw || !/^[01]$/.test(String(raw.f13)) || !/^\d{6}$/.test(String(raw.f12))) continue;
             const secid = `${raw.f13}.${raw.f12}`;
             if (!requested.has(secid) || conflicts.has(secid)) continue;
-            const amount = numberOrNull(raw.f62);
+            const rawFlowAmount = numberOrNull(raw.f62);
+            const tradeAmount = numberOrNull(raw.f6);
+            const preOpenZeroPlaceholder = rawFlowAmount === 0 && !(tradeAmount > 0) && shanghaiMinute(now()) < 9 * 60 + 30;
+            const amount = preOpenZeroPlaceholder ? null : rawFlowAmount;
             const latest = numberOrNull(raw.f2);
             if (amount === null && latest === null) continue;
             const epoch = numberOrNull(raw.f124);
@@ -91,8 +103,8 @@ function createSectorFundFlowSource({ fetchJson, readQuoteFallback = null, runti
             }
             const source = index === 0 ? '东方财富' : '东方财富延迟节点';
             rows.set(secid, { ...(amount === null ? {} : { mainNetInflow: amount, fundFlowAsOf: asOf, fundFlowCheckedAt: checkedAt, fundFlowSource: source, fundFlowStatus: 'ready' }),
-              ...(latest !== null && latest > 0 ? { quote: { latest, changePct: numberOrNull(raw.f3), amount: numberOrNull(raw.f6), turnover: numberOrNull(raw.f8),
-                preClose: numberOrNull(raw.f18), high: numberOrNull(raw.f15), low: numberOrNull(raw.f16), open: numberOrNull(raw.f17), asOf, source } } : {}) });
+              ...(latest !== null && latest > 0 ? { quote: { latest, changePct: numberOrNull(raw.f3), amount: tradeAmount, turnover: numberOrNull(raw.f8),
+                preClose: positiveOrNull(raw.f18), high: positiveOrNull(raw.f15), low: positiveOrNull(raw.f16), open: positiveOrNull(raw.f17), asOf, source } } : {}) });
           }
           consecutiveOutages = 0;
           eastmoneyDownUntil = 0;
@@ -148,8 +160,10 @@ function createSectorFundFlowSource({ fetchJson, readQuoteFallback = null, runti
       try { identity = identify(member); } catch { /* Preserve the original row without requesting an unsafe identifier. */ }
       const value = identity ? values.get(identity.secid) : null;
       const { quote, ...flow } = value || {};
-      // 行情时间是今天才覆盖（东方财富在开盘前也可能返回上一交易日的数）。
-      const live = quote && quote.asOf && shanghaiDate(Date.parse(quote.asOf)) === shanghaiDate(now())
+      // 行情时间是今天且已过 09:25 集合竞价撮合后才覆盖（09:25 前未撮合报价与开盘前昨日缓存不覆盖成分页）。
+      const quoteMs = quote?.asOf ? Date.parse(quote.asOf) : NaN;
+      const live = quote && Number.isFinite(quoteMs) && shanghaiDate(quoteMs) === shanghaiDate(now())
+        && !(shanghaiMinute(now()) < 9 * 60 + 25 && shanghaiMinute(quoteMs) < 9 * 60 + 25)
         ? { latest: quote.latest, ...(quote.changePct !== null ? { changePct: quote.changePct } : {}), ...(quote.amount !== null ? { amount: quote.amount } : {}),
           ...(quote.turnover !== null ? { turnover: quote.turnover } : {}), ...(quote.preClose !== null ? { preClose: quote.preClose } : {}),
           ...(quote.high !== null ? { high: quote.high } : {}), ...(quote.low !== null ? { low: quote.low } : {}), ...(quote.open !== null ? { open: quote.open } : {}),

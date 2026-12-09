@@ -869,7 +869,20 @@ function createHotSectorBoards({
     const job = (async () => {
       try {
         const json = await readJson(THS_LIMIT_UP_POOL_URL, { headers: thsHeaders(THS_LIMIT_REFERER, true) }, 6000);
-        const parsed = parseThsLimitUpPool(json);
+        let parsed = parseThsLimitUpPool(json);
+        if (!parsed?.stocks?.length) {
+          const cn = new Date(now() + 8 * 3600000);
+          const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
+          if (minute < 9 * 60 + 30) {
+            const { createTradingCalendar } = require("./trend-trading-calendar.cjs");
+            const prevSession = createTradingCalendar().previousSession(cn.toISOString().slice(0, 10), false);
+            if (prevSession) {
+              const prevJson = await readJson(`${THS_LIMIT_UP_POOL_URL}&date=${prevSession.replace(/-/g, "")}`, { headers: thsHeaders(THS_LIMIT_REFERER, true) }, 6000).catch(() => null);
+              const prevParsed = parseThsLimitUpPool(prevJson);
+              if (prevParsed?.stocks?.length) parsed = prevParsed;
+            }
+          }
+        }
         if (gen === limitUpGeneration) {
           limitUpCache = { at: now(), value: parsed };
         }
@@ -1256,7 +1269,15 @@ function createHotSectorBoards({
         };
       }
       const pool = await fetchLimitUpPool(signal, forceRefresh);
-      if (!pool || !pool.stocks.length) throw new Error("涨停池数据暂时没取到");
+      if (!pool) throw new Error("涨停池数据暂时没取到");
+      if (!pool.stocks.length) {
+        return {
+          items: [],
+          complete: true,
+          source: "同花顺实时涨停池",
+          limitUpTotal: 0
+        };
+      }
       const items = pool.stocks.map(s => ({ ...s }));
       await enrichStockBatchMetrics(sortHotBoardItems(items, "limitUp"), signal);
       return {

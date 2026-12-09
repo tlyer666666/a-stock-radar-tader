@@ -488,15 +488,39 @@ export function dueToFire(notes: Note[], now: number): Note[] {
     && !(note.sessionOnly && !inTradingSession(now)));
 }
 
+function inSessionClockMinutes(minutes: number): boolean {
+  return (minutes >= 9 * 60 + 30 && minutes <= 11 * 60 + 30) || (minutes >= 13 * 60 && minutes <= 15 * 60);
+}
+
+function nextSessionPreservingClock(ms: number): number {
+  if (inTradingSession(ms)) return ms;
+  const { date, minutes } = cnParts(ms);
+  if (!isTradingDay(date) && inSessionClockMinutes(minutes)) {
+    return cnTime(nextTradingDay(date), minutes);
+  }
+  return nextSessionMoment(ms);
+}
+
 /**
  * 「只在盘中提醒」且已经到点、但现在不在盘中的：把这一次顺延到下一个盘中时点（不提醒、不算触发）。
+ * 对设了盘中固定钟点（如每天 10:30）的日/周/交易日循环，顺延到下一交易日时保留原钟点，不塌缩成 09:30。
  * 返回需要改动的 { id, remindAt }，没有就返回空数组。
  */
 export function deferOutOfSession(notes: Note[], now: number): Array<{ id: string; remindAt: string }> {
   if (inTradingSession(now)) return [];
-  const next = new Date(nextSessionMoment(now)).toISOString();
-  return notes.filter(note => note.sessionOnly && !note.done && note.remindAt && Date.parse(note.remindAt) <= now && note.firedFor !== note.remindAt)
-    .map(note => ({ id: note.id, remindAt: next }));
+  const defaultNext = new Date(nextSessionMoment(now)).toISOString();
+  return notes
+    .filter(note => note.sessionOnly && !note.done && note.remindAt && Date.parse(note.remindAt) <= now && note.firedFor !== note.remindAt)
+    .map(note => {
+      const targetAt = Date.parse(note.remindAt!);
+      if (note.repeat !== "none" && note.repeat !== "interval" && inSessionClockMinutes(cnParts(targetAt).minutes)) {
+        const raw = nextOccurrence(targetAt, note.repeat, now, note.intervalMinutes);
+        if (raw !== null) {
+          return { id: note.id, remindAt: new Date(nextSessionPreservingClock(raw)).toISOString() };
+        }
+      }
+      return { id: note.id, remindAt: defaultNext };
+    });
 }
 /** 提醒过、还等你处理的（不重复的提醒）。 */
 export function awaiting(notes: Note[]): Note[] {
@@ -512,8 +536,10 @@ export function markFired(note: Note, now: number): Note {
   if (!note.remindAt) return note;
   if (note.repeat !== "none") {
     const raw = nextOccurrence(Date.parse(note.remindAt), note.repeat, now, note.intervalMinutes);
-    // 只在盘中提醒的：下一次落在盘外就挪到下一个盘中时点（如 11:30 后挪到 13:00，收盘后挪到下个交易日 9:30）。
-    const next = raw !== null && note.sessionOnly ? nextSessionMoment(raw) : raw;
+    // 只在盘中提醒的：下一次落在盘外就挪到下一个盘中时点；固定盘中钟点的日/周提醒遇休市日顺延到下一交易日同一钟点。
+    const next = raw !== null && note.sessionOnly
+      ? (note.repeat === "interval" ? nextSessionMoment(raw) : nextSessionPreservingClock(raw))
+      : raw;
     return { ...note, remindAt: next ? new Date(next).toISOString() : null, firedFor: null, lastFiredAt: note.remindAt };
   }
   return { ...note, firedFor: note.remindAt, lastFiredAt: note.remindAt };

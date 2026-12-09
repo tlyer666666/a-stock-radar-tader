@@ -93,3 +93,25 @@ test("N/C new listings skip limit-up and broken-board counts in stock profiles",
     assert.equal(profile.consecutiveBoards, 0);
   }
 });
+
+test("buildStockProfile strips pre-09:30 auction bars and time-normalizes intraday volumeRatio", () => {
+  const closedRows = bars();
+  const prevAsOf = closedRows.at(-1).date; // 2026-09-08
+  const prev5AvgVol = closedRows.slice(-5).reduce((sum, r) => sum + r.volume, 0) / 5;
+  const withToday = [
+    ...closedRows,
+    { date: "2026-09-09", open: 16, close: 16.5, high: 16.6, low: 15.9, volume: Math.round(prev5AvgVol * 0.5), amount: 2e8, turnover: 2 }
+  ];
+  // 09:25 pre-open: today's un-started bar is stripped so yesterday's closed bar remains the profile anchor
+  const preOpen = buildStockProfile({ code: "600001", name: "甲", rows: withToday, nowMs: Date.parse("2026-09-09T09:25:00+08:00") });
+  assert.equal(preOpen.asOfDate, prevAsOf);
+
+  // 09:38 (only 8 elapsed trading minutes < 15m): intraday volumeRatio is null to avoid opening-noise distortion
+  const early = buildStockProfile({ code: "600001", name: "甲", rows: withToday, nowMs: Date.parse("2026-09-09T09:38:00+08:00") });
+  assert.equal(early.asOfDate, "2026-09-09");
+  assert.equal(early.volumeRatio, null);
+
+  // 10:30 (60/240 = 1/4 day elapsed, half of 5-day avg volume already traded => projected full-day volumeRatio ≈ 2.0)
+  const midMorning = buildStockProfile({ code: "600001", name: "甲", rows: withToday, nowMs: Date.parse("2026-09-09T10:30:00+08:00") });
+  assert.equal(midMorning.volumeRatio, 2);
+});

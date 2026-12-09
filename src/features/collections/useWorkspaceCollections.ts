@@ -3,9 +3,10 @@ import { createCollectionWriter } from "../../collectionWriter";
 import { mutateWatchlist } from "./watchlistIO";
 import { initialSettings, normalizeSettings } from "../../domain/settings";
 import { createLatestSettingsWriter } from "../../latestSettingsWriter";
-import { mergeObservationPool } from "../../observationPool";
+import { shanghaiDateTag } from "../../dateUtils";
+import { mergeObservationPool, refreshObservationDays } from "../../observationPool";
 import type { AnalysisPayload } from "../market/analysisTypes";
-import { appendHoldingTradeRecord, applyHoldingTrade, type HoldingTradeSide } from "./holdingsLedger";
+import { appendHoldingTradeRecord, applyHoldingTrade, settleHoldingsForDay, type HoldingTradeSide } from "./holdingsLedger";
 import { userErrorText } from "../../userErrorText";
 
 type UseWorkspaceCollectionsOptions = {
@@ -81,23 +82,61 @@ export function useWorkspaceCollections({
     watchlistReady.current = Promise.resolve().then(() => window.stockApi.getWatchlist()).then(value => {
       if (!active) return false;
       if (!Array.isArray(value)) { failed(); return false; }
+      const refreshed = refreshObservationDays(value);
       watchlistLoaded.current = true;
-      watchlistRef.current = value;
-      setWatchlist(value);
+      watchlistRef.current = refreshed.items;
+      setWatchlist(refreshed.items);
+      if (refreshed.changed) {
+        void mutateWatchlist(current => refreshObservationDays(current).items, {
+          accept: saved => {
+            if (!active) return;
+            watchlistRef.current = saved;
+            setWatchlist(saved);
+          }
+        }).catch(() => undefined);
+      }
       return true;
     }).catch(() => { failed(); return false; });
     Promise.resolve().then(() => window.stockApi.getHoldings()).then(value => {
       if (!active) return;
       if (!Array.isArray(value)) { failed(); return; }
+      const settled = settleHoldingsForDay(value);
       holdingsLoaded.current = true;
-      holdingsRef.current = value;
-      setHoldings(value);
+      holdingsRef.current = settled.items;
+      setHoldings(settled.items);
+      if (settled.changed) {
+        void holdingsWriter.current!(current => settleHoldingsForDay(current).items).catch(() => undefined);
+      }
     }).catch(failed);
     Promise.resolve().then(() => window.stockApi.getVersion()).then(value => {
       if (active) setVersion(value);
     }).catch(failed);
     return () => { active = false; };
   }, [showToast]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.setInterval !== "function") return undefined;
+    let lastDay = shanghaiDateTag();
+    const timer = window.setInterval(() => {
+      const today = shanghaiDateTag();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(today) || today === lastDay) return;
+      lastDay = today;
+      if (holdingsLoaded.current && settleHoldingsForDay(holdingsRef.current, today).changed) {
+        void holdingsWriter.current!(current => settleHoldingsForDay(current, today).items).catch(() => undefined);
+      }
+      if (watchlistLoaded.current && refreshObservationDays(watchlistRef.current, today).changed) {
+        void mutateWatchlist(current => refreshObservationDays(current, today).items, {
+          accept: saved => {
+            watchlistRef.current = saved;
+            setWatchlist(saved);
+          }
+        }).catch(() => undefined);
+      }
+    }, 30_000);
+    return () => {
+      if (typeof window.clearInterval === "function") window.clearInterval(timer);
+    };
+  }, []);
 
   const refreshSettings = useCallback(() => {
     const requestId = ++settingsLoadRequestId.current;

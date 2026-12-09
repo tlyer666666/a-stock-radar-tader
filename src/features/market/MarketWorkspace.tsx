@@ -1,4 +1,5 @@
 import { marketCapitalization } from "../../domain/marketCapitalization";
+import { shanghaiDateTag } from "../../dateUtils";
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
 import type { BoardStock } from "../../domain/consecutiveBoardGroups";
 import LimitUpPool from "../dashboard/LimitUpPool";
@@ -1868,10 +1869,12 @@ const TrendChartPanel = memo(function TrendChartPanel({
   const isTimeShare = frame === "time";
   // 分时图大单打点：只在分时模式下按需读取（全天逐笔扫描较重，60 秒缓存，盘中每分钟刷新）。
   const [bigTrades, setBigTrades] = useState<TimeShareBigTrade[]>([]);
+  const [bigTradesDate, setBigTradesDate] = useState("");
   const [bigSummary, setBigSummary] = useState<{ buyCount: number; sellCount: number; buyAmount: number; sellAmount: number; markerThreshold: number } | null>(null);
   const [showBigTrades, setShowBigTrades] = useState(true);
   useEffect(() => {
     setBigTrades([]);
+    setBigTradesDate("");
     setBigSummary(null);
     if (!isTimeShare || !showBigTrades || security.assetType === "convertibleBond" || typeof window === "undefined" || typeof window.stockApi?.getDayBigTrades !== "function") return undefined;
     let alive = true;
@@ -1882,6 +1885,7 @@ const TrendChartPanel = memo(function TrendChartPanel({
       void window.stockApi!.getDayBigTrades!({ code }).then(value => {
         if (!alive || reqId !== seq) return;
         setBigTrades(value.trades);
+        setBigTradesDate(value.tradingDate || "");
         setBigSummary(value.summary ? { buyCount: value.summary.bigBuyCount, sellCount: value.summary.bigSellCount, buyAmount: value.summary.bigBuyAmount, sellAmount: value.summary.bigSellAmount, markerThreshold: value.markerThreshold ?? value.threshold } : null);
       }).catch(() => undefined);
     };
@@ -2110,14 +2114,20 @@ const TrendChartPanel = memo(function TrendChartPanel({
           {chartError && !chartData.length ? (
             <div className="chart-error"><CircleAlert size={18} />{chartError}<button onClick={() => loadChart(false)}>重试</button></div>
           ) : isTimeShare ? (
-            <>
+            (() => {
+              const shareDate = String(chartMeta.tradingDate || chartData[0]?.date || "").slice(0, 10);
+              const todayTag = shanghaiDateTag();
+              const isPreviousTimeShare = Boolean(shareDate && todayTag && todayTag !== "--" && shareDate < todayTag);
+              const bigTradesAligned = !bigTradesDate || !shareDate || bigTradesDate === shareDate;
+              return <>
+              {isPreviousTimeShare && <div className="time-share-big-legend"><small className="cockpit-muted">当前显示上一交易日（{shareDate}）分时走势，今日 09:30 开盘后切换为当日实时分时</small></div>}
               <TimeShareChart rows={chartData} preClose={Number.isFinite(Number(chartMeta.preClose)) ? Number(chartMeta.preClose) : null}
                 assetType={security.assetType} unitsPerLot={chartMeta.unitsPerLot} volumeUnit={chartMeta.volumeUnit === "lots" || chartMeta.volumeUnit === "shares" ? chartMeta.volumeUnit : undefined}
-                bigTrades={showBigTrades ? bigTrades : undefined} />
+                bigTrades={showBigTrades && bigTradesAligned ? bigTrades : undefined} />
               {security.assetType !== "convertibleBond" && typeof window !== "undefined" && typeof window.stockApi?.getDayBigTrades === "function" && (
                 <div className="time-share-big-legend">
                   <label><input type="checkbox" checked={showBigTrades} onChange={event => setShowBigTrades(event.target.checked)} /> 显示大单（≥100 万）</label>
-                  {showBigTrades && bigSummary && (() => {
+                  {showBigTrades && bigSummary && bigTradesAligned && (() => {
                     const net = bigSummary.buyAmount - bigSummary.sellAmount;
                     const wan = (v: number) => (Math.abs(v) >= 1e8 ? `${(v / 1e8).toFixed(2)}亿` : `${Math.round(v / 1e4).toLocaleString("zh-CN")}万`);
                     return <>
@@ -2129,7 +2139,8 @@ const TrendChartPanel = memo(function TrendChartPanel({
                   })()}
                 </div>
               )}
-            </>
+            </>;
+            })()
           ) : (
             <>
               <MemoizedPriceChart

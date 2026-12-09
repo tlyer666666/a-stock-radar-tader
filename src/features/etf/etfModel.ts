@@ -38,7 +38,11 @@ export function selectEtfs(items: EtfItem[], { category = "all", query = "", sor
   const sign = sort.direction === "desc" ? -1 : 1;
   return filtered
     .map((item, index) => ({ item, index, value: sortValue(item, sort.column) }))
-    .sort((a, b) => (a.value === null) === (b.value === null) ? (a.value === null || b.value === null ? a.index - b.index : sign * (a.value - b.value) || a.index - b.index) : a.value === null ? 1 : -1)
+    .sort((a, b) => (a.value === null) === (b.value === null)
+      ? (a.value === null || b.value === null
+        ? a.index - b.index
+        : sign * (a.value - b.value) || (sort.column === "amount" ? (b.item.scale ?? -1) - (a.item.scale ?? -1) : 0) || a.index - b.index)
+      : a.value === null ? 1 : -1)
     .map(entry => entry.item);
 }
 

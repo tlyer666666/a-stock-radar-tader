@@ -2,7 +2,7 @@ import { ChevronDown, ChevronUp, Flame, Layers3, Landmark, Radar, ScrollText } f
 import { Fragment, useState } from "react";
 import type { ElementType, ReactNode } from "react";
 import { fmtMoney } from "../../domain/formatters";
-import { formatShanghaiDateTime } from "../../dateUtils";
+import { formatShanghaiDateTime, shanghaiDateTag } from "../../dateUtils";
 
 /**
  * 复盘页「同花顺扶摇」数据：连板天梯、涨停原因、封板率、热股榜/飙升榜、龙虎榜、异动解读。
@@ -33,6 +33,20 @@ export type FuyaoReview = {
 
 const pctText = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) ? "--" : `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
 const tone = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) || value === 0 ? "" : value > 0 ? "fy-up" : "fy-down";
+const formatDragonDateLabel = (rawDate: string | undefined) => {
+  const normalized = String(rawDate || "").trim().replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+  if (!normalized) return "最近交易日";
+  const today = shanghaiDateTag();
+  return today && today !== "--" && normalized < today ? `${normalized}（上一交易日 · 今日盘后公布）` : normalized;
+};
+const isPreOpenStructurePending = (data: FuyaoReview) => {
+  if (!data.limitUp || data.limitUp.count > 0 || (data.limitBreak?.count || 0) > 0 || (data.limitDown?.count || 0) > 0) return false;
+  const nowCn = new Date(Date.now() + 8 * 3600000);
+  const wd = nowCn.getUTCDay();
+  if (wd === 0 || wd === 6) return false;
+  const minute = nowCn.getUTCHours() * 60 + nowCn.getUTCMinutes();
+  return minute < 9 * 60 + 30;
+};
 const toSecurity = (stock: Stock): Security => ({ code: stock.code, name: stock.name, secid: `${/^6/.test(stock.code) ? 1 : 0}.${stock.code}`,
   thscode: stock.thscode || `${stock.code}.${/^6/.test(stock.code) ? "SH" : /^(?:[48]|920)/.test(stock.code) ? "BJ" : "SZ"}`, assetType: "stock" });
 
@@ -109,7 +123,9 @@ export default function FuyaoReviewSection({ data, onOpenStock, actions, extra, 
   const priorLadder = data.ladder?.days.slice(0, -1).reverse() || [];
   const hasHot = Boolean(data.hotLists?.hour || data.hotLists?.day || data.hot?.length || data.skyrocket?.length);
   const sections: Section[] = [];
-  if (data.limitUp) sections.push({ id: "structure", label: "涨停结构", badge: `涨停 ${data.limitUp.count}`, node: <Card icon={Layers3} title="涨停结构" subtitle={`涨停 ${data.limitUp.count} · 炸板 ${data.limitBreak?.count ?? "--"} · 跌停 ${data.limitDown?.count ?? "--"}`}>
+  const preOpenPending = isPreOpenStructurePending(data);
+  if (data.limitUp) sections.push({ id: "structure", label: "涨停结构", badge: preOpenPending ? "待开盘" : `涨停 ${data.limitUp.count}`, node: <Card icon={Layers3} title="涨停结构" subtitle={preOpenPending ? "盘前准备中（09:30 连续竞价后实时统计当日涨停生态）" : `涨停 ${data.limitUp.count} · 炸板 ${data.limitBreak?.count ?? "--"} · 跌停 ${data.limitDown?.count ?? "--"}`}>
+        {preOpenPending ? <p className="fy-empty">今日尚未进入 09:30 连续竞价，涨跌停与炸板池将在开盘后实时汇总；可先查看下方连板天梯与上一交易日龙虎榜。</p> : <>
         <div className="fy-stats">
           <div><span>封板率</span><b>{data.sealRate == null ? "--" : `${(data.sealRate * 100).toFixed(1)}%`}</b></div>
           <div><span>最高板</span><b className="fy-up">{data.limitUp.maxBoards ? `${data.limitUp.maxBoards}板` : "--"}</b></div>
@@ -117,6 +133,7 @@ export default function FuyaoReviewSection({ data, onOpenStock, actions, extra, 
         </div>
         {!!data.limitUp.leaders.length && <div className="fy-chips">{data.limitUp.leaders.map((row) =>
           <StockChip key={row.code} stock={row} onOpen={onOpenStock} extra={<em className="fy-up">{row.boardsText || (row.boards ? `${row.boards}板` : "首板")}</em>} />)}</div>}
+        </>}
       </Card> });
   if (latestLadder) sections.push({ id: "ladder", label: "连板天梯", badge: data.limitUp?.maxBoards ? `最高 ${data.limitUp.maxBoards} 板` : undefined, node: <Card icon={Radar} title="连板天梯" subtitle={`${latestLadder.date} · 2 板以上，每档最多 4 只`}>
         <div className="fy-ladder">{latestLadder.tiers.filter((tier) => tier.stocks.length).map((tier) => <div key={tier.level}>
@@ -136,7 +153,7 @@ export default function FuyaoReviewSection({ data, onOpenStock, actions, extra, 
         </li>)}</ol>
       </Card> });
   if (hasHot) sections.push({ id: "hot", label: "同花顺热榜", node: <HotListCard data={data} onOpenStock={onOpenStock} /> });
-  if (data.dragonTiger && data.dragonTiger.topNet.length) sections.push({ id: "dragon", label: "龙虎榜", badge: data.dragonTiger.count == null ? undefined : `${data.dragonTiger.count} 条`, node: <Card icon={Landmark} title="龙虎榜净买入" subtitle={`${data.dragonTiger.date || "最近交易日"} · 共 ${data.dragonTiger.count ?? "--"} 条`}>
+  if (data.dragonTiger && data.dragonTiger.topNet.length) sections.push({ id: "dragon", label: "龙虎榜", badge: data.dragonTiger.count == null ? undefined : `${data.dragonTiger.count} 条`, node: <Card icon={Landmark} title="龙虎榜净买入" subtitle={`${formatDragonDateLabel(data.dragonTiger.date)} · 共 ${data.dragonTiger.count ?? "--"} 条`}>
         <table className="fy-table"><thead><tr><th scope="col">股票</th><th scope="col">涨跌幅</th><th scope="col">净买入</th><th scope="col">机构</th><th scope="col">游资</th></tr></thead>
           <tbody>{data.dragonTiger.topNet.map((row) => <tr key={row.code}>
             <th scope="row"><button type="button" onClick={() => onOpenStock(toSecurity(row))}>{row.name}</button></th>

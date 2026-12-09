@@ -4,7 +4,7 @@ import { startVisibleInterval } from "../../visiblePolling";
 import { buildTimeShare, type TimeShare } from "../market/timeShareModel";
 import { analyzeT, isActionable, normalizeTConfig, settleTrades, type TAnalysis, type TConfig, type TReplay, type TTrade } from "./tEngine";
 import {
-  EMPTY_T_STORE, MAX_T_ITEMS, T_STORE_KEY, collectRolledTradeIdsThrough, inTradingSession, normalizeTStore, rolloverTStoreForDay, secidForCode, shanghaiClock, shanghaiDay, isFreshTQuote, previousOpenT, shouldAlert, withTrades,
+  EMPTY_T_STORE, MAX_T_ITEMS, T_STORE_KEY, collectRolledTradeIdsThrough, configBeforeRolledTradesForDate, inTradingSession, normalizeTStore, rolloverTStoreForDay, secidForCode, shanghaiClock, shanghaiDay, isFreshTQuote, previousOpenT, shouldAlert, withTrades,
   type AlertMemory, type TItem, type TStore
 } from "./tStore";
 import { userErrorText } from "../../userErrorText";
@@ -281,9 +281,10 @@ export function useTAssistant({ live, holdings, onAlert, privacyMask = false }: 
       }
       const context = { code: item.code, name: item.name };
       const prior = share ? previousOpenT(store, item.code, share.date) : null;
+      const effectiveConfig = configBeforeRolledTradesForDate(item, trades, share?.date);
       result[item.code] = {
         share,
-        analysis: analyzeT(share, context, item.config, trades, {
+        analysis: analyzeT(share, context, effectiveConfig, trades, {
           priorRounds,
           priorWins,
           dailyVolatilityPct: volatilities[item.code] ?? null

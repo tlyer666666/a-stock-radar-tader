@@ -53,8 +53,9 @@ function normalizeItem(raw) {
 
 const fmt = (value, digits) => Number(value.toFixed(digits)).toString();
 
-/** 报价是否满足条件；满足时返回说明文字。 */
+/** 报价是否满足条件；满足时返回说明文字。停牌标的不触发。 */
 function evaluateCondition(condition, quote) {
+  if (quote?.suspended === true || quote?.tradeStatus === "suspended") return null;
   const actual = finite(condition.field === "latest" ? quote?.latest : quote?.changePct);
   if (actual === null || (condition.field === "latest" && !(actual > 0))) return null;
   const met = condition.op === "lte" ? actual <= condition.value : actual >= condition.value;
@@ -167,9 +168,13 @@ function createNoteWatcher({ getQuote, getQuotes = null, notify = () => undefine
     lastCheckAt = now();
     const fired = [];
     if (!inSession(lastCheckAt)) return;
+    const todayCn = new Date(lastCheckAt + 8 * 3600_000).toISOString().slice(0, 10);
     for (const item of items) {
       if (!sameWatchCondition(submitted.get(item.id), item)) continue;
-      const detail = evaluateCondition(item.condition, quotes.get(`${item.secid}:${item.assetType}`));
+      const q = quotes.get(`${item.secid}:${item.assetType}`);
+      const rawQuoteDate = typeof q?.quoteDate === "string" ? q.quoteDate.slice(0, 10) : "";
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rawQuoteDate) && rawQuoteDate < todayCn) continue;
+      const detail = evaluateCondition(item.condition, q);
       if (detail) fired.push({ item, detail });
     }
     if (!fired.length) return;

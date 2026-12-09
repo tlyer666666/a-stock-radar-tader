@@ -266,3 +266,53 @@ test('M3: getFuyaoReviewData isolates single-flight signal inside serviceRuntime
   release2();
   await new Promise(resolve => setImmediate(resolve));
 });
+
+test('cross-day & post-close: dragonTiger drops mismatched trade_date sub-boards and getFuyaoReviewData falls back at 09:28 & 15:30', async t => {
+  // 1) Staggered evening publication (16:45): all=2026-12-09 while hot_money/org still=2026-12-08
+  const c = client({
+    '/api/a-share/special-data/dragon-tiger-list': parsed => {
+      const type = parsed.searchParams.get('board_type');
+      if (type === 'all') {
+        return { code: 0, data: { trade_date: '20261209', count: 1, hot_money_items: [], stock_items: [{ thscode: '600002.SH', ticker: '600002', name: '乙', change: 0.1, net_value: 5e7 }] } };
+      }
+      if (type === 'hot_money') {
+        return { code: 0, data: { trade_date: '2026-12-08', stock_items: [], hot_money_items: [{ name: '章盟主', buying: 3e7, rows: [{ thscode: '600002.SH', ticker: '600002', hot_money_item_net_value: 2e7 }] }] } };
+      }
+      return { code: 0, data: { trade_date: '20261208', hot_money_items: [], stock_items: [{ thscode: '600002.SH', ticker: '600002', org_buy_num: 4, org_sell_num: 1 }] } };
+    }
+  });
+  const lhb = await c.dragonTiger();
+  assert.equal(lhb.date, '2026-12-09');
+  assert.deepEqual(lhb.stocks[0].desks, [], 'stale T-1 hot_money desks must not merge onto T dragon-tiger rows');
+  assert.equal(lhb.stocks[0].orgBuyCount, null, 'stale T-1 org seat counts must not merge onto T dragon-tiger rows');
+
+  // 2) Pre-open 09:28 (between 09:25 auction match and 09:30 continuous open):
+  //    code=5003 missing required pagination is absorbed as a clean 0-row pre-open pool without warning,
+  //    while empty undated dragon-tiger falls back to previous session (2026-12-08)
+  const { loadServices } = require('../qa/service-fixture.cjs');
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-09T01:28:00.000Z') }); // 09:28+08:00 Wednesday
+  const s = loadServices('module.exports.probe = { fuyao: _runtime.fuyao };', { Date });
+  t.after(() => s.shutdownServiceResources());
+  s.configureFuyao({ getApiKey: () => KEY });
+  const fuyaoClient = s.probe.fuyao;
+  const endpointNames = ['limitUpPool', 'limitBreakPool', 'limitDownPool', 'limitUpLadder', 'hotStocks', 'skyrocket', 'dragonTiger', 'anomalies', 'snapshot'];
+  const originals = Object.fromEntries(endpointNames.map(name => [name, fuyaoClient[name]]));
+  t.after(() => Object.assign(fuyaoClient, originals));
+
+  fuyaoClient.limitUpPool = async () => { throw new Error('missing required pagination'); };
+  fuyaoClient.limitBreakPool = async () => { throw new Error('missing required pagination'); };
+  fuyaoClient.limitDownPool = async () => { throw new Error('missing required pagination'); };
+  fuyaoClient.limitUpLadder = async () => ({ days: [] });
+  fuyaoClient.hotStocks = async () => [];
+  fuyaoClient.skyrocket = async () => [];
+  fuyaoClient.dragonTiger = async ({ date } = {}) => date
+    ? { date, count: 1, stocks: [{ code: '600001', name: '甲', net: 3e7, desks: [] }], desks: [] }
+    : { date: '2026-12-09', count: 0, stocks: [], desks: [] };
+  fuyaoClient.anomalies = async () => ({ rows: [] });
+  fuyaoClient.snapshot = async () => new Map();
+
+  const review0928 = await s.getFuyaoReviewData({ forceRefresh: true });
+  assert.equal(review0928.limitUp.count, 0, '09:28 missing required pagination becomes clean 0-row pre-open pool');
+  assert.deepEqual([...review0928.warnings], [], '09:28 pre-open empty pools must not emit warning banners');
+  assert.equal(review0928.dragonTiger.date, '2026-12-08', 'empty undated dragon-tiger falls back to previous session');
+});

@@ -15,7 +15,9 @@ function createFailedBoardHistoryService(dependencies) {
     selectLimitUpTradingDates,
     topicPoolForDate,
     // 可选：按代码补行业（同花顺涨停/炸板池不带行业字段）。返回 Map<code, 行业名>。
-    resolveIndustries = null
+    resolveIndustries = null,
+    // 可选：判定目标日期是否正处于北京时间交易日 09:30 开盘前。
+    isPreOpen = null
   } = dependencies;
 
 const industryText = (value) => {
@@ -168,6 +170,63 @@ function failedBoardDaySnapshot(date, pool, error, confirmedDates = new Set()) {
   return { date: requestedDate, status: "ready", rows, source, error: null };
 }
 
+function previousPoolMetrics(previousItem) {
+  const boardType = nullablePoolString(previousItem, "boardType", ["limit_up_type", "boardType"]);
+  const isThsLimit = previousItem?.dataProvider === "ths_public_limit_up";
+  return {
+    consecutiveBoards: nullablePoolMetric(previousItem, "consecutiveBoards", ["high_days", "lbc", "consecutiveBoards"], true),
+    firstSealTime: nullablePoolTime(previousItem, "firstSealTime", ["first_limit_up_time", "fbt", "firstSealTime"]),
+    lastSealTime: nullablePoolTime(previousItem, "lastSealTime", ["last_limit_up_time", "lbt", "lastSealTime"]),
+    openBoardCount: nullablePoolMetric(previousItem, "openBoardCount", ["open_board_count", "zbc", "openBoardCount"]),
+    boardType,
+    isOneWordBoard: boardType === null ? null : /一字/.test(boardType),
+    latest: nullablePoolMetric(previousItem, "latest", ["latest", "p"], true),
+    changePct: nullablePoolMetric(previousItem, "changePct", ["change_rate", "zdp", "changePct"], true),
+    amount: nullablePoolMetric(previousItem, "amount", isThsLimit ? ["amount", "turnover"] : ["amount"], true),
+    turnover: nullablePoolMetric(previousItem, "turnover", ["turnover_rate", "hs", "turnoverPct", ...(!isThsLimit ? ["turnover"] : [])], true)
+  };
+}
+
+function emptyTodayFailedMetrics() {
+  return {
+    latest: null,
+    changePct: null,
+    amount: null,
+    turnover: null,
+    firstSealTime: null,
+    lastSealTime: null,
+    openBoardCount: null
+  };
+}
+
+function normalizePreviousLimitUpRows(previousPool, failedPool = []) {
+  const failedByCode = new Map();
+  for (const item of failedPool || []) {
+    const code = normalizedPoolCode(item?.code);
+    const name = String(item?.name || code);
+    if (!code || !isAStockCode(code) || isRiskStockName(name) || failedByCode.has(code)) continue;
+    failedByCode.set(code, item);
+  }
+  const seen = new Set();
+  const rows = [];
+  for (const previousItem of previousPool || []) {
+    const code = normalizedPoolCode(previousItem?.code);
+    const todayItem = code ? failedByCode.get(code) || null : null;
+    const name = String(todayItem?.name || previousItem?.name || code);
+    if (!code || seen.has(code) || !isAStockCode(code) || isRiskStockName(name)) continue;
+    seen.add(code);
+    rows.push({
+      code,
+      name,
+      industry: industryText(todayItem?.industry) || industryText(previousItem?.industry) || "未分类",
+      failedToday: Boolean(todayItem),
+      previous: previousPoolMetrics(previousItem),
+      today: todayItem ? failedMetrics(todayItem) : emptyTodayFailedMetrics()
+    });
+  }
+  return rows;
+}
+
 function previousLimitIntersectionRows(previousPool, failedPool) {
   const previousByCode = new Map();
   for (const item of previousPool || []) {
@@ -186,19 +245,12 @@ function previousLimitIntersectionRows(previousPool, failedPool) {
     const name = String(todayItem?.name || previousItem?.name || code);
     if (!isAStockCode(code) || isRiskStockName(name)) continue;
     seen.add(code);
-    const boardType = nullablePoolString(previousItem, "boardType", ["limit_up_type", "boardType"]);
     rows.push({
       code,
       name,
       industry: industryText(todayItem?.industry) || industryText(previousItem?.industry) || "未分类",
-      previous: {
-        consecutiveBoards: nullablePoolMetric(previousItem, "consecutiveBoards", ["high_days", "lbc", "consecutiveBoards"], true),
-        firstSealTime: nullablePoolTime(previousItem, "firstSealTime", ["first_limit_up_time", "fbt", "firstSealTime"]),
-        lastSealTime: nullablePoolTime(previousItem, "lastSealTime", ["last_limit_up_time", "lbt", "lastSealTime"]),
-        openBoardCount: nullablePoolMetric(previousItem, "openBoardCount", ["open_board_count", "zbc", "openBoardCount"]),
-        boardType,
-        isOneWordBoard: boardType === null ? null : /一字/.test(boardType)
-      },
+      failedToday: true,
+      previous: previousPoolMetrics(previousItem),
       today: failedMetrics(todayItem)
     });
   }
@@ -223,15 +275,20 @@ async function getPreviousLimitUpFailedBoardSnapshot(options = {}) {
   }
 
   const today = todayInShanghai();
-  let dateConfirmationPool = current;
-  if (displayDate(current?.date || "") !== displayDate(today) || displayDate(current?.serverTradingDate || "") !== displayDate(today)) {
+  const todayDate = displayDate(today);
+  const todayHasConfirmedRows = displayDate(current?.date || "") === todayDate
+    && Array.isArray(current?.pool)
+    && current.pool.length > 0;
+  const preOpenToday = !todayHasConfirmedRows && typeof isPreOpen === "function" && Boolean(isPreOpen(todayDate));
+  let dateConfirmationPool = preOpenToday ? null : current;
+  if (!preOpenToday && (displayDate(current?.date || "") !== todayDate || displayDate(current?.serverTradingDate || "") !== todayDate)) {
     try {
       const eastmoneyConfirmation = await topicPoolForDate(today, "limit", {
         provider: "eastmoney",
         fallbackEnabled: false,
         forceRefresh: false
       });
-      if (eastmoneyConfirmation.serverTradingDate === displayDate(today)) {
+      if (eastmoneyConfirmation.serverTradingDate === todayDate) {
         dateConfirmationPool = eastmoneyConfirmation;
       }
     } catch {
@@ -241,7 +298,7 @@ async function getPreviousLimitUpFailedBoardSnapshot(options = {}) {
 
   const selectedDates = selectLimitUpTradingDates(today, dateConfirmationPool, benchmarkDates, 5);
   const confirmedDates = new Set(benchmarkDates.map(displayDate));
-  if (dateConfirmationPool && displayDate(dateConfirmationPool.date) === displayDate(today) && displayDate(dateConfirmationPool.serverTradingDate || "") === displayDate(today)) {
+  if (dateConfirmationPool && displayDate(dateConfirmationPool.date) === todayDate && displayDate(dateConfirmationPool.serverTradingDate || "") === todayDate) {
     confirmedDates.add(displayDate(dateConfirmationPool.date));
   }
   const requestedRefreshDate = displayDate(options.refreshDate || "");
@@ -256,7 +313,7 @@ async function getPreviousLimitUpFailedBoardSnapshot(options = {}) {
       // evidence plus the benchmark trading calendar can confirm a zero day.
       if (pool?.dataAbsent && confirmedDates.has(displayDate(date))) {
         const proofDate = displayDate(dateConfirmationPool?.serverTradingDate || "");
-        if (proofDate && proofDate >= displayDate(date) && (displayDate(date) !== displayDate(today) || proofDate === displayDate(today))) {
+        if (proofDate && proofDate >= displayDate(date) && (displayDate(date) !== todayDate || proofDate === todayDate)) {
           pool = { ...pool, serverTradingDate: proofDate, dateConfirmed: true, dateConfirmationProvider: dateConfirmationPool.provider };
         }
       }
@@ -266,38 +323,54 @@ async function getPreviousLimitUpFailedBoardSnapshot(options = {}) {
     }
   }));
   const failedBoardDays = dayResults.map((result) => result.snapshot);
-  const currentDate = failedBoardDays[0]?.date || null;
-  const previousDate = failedBoardDays[1]?.date || null;
-  const previous = previousDate ? pools.find(pool => displayDate(pool?.date || "") === previousDate) : null;
+  // 盘前（交易日 09:30 前）：单日/近五日炸板展示最近已收盘交易日；而「昨日涨停 · 今日炸板」已进入新交易日，
+  // T-1 为最近已收盘交易日（昨日）、T 为今日（待开盘），完整返回昨日涨停候选池供盘前盯盘观察。
+  const currentDate = preOpenToday ? todayDate : (failedBoardDays[0]?.date || null);
+  const previousDate = preOpenToday ? (failedBoardDays[0]?.date || null) : (failedBoardDays[1]?.date || null);
+  let previous = previousDate ? pools.find(pool => displayDate(pool?.date || "") === previousDate) : null;
+  if (!previous && previousDate) {
+    try {
+      previous = await topicPoolForDate(previousDate, "limit", { ...options, forceRefresh: false });
+    } catch (error) {
+      if (!errors.previousLimitUp) errors.previousLimitUp = error instanceof Error ? error.message : String(error);
+    }
+  }
   const failedByDate = new Map(dayResults.map((result) => [displayDate(result.date), result.pool]));
-  const currentFailedDay = failedBoardDays.find((day) => day.date === currentDate) || null;
-  const currentFailedPool = failedByDate.get(currentDate || "") || null;
+  const currentFailedDay = preOpenToday ? null : (failedBoardDays.find((day) => day.date === currentDate) || null);
+  const currentFailedPool = preOpenToday ? null : (failedByDate.get(currentDate || "") || null);
   const hasPreviousPool = Boolean(previous && Array.isArray(previous.pool) && previousDate && previousDate !== currentDate);
-  const intersectionReady = Boolean(hasPreviousPool && currentFailedDay?.status === "ready" && Array.isArray(currentFailedPool?.pool));
+  const intersectionReady = preOpenToday
+    ? hasPreviousPool
+    : Boolean(hasPreviousPool && currentFailedDay?.status === "ready" && Array.isArray(currentFailedPool?.pool));
 
-  const rows = intersectionReady ? previousLimitIntersectionRows(previous.pool, currentFailedPool.pool) : [];
-  await fillIndustries([rows, ...failedBoardDays.map(day => day.rows)], [currentDate, previousDate, ...failedBoardDays.map(day => day.date)].filter(Boolean), options);
+  const rows = (!preOpenToday && intersectionReady) ? previousLimitIntersectionRows(previous.pool, currentFailedPool.pool) : [];
+  const previousLimitUpRows = hasPreviousPool
+    ? normalizePreviousLimitUpRows(previous.pool, (!preOpenToday && intersectionReady) ? currentFailedPool.pool : [])
+    : [];
+  await fillIndustries([rows, previousLimitUpRows, ...failedBoardDays.map(day => day.rows)], [currentDate, previousDate, ...failedBoardDays.map(day => day.date)].filter(Boolean), options);
 
   return {
-    status: intersectionReady ? "ready" : currentFailedDay?.status === "unavailable" || !failedBoardDays.length
+    status: intersectionReady ? "ready" : (!preOpenToday && currentFailedDay?.status === "unavailable") || !failedBoardDays.length
       ? "unavailable"
       : "awaiting-confirmation",
+    preOpen: preOpenToday,
     previousDate,
     currentDate,
     rows,
+    previousLimitUpRows,
     failedBoardDays,
     sources: {
       previousLimitUp: previous ? poolSnapshotSource(previous, previousDate) : null,
-      todayFailed: currentFailedDay?.source ? {
+      todayFailed: preOpenToday ? null : (currentFailedDay?.source ? {
         providers: currentFailedDay.source.providers,
         requestedDate: currentFailedDay.source.requestedDate,
         sourceTradingDate: currentFailedDay.source.sourceLatestDate,
         fetchedAt: currentFailedDay.source.fetchedAt
-      } : null
+      } : null)
     },
     errors: {
       previousLimitUp: errors.previousLimitUp || (!hasPreviousPool ? "最近两个涨停交易日尚未确认" : null),
-      todayFailed: currentFailedDay?.error || null
+      todayFailed: preOpenToday ? null : (currentFailedDay?.error || null)
     },
     checkedAt: new Date().toISOString(),
     isPreview: false

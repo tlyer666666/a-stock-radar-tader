@@ -131,7 +131,10 @@ export function applyIndexTick(snapshot: IndexBoardSnapshot | null, tick: Pick<I
         rowChanged = true;
       }
     }
-    if (finite(next.latest) && next.trend.length && (!update.date || update.date === quote.date)) {
+    if (update.date && quote.date && update.date !== quote.date) {
+      next.trend = finite(next.latest) ? [next.latest] : [];
+      rowChanged = true;
+    } else if (finite(next.latest) && next.trend.length && (!update.date || update.date === quote.date)) {
       if (!Object.is(next.trend[next.trend.length - 1], next.latest)) {
         next.trend = [...next.trend.slice(0, -1), next.latest];
         rowChanged = true;
