@@ -302,9 +302,12 @@ function createFuyaoClient({ getApiKey, fetchJson = fetchJsonWithPolicy, now = (
 
   const conceptNames = (list) => (Array.isArray(list) ? list.map((c) => (c && typeof c === "object" ? String(c.name || "") : String(c || ""))).filter(Boolean).slice(0, 6) : []);
 
+  const normTradeDate = (value) => String(value || "").trim().replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+
   /**
    * 龙虎榜：board_type=all 只有个股汇总、从不带游资席位（hot_money_items 恒为空），
    * 游资席位只在 hot_money 榜返回，机构买卖席位数只在 org 榜返回——三张榜并发读取后按股票合并。
+   * 16:30–17:30 分批放榜时可能出现三张子榜 trade_date 不一致，仅在日期对齐时合并席位避免跨日错拼。
    */
   async function dragonTiger({ date, signal } = {}) {
     const base = date ? { date } : {};
@@ -313,8 +316,13 @@ function createFuyaoClient({ getApiKey, fetchJson = fetchJsonWithPolicy, now = (
       request("/api/a-share/special-data/dragon-tiger-list", { board_type: "hot_money", ...base }, { signal }).catch(() => { signal?.throwIfAborted?.(); return null; }),
       request("/api/a-share/special-data/dragon-tiger-list", { board_type: "org", ...base }, { signal }).catch(() => { signal?.throwIfAborted?.(); return null; })
     ]);
-    const orgByCode = new Map((Array.isArray(orgData?.stock_items) ? orgData.stock_items : []).map((item) => [stock(item).code, item]));
-    const desks = (Array.isArray(hotData?.hot_money_items) ? hotData.hot_money_items : []).map((item) => ({ name: String(item?.name || ""), buying: toNumber(item?.buying),
+    const allTradeDate = normTradeDate(allData?.trade_date);
+    const hotTradeDate = normTradeDate(hotData?.trade_date);
+    const orgTradeDate = normTradeDate(orgData?.trade_date);
+    const alignedHotData = hotData && (!allTradeDate || !hotTradeDate || hotTradeDate === allTradeDate) ? hotData : null;
+    const alignedOrgData = orgData && (!allTradeDate || !orgTradeDate || orgTradeDate === allTradeDate) ? orgData : null;
+    const orgByCode = new Map((Array.isArray(alignedOrgData?.stock_items) ? alignedOrgData.stock_items : []).map((item) => [stock(item).code, item]));
+    const desks = (Array.isArray(alignedHotData?.hot_money_items) ? alignedHotData.hot_money_items : []).map((item) => ({ name: String(item?.name || ""), buying: toNumber(item?.buying),
       stocks: (Array.isArray(item?.rows) ? item.rows : []).map((row) => ({ ...stock(row), net: toNumber(row?.hot_money_item_net_value),
         changePct: ratioPct(row?.change), reason: String(row?.limit_reason || "") })).filter((row) => row.code) }))
       .filter((desk) => desk.name);
@@ -337,7 +345,7 @@ function createFuyaoClient({ getApiKey, fetchJson = fetchJsonWithPolicy, now = (
         hotRank: toNumber(item?.hot_rank), days: toNumber(item?.range_days), reason: String(item?.limit_reason || ""),
         desks: (desksByCode.get(base.code) || []).sort((a, b) => Math.abs(b.net ?? 0) - Math.abs(a.net ?? 0)).slice(0, 6) };
     });
-    return { date: String(allData?.trade_date || ""), count: toNumber(allData?.count), stocks,
+    return { date: allTradeDate, count: toNumber(allData?.count), stocks,
       desks: desks.map((desk) => ({ ...desk, stocks: desk.stocks.slice(0, 6) })) };
   }
 

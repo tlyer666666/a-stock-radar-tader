@@ -297,6 +297,8 @@ function mergeQuoteIntoDailyRows(rows, quote) {
   const date = beijingDate(quoteMs);
   const last = rows.at(-1);
   if (last && date < last.date) return rows;
+  const quoteMinute = ((Math.floor(quoteMs / 60000) + 480) % 1440 + 1440) % 1440;
+  if ((!last || date > last.date) && quoteMinute < 9 * 60 + 30) return rows;
   const bar = {
     date,
     open: quote.open,
@@ -395,7 +397,12 @@ async function thsFreeDailyHistory(security, { limit = 160, fqt = 1, signal, now
         if (signal?.aborted) throw error;
       }
     }
-    rows = mergeQuoteIntoDailyRows(rows, latestQuote);
+    const lastBar = rows.at(-1);
+    const quoteMs = Date.parse(String(latestQuote?.quoteAt || ""));
+    const exRightsDiscontinuity = adjustment === 1 && lastBar && Number.isFinite(quoteMs) && beijingDate(quoteMs) > lastBar.date
+      && Number(latestQuote?.preClose) > 0 && Number(lastBar.close) > 0
+      && Math.abs(Number(latestQuote.preClose) / Number(lastBar.close) - 1) > 0.005;
+    if (!exRightsDiscontinuity) rows = mergeQuoteIntoDailyRows(rows, latestQuote);
   }
   const result = withDerivedFields(rows, { preserveMissingBasis: adjustment === 0 }).slice(-wanted);
   Object.defineProperty(result, "dataSource", { value: adjustment === 1 ? "ths_free_qfq" : adjustment === 2 ? "ths_free_hfq" : "ths_free_unadjusted", enumerable: false });

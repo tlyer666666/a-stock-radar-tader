@@ -1,5 +1,6 @@
 // Ordered evidence is separate from the retained, correlated legacy diagnostic scores.
 function validBreadth(market) {
+  if (market?.available === false || market?.preOpenPending === true) return false;
   const keys = ["stockCount", "upCount", "downCount", "flatCount"];
   return keys.every(k => market?.[k] !== null && market?.[k] !== undefined && market?.[k] !== "" && Number.isInteger(Number(market[k])) && Number(market[k]) >= 0) &&
     Number(market.stockCount) > 0 && Number(market.upCount) + Number(market.downCount) + Number(market.flatCount) === Number(market.stockCount);

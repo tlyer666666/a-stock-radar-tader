@@ -187,7 +187,7 @@ function summarize(plans) {
   };
 }
 
-function createDailyPlanJournal({ file, readRows }) {
+function createDailyPlanJournal({ file, readRows, now = () => Date.now() }) {
   if (typeof file !== "function") throw new TypeError("file is required");
   if (typeof readRows !== "function") throw new TypeError("readRows is required");
   let chain = Promise.resolve();
@@ -297,10 +297,12 @@ function createDailyPlanJournal({ file, readRows }) {
         };
         const existing = data.plans.findIndex(p => p.asOfDate === entry.asOfDate);
         if (existing >= 0) {
-          // 已经开始核对的计划不覆盖结果，只在信号还没成交前刷新内容
+          // 已经开始核对的计划或已过信号日且已有历史候选被降级空扫描重刷时，不覆盖原有计划结果
           const old = data.plans[existing];
           const started = (old.picks || []).some(p => p.result && p.result.status !== "pending");
-          if (!started) data.plans[existing] = entry;
+          const todayCn = new Date(now() + 8 * 3600_000).toISOString().slice(0, 10);
+          const frozenPast = entry.asOfDate < todayCn && (old.picks || []).length > 0 && !entry.canTrade && entry.picks.length === 0;
+          if (!started && !frozenPast) data.plans[existing] = entry;
         } else {
           data.plans.unshift(entry);
         }
@@ -325,8 +327,28 @@ function createDailyPlanJournal({ file, readRows }) {
   }
 
   async function list() {
-    const data = await read();
-    return { plans: data.plans.slice(0, 60), summary: summarize(data.plans) };
+    const run = async () => {
+      const data = await read();
+      let settledChanged = false;
+      for (const entry of data.plans) {
+        for (const pick of entry.picks || []) {
+          if (!pick.result || (pick.result.status !== "pending" && pick.result.status !== "holding")) continue;
+          let rows = null;
+          try { rows = (await readRows(pick.code))?.rows || null; } catch { rows = null; }
+          if (!Array.isArray(rows) || !rows.length) continue;
+          const nextRes = settlePick(pick, rows, entry.asOfDate, entry.holdDays || 5);
+          if (JSON.stringify(nextRes) !== JSON.stringify(pick.result)) {
+            pick.result = nextRes;
+            settledChanged = true;
+          }
+        }
+      }
+      if (settledChanged) await write(data);
+      return { plans: data.plans.slice(0, 60), summary: summarize(data.plans) };
+    };
+    const next = chain.then(run, run);
+    chain = next.catch(() => undefined);
+    return next;
   }
 
   return { record, list };

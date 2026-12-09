@@ -20,6 +20,9 @@ export type CockpitQuote = {
   prevClose?: number | null | undefined;
   volume?: number | null | undefined;
   amount?: number | null | undefined;
+  quoteDate?: string | undefined;
+  quoteAt?: string | undefined;
+  quoteAtIsTradeTime?: boolean | undefined;
   updatedAt?: string | undefined;
 };
 
@@ -64,6 +67,32 @@ const toSignedNum = (value: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+export function resolveCockpitQuoteDate(q: CockpitQuote | Record<string, unknown> | null | undefined): string {
+  if (!q || typeof q !== "object") return "";
+  const rawDate = (q as { quoteDate?: unknown }).quoteDate;
+  if (typeof rawDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawDate.slice(0, 10))) {
+    return rawDate.slice(0, 10);
+  }
+  const isTradeTime = (q as { quoteAtIsTradeTime?: unknown }).quoteAtIsTradeTime !== false;
+  const rawAt = (q as { quoteAt?: unknown }).quoteAt;
+  if (isTradeTime && typeof rawAt === "string" && rawAt.trim()) {
+    const ms = Date.parse(rawAt);
+    if (Number.isFinite(ms)) {
+      return new Date(ms + 8 * 3600_000).toISOString().slice(0, 10);
+    }
+  }
+  return "";
+}
+
+export function isQuoteFromPriorSession(
+  q: CockpitQuote | Record<string, unknown> | null | undefined,
+  todayDate?: string
+): boolean {
+  if (!todayDate || !/^\d{4}-\d{2}-\d{2}$/.test(todayDate) || !isTradingDay(todayDate)) return false;
+  const qd = resolveCockpitQuoteDate(q);
+  return Boolean(qd && qd < todayDate);
+}
+
 export function resolveDefaultCockpitMode(
   phase: Pick<MarketSessionPhase, "id">,
   now = Date.now()
@@ -100,6 +129,7 @@ export function buildUnifiedSentinels(input: {
   monitorRuntimes: Record<string, StockMonitorEvaluation>;
   monitorQuotes: Record<string, Record<string, unknown>>;
   liveQuotes: Record<string, CockpitQuote>;
+  todayDate?: string | undefined;
 }): UnifiedSentinelRow[] {
   const map = new Map<string, UnifiedSentinelRow>();
   const ensure = (code: string, name: string, secid?: string): UnifiedSentinelRow => {
@@ -107,8 +137,9 @@ export function buildUnifiedSentinels(input: {
     let row = map.get(cleanCode);
     if (!row) {
       const q = input.liveQuotes[cleanCode] || input.monitorQuotes[cleanCode];
+      const priorSession = isQuoteFromPriorSession(q, input.todayDate);
       const latestPrice = toNum(q?.latest ?? q?.price);
-      const changePct = toSignedNum(q?.changePct);
+      const changePct = priorSession ? null : toSignedNum(q?.changePct);
       row = {
         code: cleanCode,
         name: String(name || q?.name || cleanCode),
@@ -231,15 +262,17 @@ export function buildUnifiedSentinels(input: {
 
 export function reconcilePlansAfterClose(
   plans: SavedTrendPlan[],
-  quotes: Record<string, CockpitQuote>
+  quotes: Record<string, CockpitQuote>,
+  todayDate?: string
 ): PlanReconciliationRow[] {
   return plans
     .filter(plan => !plan.archivedAt)
     .map(plan => {
       const code = plan.candidate.security.code;
       const q = quotes[code];
-      const latestPrice = toNum(q?.latest ?? q?.price);
-      const changePct = toSignedNum(q?.changePct);
+      const priorSession = isQuoteFromPriorSession(q, todayDate);
+      const latestPrice = priorSession ? null : toNum(q?.latest ?? q?.price);
+      const changePct = priorSession ? null : toSignedNum(q?.changePct);
       const p = plan.candidate.plan;
       const minE = toNum(p?.minEntry) ?? toNum(p?.maxEntry);
       const maxE = toNum(p?.maxEntry) ?? minE;
@@ -257,8 +290,10 @@ export function reconcilePlansAfterClose(
           targetPrice,
           diffFromEntryPct: null,
           status: "pending",
-          statusLabel: "待刷新收盘价",
-          detail: "点击右上刷新报价后自动对照计划执行区与止损线"
+          statusLabel: priorSession ? "待今日收盘价" : "待刷新收盘价",
+          detail: priorSession
+            ? "当前仍为上一交易日报价，待今日开盘/收盘后自动对照计划执行区与止损线"
+            : "点击右上刷新报价后自动对照计划执行区与止损线"
         };
       }
 
@@ -434,6 +469,7 @@ export function buildPreopenAuctionRows(input: {
   plans: SavedTrendPlan[];
   monitorConfigs: Record<string, StockMonitorConfig>;
   quotes: Record<string, CockpitQuote>;
+  todayDate?: string | undefined;
 }): PreopenAuctionRow[] {
   const byCode = new Map<string, {
     code: string;
@@ -474,28 +510,35 @@ export function buildPreopenAuctionRows(input: {
   const rows: PreopenAuctionRow[] = [];
   for (const item of byCode.values()) {
     const q = input.quotes[item.code];
+    const priorSession = isQuoteFromPriorSession(q, input.todayDate);
     const latestPrice = toNum(q?.latest ?? q?.price);
-    const changePct = toSignedNum(q?.changePct);
+    const changePct = priorSession ? null : toSignedNum(q?.changePct);
     const planStop = toNum(item.plan?.candidate?.plan?.stop);
     const minEntry = toNum(item.plan?.candidate?.plan?.minEntry) ?? toNum(item.plan?.candidate?.plan?.maxEntry);
     const maxEntry = toNum(item.plan?.candidate?.plan?.maxEntry);
     const hasMonitor = Boolean(input.monitorConfigs[item.code]?.enabled);
 
     let gapTone: PreopenAuctionRow["gapTone"] = "neutral";
-    let gapLabel = changePct === null ? "待竞价/刷新" : "稳健开盘";
+    let gapLabel = priorSession
+      ? "待 09:15 竞价（昨收参考）"
+      : changePct === null
+        ? "待竞价/刷新"
+        : "稳健开盘";
 
-    if (latestPrice && planStop && latestPrice <= planStop) {
-      gapTone = "stop-hit";
-      gapLabel = "破计划止损线";
-    } else if (changePct !== null && changePct >= 3.5) {
-      gapTone = "chase-warn";
-      gapLabel = "高开谨防追高";
-    } else if (changePct !== null && changePct <= -3.0) {
-      gapTone = "weak-alert";
-      gapLabel = "低开警惕走弱";
-    } else if (latestPrice && minEntry && maxEntry && latestPrice >= minEntry && latestPrice <= maxEntry) {
-      gapTone = "in-band";
-      gapLabel = "落在买点区";
+    if (!priorSession) {
+      if (latestPrice && planStop && latestPrice <= planStop) {
+        gapTone = "stop-hit";
+        gapLabel = "破计划止损线";
+      } else if (changePct !== null && changePct >= 3.5) {
+        gapTone = "chase-warn";
+        gapLabel = "高开谨防追高";
+      } else if (changePct !== null && changePct <= -3.0) {
+        gapTone = "weak-alert";
+        gapLabel = "低开警惕走弱";
+      } else if (latestPrice && minEntry && maxEntry && latestPrice >= minEntry && latestPrice <= maxEntry) {
+        gapTone = "in-band";
+        gapLabel = "落在买点区";
+      }
     }
 
     rows.push({

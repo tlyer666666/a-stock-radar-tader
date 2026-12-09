@@ -33,6 +33,7 @@ const INDEX_BOARD = Object.freeze([
 
 const { num } = require("./num-utils.cjs");
 const count = value => { const n = num(value); return n !== null && n >= 0 ? Math.round(n) : null; };
+const positive = value => { const n = num(value); return n !== null && n > 0 ? n : null; };
 
 /** 接口时间戳（秒）→ 北京时间 { date: "YYYY-MM-DD", time: "HH:mm" }。 */
 function shanghaiParts(seconds) {
@@ -49,7 +50,7 @@ function normalizeIndexQuote(raw, meta) {
   return {
     code: meta.code, secid: meta.secid, name: meta.name, major: meta.major,
     latest, change: num(raw?.f4), changePct: num(raw?.f3),
-    open: num(raw?.f17), high: num(raw?.f15), low: num(raw?.f16), preClose: num(raw?.f18),
+    open: positive(raw?.f17), high: positive(raw?.f15), low: positive(raw?.f16), preClose: positive(raw?.f18),
     amount: num(raw?.f6), up: count(raw?.f104), down: count(raw?.f105), flat: count(raw?.f106),
     date: stamp.date, time: stamp.time
   };
@@ -124,12 +125,12 @@ function parseTencentIndexText(text) {
     const amtWan = num(parts[37]);
     bySymbol.set(match[1].toLowerCase(), {
       latest,
-      preClose: num(parts[4]),
-      open: num(parts[5]),
+      preClose: positive(parts[4]),
+      open: positive(parts[5]),
       change: num(parts[31]),
       changePct: num(parts[32]),
-      high: num(parts[33]),
-      low: num(parts[34]),
+      high: positive(parts[33]),
+      low: positive(parts[34]),
       amount: amtWan !== null && amtWan >= 0 ? Math.round(amtWan * 10_000) : null,
       date,
       time,
@@ -191,6 +192,13 @@ function createIndexBoard({ fetchJson, fetchText = null, fetchBreadth = null, no
       if (list.some(item => item.latest !== null)) {
         eastmoneyDownUntil = 0;
         lastSource = "东方财富指数行情";
+        if (typeof fetchText === "function" && list.some(item => item.major && item.latest === null)) {
+          const fallback = await fetchTencentQuotes(signal).catch(() => { signal?.throwIfAborted?.(); return null; });
+          if (fallback) {
+            const fbByCode = new Map(fallback.map(item => [item.code, item]));
+            return list.map(item => item.latest !== null ? item : (fbByCode.get(item.code) || item));
+          }
+        }
         return list;
       }
       const fallback = await fetchTencentQuotes(signal).catch(() => { signal?.throwIfAborted?.(); return null; });

@@ -347,7 +347,8 @@ const { getPreviousLimitUpFailedBoardSnapshot } = createFailedBoardHistoryServic
   recentTradingDates,
   selectLimitUpTradingDates,
   topicPoolForDate,
-  resolveIndustries: resolveStockIndustries
+  resolveIndustries: resolveStockIndustries,
+  isPreOpen: (targetDate) => _limit_pool.isPreOpenShanghai(targetDate)
 });
 
 function evaluateTrendResearch(input = {}, runtime = {}) {

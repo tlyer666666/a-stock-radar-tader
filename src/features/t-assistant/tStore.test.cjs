@@ -145,3 +145,20 @@ test('M-7: shouldAlert 对齐午间休市（11:30→13:00/13:01）与开盘集�
   assert.equal(store.shouldAlert({}, '600000', 'buy', '09:30', at('2026-11-09T09:25:00'), '09:25', '2026-11-09'), true);
   assert.equal(store.shouldAlert({}, '600000', 'buy', '09:30', at('2026-11-09T09:27:00'), '09:27', '2026-11-09'), true);
 });
+
+test('configBeforeRolledTradesForDate restores pre-rollover baseShares so Day-2 pre-open review/sync never double-deducts T-1 netDelta', () => {
+  const day1 = store.normalizeTStore({
+    lastRolloverDay: '2026-12-08',
+    items: [{ code: '000001', name: '平安银行', config: { baseShares: 2000, sellableShares: 2000, costPrice: 10.5, tShares: 500 } }],
+    trades: {
+      '2026-12-08': { '000001': [{ id: 's1', side: 'sell', price: 10.8, shares: 500, time: '14:10' }] }
+    }
+  });
+  const rolled = store.rolloverTStoreForDay(day1, '2026-12-09');
+  const item = rolled.store.items[0];
+  assert.equal(item.config.baseShares, 1500, 'rolled baseShares is already 1500');
+  const day1Trades = rolled.store.trades['2026-12-08']['000001'];
+  const restored = store.configBeforeRolledTradesForDate(item, day1Trades, '2026-12-08');
+  assert.equal(restored.baseShares, 2000, 'viewing 2026-12-08 time-share on 2026-12-09 pre-open reconstructs 2000 pre-rollover baseShares');
+  assert.equal(restored.baseShares - 500, 1500, 'post-T shares equals 1500 instead of double-deducting to 1000');
+});

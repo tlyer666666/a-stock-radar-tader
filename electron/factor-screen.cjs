@@ -209,8 +209,10 @@ async function runScreen({ universe, strategy, top = 20, loadBars, nowMs = null,
     const minutes = d.getUTCHours() * 60 + d.getUTCMinutes();
     const isTradeDay = typeof isTradingDate === "function" ? isTradingDate(todayCn) !== false : ![0, 6].includes(d.getUTCDay());
     const datedQuotes = universe.filter(item => typeof item?.quote?.quoteDate === "string" && item.quote.quoteDate.length >= 10);
-    const hasTodayQuotes = datedQuotes.length === 0 || datedQuotes.filter(item => item.quote.quoteDate.slice(0, 10) === todayCn).length * 2 >= datedQuotes.length;
-    useIntraday = isTradeDay && minutes >= 570 && minutes < 900 && hasTodayQuotes;
+    const todayDatedCount = datedQuotes.filter(item => item.quote.quoteDate.slice(0, 10) === todayCn).length;
+    const hasExplicitTodayQuotes = datedQuotes.length > 0 && todayDatedCount * 2 >= datedQuotes.length;
+    const hasTodayQuotes = datedQuotes.length === 0 || hasExplicitTodayQuotes;
+    useIntraday = isTradeDay && ((minutes >= 570 && minutes < 900 && hasTodayQuotes) || (minutes < 570 && hasExplicitTodayQuotes));
   }
   const fraction = useIntraday ? sessionFraction(nowMs) : 1;
   const minAmount = useIntraday ? (fraction >= 0.125 ? 5e7 * fraction : null) : 5e7;

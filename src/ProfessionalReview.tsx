@@ -1520,11 +1520,23 @@ export default function ProfessionalReview({
   const saveStockReview = async (noteOverride?: unknown): Promise<boolean> => {
     if (!stock) return false;
     const resolvedNote = typeof noteOverride === "string" ? noteOverride : stockNote;
+    const quoteDateRaw = typeof (stock.quote as { quoteDate?: unknown } | undefined)?.quoteDate === "string"
+      ? String((stock.quote as { quoteDate?: string }).quoteDate).slice(0, 10)
+      : "";
+    const historyRows = Array.isArray((stock as { history?: unknown }).history)
+      ? ((stock as { history?: ReviewHistoryBar[] }).history || [])
+      : [];
+    const lastHistoryDate = typeof historyRows.at(-1)?.date === "string"
+      ? String(historyRows.at(-1)?.date).slice(0, 10)
+      : "";
+    const resolvedReviewDate = (/^\d{4}-\d{2}-\d{2}$/.test(quoteDateRaw) ? quoteDateRaw : "")
+      || (/^\d{4}-\d{2}-\d{2}$/.test(lastHistoryDate) ? lastHistoryDate : "")
+      || shanghaiDateTagFrom(stock.updatedAt, new Date());
     const record: ReviewRecord = {
       id: `stock-${stock.security?.code}-${Date.now()}`,
       type: "stock",
       title: `${stock.quote?.name || stock.security?.name || stock.security?.code} 个股复盘`,
-      date: shanghaiDateTagFrom(stock.updatedAt, new Date()),
+      date: resolvedReviewDate,
       score: typeof stock.score === "number" && Number.isFinite(stock.score) ? stock.score : 50,
       verdict: stock.decision?.headline || stock.verdict || "个股复盘",
       note: resolvedNote,

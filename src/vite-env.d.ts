@@ -62,6 +62,7 @@ type WatchItem = Security & {
 type HoldingItem = Security & {
   shares: number;
   sellableShares?: number | undefined;
+  sellableAsOf?: string | undefined;
   costPrice: number;
   createdAt: string;
   updatedAt: string;
@@ -160,6 +161,7 @@ type PreviousLimitUpFailedBoardRow = {
   code: string;
   name: string;
   industry: string;
+  failedToday?: boolean;
   previous: {
     consecutiveBoards: number | null;
     firstSealTime: string | null;
@@ -167,6 +169,10 @@ type PreviousLimitUpFailedBoardRow = {
     openBoardCount: number | null;
     boardType: string | null;
     isOneWordBoard: boolean | null;
+    latest?: number | null;
+    changePct?: number | null;
+    amount?: number | null;
+    turnover?: number | null;
   };
   today: {
     latest: number | null;
@@ -181,9 +187,11 @@ type PreviousLimitUpFailedBoardRow = {
 
 type PreviousLimitUpFailedBoardSnapshot = {
   status: PreviousLimitUpFailedBoardStatus;
+  preOpen?: boolean;
   previousDate: string | null;
   currentDate: string | null;
   rows: PreviousLimitUpFailedBoardRow[];
+  previousLimitUpRows?: PreviousLimitUpFailedBoardRow[];
   failedBoardDays: FailedBoardDaySnapshot[];
   sources: {
     previousLimitUp: PreviousLimitUpFailedBoardSource | null;

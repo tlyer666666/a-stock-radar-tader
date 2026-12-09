@@ -25,7 +25,7 @@ export type EtfItem = {
 export type EtfMarketSnapshot = {
   fetchedAt: string;
   items: EtfItem[];
-  summary: { count: number; rising: number; falling: number; flat: number; totalAmount: number; highPremium: number; byCategory: Record<EtfCategory, number>; t0Count?: number | undefined };
+  summary: { count: number; quotedCount?: number | undefined; rising: number; falling: number; flat: number; totalAmount: number; highPremium: number; byCategory: Record<EtfCategory, number>; t0Count?: number | undefined };
   topThemes: Array<Pick<EtfItem, "code" | "name" | "secid" | "changePct" | "amount">>;
   highPremiumPercent: number;
   complete: boolean;

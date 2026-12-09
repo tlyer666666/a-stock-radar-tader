@@ -139,3 +139,45 @@ test("intersection uses the prior pool matching the latest failed-board date", a
   assert.deepEqual(result.rows.map(row => row.code), ["600002"]);
   assert.equal(result.failedBoardDays[0].status, "ready");
 });
+
+test("pre-open on a new trading day keeps daily failed boards on yesterday while exposing yesterday's full limit-up candidate pool", async () => {
+  const closedDates = ["2026-10-15", "2026-10-14", "2026-10-13", "2026-10-12", "2026-10-09"];
+  const yesterdayLimitRows = [
+    {
+      code: "002268", name: "高连板样本", industry: "计算机", dataProvider: "ths_public_limit_up",
+      latest: 20.46, changePct: 10, amount: 850000000, turnover: 9.2,
+      consecutiveBoards: 4, firstSealTime: "09:30:12", lastSealTime: "09:30:12", openBoardCount: 0, boardType: "一字板",
+      raw: { sourceItem: { latest: 20.46, change_rate: 10, turnover: 850000000, turnover_rate: 9.2, high_days: "4连板", first_limit_up_time: 1, last_limit_up_time: 1, open_board_count: 0, limit_up_type: "一字板" } }
+    },
+    {
+      code: "600525", name: "换手首板样本", industry: "农化制品", dataProvider: "ths_public_limit_up",
+      latest: 5.67, changePct: 10.1, amount: 420000000, turnover: 12.5,
+      consecutiveBoards: 1, firstSealTime: "10:15:00", lastSealTime: "10:42:00", openBoardCount: 1, boardType: "换手板",
+      raw: { sourceItem: { latest: 5.67, change_rate: 10.1, turnover: 420000000, turnover_rate: 12.5, high_days: "首板", first_limit_up_time: 1, last_limit_up_time: 2, open_board_count: 1, limit_up_type: "换手板" } }
+    },
+    { code: "600999", name: "*ST排除样本", latest: 3.2, changePct: 5 }
+  ];
+  const service = createFailedBoardHistoryService({
+    displayDate: value => String(value || ""),
+    todayInShanghai: () => "2026-10-16",
+    isPreOpen: (targetDate) => targetDate === "2026-10-16",
+    isAStockCode: (code) => /^\d{6}$/.test(code),
+    isRiskStockName: (name) => /(?:\*?ST|退)/i.test(name),
+    recentLimitUpPools: async () => [makePool("2026-10-15", yesterdayLimitRows), makePool("2026-10-14", [])],
+    recentTradingDates: async () => closedDates,
+    selectLimitUpTradingDates: (_today, currentPool, calendarDates, count) => currentPool ? ["2026-10-16", ...calendarDates].slice(0, count) : calendarDates.slice(0, count),
+    topicPoolForDate: async (date) => ({ ...makePool(date, [{ code: "300001", name: `炸板${date}`, latest: 12, changePct: 2, amount: 1e8, turnover: 5 }]), serverTradingDate: "2026-10-15" })
+  });
+  const result = await service.getPreviousLimitUpFailedBoardSnapshot();
+  assert.equal(result.status, "ready");
+  assert.equal(result.preOpen, true);
+  assert.equal(result.previousDate, "2026-10-15");
+  assert.equal(result.currentDate, "2026-10-16");
+  assert.equal(result.rows.length, 0);
+  assert.deepEqual(result.previousLimitUpRows.map(row => row.code), ["002268", "600525"]);
+  assert.equal(result.previousLimitUpRows[0].previous.consecutiveBoards, 4);
+  assert.equal(result.previousLimitUpRows[0].previous.isOneWordBoard, true);
+  assert.equal(result.previousLimitUpRows[0].previous.latest, 20.46);
+  assert.equal(result.previousLimitUpRows[1].previous.amount, 420000000);
+  assert.equal(result.failedBoardDays[0].date, "2026-10-15");
+});

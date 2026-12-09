@@ -54,7 +54,11 @@ function snapshotFor(roster, members, rosterError, isPending, now) {
     members = members.map(member => ({ ...member }));
     const days = members.filter(member => member.quoteStatus === "ready").map(member => member.quoteAsOf.slice(0, 10)).filter(Boolean);
     const asOf = days.sort().at(-1) || "";
-    for (const member of members) if (member.quoteStatus === "ready" && member.quoteAsOf.slice(0, 10) !== asOf) member.quoteStatus = "stale";
+    for (const member of members) {
+      if (member.quoteStatus === "ready" && member.tradeStatus !== "suspended" && member.quoteAsOf.slice(0, 10) !== asOf) {
+        member.quoteStatus = "stale";
+      }
+    }
     const quoted = members.filter(member => member.quoteStatus === "ready").length;
     const stale = members.filter(member => member.quoteStatus === "stale").length;
     const quoteComplete = quoted === members.length;
@@ -124,7 +128,7 @@ function createBeijingSectorSource({ readUniverse = loadBeijingUniverse, readQuo
             floatMarketCap: batchQuote.floatMarketCap ?? null, totalMarketCap: batchQuote.totalMarketCap ?? null,
             volume: batchQuote.volumeLots !== null ? batchQuote.volumeLots * 100 : null,
             preClose: batchQuote.preClose, open: batchQuote.open, high: batchQuote.high, low: batchQuote.low, change: batchQuote.change,
-            quoteAsOf: beijingDateTime(batchQuote.quoteAt), quoteSource: "腾讯行情", quoteStatus: "ready",
+            quoteAsOf: beijingDateTime(batchQuote.quoteAt), quoteSource: "腾讯行情", quoteStatus: "ready", tradeStatus: batchQuote.tradeStatus,
             limitPrice, isLimitUp: limitPrice !== null && isLimitUpPrice(batchQuote.latest, limitPrice), limitStatusKnown: limitPrice !== null };
           applied = true;
         }

@@ -325,7 +325,7 @@ function StockLeaderboardCard({
                 <th scope="col" className="col-name">名称代码</th>
                 <th scope="col" className="col-num">最新价</th>
                 <th scope="col" className="col-num">涨跌幅</th>
-                <th scope="col" className="col-num">{activeRankMeta.colLabel}</th>
+                <th scope="col" className="col-num">{sort === "limitUp" && market === "bj" ? "成交额" : activeRankMeta.colLabel}</th>
                 <th scope="col" className="col-act">操作</th>
               </tr>
             </thead>

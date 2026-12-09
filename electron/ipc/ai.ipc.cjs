@@ -81,7 +81,8 @@ function registerAiIpc({
       const todo = new Set(aiService().pending("rank", payload));
       if (!todo.size) return aiService().cachedRank(payload) || aiService().rank(payload, runtime);
       const targets = picks.filter(item => todo.has(String(item?.code || "")));
-      const { profiles } = await loadAiStockProfiles(targets, { signal: runtime?.signal }).catch(error => {
+      const reportAsOfDate = typeof raw.asOfDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.asOfDate) ? raw.asOfDate : "";
+      const { profiles } = await loadAiStockProfiles(targets, { signal: runtime?.signal, ...(reportAsOfDate ? { asOfDate: reportAsOfDate } : {}) }).catch(error => {
         if (error?.name === "AbortError" || runtime?.signal?.aborted) throw error;
         return { profiles: [] };
       });

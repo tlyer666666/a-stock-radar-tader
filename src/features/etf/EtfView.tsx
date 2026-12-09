@@ -136,11 +136,12 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
 
   const rows = useMemo(() => selectEtfs(snapshot?.items || [], { category, query, sort }), [snapshot, category, query, sort]);
   const summary = snapshot?.summary;
+  const preOpenUnquoted = Boolean(summary && summary.quotedCount === 0 && summary.totalAmount === 0);
   const threshold = snapshot?.highPremiumPercent ?? 3;
   const t0Count = useMemo(() => countByFilter(snapshot?.items || [], "T+0"), [snapshot]);
   const t0Active = useMemo(() => t0ActiveEtfs(snapshot?.items || []), [snapshot]);
-  const highPremium = useMemo(() => (snapshot?.items || []).filter(item => (item.premiumPct ?? 0) > threshold && (item.amount ?? 0) >= 1e7)
-    .sort((a, b) => (b.premiumPct ?? 0) - (a.premiumPct ?? 0)).slice(0, 5), [snapshot, threshold]);
+  const highPremium = useMemo(() => preOpenUnquoted ? [] : (snapshot?.items || []).filter(item => (item.premiumPct ?? 0) > threshold && (item.amount ?? 0) >= 1e7)
+    .sort((a, b) => (b.premiumPct ?? 0) - (a.premiumPct ?? 0)).slice(0, 5), [snapshot, threshold, preOpenUnquoted]);
 
   if (typeof api?.getEtfMarket !== "function") {
     return <div className="bond-workspace"><PageHeading eyebrow="ETF" title="ETF" description="当前连接未提供 ETF 行情接口，请使用桌面版。" /></div>;
@@ -157,8 +158,8 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
     {error && <div className="test-result fail" role="alert"><span />{error}</div>}
     <section className="panel bond-summary" aria-label="ETF 市场概况">
       <div><span>在市 ETF</span><b>{summary ? summary.count : "--"}</b><small>{snapshot ? `更新 ${timeText(snapshot.fetchedAt)}` : "读取中"}</small></div>
-      <div><span>上涨 / 下跌 / 平</span><b><em className="rise">{summary?.rising ?? "--"}</em> / <em className="fall">{summary?.falling ?? "--"}</em> / {summary?.flat ?? "--"}</b><small>不含货币 ETF</small></div>
-      <div><span>合计成交额</span><b>{money(summary?.totalAmount ?? null)}</b><small>全部 ETF 合计</small></div>
+      <div><span>上涨 / 下跌 / 平</span><b>{preOpenUnquoted ? "待开盘" : <><em className="rise">{summary?.rising ?? "--"}</em> / <em className="fall">{summary?.falling ?? "--"}</em> / {summary?.flat ?? "--"}</>}</b><small>不含货币 ETF</small></div>
+      <div><span>合计成交额</span><b>{preOpenUnquoted ? "--" : money(summary?.totalAmount ?? null)}</b><small>全部 ETF 合计</small></div>
       <div><span>高溢价</span><b className={summary?.highPremium ? "etf-premium-alert" : ""}>{summary ? `${summary.highPremium} 只` : "--"}</b><small>溢价超过 {threshold}%</small></div>
     </section>
     {!!snapshot?.topThemes.length && <section className="panel etf-themes" aria-label="今日最强主题 ETF">

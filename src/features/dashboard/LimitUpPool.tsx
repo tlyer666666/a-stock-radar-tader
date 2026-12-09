@@ -5,6 +5,7 @@ import StockRowActions from '../../components/StockRowActions';
 import { canOpenAgent, openAgentWithPrompt } from '../ai-agent/agentModel';
 import { PanelTitle } from '../../components/terminal/TerminalPrimitives';
 import { fmt, fmtMoney, nullableNumber } from '../../domain/formatters';
+import { shanghaiDateTag } from '../../dateUtils';
 import { inferSecid } from '../../domain/securityIdentifiers';
 import { loadSafeLocalJson, saveSafeLocalJson } from '../../safeStorage';
 import { useLimitSeals } from './useLimitSeals';
@@ -35,9 +36,10 @@ function buildLimitUpAiPrompt(item: LimitUpStock, dataDate?: string): string {
   return `${item.name}（${item.code}）${dataDate ? `在 ${dataDate} ` : ''}${boardText}${sealDetail ? `（${sealDetail}）` : ''}${item.limitReason ? `，涨停原因：${item.limitReason}` : ''}。请结合封单强度、换手率、板块梯队地位与上方筹码结构，评估封板成色、次日溢价预期及分歧接力/止盈纪律。`;
 }
 
-/** 把实时封单合并进涨停池行：封单额、封单/流通、现价、涨幅用实时值；炸板时封单额为空（不是 0）。 */
-function withLiveSeal(item: LimitUpStock, live: LimitSealRecord | undefined): LimitUpStock {
+/** 把实时封单合并进涨停池行：封单额、封单/流通、现价、涨幅用实时值；炸板时封单额为空（不是 0）。跨日盘前展示上日涨停池时不覆盖今日竞价态。 */
+function withLiveSeal(item: LimitUpStock, live: LimitSealRecord | undefined, poolDataDate?: string): LimitUpStock {
   if (!live) return item;
+  if (poolDataDate && live.quoteDate && live.quoteDate !== poolDataDate) return item;
   const nextLatest = live.latest ?? item.latest;
   const nextChangePct = live.changePct ?? item.changePct;
   const nextSealedAmount = live.status === 'sealed' || live.status === 'contested' ? live.sealAmount : null;
@@ -137,10 +139,12 @@ export default memo(function LimitUpPool({
   const [slice, setSlice] = useState<LimitPoolSlice>('all');
   const [sort, setSort] = useState<LimitPoolSort>({ key: 'changePct', direction: 'desc' });
   const [preferences, setPreferences] = useState(loadColumnPreferences);
-  // 实时封单：订阅整张涨停池（最多 300 只），封单一变就更新封单额、封单/流通和封板状态。
+  // 实时封单：订阅当日涨停池（最多 300 只），封单一变就更新封单额、封单/流通和封板状态；盘前/休市展示上日涨停池时不叠加今日盘前报价。
+  const poolDataDate = String(meta?.dataDate || '').trim();
+  const isTodayPool = !poolDataDate || poolDataDate === shanghaiDateTag();
   const poolCodes = useMemo(() => snapshotItems.map(item => item.code), [snapshotItems]);
-  const { records: liveSeals, lastTickAt: sealTickAt } = useLimitSeals(poolCodes, { owner: 'pool', enabled: live });
-  const items = useMemo(() => snapshotItems.map(item => withLiveSeal(item, liveSeals[item.code])), [snapshotItems, liveSeals]);
+  const { records: liveSeals, lastTickAt: sealTickAt } = useLimitSeals(poolCodes, { owner: 'pool', enabled: live && isTodayPool });
+  const items = useMemo(() => snapshotItems.map(item => withLiveSeal(item, liveSeals[item.code], poolDataDate)), [snapshotItems, liveSeals, poolDataDate]);
   const brokenCount = useMemo(() => {
     const active = new Set(poolCodes);
     return Object.values(liveSeals).filter(seal => seal.status === 'broken' && active.has(seal.code)).length;

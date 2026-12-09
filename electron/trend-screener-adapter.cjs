@@ -388,10 +388,13 @@ function createTrendMarketData({ sinaPageRetryDelays = [1500, 4000, 8000], fetch
       if (data?.status !== 0 || !Array.isArray(data.hq)) throw unavailable(`搜狐${security.code}原始日线身份或字段缺失`);
       // Sohu's own history table labels volume as lots and amount as 10,000 CNY:
       // https://q.stock.sohu.com/cn/300170/lshq.shtml . Never estimate amount=C*V.
-      const rows = validateRows(data.hq.map(row => ({ date: String(row[0] || ""), open: number(row[1]), close: number(row[2]),
+      const cutoffDate = typeof asOf === "function" ? asOf() : null;
+      const mappedSohu = data.hq.map(row => ({ date: String(row[0] || ""), open: number(row[1]), close: number(row[2]),
         change: number(row[3]), changePct: number(String(row[4] || "").replace("%", "")), low: number(row[5]), high: number(row[6]),
-        volume: number(row[7]), amount: number(row[8]) === null ? null : number(row[8]) * 10000, turnover: number(String(row[9] || "").replace("%", "")) })), "搜狐").slice(-historyBars);
-      const check = new Map((await tencentRows(security, "none", signal)).map(row => [row.date, row]));
+        volume: number(row[7]), amount: number(row[8]) === null ? null : number(row[8]) * 10000, turnover: number(String(row[9] || "").replace("%", "")) }));
+      const rows = validateRows(cutoffDate ? mappedSohu.filter(row => !row.date || row.date <= cutoffDate) : mappedSohu, "搜狐").slice(-historyBars);
+      const tencentValidated = await tencentRows(security, "none", signal);
+      const check = new Map((cutoffDate ? tencentValidated.filter(row => row.date <= cutoffDate) : tencentValidated).map(row => [row.date, row]));
       for (const row of rows) {
         const other = check.get(row.date);
         if (!other) throw unavailable(`腾讯原价历史缺少交叉核验日期：${security.code} ${row.date}`);

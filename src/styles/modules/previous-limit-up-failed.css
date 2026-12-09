@@ -99,9 +99,40 @@
   font-size: var(--fs-xs);
 }
 
-.puf-preview-banner {
+.puf-preview-banner,
+.puf-source-banner.is-info {
   border-color: var(--info-border);
   background: var(--info-soft);
+  color: var(--terminal-text);
+}
+
+.puf-scope-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.puf-scope-tabs button {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--terminal-line);
+  border-radius: var(--radius-xs);
+  background: var(--terminal-panel);
+  padding: 2px var(--space-sm);
+  color: var(--terminal-muted);
+  font-size: var(--fs-xs);
+}
+
+.puf-scope-tabs button[aria-pressed="true"] {
+  border-color: var(--terminal-accent);
+  background: var(--terminal-soft);
+  color: var(--terminal-text);
+}
+
+.puf-scope-tabs button:hover {
+  border-color: var(--terminal-accent);
   color: var(--terminal-text);
 }
 

@@ -92,3 +92,36 @@ test("mergeImportedHoldings clamps previous sellableShares to imported shares wh
   assert.equal(byCode.get("600519").sellableShares, 400);
   assert.equal(byCode.get("000001").sellableShares, undefined);
 });
+
+test("settleHoldingsForDay keeps T+1 stock locked across weekend and unlocks on next trading day while T+0 bond unlocks immediately", () => {
+  const fridayBought = L.applyHoldingTrade({
+    items: [holding({ shares: 500, sellableShares: 500, sellableAsOf: "2026-12-10" })],
+    code: "600519",
+    side: "buy",
+    shares: 300,
+    price: 1450,
+    now: "2026-12-11T06:00:00.000Z" // Friday 14:00+08:00
+  });
+  assert.equal(fridayBought.nextItems[0].shares, 800);
+  assert.equal(fridayBought.nextItems[0].sellableShares, 500);
+  assert.equal(fridayBought.nextItems[0].sellableAsOf, "2026-12-11");
+
+  // Same Friday, Saturday (2026-12-12) and Sunday (2026-12-13): still T+1 locked at 500 sellable
+  assert.equal(L.settleHoldingsForDay(fridayBought.nextItems, "2026-12-11").changed, false);
+  assert.equal(L.settleHoldingsForDay(fridayBought.nextItems, "2026-12-12").changed, false);
+  assert.equal(L.settleHoldingsForDay(fridayBought.nextItems, "2026-12-13").changed, false);
+
+  // Monday (2026-12-14): next trading day arrived -> unlocks all 800 shares
+  const monday = L.settleHoldingsForDay(fridayBought.nextItems, "2026-12-14");
+  assert.equal(monday.changed, true);
+  assert.equal(monday.items[0].sellableShares, 800);
+  assert.equal(monday.items[0].sellableAsOf, "2026-12-14");
+
+  // Convertible bond (T+0) unlocks immediately even on the same day
+  const bond = L.settleHoldingsForDay(
+    [holding({ code: "113050", assetType: "convertibleBond", shares: 200, sellableShares: 0, sellableAsOf: "2026-12-11" })],
+    "2026-12-11"
+  );
+  assert.equal(bond.changed, true);
+  assert.equal(bond.items[0].sellableShares, 200);
+});

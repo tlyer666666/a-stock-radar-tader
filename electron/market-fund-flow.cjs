@@ -440,13 +440,24 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
     const outRows = outOk ? config.parser(outRes.value) : [];
     const market = marketRes.status === "fulfilled" ? marketRes.value : null;
 
+    const prevEntry = cache.get(scope);
+    const prev = prevEntry && now() - prevEntry.at <= MAX_STALE_MS ? prevEntry.value : null;
+    const cn = new Date(now() + 8 * 3600000);
+    const isPreOpen = cn.getUTCDay() !== 0 && cn.getUTCDay() !== 6 && (cn.getUTCHours() * 60 + cn.getUTCMinutes()) < 9 * 60 + 30;
+
     if (!inRows.length && !outRows.length) {
+      if (isPreOpen) {
+        return prev
+          ? { ...prev, fetchedAt: new Date(now()).toISOString(), preOpen: true }
+          : { scope, fetchedAt: new Date(now()).toISOString(), source: config.source, partial: false, preOpen: true, market, inflows: [], outflows: [] };
+      }
       throw new Error("同花顺资金流向明细暂时没取到");
     }
 
-    const prevEntry = cache.get(scope);
-    const prev = prevEntry && now() - prevEntry.at <= MAX_STALE_MS ? prevEntry.value : null;
     const { inflows, outflows } = splitInflowOutflow(inRows, outRows);
+    if (!inflows.length && !outflows.length && isPreOpen && prev && (prev.inflows?.length || prev.outflows?.length)) {
+      return { ...prev, fetchedAt: new Date(now()).toISOString(), market: market || prev.market, preOpen: true };
+    }
     const resolvedInflows = inflows.length ? inflows.slice(0, 20) : (!inOk && prev?.inflows?.length ? prev.inflows : []);
     const resolvedOutflows = outflows.length ? outflows.slice(0, 20) : (!outOk && prev?.outflows?.length ? prev.outflows : []);
 
@@ -455,6 +466,7 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
       fetchedAt: new Date(now()).toISOString(),
       source: config.source,
       partial: !inOk || !outOk,
+      ...(isPreOpen && !resolvedInflows.length && !resolvedOutflows.length ? { preOpen: true } : {}),
       market,
       inflows: resolvedInflows,
       outflows: resolvedOutflows

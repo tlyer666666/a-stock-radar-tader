@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Landmark } from "lucide-react";
+import { shanghaiDateTag } from "../../dateUtils";
 
 type DeskDetail = { name: string; net: number | null };
 type DragonEntry = {
@@ -18,6 +19,12 @@ const money = (v: number | null | undefined) => {
 };
 const plain = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? "--" : money(v).replace(/^\+/, ""));
 const tone = (v: number | null | undefined) => (v === null || v === undefined || v === 0 ? "" : v > 0 ? "rise" : "fall");
+const formatDragonDate = (raw: string) => {
+  const normalized = String(raw || "").trim().replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+  if (!normalized) return "最近交易日";
+  const today = shanghaiDateTag();
+  return today && today !== "--" && normalized < today ? `${normalized}（上一交易日）` : normalized;
+};
 
 /**
  * 个股页「龙虎榜」：当日（最近交易日）上榜时显示买卖总额、机构 / 游资净额、机构买卖席位数，
@@ -54,7 +61,7 @@ export default function StockDragonTigerPanel({ code }: { code: string }) {
         <div className="stock-dragon-title">
           <Landmark size={15} />
           <h3>龙虎榜</h3>
-          <small className="cockpit-muted">{date || "最近交易日"}{entry.days ? ` · ${entry.days} 日榜` : ""}{entry.reason ? ` · ${entry.reason}` : ""}</small>
+          <small className="cockpit-muted">{formatDragonDate(date)}{entry.days ? ` · ${entry.days} 日榜` : ""}{entry.reason ? ` · ${entry.reason}` : ""}</small>
         </div>
         {entry.concepts.length > 0 && <div className="stock-dragon-tags">{entry.concepts.slice(0, 4).map(c => <span key={c} className="cockpit-chip muted">{c}</span>)}</div>}
       </header>

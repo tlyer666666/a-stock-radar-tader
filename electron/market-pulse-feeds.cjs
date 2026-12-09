@@ -51,6 +51,7 @@ function parseOrderBook(text, code) {
     innerVolume: num(p[8]),
     // 委比 = (委买 - 委卖) / (委买 + 委卖)
     commissionRatio: bidVol + askVol > 0 ? Math.round(((bidVol - askVol) / (bidVol + askVol)) * 10000) / 100 : null,
+    tradingDate: /^\d{8}/.test(rawTime) ? `${rawTime.slice(0, 4)}-${rawTime.slice(4, 6)}-${rawTime.slice(6, 8)}` : "",
     time: /^\d{14}/.test(rawTime) ? `${rawTime.slice(8, 10)}:${rawTime.slice(10, 12)}:${rawTime.slice(12, 14)}` : ""
   };
 }
@@ -151,7 +152,8 @@ function normalizeBreadth(json) {
   const total = up + down + flat;
   if (total <= 0) return null;
   const qdate = String(json?.data?.qdate || "");
-  const temperature = Math.round((up / total) * 100);
+  const preOpenPending = up === 0 && down === 0 && flat > 0;
+  const temperature = preOpenPending ? null : Math.round((up / total) * 100);
   return {
     date: /^\d{8}$/.test(qdate) ? `${qdate.slice(0, 4)}-${qdate.slice(4, 6)}-${qdate.slice(6, 8)}` : "",
     buckets,
@@ -161,8 +163,9 @@ function normalizeBreadth(json) {
     total,
     limitUp: raw[11] || 0,
     limitDown: raw[-11] || 0,
+    preOpenPending,
     temperature,
-    mood: temperature >= 70 ? "普涨" : temperature >= 55 ? "偏暖" : temperature >= 45 ? "分化" : temperature >= 30 ? "偏冷" : "普跌"
+    mood: preOpenPending ? "待开盘" : temperature >= 70 ? "普涨" : temperature >= 55 ? "偏暖" : temperature >= 45 ? "分化" : temperature >= 30 ? "偏冷" : "普跌"
   };
 }
 
@@ -257,34 +260,45 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
       ]);
       const book = parseOrderBook(quoteText, clean);
       if (!book) throw new Error("盘口数据暂时没取到");
-      // timeline 给出当天逐笔分页；取最后两页拼出最近约 140 笔成交。
-      const pageMatch = String(timelineText).match(/"([^"]*)"/);
-      const pageCount = pageMatch ? pageMatch[1].split("|").filter(Boolean).length : 0;
-      const pages = pageCount > 0 ? [...new Set([Math.max(0, pageCount - 2), pageCount - 1])] : [0];
-      const texts = await Promise.all(pages.map(page =>
-        fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c=${sym}&p=${page}`, { signal: flightSignal }, 5000, "gb18030").catch(() => { flightSignal?.throwIfAborted?.(); return ""; })
-      ));
-      const seen = new Set();
-      const ticks = texts.flatMap(parseTicks).filter(t => {
-        const key = `${t.time}:${t.seq}:${t.price}:${t.volume}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      }).sort((a, b) => a.time.localeCompare(b.time) || a.seq - b.seq);
-      let recent = ticks.slice(-120);
+      const dateMatch = String(timelineText).match(/\[\s*(\d{8})\s*,/);
+      const timelineDate = dateMatch ? `${dateMatch[1].slice(0, 4)}-${dateMatch[1].slice(4, 6)}-${dateMatch[1].slice(6, 8)}` : "";
+      const inPreMatchAuction = Boolean(book.time && book.time < "09:25:00");
+      const crossDayStaleTimeline = Boolean(book.tradingDate && timelineDate && timelineDate < book.tradingDate);
+      let recent = [];
       let tickSource = "腾讯证券逐笔";
-      if (!recent.length) {
-        flightSignal?.throwIfAborted?.();
-        // 腾讯逐笔不覆盖北交所：改读东方财富逐笔（只有量，成交额按 价 × 手 × 100 计算）。
-        const json = await fetchJson(`https://push2.eastmoney.com/api/qt/stock/details/get?secid=${eastSecid(clean)}&fields1=f1,f2,f3,f4&fields2=f51,f52,f53,f54,f55&pos=-120`,
-          { signal: flightSignal, headers: { Referer: "https://quote.eastmoney.com/" } }, 5000).catch(() => { flightSignal?.throwIfAborted?.(); return null; });
-        recent = parseEastTicks(json, clean).slice(-120);
-        if (recent.length) tickSource = "东方财富逐笔";
+      const phase = inPreMatchAuction
+        ? (book.time >= "09:15:00" ? "call_auction" : "pre_open")
+        : crossDayStaleTimeline ? "pre_open" : "trading";
+      if (!inPreMatchAuction && !crossDayStaleTimeline) {
+        // timeline 给出当天逐笔分页；取最后两页拼出最近约 140 笔成交。
+        const pageMatch = String(timelineText).match(/"([^"]*)"/);
+        const pageCount = pageMatch ? pageMatch[1].split("|").filter(Boolean).length : 0;
+        const pages = pageCount > 0 ? [...new Set([Math.max(0, pageCount - 2), pageCount - 1])] : [0];
+        const texts = await Promise.all(pages.map(page =>
+          fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c=${sym}&p=${page}`, { signal: flightSignal }, 5000, "gb18030").catch(() => { flightSignal?.throwIfAborted?.(); return ""; })
+        ));
+        const seen = new Set();
+        const ticks = texts.flatMap(parseTicks).filter(t => {
+          const key = `${t.time}:${t.seq}:${t.price}:${t.volume}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        }).sort((a, b) => a.time.localeCompare(b.time) || a.seq - b.seq);
+        recent = ticks.slice(-120);
+        if (!recent.length) {
+          flightSignal?.throwIfAborted?.();
+          // 腾讯逐笔不覆盖北交所：改读东方财富逐笔（只有量，成交额按 价 × 手 × 100 计算）。
+          const json = await fetchJson(`https://push2.eastmoney.com/api/qt/stock/details/get?secid=${eastSecid(clean)}&fields1=f1,f2,f3,f4&fields2=f51,f52,f53,f54,f55&pos=-120`,
+            { signal: flightSignal, headers: { Referer: "https://quote.eastmoney.com/" } }, 5000).catch(() => { flightSignal?.throwIfAborted?.(); return null; });
+          recent = parseEastTicks(json, clean).slice(-120);
+          if (recent.length) tickSource = "东方财富逐笔";
+        }
       }
       return {
         code: clean,
         fetchedAt: new Date(now()).toISOString(),
         ...book,
+        phase,
         ticks: recent.slice().reverse(),
         tickSummary: summarizeTicks(recent),
         bigOrderThreshold: BIG_ORDER_RMB,
@@ -305,6 +319,8 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
       const timelineText = await fetchText(`https://stock.gtimg.cn/data/index.php?appn=detail&action=timeline&c=${sym}`, { signal: flightSignal }, 5000, "gb18030")
         .then(text => { timelineOk = true; return text; })
         .catch(() => { flightSignal?.throwIfAborted?.(); return ""; });
+      const dateMatch = String(timelineText).match(/\[\s*(\d{8})\s*,/);
+      const tradingDate = dateMatch ? `${dateMatch[1].slice(0, 4)}-${dateMatch[1].slice(4, 6)}-${dateMatch[1].slice(6, 8)}` : "";
       const pageMatch = String(timelineText).match(/"([^"]*)"/);
       const pageCount = Math.min(160, pageMatch ? pageMatch[1].split("|").filter(Boolean).length : 0);
       const trades = [];
@@ -337,7 +353,7 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
       const markers = trades.length <= MARKER_LIMIT ? trades : [...trades].sort((a, b) => (b.amount || 0) - (a.amount || 0)).slice(0, MARKER_LIMIT)
         .sort((a, b) => a.time.localeCompare(b.time) || a.seq - b.seq);
       const markerThreshold = markers.reduce((min, t) => Math.min(min, t.amount || Infinity), Infinity);
-      return { code: clean, fetchedAt: new Date(now()).toISOString(), pages: pageCount, trades: markers, summary,
+      return { code: clean, fetchedAt: new Date(now()).toISOString(), ...(tradingDate ? { tradingDate } : {}), pages: pageCount, trades: markers, summary,
         threshold: BIG_ORDER_RMB, markerThreshold: Number.isFinite(markerThreshold) ? Math.round(markerThreshold) : BIG_ORDER_RMB };
     }, signal);
   }

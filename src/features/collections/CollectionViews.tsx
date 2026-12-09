@@ -40,7 +40,8 @@ import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
 import type { BatchQuoteRequest, BatchQuoteResult } from "../../domain/batchQuoteTypes";
 import { nextWatchSort, sortWatchItems, toWatchQuotes, watchQuoteStats, type WatchQuote, type WatchSort } from "./watchlistModel";
 import type { PaperPosition } from "../../domain/paperSimulationTypes";
-import { formatShanghaiTime, formatShanghaiDateTime } from "../../dateUtils";
+import { formatShanghaiTime, formatShanghaiDateTime, shanghaiDateTag } from "../../dateUtils";
+import { isQuoteFromPriorSession } from "../cockpit/cockpitModel";
 import { summarizeStockMonitor } from "../../stockMonitorRules";
 import type { WorkspaceView } from "../../workspaceView";
 import {
@@ -541,6 +542,7 @@ export function HoldingsView({
   const [entryMode, setEntryMode] = useState<"single" | "trade" | "paste">("single");
   const [code, setCode] = useState("");
   const [shares, setShares] = useState("");
+  const [availableSharesInput, setAvailableSharesInput] = useState("");
   const [costPrice, setCostPrice] = useState("");
   const [note, setNote] = useState("");
   const [tradeSide, setTradeSide] = useState<HoldingTradeSide>("buy");
@@ -564,6 +566,7 @@ export function HoldingsView({
   const [restoring, setRestoring] = useState(false);
   const [removalError, setRemovalError] = useState("");
   const holdingEditRevision = useRef(0);
+  const availableSharesTouched = useRef(false);
   const quoteRefreshRequestId = useRef(0);
   const quoteRefreshPending = useRef<number | null>(null);
 
@@ -709,19 +712,21 @@ export function HoldingsView({
     };
   }, []);
 
+  const todayDate = shanghaiDateTag();
   const rows = useMemo(() => items.map((item) => {
     const snapshot = quotes[item.code];
     const quote = snapshot?.quote || null;
+    const priorSession = isQuoteFromPriorSession(quote, todayDate);
     const latest = Number(quote?.latest);
     const preClose = Number(quote?.preClose);
     const missingFields = Array.isArray(quote?.missingFields) ? quote.missingFields : [];
-    const changePct = missingFields.includes("changePct") ? Number.NaN : nullableNumber(quote?.changePct) ?? Number.NaN;
+    const changePct = priorSession || missingFields.includes("changePct") ? Number.NaN : nullableNumber(quote?.changePct) ?? Number.NaN;
     const quoteAvailable = Number.isFinite(latest) && latest > 0;
     const marketValue = quoteAvailable ? latest * item.shares : Number.NaN;
     const costValue = item.costPrice * item.shares;
     const profit = quoteAvailable ? marketValue - costValue : Number.NaN;
     const profitPercent = quoteAvailable && costValue > 0 ? profit / costValue * 100 : Number.NaN;
-    const dayBase = quoteAvailable
+    const dayBase = quoteAvailable && !priorSession
       ? (Number.isFinite(preClose) && preClose > 0
           ? preClose
           : Number.isFinite(changePct) && changePct > -100
@@ -732,7 +737,7 @@ export function HoldingsView({
       ? (latest - dayBase) * item.shares
       : Number.NaN;
     return { item, quote, latest, changePct, quoteAvailable, quoteFailed: snapshot?.failed || false, quoteUpdatedAt: snapshot?.updatedAt || "", marketValue, costValue, profit, profitPercent, dayProfit, dayBaseValue: Number.isFinite(dayBase) ? dayBase * item.shares : Number.NaN };
-  }), [items, quotes]);
+  }), [items, quotes, todayDate]);
   const summary = useMemo(() => {
     const priced = rows.filter((row) => row.quoteAvailable && !row.quoteFailed);
     const marketValue = priced.reduce((sum, row) => sum + row.marketValue, 0);
@@ -758,8 +763,14 @@ export function HoldingsView({
   const signedPercent = (value: number) => `${value >= 0 ? "+" : ""}${fmt(value)}%`;
   const editHolding = (item: HoldingItem) => {
     holdingEditRevision.current += 1;
+    availableSharesTouched.current = false;
     setCode(item.code);
     setShares(String(item.shares));
+    setAvailableSharesInput(
+      typeof item.sellableShares === "number" && Number.isFinite(item.sellableShares)
+        ? String(item.sellableShares)
+        : ""
+    );
     setCostPrice(String(item.costPrice));
     setNote(item.note || "");
     setFormError("");
@@ -769,6 +780,8 @@ export function HoldingsView({
     const normalizedCode = code.trim();
     const normalizedShares = Number(shares);
     const normalizedCost = Number(costPrice);
+    const trimmedAvailable = availableSharesInput.trim();
+    const explicitAvailableTouched = availableSharesTouched.current;
     if (!/^\d{6}$/.test(normalizedCode)) {
       setFormError("请输入 6 位证券代码");
       return;
@@ -776,6 +789,19 @@ export function HoldingsView({
     if (!/^\d+$/.test(shares.trim()) || !Number.isSafeInteger(normalizedShares) || normalizedShares <= 0) {
       setFormError("持仓数量必须是大于 0 的安全整数，请检查原始输入");
       return;
+    }
+    let explicitSellable: number | undefined;
+    if (trimmedAvailable !== "") {
+      const parsedAvailable = Number(trimmedAvailable);
+      if (!/^\d+$/.test(trimmedAvailable) || !Number.isSafeInteger(parsedAvailable) || parsedAvailable < 0) {
+        setFormError("可用股数必须是大于或等于 0 的安全整数");
+        return;
+      }
+      if (explicitAvailableTouched && parsedAvailable > normalizedShares) {
+        setFormError("可用股数不能超过持仓数量");
+        return;
+      }
+      explicitSellable = Math.min(parsedAvailable, normalizedShares);
     }
     if (!Number.isFinite(normalizedCost) || normalizedCost <= 0) {
       setFormError("成本价必须大于 0");
@@ -791,14 +817,17 @@ export function HoldingsView({
       const security = choices.find((item) => item.code === normalizedCode);
       if (!security) throw new Error("未找到该证券，请确认代码后重试");
       const timestamp = new Date().toISOString();
-      const existingSellable =
-        typeof existing?.sellableShares === "number" && Number.isFinite(existing.sellableShares)
+      const saveDay = shanghaiDateTag(timestamp);
+      const validSaveDay = /^\d{4}-\d{2}-\d{2}$/.test(saveDay) ? saveDay : undefined;
+      const resolvedSellable = explicitSellable !== undefined
+        ? explicitSellable
+        : !explicitAvailableTouched && typeof existing?.sellableShares === "number" && Number.isFinite(existing.sellableShares)
           ? Math.max(0, Math.min(Math.floor(existing.sellableShares), normalizedShares))
           : undefined;
       const nextItem: HoldingItem = {
         ...security,
         shares: normalizedShares,
-        ...(existingSellable !== undefined ? { sellableShares: existingSellable } : {}),
+        ...(resolvedSellable !== undefined ? { sellableShares: resolvedSellable, ...(validSaveDay ? { sellableAsOf: validSaveDay } : {}) } : {}),
         costPrice: normalizedCost,
         note: note.trim().slice(0, 160),
         createdAt: existing?.createdAt || timestamp,
@@ -807,22 +836,30 @@ export function HoldingsView({
       if (!await onSave(current => {
         const currentItem = current.find(item => item.code === normalizedCode);
         if (existing && !currentItem) return current;
-        const preservedSellable =
-          typeof currentItem?.sellableShares === "number" && Number.isFinite(currentItem.sellableShares)
+        const preservedSellable = explicitSellable !== undefined
+          ? explicitSellable
+          : !explicitAvailableTouched && typeof currentItem?.sellableShares === "number" && Number.isFinite(currentItem.sellableShares)
             ? Math.max(0, Math.min(Math.floor(currentItem.sellableShares), normalizedShares))
             : undefined;
         const mergedItem: HoldingItem = {
           ...nextItem,
           createdAt: currentItem?.createdAt || nextItem.createdAt
         };
-        if (preservedSellable !== undefined) mergedItem.sellableShares = preservedSellable;
-        else delete mergedItem.sellableShares;
+        if (preservedSellable !== undefined) {
+          mergedItem.sellableShares = preservedSellable;
+          if (validSaveDay) mergedItem.sellableAsOf = validSaveDay;
+        } else {
+          delete mergedItem.sellableShares;
+          delete mergedItem.sellableAsOf;
+        }
         return [...current.filter(item => item.code !== normalizedCode), mergedItem]
           .sort((left, right) => left.code.localeCompare(right.code));
       })) return;
       if (holdingEditRevision.current !== submittedRevision) return;
+      availableSharesTouched.current = false;
       setCode("");
       setShares("");
+      setAvailableSharesInput("");
       setCostPrice("");
       setNote("");
     } catch (error) {
@@ -1190,6 +1227,7 @@ export function HoldingsView({
           <form className="holdings-entry-form" onSubmit={saveHolding}>
             <input aria-label="证券代码" value={code} onChange={(event) => { holdingEditRevision.current += 1; setCode(event.target.value.replace(/\D/g, "").slice(0, 6)); }} placeholder="证券代码，如 600519" inputMode="numeric" />
             <input aria-label="持仓数量" value={shares} onChange={(event) => { holdingEditRevision.current += 1; setShares(event.target.value); }} placeholder="持仓数量（股）" inputMode="numeric" />
+            <input aria-label="可用股数" value={availableSharesInput} onChange={(event) => { holdingEditRevision.current += 1; availableSharesTouched.current = true; setAvailableSharesInput(event.target.value); }} placeholder="可用股数（选填，T+1 自动解锁）" inputMode="numeric" />
             <input aria-label="成本价" value={costPrice} onChange={(event) => { holdingEditRevision.current += 1; setCostPrice(event.target.value); }} placeholder="成本价" inputMode="decimal" />
             <input aria-label="持仓备注" value={note} onChange={(event) => { holdingEditRevision.current += 1; setNote(event.target.value); }} placeholder="备注（可选）" maxLength={160} />
             <button className="primary-btn" type="submit" disabled={submitting}>{submitting ? <LoaderCircle className="spin" size={16} /> : <BookmarkCheck size={16} />}保存持仓</button>

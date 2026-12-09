@@ -191,3 +191,43 @@ test("dayBigTrades stops fetching remaining batches immediately when aborted", a
   await assert.rejects(feeds.dayBigTrades({ code: "600519", signal: controller.signal }), /switched stock/);
   assert.equal(pageCalls, 8, "must stop after the first 8-page batch instead of scanning all 24 pages");
 });
+
+test("pre-open all-flat breadth reports pending open and call-auction tape drops cross-day stale ticks", async () => {
+  const auctionClock = Date.parse("2026-12-09T01:20:00.000Z"); // 09:20+08:00 call auction
+  const quote0920 = (() => {
+    const f = Array(55).fill("0");
+    f[1] = "贵州茅台"; f[2] = "600519"; f[3] = "1510.00"; f[4] = "1500.00"; f[5] = "0.00"; f[6] = "0";
+    f[9] = "1510.00"; f[10] = "120"; f[19] = "1510.00"; f[20] = "85";
+    f[30] = "20261209092003"; f[32] = "0.67";
+    return `v_sh600519="${f.join("~")}";`;
+  })();
+  const feeds = createMarketPulseFeeds({
+    now: () => auctionClock,
+    fetchJson: async url => {
+      if (url.includes("getTopicZDFenBu")) {
+        return { data: { qdate: 20261208, fenbu: [{ "0": 5120 }] } };
+      }
+      // Eastmoney details still returning yesterday's 15:00 ticks at 09:20
+      return { data: { details: ["14:59:55,1500.00,20,0,2", "15:00:00,1500.00,150,0,1"] } };
+    },
+    fetchText: async url => {
+      if (url.includes("qt.gtimg.cn")) return quote0920;
+      if (url.includes("action=timeline")) return 'v_detail_time_sh600519=[20261208,"09:25:00~09:33:24|14:57:00~15:00:00"]';
+      if (url.includes("&p=")) return '[1,"5/14:59:57/1500.00/0/500/75000000/B"]';
+      return "";
+    }
+  });
+  const breadth = await feeds.marketBreadth();
+  assert.equal(breadth.preOpenPending, true);
+  assert.equal(breadth.temperature, null);
+  assert.equal(breadth.mood, "待开盘");
+
+  const tape = await feeds.stockTape({ code: "600519" });
+  assert.equal(tape.tradingDate, "2026-12-09");
+  assert.equal(tape.phase, "call_auction");
+  assert.deepEqual(tape.ticks, [], "09:20 call auction must not display yesterday's 15:00 ticks");
+
+  const big = await feeds.dayBigTrades({ code: "600519" });
+  assert.equal(big.tradingDate, "2026-12-08", "dayBigTrades preserves true timeline date so MarketWorkspace gates markers against share.date");
+  assert.notEqual(big.tradingDate, tape.tradingDate, "mismatched timeline tradingDate vs today's tape tradingDate prevents cross-day chart overlay");
+});

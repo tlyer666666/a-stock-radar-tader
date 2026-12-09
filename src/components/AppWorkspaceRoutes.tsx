@@ -627,6 +627,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           <Suspense fallback={<LoadingState />}>
             <SectorView
               dedicatedSector="北交所"
+              live={live}
               rows={[]}
               loading={false}
               loadError=""
@@ -682,6 +683,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
         <WorkspaceErrorBoundary key={`${view}-board`} label="板块强度" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
             <SectorView
+              live={live}
               rows={sectorBoard}
               extra={sectorExtra}
               loading={sectorBoardLoading}

@@ -165,6 +165,47 @@ test("failed-board close status requires a snapshot fetched after the same tradi
   assert.equal(failedBoardSessionLabel(date, null), "快照时点未知");
 });
 
+test("pre-open previous-intersection mode renders yesterday's limit-up candidate pool sorted by consecutive boards", () => {
+  const snapshot = {
+    status: "ready",
+    preOpen: true,
+    previousDate: "2026-12-08",
+    currentDate: "2026-12-09",
+    rows: [],
+    previousLimitUpRows: [
+      {
+        code: "600525", name: "首板样本", industry: "农化制品", failedToday: false,
+        previous: { consecutiveBoards: 1, firstSealTime: "10:15:00", lastSealTime: "10:15:00", openBoardCount: 0, boardType: "换手板", isOneWordBoard: false, latest: 5.67, changePct: 10.09, amount: 420_000_000, turnover: 12.5 },
+        today: { latest: null, changePct: null, amount: null, turnover: null, firstSealTime: null, lastSealTime: null, openBoardCount: null }
+      },
+      {
+        code: "002268", name: "四板龙头", industry: "计算机", failedToday: false,
+        previous: { consecutiveBoards: 4, firstSealTime: "09:30:05", lastSealTime: "09:30:05", openBoardCount: 0, boardType: "一字板", isOneWordBoard: true, latest: 20.46, changePct: 10.0, amount: 850_000_000, turnover: 9.2 },
+        today: { latest: null, changePct: null, amount: null, turnover: null, firstSealTime: null, lastSealTime: null, openBoardCount: null }
+      }
+    ],
+    failedBoardDays: [],
+    sources: { previousLimitUp: { providers: ["ths_public_limit_up"], requestedDate: "2026-12-08", sourceTradingDate: "2026-12-08", sourceLatestDate: "2026-12-08", fetchedAt: "2026-12-09T00:55:00Z" }, todayFailed: null },
+    errors: { previousLimitUp: null, todayFailed: null },
+    checkedAt: "2026-12-09T00:55:00Z",
+    isPreview: false
+  };
+  const html = renderToStaticMarkup(React.createElement(PreviousLimitUpFailedBoards, {
+    live: false,
+    cache: { latestResponse: snapshot, lastGoodSnapshot: snapshot, lastGoodDailyDays: [], failureMessage: "", lastAttemptAt: "2026-12-09T00:55:00Z" },
+    viewState: { mode: "previous-intersection", selectedDate: "", query: "", excludeOneWord: false, sort: { key: "changePct", direction: "asc" } },
+    onSnapshot() {},
+    onOpen() {},
+    onAdd() {},
+    isFavorite: () => false
+  }));
+  assert.match(html, /2026-12-08 → 2026-12-09/);
+  assert.match(html, /尚未开盘.*全部 2 只涨停股/);
+  assert.match(html, /未开盘 · 昨涨停/);
+  assert.ok(html.indexOf("四板龙头") < html.indexOf("首板样本"), "higher consecutive boards must rank first pre-open");
+  assert.match(html, /20\.46/);
+});
+
 after(() => {
   restoreTypeScript?.();
   if (previousCssLoader) require.extensions[".css"] = previousCssLoader;

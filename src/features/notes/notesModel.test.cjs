@@ -338,6 +338,9 @@ test("只在盘中提醒的随心记：盘外到点不提醒而是顺延；按�
   assert.equal(model.markFired(close, cn("2026-11-13T14:50:05")).remindAt, iso("2026-11-16T09:30:00"), "after the close → next trading day open");
   const daily = { ...base, remindAt: iso("2026-11-13T21:00:00"), repeat: "daily", intervalMinutes: null, sessionOnly: true };
   assert.equal(model.markFired(daily, cn("2026-11-13T21:00:05")).remindAt, iso("2026-11-16T09:30:00"));
+  // 设在盘中固定钟点（10:30）的每日提醒周五触发后，跨周末顺延到下周一仍保持 10:30，不被重置成 09:30
+  const dailyInSession = { ...base, remindAt: iso("2026-11-13T10:30:00"), repeat: "daily", intervalMinutes: null, sessionOnly: true };
+  assert.equal(model.markFired(dailyInSession, cn("2026-11-13T10:30:05")).remindAt, iso("2026-11-16T10:30:00"));
 });
 
 test("M9: 月末跨月滚期跳过无该日的月份并更新 dateLabel 月份", () => {

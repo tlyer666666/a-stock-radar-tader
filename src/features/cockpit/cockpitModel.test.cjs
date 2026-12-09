@@ -514,3 +514,36 @@ test("cockpitModel detects target-hit from saved targetPrice and formats post-cl
   assert.match(summary, /\[盘后汇总 2026-12-01\] 驾驶舱对账 1 只（达目标 1）/);
   assert.match(summary, /贵州茅台\(600519\) 达成目标位/);
 });
+
+test("cross-day pre-open quotes from prior session do not trigger false gap alerts or premature plan reconciliation", () => {
+  const plan = {
+    id: "p-crossday",
+    savedAt: "2026-12-08",
+    isPreview: false,
+    coverageComplete: true,
+    marketGate: "open",
+    candidate: {
+      security: { code: "600519", name: "贵州茅台", secid: "1.600519" },
+      metrics: { close: 1460 },
+      plan: { stop: 1480, minEntry: 1490, maxEntry: 1520, maxRiskPercent: 3, holdingDays: "5日" }
+    }
+  };
+  const staleQuotes = {
+    "600519": { code: "600519", latest: 1460, price: 1460, changePct: -4.2, quoteDate: "2026-12-08" }
+  };
+  const preopen = model.buildPreopenAuctionRows({
+    holdings: [{ code: "600519", name: "贵州茅台", secid: "1.600519", costPrice: 1450 }],
+    plans: [plan],
+    monitorConfigs: {},
+    quotes: staleQuotes,
+    todayDate: "2026-12-09" // Wednesday trading day
+  });
+  assert.equal(preopen[0].gapTone, "neutral");
+  assert.equal(preopen[0].changePct, null);
+  assert.match(preopen[0].gapLabel, /昨收参考/);
+
+  const reconciled = model.reconcilePlansAfterClose([plan], staleQuotes, "2026-12-09");
+  assert.equal(reconciled[0].status, "pending");
+  assert.equal(reconciled[0].latestPrice, null);
+  assert.equal(reconciled[0].statusLabel, "待今日收盘价");
+});

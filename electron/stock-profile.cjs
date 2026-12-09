@@ -395,11 +395,26 @@ function classifyStockRole(profile, sectorInfo = null, dragonTiger = null) {
  * @param {{ code: string, name?: string, industry?: string, rows: Array<object>, benchmarkRows?: Array<object>, benchName?: string, fundamentals?: object, sectorInfo?: object, dragonTiger?: object }} input
  * @returns 体检数据；日线不足 2 根时返回 null。
  */
-function buildStockProfile({ code, name = "", industry = "", rows, benchmarkRows = null, benchName = "沪深300", fundamentals = null, announcements = null, sectorInfo = null, dragonTiger = null } = {}) {
+function buildStockProfile({ code, name = "", industry = "", rows, benchmarkRows = null, benchName = "沪深300", fundamentals = null, announcements = null, sectorInfo = null, dragonTiger = null, nowMs = null } = {}) {
   const bars = cleanRows(rows);
+  if (nowMs !== null && Number.isFinite(Number(nowMs)) && bars.length > 2) {
+    const cn = new Date(Number(nowMs) + 8 * 3600_000);
+    const todayCn = cn.toISOString().slice(0, 10);
+    const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
+    if (minute < 9 * 60 + 30 && bars.at(-1).date === todayCn) bars.pop();
+  }
   if (!/^\d{6}$/.test(String(code || "")) || bars.length < 2) return null;
   const last = bars.at(-1);
   const previous = bars.at(-2);
+  let intradayElapsedMinutes = null;
+  if (nowMs !== null && Number.isFinite(Number(nowMs))) {
+    const cn = new Date(Number(nowMs) + 8 * 3600_000);
+    const todayCn = cn.toISOString().slice(0, 10);
+    const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
+    if (last.date === todayCn && minute >= 9 * 60 + 30 && minute < 15 * 60) {
+      intradayElapsedMinutes = Math.max(0, Math.min(120, minute - 570)) + Math.max(0, Math.min(120, minute - 780));
+    }
+  }
   const closeAgo = days => bars.length > days ? bars.at(-1 - days).close : null;
   const ma = { ma5: movingAverage(bars, 5), ma10: movingAverage(bars, 10), ma20: movingAverage(bars, 20), ma60: movingAverage(bars, 60) };
   const above = Object.fromEntries(Object.entries(ma).map(([key, value]) => [key, value === null ? null : last.close >= value]));
@@ -409,8 +424,14 @@ function buildStockProfile({ code, name = "", industry = "", rows, benchmarkRows
   const high60 = Math.max(...recent(60).map(row => row.high));
   const low60 = Math.min(...recent(60).map(row => row.low));
   const prevVolumes = bars.slice(-6, -1).map(row => row.volume);
-  const volumeRatio = last.volume !== null && prevVolumes.length === 5 && average(prevVolumes) > 0 ? round(last.volume / average(prevVolumes)) : null;
-  const amounts20 = recent(20).map(row => row.amount).filter(value => value !== null);
+  const volumeScale = intradayElapsedMinutes !== null
+    ? (intradayElapsedMinutes >= 15 ? 240 / intradayElapsedMinutes : null)
+    : 1;
+  const volumeRatio = volumeScale !== null && last.volume !== null && prevVolumes.length === 5 && average(prevVolumes) > 0
+    ? round((last.volume * volumeScale) / average(prevVolumes))
+    : null;
+  const amountWindow = intradayElapsedMinutes !== null && bars.length > 2 ? bars.slice(-21, -1) : recent(20);
+  const amounts20 = amountWindow.map(row => row.amount).filter(value => value !== null);
 
   // 涨停记录：近 20 根内涨停次数、炸板（摸到涨停没封住）次数、最近一次涨停、当前连板。
   const states = bars.map((row, index) => limitState(bars[index - 1], row, code, name));

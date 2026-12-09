@@ -449,13 +449,14 @@ const sectorLimitCounts = require("../sector-limit-counts.cjs").createSectorLimi
     try {
       result = await fuyao.limitUpPool({ date: expectedDate, signal });
     } catch (error) {
-      if (expectedDate === clock.date && clock.minute < 9 * 60 + 25 && /missing required pagination/i.test(String(error?.message || error || ""))) {
-        return { stocks: [], complete: true, asOfDate: expectedDate, fetchedAt: new Date().toISOString() };
+      if (expectedDate === clock.date && clock.minute < 9 * 60 + 30 && /missing required pagination/i.test(String(error?.message || error || ""))) {
+        return { stocks: [], complete: false, asOfDate: expectedDate, fetchedAt: new Date().toISOString() };
       }
       throw error;
     }
     const stocks = result.rows.filter(row => !row.isSt && !isRiskStockName(row.name));
-    return { stocks, complete: new Set(result.rows.map(row => row.code)).size === result.total,
+    const preOpenUnstarted = expectedDate === clock.date && clock.minute < 9 * 60 + 30 && !stocks.length;
+    return { stocks, complete: !preOpenUnstarted && new Set(result.rows.map(row => row.code)).size === result.total,
       asOfDate: expectedDate, fetchedAt: result.fetchedAt || new Date().toISOString() };
   }
 });

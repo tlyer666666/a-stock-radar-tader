@@ -1,8 +1,78 @@
 /** 涨停观察池：最近 10 个交易日涨停过的股票自动加入，用户自选的保留。 */
+import { shanghaiDateTag } from "./dateUtils";
+import { isTradingDay } from "./features/notes/notesModel";
+
 const OBSERVATION_FIELDS = [
   "code", "name", "secid", "thscode", "marketName", "assetType",
   "limitDate", "tradingDaysSince", "consecutiveBoards"
 ] as const;
+
+function countTradingDaysAfter(fromDate: string, toDate: string): number {
+  const fromMs = Date.parse(`${fromDate}T00:00:00Z`);
+  const toMs = Date.parse(`${toDate}T00:00:00Z`);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return 0;
+  const maxSpan = Math.min(180, Math.round((toMs - fromMs) / 86_400_000));
+  let count = 0;
+  for (let offset = 1; offset <= maxSpan; offset += 1) {
+    const dayIso = new Date(fromMs + offset * 86_400_000).toISOString().slice(0, 10);
+    if (isTradingDay(dayIso)) count += 1;
+  }
+  return count;
+}
+
+/**
+ * 按当前上海日期本地推进十日观察池 `T+N` 节点（避免离线、接口延迟或跨日未重启时停留旧的 `T+1`）。
+ * 超过 `T+10` 的纯自动观察项自动退役；兼为自选的保留自选身份。
+ */
+export function refreshObservationDays(
+  items: WatchItem[],
+  today = shanghaiDateTag()
+): { items: WatchItem[]; changed: boolean } {
+  if (!Array.isArray(items) || !items.length || !/^\d{4}-\d{2}-\d{2}$/.test(today)) {
+    return { items, changed: false };
+  }
+  const next: WatchItem[] = [];
+  for (const item of items) {
+    if (!item?.autoAdded || typeof item.limitDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.limitDate)) {
+      next.push(item);
+      continue;
+    }
+    if (item.limitDate >= today) {
+      next.push(item);
+      continue;
+    }
+    const daysSince = countTradingDaysAfter(item.limitDate, today);
+    if (daysSince > 10) {
+      if (item.favorite) {
+        const cleanNote = typeof item.note === "string" && /^涨停后第\s*\d+\s*个交易日/.test(item.note.trim())
+          ? ""
+          : (item.note || "");
+        const kept: WatchItem = { ...item, autoAdded: false, note: cleanNote };
+        delete kept.tradingDaysSince;
+        delete kept.observationNode;
+        next.push(kept);
+      }
+      continue;
+    }
+    if (daysSince >= 1) {
+      const node = `T+${daysSince}`;
+      const rawNote = typeof item.note === "string" ? item.note.trim() : "";
+      const autoNote = !rawNote || /^涨停后第\s*\d+\s*个交易日/.test(rawNote)
+        ? `涨停后第 ${daysSince} 个交易日 · ${item.limitDate}`
+        : item.note;
+      next.push({
+        ...item,
+        tradingDaysSince: daysSince,
+        observationNode: node,
+        ...(autoNote !== undefined ? { note: autoNote } : {})
+      });
+      continue;
+    }
+    next.push(item);
+  }
+  const changed = !sameWatchlist(items, next);
+  return { items: changed ? next : items, changed };
+}
 
 export function mergeObservationPool(current: WatchItem[], recentLimitUps: WatchItem[]) {
   // 用户自己加的自选（含 ST/退市股）一律保留；ST/退 只在自动加入的涨停观察里排除。

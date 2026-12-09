@@ -137,7 +137,7 @@ export default function StockTapePanel({ code, live = true, digits = 2 }: { code
             )}
             <div className="stock-tape-tick-list" role="table" aria-label="逐笔成交">
               {ticks.length === 0 ? (
-                <p className="cockpit-muted">{bigOnly ? "最近没有 ≥100 万元的大单成交" : "暂无逐笔成交（开盘后显示）"}</p>
+                <p className="cockpit-muted">{bigOnly ? "最近没有 ≥100 万元的大单成交" : tape.phase === "call_auction" ? "集合竞价申报中（09:25 撮合后生成首笔成交）" : "暂无逐笔成交（开盘后显示）"}</p>
               ) : ticks.map(t => (
                 <div className={`stock-tape-tick${t.big ? " big" : ""}`} role="row" key={`${t.time}-${t.seq}`}>
                   <span className="t">{t.time}</span>

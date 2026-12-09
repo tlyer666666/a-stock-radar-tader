@@ -8,7 +8,8 @@ import { paperRoundShares } from "../paper-simulation/paperTradingRules";
 import { inferAssetType } from "../../domain/securityIdentifiers";
 import { priceDecimalsOf, resolveT0, type TradingRuleSetting } from "../../domain/etfTradingRule";
 import { MAX_ROUNDS, STYLE_LABELS, actionSide, calibrateTAdvice, isActionable, replayT, tBuyFee, tSellFee, type TAnalysis, type TConfig, type TMarker, type TStyle, type TTrade } from "./tEngine";
-import { MAX_T_ITEMS, inTradingSession, secidForCode, shanghaiClock, shanghaiDay, type TItem } from "./tStore";
+import { MAX_T_ITEMS, configBeforeRolledTradesForDate, inTradingSession, secidForCode, shanghaiClock, shanghaiDay, type TItem } from "./tStore";
+import { nextTradingDay } from "../notes/notesModel";
 import type { TAssistantApi, TRuntime } from "./useTAssistant";
 
 import TToolbox, { type TToolboxDisplay } from "./TToolbox";
@@ -191,12 +192,13 @@ function StockRow({ item, runtime, active, onSelect }: { item: TItem; runtime: T
 
 function StockDetail({ item, runtime, api, live, privacyMask = false, showReplay, onOpenStock, onToast, onSyncCostToHolding, display }: { item: TItem; runtime: TRuntime; api: TAssistantApi; live: boolean; privacyMask?: boolean | undefined; showReplay: boolean; onOpenStock: (security: Security) => void; onToast: (message: string) => void; onSyncCostToHolding?: ((code: string, shares: number, newCost: number, name?: string, remainingSellable?: number) => Promise<boolean> | boolean | void) | undefined; display: TToolboxDisplay }) {
   const { analysis, share } = runtime;
-  const replay = useMemo(
-    () => (showReplay && share ? replayT(share, { code: item.code, name: item.name }, item.config) : runtime.replay ?? null),
-    [showReplay, share, item.code, item.name, item.config, runtime.replay]
-  );
   const day = share?.date || "";
-  const trades = day ? api.store.trades[day]?.[item.code] || [] : [];
+  const trades = useMemo(() => (day ? api.store.trades[day]?.[item.code] || [] : []), [api.store.trades, day, item.code]);
+  const effectiveConfig = useMemo(() => configBeforeRolledTradesForDate(item, trades, day), [item, trades, day]);
+  const replay = useMemo(
+    () => (showReplay && share ? replayT(share, { code: item.code, name: item.name }, effectiveConfig) : runtime.replay ?? null),
+    [showReplay, share, item.code, item.name, effectiveConfig, runtime.replay]
+  );
   const [draft, setDraft] = useState<TradeDraft | null>(null);
   const security: Security = { code: item.code, name: item.name, secid: item.secid || secidForCode(item.code), assetType: inferAssetType(item.code) === "etf" ? "etf" : "stock" };
   const digits = priceDecimalsOf(item.code);
@@ -303,14 +305,14 @@ function StockDetail({ item, runtime, api, live, privacyMask = false, showReplay
         {(() => {
           const validTrades = trades.filter(t => t.price > 0 && t.shares > 0);
           const netDelta = validTrades.reduce((acc, t) => acc + (t.side === "buy" ? t.shares : -t.shares), 0);
-          const postTShares = Math.max(0, item.config.baseShares + netDelta);
+          const postTShares = Math.max(0, effectiveConfig.baseShares + netDelta);
           const syncSlotKey = day ? `${day}:${item.code}` : "";
           const tradeKey = buildTTradeSyncKey(validTrades);
-          const costSynced = Boolean(syncSlotKey && isTTradeSetAlreadySynced(syncedCostMap[syncSlotKey], tradeKey, item.config.costPrice));
+          const costSynced = Boolean(syncSlotKey && isTTradeSetAlreadySynced(syncedCostMap[syncSlotKey], tradeKey, effectiveConfig.costPrice));
           const canComputeCost = Boolean(
             onSyncCostToHolding &&
             validTrades.length > 0 &&
-            item.config.costPrice > 0 &&
+            effectiveConfig.costPrice > 0 &&
             postTShares > 0 &&
             (netDelta !== 0 || (analysis.stats.newCost !== null && Number.isFinite(analysis.stats.newCost)))
           );
@@ -330,18 +332,19 @@ function StockDetail({ item, runtime, api, live, privacyMask = false, showReplay
                   for (const t of validTrades) {
                     const gross = t.price * t.shares;
                     if (t.side === "buy") {
-                      buyCashOutflow += gross + tBuyFee(gross, item.config.commissionPercent, item.code);
+                      buyCashOutflow += gross + tBuyFee(gross, effectiveConfig.commissionPercent, item.code);
                     } else {
-                      sellCashInflow += gross - tSellFee(gross, item.config.commissionPercent, item.code);
+                      sellCashInflow += gross - tSellFee(gross, effectiveConfig.commissionPercent, item.code);
                     }
                   }
-                  rawPostTCost = (item.config.baseShares * item.config.costPrice + buyCashOutflow - sellCashInflow) / postTShares;
+                  rawPostTCost = (effectiveConfig.baseShares * effectiveConfig.costPrice + buyCashOutflow - sellCashInflow) / postTShares;
                 }
                 const clampedNewCost = clampHoldingCostPrice(rawPostTCost);
-                const t0 = resolveT0(item.code, item.name, item.config.tradingRule);
-                const remainingSellable = t0
+                const t0 = resolveT0(item.code, item.name, effectiveConfig.tradingRule);
+                const t1Unlocked = Boolean(day && /^\d{4}-\d{2}-\d{2}$/.test(day) && nextTradingDay(day) <= shanghaiDay());
+                const remainingSellable = t0 || t1Unlocked
                   ? postTShares
-                  : Math.max(0, Math.min(postTShares, item.config.sellableShares - analysis.stats.soldShares));
+                  : Math.max(0, Math.min(postTShares, effectiveConfig.sellableShares - analysis.stats.soldShares));
                 syncingCostRef.current = true;
                 setSyncingCost(true);
                 void Promise.resolve(onSyncCostToHolding(item.code, postTShares, clampedNewCost, item.name, remainingSellable))
@@ -352,7 +355,7 @@ function StockDetail({ item, runtime, api, live, privacyMask = false, showReplay
                       ...persisted,
                       [syncSlotKey]: {
                         tradeKey,
-                        baseCost: item.config.costPrice,
+                        baseCost: effectiveConfig.costPrice,
                         syncedCost: clampedNewCost,
                         syncedShares: postTShares
                       }

@@ -64,8 +64,13 @@ export const paperEffectiveQuoteIso = (payload: AnalysisPayload): string => {
 export const paperQuoteEvidence = (payload: AnalysisPayload): Partial<PaperPosition> => {
   const isTradeTime = (payload.quote as { quoteAtIsTradeTime?: boolean } | undefined)?.quoteAtIsTradeTime !== false;
   const rawQuoteAt = isTradeTime && typeof payload.quote?.quoteAt === "string" ? payload.quote.quoteAt.trim() : "";
+  const explicitQuoteDate = typeof (payload.quote as { quoteDate?: unknown } | undefined)?.quoteDate === "string"
+    ? String((payload.quote as { quoteDate?: string }).quoteDate).slice(0, 10)
+    : "";
   const quoteIso = paperEffectiveQuoteIso(payload);
-  const effectiveDate = quoteIso ? paperDate(quoteIso) : "";
+  const effectiveDate = /^\d{4}-\d{2}-\d{2}$/.test(explicitQuoteDate)
+    ? explicitQuoteDate
+    : (quoteIso ? paperDate(quoteIso) : "");
   const effectiveQuoteAt = rawQuoteAt && Number.isFinite(Date.parse(rawQuoteAt))
     ? (quoteIso && Date.parse(quoteIso) > Date.parse(rawQuoteAt) + 90_000 ? quoteIso : rawQuoteAt)
     : (!isTradeTime && quoteIso ? quoteIso : undefined);

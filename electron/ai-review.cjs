@@ -490,7 +490,11 @@ function createAiReview({ ai }) {
   async function marketReview({ snapshot, instructions, skills, deepReport = false, onProgress } = {}, { signal } = {}) {
     const input = compactMarketSnapshot(snapshot);
     if (!input.date) throw Object.assign(new Error("市场复盘数据还没准备好，请先刷新复盘页"), { code: "AI_NO_INPUT" });
-    if (skills?.runSkill) return skillReview(input, skills, instructions, signal, onProgress, deepReport);
+    const isIntraday = /盘中|午间|竞价/.test(String(input.session || ""));
+    const sessionInstructions = isIntraday
+      ? `${instructions ? `${instructions}\n` : ""}【当前时段说明】当前为「${input.session}」未收盘快照，请按盘中阶段性观察与应对条件表述，勿写成全天最终收盘定论。`
+      : instructions;
+    if (skills?.runSkill) return skillReview(input, skills, sessionInstructions, signal, onProgress, deepReport);
     const pump = createReviewStreamPump(
       onProgress,
       (full, meta) => extractReviewStreamPreview(full) || String(meta?.reasoning || "").trim(),
@@ -499,14 +503,14 @@ function createAiReview({ ai }) {
     );
     let result;
     try {
-      result = await ai.chat({ system: withInstructions(MARKET_SYSTEM, instructions), user: JSON.stringify(input), json: true, temperature: 0.4, maxTokens: 6000, signal, ...(pump ? { onToken: pump } : {}) });
+      result = await ai.chat({ system: withInstructions(MARKET_SYSTEM, sessionInstructions), user: JSON.stringify(input), json: true, temperature: 0.4, maxTokens: 6000, signal, ...(pump ? { onToken: pump } : {}) });
       pump?.close(true);
     } catch (error) {
       pump?.close(false);
       throw error;
     }
     const validated = validateMarketReview(result, input);
-    const reportText = deepReport ? await writeDeepReport({ input, review: validated, results: [], instructions, signal, onProgress }) : "";
+    const reportText = deepReport ? await writeDeepReport({ input, review: validated, results: [], instructions: sessionInstructions, signal, onProgress }) : "";
     return stamp(input.date, { ...validated, ...(reportText ? { deepReport: reportText } : {}) });
   }
 

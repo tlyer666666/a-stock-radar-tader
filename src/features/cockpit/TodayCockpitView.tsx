@@ -47,6 +47,7 @@ import {
   buildPreopenAuctionRows,
   buildReconciliationNoteText,
   buildUnifiedSentinels,
+  isQuoteFromPriorSession,
   reconcilePlansAfterClose,
   resolveDefaultCockpitMode,
   type CockpitQuote,
@@ -117,12 +118,24 @@ const extractCockpitQuote = (rawInput: unknown, fallbackCode = ""): CockpitQuote
   const numericPct = typeof pct === "number" && Number.isFinite(pct)
     ? pct
     : (typeof pct === "string" && pct.trim() !== "" && Number.isFinite(Number(pct)) ? Number(pct) : null);
+  const toOptionalPositive = (v: unknown): number | null => {
+    const num = typeof v === "number" ? v : (typeof v === "string" && v.trim() !== "" ? Number(v) : Number.NaN);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  };
+  const rawQuoteDate = typeof q.quoteDate === "string" ? q.quoteDate.slice(0, 10) : "";
   return {
     code,
     name: typeof q.name === "string" ? q.name : typeof security?.name === "string" ? security.name : undefined,
     price: numericPrice,
     latest: numericPrice,
     changePct: numericPct,
+    open: toOptionalPositive(q.open),
+    high: toOptionalPositive(q.high),
+    low: toOptionalPositive(q.low),
+    prevClose: toOptionalPositive(q.preClose ?? q.prevClose),
+    quoteDate: /^\d{4}-\d{2}-\d{2}$/.test(rawQuoteDate) ? rawQuoteDate : undefined,
+    quoteAt: typeof q.quoteAt === "string" ? q.quoteAt : undefined,
+    quoteAtIsTradeTime: typeof q.quoteAtIsTradeTime === "boolean" ? q.quoteAtIsTradeTime : undefined,
     updatedAt: typeof q.updatedAt === "string" ? q.updatedAt : typeof raw.updatedAt === "string" ? raw.updatedAt : undefined
   };
 };
@@ -649,9 +662,14 @@ export default function TodayCockpitView({
       }
 
       if (withQuotes && (api?.getBatchQuotes || api?.getQuoteSnapshot) && focusCodes.length > 0) {
+        const todayNow = todayShanghaiDate();
         const toFetch = manual
           ? focusCodes.slice(0, 28)
-          : focusCodes.filter(code => !refreshContextRef.current.latestQuotes[code]).slice(0, 18);
+          : focusCodes.filter(code => {
+              const existingRaw = refreshContextRef.current.latestQuotes[code];
+              if (!existingRaw) return true;
+              return isQuoteFromPriorSession(extractCockpitQuote(existingRaw, code), todayNow);
+            }).slice(0, 28);
         if (toFetch.length > 0) {
           const nextMap: Record<string, CockpitQuote> = {};
           let remaining = toFetch;
@@ -786,6 +804,8 @@ export default function TodayCockpitView({
   }, [liveQuotes, stockMonitors.latestQuotes]);
   mergedQuotesRef.current = mergedQuotes;
 
+  const todayDate = todayShanghaiDate();
+
   const sentinels = useMemo(
     () =>
       mode !== "intraday"
@@ -800,9 +820,10 @@ export default function TodayCockpitView({
             monitorConfigs: stockMonitors.configs,
             monitorRuntimes: stockMonitors.runtimes,
             monitorQuotes: stockMonitors.latestQuotes,
-            liveQuotes: mergedQuotes
+            liveQuotes: mergedQuotes,
+            todayDate
           }),
-    [mode, holdings, favorites, activePlans, tAssistant.store.items, tAssistant.runtimes, stockMonitors.configs, stockMonitors.runtimes, stockMonitors.latestQuotes, mergedQuotes]
+    [mode, holdings, favorites, activePlans, tAssistant.store.items, tAssistant.runtimes, stockMonitors.configs, stockMonitors.runtimes, stockMonitors.latestQuotes, mergedQuotes, todayDate]
   );
 
   const holdingsByCode = useMemo(
@@ -819,10 +840,11 @@ export default function TodayCockpitView({
       .filter(h => /^\d{6}$/.test(h.code))
       .map(h => {
         const q = mergedQuotes[h.code];
+        const priorSession = isQuoteFromPriorSession(q, todayDate);
         const latest = Number(q?.latest ?? q?.price);
         const validLatest = Number.isFinite(latest) && latest > 0 ? latest : null;
         const rawPct = q?.changePct;
-        const changePct = typeof rawPct === "number" && Number.isFinite(rawPct) ? rawPct : null;
+        const changePct = !priorSession && typeof rawPct === "number" && Number.isFinite(rawPct) ? rawPct : null;
         const cost = Number(h.costPrice) || 0;
         const pnlPct = validLatest !== null && cost > 0 ? ((validLatest - cost) / cost) * 100 : null;
         const hasMonitor = Boolean(stockMonitors.configs[h.code]?.enabled);
@@ -841,7 +863,7 @@ export default function TodayCockpitView({
           (r.triggered ? 100 : 0) + (!r.hasMonitor ? 20 : 0) + (r.pnlPct !== null && r.pnlPct <= -5 ? 30 : 0) + Math.abs(r.changePct ?? 0);
         return score(b) - score(a);
       });
-  }, [mode, holdings, mergedQuotes, stockMonitors.configs, stockMonitors.runtimes]);
+  }, [mode, holdings, mergedQuotes, stockMonitors.configs, stockMonitors.runtimes, todayDate]);
 
   const limitUpRibbon = useMemo(() => {
     const valid = (Array.isArray(limitUps) ? limitUps : [])
@@ -872,15 +894,14 @@ export default function TodayCockpitView({
   }, [limitUps]);
 
   const planReconciliation = useMemo(
-    () => reconcilePlansAfterClose(activePlans, mergedQuotes),
-    [activePlans, mergedQuotes]
+    () => reconcilePlansAfterClose(activePlans, mergedQuotes, todayDate),
+    [activePlans, mergedQuotes, todayDate]
   );
   const planStatusByCode = useMemo(
     () => new Map(planReconciliation.map(row => [row.plan.candidate.security.code, row])),
     [planReconciliation]
   );
 
-  const todayDate = todayShanghaiDate();
   const todayTradesByCode = tAssistant.store.trades[todayDate] || {};
   const todayTradeSummary = useMemo(() => {
     let count = 0;
@@ -911,9 +932,10 @@ export default function TodayCockpitView({
             holdings,
             plans: activePlans,
             monitorConfigs: stockMonitors.configs,
-            quotes: mergedQuotes
+            quotes: mergedQuotes,
+            todayDate
           }),
-    [mode, holdings, activePlans, stockMonitors.configs, mergedQuotes]
+    [mode, holdings, activePlans, stockMonitors.configs, mergedQuotes, todayDate]
   );
 
   const morningPriorities = useMemo(
@@ -1062,19 +1084,21 @@ export default function TodayCockpitView({
         if (cost > 0) {
           totalPnl += (latest - cost) * shares;
         }
-        const preClose = Number(q?.prevClose);
-        const changePct = q?.changePct;
-        const base = Number.isFinite(preClose) && preClose > 0
-          ? preClose
-          : typeof changePct === "number" && Number.isFinite(changePct) && changePct > -100 ? latest / (1 + changePct / 100) : Number.NaN;
-        if (Number.isFinite(base) && base > 0) {
-          dayPnl += (latest - base) * shares;
-          dayPricedCount += 1;
+        if (!isQuoteFromPriorSession(q, todayDate)) {
+          const preClose = Number(q?.prevClose);
+          const changePct = q?.changePct;
+          const base = Number.isFinite(preClose) && preClose > 0
+            ? preClose
+            : typeof changePct === "number" && Number.isFinite(changePct) && changePct > -100 ? latest / (1 + changePct / 100) : Number.NaN;
+          if (Number.isFinite(base) && base > 0) {
+            dayPnl += (latest - base) * shares;
+            dayPricedCount += 1;
+          }
         }
       }
     }
     return { count: holdings.length, totalValue, costBasisTotal, totalPnl, pricedCount, dayPnl, dayPricedCount };
-  }, [holdings, mergedQuotes]);
+  }, [holdings, mergedQuotes, todayDate]);
 
   const askAiForStock = useCallback((code: string, name: string) => {
     const holding = holdingsByCode.get(code);

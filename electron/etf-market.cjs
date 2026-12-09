@@ -135,20 +135,23 @@ function normalizeSinaRow(raw) {
   };
 }
 
-function summarize(items) {
-  let rising = 0, falling = 0, flat = 0, totalAmount = 0, highPremium = 0;
+function summarize(items, nowMs = Date.now()) {
+  let rising = 0, falling = 0, flat = 0, totalAmount = 0, highPremium = 0, quotedCount = 0;
   for (const item of items) {
     if (item.amount !== null) totalAmount += item.amount;
     if (item.category === "货币") continue;
     if (item.premiumPct !== null && item.premiumPct > HIGH_PREMIUM_PERCENT) highPremium += 1;
     if (item.changePct === null || item.latest === null) continue;
+    quotedCount += 1;
     if (item.changePct > 0) rising += 1;
     else if (item.changePct < 0) falling += 1;
     else flat += 1;
   }
+  const cn = new Date(nowMs + 8 * 3600000);
+  const preOpenNoTrade = cn.getUTCDay() !== 0 && cn.getUTCDay() !== 6 && (cn.getUTCHours() * 60 + cn.getUTCMinutes()) < 9 * 60 + 30 && totalAmount === 0;
   const byCategory = Object.fromEntries(CATEGORY_ORDER.map(category => [category, items.filter(item => item.category === category).length]));
   const t0Count = items.filter(item => item.t0).length;
-  return { count: items.length, rising, falling, flat, totalAmount, highPremium, byCategory, t0Count };
+  return { count: items.length, quotedCount, rising, falling, flat, totalAmount, highPremium: preOpenNoTrade ? 0 : highPremium, byCategory, t0Count };
 }
 
 function topThemes(items, limit = 5) {
@@ -332,7 +335,7 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
             return {
               fetchedAt: new Date(now()).toISOString(),
               items: sinaItems,
-              summary: summarize(sinaItems),
+              summary: summarize(sinaItems, now()),
               topThemes: topThemes(sinaItems),
               highPremiumPercent: HIGH_PREMIUM_PERCENT,
               complete: sinaFailedPages === 0,
@@ -355,7 +358,7 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
     return {
       fetchedAt: new Date(now()).toISOString(),
       items,
-      summary: summarize(items),
+      summary: summarize(items, now()),
       topThemes: topThemes(items),
       highPremiumPercent: HIGH_PREMIUM_PERCENT,
       complete: warnings.length === 0,

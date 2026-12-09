@@ -3,6 +3,7 @@ import { Flame, MessagesSquare, Plus, RefreshCw, Thermometer } from "lucide-reac
 import type { HotStockList, MarketBreadthSnapshot } from "../../shared/ipc-contract";
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
 import { startVisibleInterval } from "../../visiblePolling";
+import { shanghaiDateTag } from "../../dateUtils";
 import { inMarketStreamWindow } from "./indexBoardModel";
 import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
 import type { QuickPlanTarget } from "../../components/QuickPlanModal";
@@ -50,14 +51,19 @@ export const MarketBreadthCard = memo(function MarketBreadthCard({ live }: { liv
     );
   }
   const max = Math.max(1, ...data.buckets.map(b => b.count));
-  const tone = data.temperature >= 55 ? "up" : data.temperature < 45 ? "down" : "flat";
+  const temp = data.temperature;
+  const pending = data.preOpenPending === true || temp === null;
+  const tone = pending || temp === null ? "flat" : temp >= 55 ? "up" : temp < 45 ? "down" : "flat";
+  const today = shanghaiDateTag();
+  const isPreviousSession = Boolean(data.date && today && today !== "--" && data.date < today);
   return (
     <section className="panel cockpit-breadth" aria-label="市场温度">
       <header className="cockpit-breadth-head">
         <div className="cockpit-breadth-title">
           <Thermometer size={15} />
           <h3>市场温度</h3>
-          <span className={`cockpit-breadth-temp tone-${tone}`} title="上涨家数占全部 A 股的比例">{data.temperature}° · {data.mood}</span>
+          <span className={`cockpit-breadth-temp tone-${tone}`} title="上涨家数占全部 A 股的比例">{pending ? "待开盘" : `${data.temperature}° · ${data.mood}`}</span>
+          {isPreviousSession && <small className="cockpit-muted">上日 {data.date} 收盘</small>}
         </div>
         <div className="cockpit-breadth-stats">
           <span className="rise">涨 <b>{data.up}</b></span>

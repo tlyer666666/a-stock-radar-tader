@@ -94,6 +94,7 @@ const getStatusLabel = (snapshot: PreviousLimitUpFailedBoardSnapshot | null, sta
   if (snapshot?.status === "awaiting-confirmation") return "等待来源确认";
   if (snapshot?.status === "unavailable") return "数据源不可用";
   if (snapshot?.status !== "ready") return "等待数据";
+  if (snapshot?.preOpen) return "未开盘 · 昨日涨停";
   return snapshot.currentDate
     ? failedBoardSessionLabel(snapshot.currentDate, snapshot.sources.todayFailed?.fetchedAt)
     : "快照时点未知";
@@ -119,11 +120,48 @@ function compareNullableNumbers(a: number | null, b: number | null, direction: "
   return 0;
 }
 
-function compareRows(left: PreviousLimitUpFailedBoardRow, right: PreviousLimitUpFailedBoardRow, sortKey: SortKey, direction: "asc" | "desc") {
-  const primary = compareNullableNumbers(left.today[sortKey], right.today[sortKey], direction);
+function rowMetricForSort(row: PreviousLimitUpFailedBoardRow, sortKey: SortKey, fallbackPrevious: boolean): number | null {
+  const todayVal = row.today[sortKey];
+  if (todayVal !== null || !fallbackPrevious) return todayVal;
+  if (sortKey === "openBoardCount") return row.previous.openBoardCount;
+  return row.previous[sortKey] ?? null;
+}
+
+function compareRows(
+  left: PreviousLimitUpFailedBoardRow,
+  right: PreviousLimitUpFailedBoardRow,
+  sortKey: SortKey,
+  direction: "asc" | "desc",
+  options?: { allPrevious?: boolean; defaultBoardOrder?: boolean }
+) {
+  if (options?.allPrevious) {
+    const failedOrder = (right.failedToday ? 1 : 0) - (left.failedToday ? 1 : 0);
+    if (failedOrder) return failedOrder;
+    if (options.defaultBoardOrder) {
+      const boardOrder = compareNullableNumbers(left.previous.consecutiveBoards, right.previous.consecutiveBoards, "desc");
+      if (boardOrder) return boardOrder;
+      const amountOrder = compareNullableNumbers(
+        rowMetricForSort(left, "amount", true),
+        rowMetricForSort(right, "amount", true),
+        "desc"
+      );
+      if (amountOrder) return amountOrder;
+      return left.code.localeCompare(right.code);
+    }
+  }
+  const fallbackPrev = Boolean(options?.allPrevious);
+  const primary = compareNullableNumbers(
+    rowMetricForSort(left, sortKey, fallbackPrev),
+    rowMetricForSort(right, sortKey, fallbackPrev),
+    direction
+  );
   if (primary) return primary;
   if (sortKey === "changePct") {
-    const amountOrder = compareNullableNumbers(left.today.amount, right.today.amount, "desc");
+    const amountOrder = compareNullableNumbers(
+      rowMetricForSort(left, "amount", fallbackPrev),
+      rowMetricForSort(right, "amount", fallbackPrev),
+      "desc"
+    );
     if (amountOrder) return amountOrder;
   }
   return left.code.localeCompare(right.code);
@@ -216,6 +254,9 @@ function refreshResultMessage(
       ? lastGoodSnapshot?.rows : undefined
     : lastGoodDays.find(item => item.date === date)?.rows;
   const rows = isIntersection ? result.rows : day?.rows || [];
+  if (isIntersection && !rows.length && (result.previousLimitUpRows?.length || 0) > 0) {
+    return `${result.previousDate || ""} → ${result.currentDate || ""}：${result.preOpen ? "今日尚未开盘" : "今日暂无昨涨停炸板"}，已展示昨日涨停 ${result.previousLimitUpRows!.length} 只。`;
+  }
   if (!rows.length) return `${label}刷新完成，无符合记录。`;
   return `${label}刷新完成，${rows.length} 只${JSON.stringify(previousRows) === JSON.stringify(rows) ? "，列表无变化" : ""}。`;
 }
@@ -255,6 +296,8 @@ export default function PreviousLimitUpFailedBoards({
   const [refreshing, setRefreshing] = useState(false);
   const [localView, setLocalView] = useState(viewState || defaultViewState);
   const { mode, query, selectedDate, excludeOneWord, sort } = localView;
+  const [scopeOverride, setScopeOverride] = useState<"failed" | "all-previous" | null>(null);
+  const [userSorted, setUserSorted] = useState(false);
   const [refreshNotice, setRefreshNotice] = useState<RefreshNotice | null>(null);
   const busyRef = useRef(false);
   const mountedRef = useRef(false);
@@ -351,14 +394,20 @@ export default function PreviousLimitUpFailedBoards({
   const statusLabel = getStatusLabel(latestResponse || displayedSnapshot, stale);
   const daySnapshots = useMemo(() => failedBoardDaysForDisplay(latestResponse, lastGoodDailyDays), [latestResponse, lastGoodDailyDays]);
   const selectedDay = selectFailedBoardDay(daySnapshots, mode, selectedDate);
-  const sourceRows = lastGoodSnapshot?.rows || [];
+  const sourceRows = useMemo(() => lastGoodSnapshot?.rows || [], [lastGoodSnapshot]);
+  const candidateRows = useMemo(() => lastGoodSnapshot?.previousLimitUpRows || [], [lastGoodSnapshot]);
+  const showingAllPrevious = candidateRows.length > 0 && (sourceRows.length === 0 || scopeOverride === "all-previous");
+  const activeIntersectionRows = showingAllPrevious ? candidateRows : sourceRows;
   const filteredRows = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase("zh-CN");
-    return sourceRows
+    return activeIntersectionRows
       .filter((row) => !excludeOneWord || row.previous.isOneWordBoard !== true)
       .filter(row => matchesSearch(row, normalizedQuery))
-      .sort((left, right) => compareRows(left, right, sort.key, sort.direction));
-  }, [excludeOneWord, query, sort, sourceRows]);
+      .sort((left, right) => compareRows(left, right, sort.key, sort.direction, {
+        allPrevious: showingAllPrevious,
+        defaultBoardOrder: showingAllPrevious && !userSorted
+      }));
+  }, [activeIntersectionRows, excludeOneWord, query, showingAllPrevious, sort, userSorted]);
   const dailyRows = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase("zh-CN");
     return (selectedDay?.rows || [])
@@ -367,11 +416,12 @@ export default function PreviousLimitUpFailedBoards({
   }, [query, selectedDay, sort]);
 
   const setSortKey = (key: SortKey) => {
+    setUserSorted(true);
     setLocalView(current => ({
       ...current,
       sort: current.sort.key === key
         ? { key, direction: current.sort.direction === "asc" ? "desc" : "asc" }
-        : { key, direction: key === "changePct" ? "asc" : "desc" }
+        : { key, direction: key === "changePct" && !showingAllPrevious ? "asc" : "desc" }
     }));
   };
 
@@ -390,7 +440,8 @@ export default function PreviousLimitUpFailedBoards({
   const statusSnapshot = latestResponse || displayedSnapshot;
   const sourceSnapshot = displayedSnapshot || statusSnapshot;
   const isPreview = Boolean(displayedSnapshot?.isPreview || statusSnapshot?.isPreview);
-  const hasConfirmedEmpty = lastGoodSnapshot?.status === "ready" && sourceRows.length === 0;
+  const isPreOpenSnapshot = Boolean(displayedSnapshot?.preOpen);
+  const hasConfirmedEmpty = lastGoodSnapshot?.status === "ready" && activeIntersectionRows.length === 0;
 
   const isPreviousMode = mode === "previous-intersection";
   const dailyStaleReason = selectedDay?.staleReason || (selectedDay && !latestResponse ? failureMessage : "");
@@ -441,11 +492,25 @@ export default function PreviousLimitUpFailedBoards({
       {isPreviousMode ? (
         <>
           <section className="puf-summary-grid" aria-label="交集数据摘要">
-            <div><span>交易日</span><strong>{displayedSnapshot?.previousDate || "--"} → {displayedSnapshot?.currentDate || "--"}</strong><small>T-1 涨停 / T 炸板</small></div>
-            <div><span>命中股票</span><strong>{lastGoodSnapshot ? lastGoodSnapshot.rows.length : "--"}</strong><small>搜索前总数</small></div>
-            <div><span>筛选状态</span><strong className={stale ? "puf-muted-value" : ""}>{statusLabel}</strong><small>{latestResponse?.status === "awaiting-confirmation" ? "等待交易日确认" : "按来源当前快照"}</small></div>
+            <div><span>交易日</span><strong>{displayedSnapshot?.previousDate || "--"} → {displayedSnapshot?.currentDate || "--"}</strong><small>{isPreOpenSnapshot ? "T-1 涨停 / T 待开盘" : "T-1 涨停 / T 炸板"}</small></div>
+            <div>
+              <span>{isPreOpenSnapshot ? "昨日涨停" : "命中股票"}</span>
+              <strong>{isPreOpenSnapshot ? candidateRows.length : (lastGoodSnapshot ? lastGoodSnapshot.rows.length : "--")}</strong>
+              <small>{isPreOpenSnapshot ? "今日未开盘 · 待观察名单" : (candidateRows.length ? `昨日涨停共 ${candidateRows.length} 只` : "搜索前总数")}</small>
+            </div>
+            <div><span>筛选状态</span><strong className={stale ? "puf-muted-value" : ""}>{statusLabel}</strong><small>{isPreOpenSnapshot ? "开盘出现炸板后自动筛出" : (latestResponse?.status === "awaiting-confirmation" ? "等待交易日确认" : "按来源当前快照")}</small></div>
             <div><span>最近检查</span><strong>{formatShanghaiDateTime(lastAttemptAt || statusSnapshot?.checkedAt)}</strong><small>{live ? "实时刷新开启" : "实时刷新已暂停"}</small></div>
           </section>
+          {showingAllPrevious && sourceRows.length === 0 && (
+            <div className="puf-source-banner is-info" role="status">
+              <Activity size={15} />
+              <span>
+                {isPreOpenSnapshot
+                  ? `今日（${displayedSnapshot?.currentDate || "--"}）尚未开盘，暂未产生今日炸板；已列出昨日（${displayedSnapshot?.previousDate || "--"}）全部 ${candidateRows.length} 只涨停股供盘前盯盘，开盘出现封板未遂将自动筛出。`
+                  : `今日（${displayedSnapshot?.currentDate || "--"}）暂无昨日涨停股进入炸板池；以下为昨日（${displayedSnapshot?.previousDate || "--"}）全部 ${candidateRows.length} 只涨停股。`}
+              </span>
+            </div>
+          )}
           <details className="puf-method-disclosure">
             <summary>筛选口径与数据来源</summary>
             <div>
@@ -457,31 +522,44 @@ export default function PreviousLimitUpFailedBoards({
           </details>
           <div className="puf-source-strip" aria-label="交集数据源状态">
             <span>T-1 涨停：{providerLabel(sourceSnapshot?.sources.previousLimitUp?.providers)}</span>
-            <span>T 日炸板：{providerLabel(sourceSnapshot?.sources.todayFailed?.providers)}</span>
-            <span>来源日期：{sourceSnapshot?.sources.todayFailed?.sourceTradingDate || "待确认"}</span>
+            <span>T 日炸板：{isPreOpenSnapshot ? "待 09:30 开盘" : providerLabel(sourceSnapshot?.sources.todayFailed?.providers)}</span>
+            <span>来源日期：{isPreOpenSnapshot ? (sourceSnapshot?.previousDate || "待确认") : (sourceSnapshot?.sources.todayFailed?.sourceTradingDate || "待确认")}</span>
             <span>检查时间为本地抓取时间</span>
           </div>
           <div className="puf-toolbar">
             <label className="puf-search"><Search size={15} /><input value={query} onChange={(event) => setLocalView(current => ({ ...current, query: event.target.value }))} placeholder="搜索名称、代码或行业" aria-label="搜索名称、代码或行业" /></label>
+            {candidateRows.length > 0 && sourceRows.length > 0 && (
+              <div className="puf-scope-tabs" role="group" aria-label="昨日涨停展示范围">
+                <button type="button" aria-pressed={!showingAllPrevious} onClick={() => setScopeOverride("failed")}>今日已炸板（{sourceRows.length}）</button>
+                <button type="button" aria-pressed={showingAllPrevious} onClick={() => setScopeOverride("all-previous")}>昨日涨停池（{candidateRows.length}）</button>
+              </div>
+            )}
             <label className="puf-one-word-toggle"><input type="checkbox" checked={excludeOneWord} onChange={(event) => setLocalView(current => ({ ...current, excludeOneWord: event.target.checked }))} />排除已识别一字板</label>
-            <span className="puf-visible-count">{lastGoodSnapshot ? `显示 ${filteredRows.length} / ${sourceRows.length}` : "交集未确认"}</span>
+            <span className="puf-visible-count">{lastGoodSnapshot ? `显示 ${filteredRows.length} / ${activeIntersectionRows.length}${showingAllPrevious ? "（昨日涨停）" : ""}` : "交集未确认"}</span>
           </div>
           {loading && !displayedSnapshot && <div className="puf-state-card"><LoaderCircle size={18} className="trend-spin" />正在读取来源数据…</div>}
           {!loading && !displayedSnapshot && <div className="puf-state-card is-error"><CircleAlert size={18} />{failureMessage || "暂时没有可用数据"}</div>}
           {hasConfirmedEmpty && <div className="puf-state-card"><Activity size={18} />{stale ? "旧快照：该交易日组合当时无符合记录。" : "该交易日组合无符合记录。"}</div>}
-          {lastGoodSnapshot && sourceRows.length > 0 && filteredRows.length === 0 && <div className="puf-state-card">当前搜索或筛选条件没有符合记录。</div>}
+          {lastGoodSnapshot && activeIntersectionRows.length > 0 && filteredRows.length === 0 && <div className="puf-state-card">当前搜索或筛选条件没有符合记录。</div>}
           {filteredRows.length > 0 && <div className="puf-table-scroll" role="region" tabIndex={0} aria-label="炸板股票数据，可横向滚动">
             <table className="puf-table"><thead><tr>
-              <th scope="col">股票 / 行业</th><th scope="col">T-1 连板</th><th scope="col">T-1 首封 / 末封</th><th scope="col">T-1 开板</th><th scope="col">一字板</th><th scope="col">T 日状态</th><th scope="col">T 首封 / 末封</th><th scope="col" aria-sort={ariaSort("openBoardCount")}>{sortHeader("openBoardCount", "T 开板")}</th><th scope="col">最新价</th><th scope="col" aria-sort={ariaSort("changePct")}>{sortHeader("changePct", "涨跌幅")}</th><th scope="col" aria-sort={ariaSort("amount")}>{sortHeader("amount", "成交额")}</th><th scope="col" aria-sort={ariaSort("turnover")}>{sortHeader("turnover", "换手率")}</th><th scope="col">操作</th>
+              <th scope="col">股票 / 行业</th><th scope="col">T-1 连板</th><th scope="col">T-1 首封 / 末封</th><th scope="col">T-1 开板</th><th scope="col">一字板</th><th scope="col">T 日状态</th><th scope="col">T 首封 / 末封</th><th scope="col" aria-sort={ariaSort("openBoardCount")}>{sortHeader("openBoardCount", "T 开板")}</th><th scope="col">{showingAllPrevious && sourceRows.length === 0 ? "昨收盘价" : "最新价"}</th><th scope="col" aria-sort={ariaSort("changePct")}>{sortHeader("changePct", showingAllPrevious && sourceRows.length === 0 ? "昨涨跌幅" : "涨跌幅")}</th><th scope="col" aria-sort={ariaSort("amount")}>{sortHeader("amount", showingAllPrevious && sourceRows.length === 0 ? "昨成交额" : "成交额")}</th><th scope="col" aria-sort={ariaSort("turnover")}>{sortHeader("turnover", showingAllPrevious && sourceRows.length === 0 ? "昨换手率" : "换手率")}</th><th scope="col">操作</th>
             </tr></thead><tbody>{filteredRows.map((row) => {
               const favorite = isFavorite(row.code);
               const security = toSecurity(row);
-              const changeClass = row.today.changePct === null ? "" : row.today.changePct > 0 ? "is-up" : row.today.changePct < 0 ? "is-down" : "";
-              const rowStatus = isPreview ? "盘中未回封（模拟）" : stale ? "旧快照" : statusLabel;
+              const isFailedRow = !showingAllPrevious || row.failedToday === true;
+              const dispLatest = isFailedRow ? row.today.latest : (row.previous.latest ?? null);
+              const dispChangePct = isFailedRow ? row.today.changePct : (row.previous.changePct ?? null);
+              const dispAmount = isFailedRow ? row.today.amount : (row.previous.amount ?? null);
+              const dispTurnover = isFailedRow ? row.today.turnover : (row.previous.turnover ?? null);
+              const changeClass = dispChangePct === null ? "" : dispChangePct > 0 ? "is-up" : dispChangePct < 0 ? "is-down" : "";
+              const rowStatus = isFailedRow
+                ? (isPreview ? "盘中未回封（模拟）" : stale ? "旧快照" : statusLabel)
+                : (isPreOpenSnapshot ? "未开盘 · 昨涨停" : "暂未炸板");
               return <tr key={row.code}>
                 <td className="puf-stock-cell"><strong>{row.name}</strong><code>{row.code}</code><small>{row.industry || "未分类"}</small></td>
                 <td>{row.previous.consecutiveBoards === null || row.previous.consecutiveBoards <= 0 ? "--" : row.previous.consecutiveBoards === 1 ? "首板" : `${row.previous.consecutiveBoards}板`}</td><td className="puf-seal-times"><span>{row.previous.firstSealTime || "--"}</span><small>{row.previous.lastSealTime || "--"}</small></td><td>{row.previous.openBoardCount === null ? "--" : `${row.previous.openBoardCount}次`}</td><td>{row.previous.isOneWordBoard === null ? "未识别" : row.previous.isOneWordBoard ? "是" : "否"}</td>
-                <td><span className={`puf-status-pill ${rowStatus === "收盘未回封" ? "is-close" : ""}`}>{rowStatus}</span></td><td className="puf-seal-times"><span>{row.today.firstSealTime || "--"}</span><small>{row.today.lastSealTime || "--"}</small></td><td>{row.today.openBoardCount === null ? "--" : `${row.today.openBoardCount}次`}</td><td>{formatPrice(row.today.latest)}</td><td className={changeClass}>{fmtPercent(row.today.changePct)}</td><td>{fmtMoney(row.today.amount)}</td><td>{row.today.turnover === null ? "--" : `${formatNumber(row.today.turnover)}%`}</td>
+                <td><span className={`puf-status-pill ${rowStatus === "收盘未回封" ? "is-close" : ""}`}>{rowStatus}</span></td><td className="puf-seal-times"><span>{isFailedRow ? (row.today.firstSealTime || "--") : "--"}</span><small>{isFailedRow ? (row.today.lastSealTime || "--") : "--"}</small></td><td>{isFailedRow && row.today.openBoardCount !== null ? `${row.today.openBoardCount}次` : "--"}</td><td>{formatPrice(dispLatest)}</td><td className={changeClass}>{fmtPercent(dispChangePct)}</td><td>{fmtMoney(dispAmount)}</td><td>{dispTurnover === null ? "--" : `${formatNumber(dispTurnover)}%`}</td>
                 <td>
                   <div className="puf-row-actions">
                     <button type="button" className="puf-action-button" onClick={() => onOpen(security)}>分析</button>
@@ -500,17 +578,19 @@ export default function PreviousLimitUpFailedBoards({
                         code: row.code,
                         name: row.name,
                         secid: security.secid,
-                        referencePrice: row.today.latest,
-                        asOf: displayedSnapshot?.currentDate || undefined,
+                        referencePrice: dispLatest,
+                        asOf: (isFailedRow ? displayedSnapshot?.currentDate : displayedSnapshot?.previousDate) || undefined,
                         source: "炸板观察",
-                        defaultNote: `昨日涨停今日炸板${row.industry ? ` · ${row.industry}` : ""}`
+                        defaultNote: `${isFailedRow ? "昨日涨停今日炸板" : "昨日涨停盘前观察"}${row.industry ? ` · ${row.industry}` : ""}`
                       })}
                       onAskAi={canOpenAgent() ? () => openAgentWithPrompt(
                         security,
-                        `${row.name}（${row.code}）前一日${row.previous.consecutiveBoards ? `${row.previous.consecutiveBoards}连板` : ""}涨停，今日封板未遂炸板（开板 ${row.today.openBoardCount ?? "--"} 次，涨跌幅 ${fmtPercent(row.today.changePct)}，换手率 ${row.today.turnover === null ? "--" : `${formatNumber(row.today.turnover)}%`}）。请结合分时承接、量价结构与板块地位，判断属于良性分歧换手还是高位出货兑现，以及次日反包或风控条件。`,
-                        { title: `炸板诊断 · ${row.name}` }
+                        isFailedRow
+                          ? `${row.name}（${row.code}）前一日${row.previous.consecutiveBoards ? `${row.previous.consecutiveBoards}连板` : ""}涨停，今日封板未遂炸板（开板 ${row.today.openBoardCount ?? "--"} 次，涨跌幅 ${fmtPercent(row.today.changePct)}，换手率 ${row.today.turnover === null ? "--" : `${formatNumber(row.today.turnover)}%`}）。请结合分时承接、量价结构与板块地位，判断属于良性分歧换手还是高位出货兑现，以及次日反包或风控条件。`
+                          : `${row.name}（${row.code}）昨日（${displayedSnapshot?.previousDate || "前一交易日"}）${row.previous.consecutiveBoards ? `${row.previous.consecutiveBoards}连板` : ""}涨停（首封 ${row.previous.firstSealTime || "--"}，换手率 ${dispTurnover === null ? "--" : `${formatNumber(dispTurnover)}%`}）。请结合连板梯队、板块地位与量价承接，评估今日开盘晋级胜率、炸板分歧风险及去留风控条件。`,
+                        { title: `${isFailedRow ? "炸板诊断" : "昨涨停观察"} · ${row.name}` }
                       ) : undefined}
-                      askAiTitle="用 AI 诊断昨日涨停今日炸板的分歧性质与反包条件"
+                      askAiTitle={isFailedRow ? "用 AI 诊断昨日涨停今日炸板的分歧性质与反包条件" : "用 AI 评估昨日涨停股今日晋级胜率与炸板风险"}
                       compact
                     />
                   </div>

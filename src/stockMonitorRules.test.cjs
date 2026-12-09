@@ -117,3 +117,24 @@ test('monitor mode and comparison must be primitive enums, never coercible array
  for(const mode of [['all'],['any'],{toString:()=> 'all'}])assert.equal(normalizeStockMonitorConfig({...good,mode}),null);
  for(const operator of [['gte'],['lte'],{toString:()=> 'gte'}])assert.equal(normalizeStockMonitorConfig({...good,conditions:[{...good.conditions[0],operator}]}),null);
 });
+
+test("call auction 09:15-09:25 stays waiting, 09:28 zero-turnover placeholder stays unavailable, and prior-day quoteDate is stale", () => {
+  const auction0918 = Date.parse("2026-12-09T01:18:00.000Z"); // 09:18+08:00
+  const postAuction0928 = Date.parse("2026-12-09T01:28:00.000Z"); // 09:28+08:00
+  const open0931 = Date.parse("2026-12-09T01:31:00.000Z"); // 09:31+08:00
+
+  const priceRule = config([condition("latest", "gte", 10)]);
+  const auctionEval = rules.evaluateStockMonitor(priceRule, snapshot({ latest: 12 }, auction0918), undefined, auction0918);
+  assert.equal(auctionEval.status, "waiting");
+  assert.equal(auctionEval.shouldAlert, false);
+  assert.equal(auctionEval.runtime.initialized, false, "un-matched 09:18 auction orders must not arm baseline or fire alerts");
+
+  const turnoverRule = config([condition("turnover", "lte", 1)]);
+  const zeroTurn0928 = rules.evaluateStockMonitor(turnoverRule, snapshot({ latest: 10, turnover: 0 }, postAuction0928), undefined, postAuction0928);
+  assert.equal(zeroTurn0928.status, "unavailable", "09:28 zero turnover placeholder must not satisfy turnover <= 1");
+
+  const priorDaySnap = snapshot({ latest: 12, quoteDate: "2026-12-08" }, open0931);
+  const staleCrossDay = rules.evaluateStockMonitor(priceRule, priorDaySnap, undefined, open0931);
+  assert.equal(staleCrossDay.status, "stale");
+  assert.equal(staleCrossDay.shouldAlert, false);
+});
