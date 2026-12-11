@@ -547,3 +547,72 @@ test("cross-day pre-open quotes from prior session do not trigger false gap aler
   assert.equal(reconciled[0].latestPrice, null);
   assert.equal(reconciled[0].statusLabel, "待今日收盘价");
 });
+
+test("filterSentinelRows and summarizeSentinelRoleCounts isolate active signals and role buckets cleanly", () => {
+  const rows = [
+    {
+      code: "600519",
+      name: "贵州茅台",
+      secid: "1.600519",
+      roles: ["持仓", "盯盘"],
+      latestPrice: 1495,
+      changePct: -0.8,
+      planStop: null,
+      planBandLabel: "",
+      monitorSummary: "跌破关注位",
+      monitorTone: "alert",
+      tSummary: "",
+      tTone: "",
+      paperSummary: "",
+      holdingPnlPct: 3.1,
+      priority: 80
+    },
+    {
+      code: "300750",
+      name: "宁德时代",
+      secid: "0.300750",
+      roles: ["计划", "做T"],
+      latestPrice: 201,
+      changePct: 1.5,
+      planStop: 195,
+      planBandLabel: "199~203 / 损 195",
+      monitorSummary: "",
+      monitorTone: "",
+      tSummary: "可卖 200股",
+      tTone: "wait",
+      paperSummary: "",
+      holdingPnlPct: null,
+      priority: 40
+    },
+    {
+      code: "000001",
+      name: "平安银行",
+      secid: "0.000001",
+      roles: ["自选"],
+      latestPrice: 11.2,
+      changePct: 0.2,
+      planStop: null,
+      planBandLabel: "",
+      monitorSummary: "",
+      monitorTone: "",
+      tSummary: "",
+      tTone: "",
+      paperSummary: "",
+      holdingPnlPct: null,
+      priority: 6
+    }
+  ];
+  const planStatusByCode = new Map([["300750", { status: "in-band" }]]);
+  const counts = model.summarizeSentinelRoleCounts(rows, planStatusByCode);
+  assert.deepEqual(counts, {
+    all: 3,
+    signal: 2,
+    "持仓": 1,
+    "计划": 1,
+    "做T": 1,
+    "自选": 1
+  });
+  assert.deepEqual(model.filterSentinelRows(rows, "signal", planStatusByCode).map(r => r.code), ["600519", "300750"]);
+  assert.deepEqual(model.filterSentinelRows(rows, "持仓", planStatusByCode).map(r => r.code), ["600519"]);
+  assert.deepEqual(model.filterSentinelRows(rows, "自选", planStatusByCode).map(r => r.code), ["000001"]);
+});

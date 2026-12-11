@@ -22,6 +22,7 @@ import { formatShanghaiTime } from "../../dateUtils";
 import type { AnalysisPayload } from "./analysisTypes";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
 import { canOpenAgent, openAgentFor, openAgentWithPrompt } from "../ai-agent/agentModel";
+import { readTrendPlans } from "../../trendWorkspace";
 import { userErrorText } from "../../userErrorText";
 
 type CompareRecord = Record<string, unknown>;
@@ -144,22 +145,33 @@ export const restoredCompareSelection = () => {
 
 function MetricCell({
   children,
-  tone = ""
+  tone = "",
+  isBest = false
 }: {
   children: React.ReactNode;
   tone?: "up" | "down" | "good" | "risk" | "";
+  isBest?: boolean | undefined;
 }) {
-  return <div role="cell" className={`compare-cell ${tone}`}>{children}</div>;
+  return (
+    <div role="cell" className={`compare-cell ${tone}${isBest ? " is-best" : ""}`.trim()}>
+      {isBest && <em className="compare-best-tag" title="同行对比当前最优项">最优</em>}
+      {children}
+    </div>
+  );
 }
 
 export default function MultiStockCompareView({
   candidates,
+  holdings,
+  favorites,
   live,
   onOpen
 }: {
   candidates: Security[];
+  holdings?: HoldingItem[] | undefined;
+  favorites?: WatchItem[] | undefined;
   live: boolean;
-  onOpen: (security: Security) => void;
+  onOpen: (security: Security, queue?: Security[]) => void;
 }) {
   const candidateList = useMemo(
     () => uniqueSecurities(candidates).slice(0, 120),
@@ -515,6 +527,27 @@ export default function MultiStockCompareView({
   };
 
   const cockpit = useCockpitAdd();
+  const planSecurities = useMemo(() => {
+    try {
+      if (typeof window === "undefined" || !window.localStorage) return [];
+      return uniqueSecurities(
+        readTrendPlans(window.localStorage).plans
+          .filter(item => !item.archivedAt)
+          .map(item => item.candidate?.security)
+          .filter(Boolean)
+      ).slice(0, 6);
+    } catch {
+      return [];
+    }
+  }, [cockpit.plannedCodes]);
+  const applyPresetPool = (pool: Security[]) => {
+    const next = uniqueSecurities(pool).slice(0, 6);
+    if (!next.length) return;
+    initializedSelection.current = true;
+    compareSelectionInitialized = true;
+    setSelected(next);
+    setQuery("");
+  };
   const resultFor = (security: Security) => results[security.code];
   const columnsStyle = {
     "--compare-columns": Math.max(1, selected.length)
@@ -522,10 +555,15 @@ export default function MultiStockCompareView({
 
   const rows: Array<{
     label: string;
+    score?: ((payload: ComparePayload) => number | null) | undefined;
     render: (payload: ComparePayload, security: Security) => React.ReactNode;
   }> = useMemo(() => [
     {
       label: "最新行情",
+      score: (payload) => {
+        const latest = nullableNumber(payload.quote?.latest);
+        return latest !== null && latest > 0 ? nullableNumber(payload.quote?.changePct) : null;
+      },
       render: (payload) => {
         // E-01：0 / 缺失 / 非数的最新价不是“真的 0 元”，不得格式化成 0.00 并染成涨红。
         const latest = nullableNumber(payload.quote?.latest);
@@ -542,6 +580,7 @@ export default function MultiStockCompareView({
     },
     {
       label: "1 / 3 / 5日",
+      score: (payload) => periodReturn(payload.history, 5),
       render: (payload) => (
         <span>
           {pct(periodReturn(payload.history, 1), 1)} /{" "}
@@ -552,6 +591,7 @@ export default function MultiStockCompareView({
     },
     {
       label: "MRS / 等级",
+      score: (payload) => nullableNumber(payload.analysis?.mrs),
       render: (payload) => (
         <span>
           <b>{fmt(payload.analysis?.mrs, 0)}</b> / {payload.analysis?.grade || "--"}
@@ -612,6 +652,7 @@ export default function MultiStockCompareView({
     },
     {
       label: "板块强度",
+      score: (payload) => nullableNumber(payload.analysis?.sectorScore),
       render: (payload) => (
         <span>
           {String(payload.quote?.industry || payload.sector?.name || "--")} ·{" "}
@@ -622,6 +663,11 @@ export default function MultiStockCompareView({
     },
     {
       label: "历史复核",
+      score: (payload) => {
+        const rawEdge = payload.analysis?.historicalEdge;
+        const edge = rawEdge && typeof rawEdge === "object" ? rawEdge : {};
+        return Number(edge.sampleCount) > 0 ? nullableNumber(edge.winRate5) : null;
+      },
       render: (payload) => {
         const rawEdge = payload.analysis?.historicalEdge;
         const edge = rawEdge && typeof rawEdge === "object" ? rawEdge : {};
@@ -705,6 +751,52 @@ export default function MultiStockCompareView({
             <span>对比标的</span>
             <em>{selected.length}/6</em>
           </div>
+          <div className="compare-preset-actions" role="group" aria-label="快捷导入对比池">
+            {holdings && holdings.length > 0 && (
+              <button
+                type="button"
+                className="table-action"
+                onClick={() => applyPresetPool(holdings)}
+                title="一键载入当前实盘持仓（最多前 6 只）进行横向对比"
+              >
+                对比我的持仓 ({Math.min(6, holdings.length)})
+              </button>
+            )}
+            {planSecurities.length > 0 && (
+              <button
+                type="button"
+                className="table-action"
+                onClick={() => applyPresetPool(planSecurities)}
+                title="一键载入今日驾驶舱观察计划标的进行横向对比"
+              >
+                对比观察股 ({planSecurities.length})
+              </button>
+            )}
+            {favorites && favorites.length > 0 && (
+              <button
+                type="button"
+                className="table-action"
+                onClick={() => applyPresetPool(favorites)}
+                title="一键载入自选监控前 6 只标的"
+              >
+                对比自选 ({Math.min(6, favorites.length)})
+              </button>
+            )}
+            {selected.length > 0 && (
+              <button
+                type="button"
+                className="table-action"
+                onClick={() => {
+                  initializedSelection.current = true;
+                  compareSelectionInitialized = true;
+                  setSelected([]);
+                }}
+                title="清空当前对比列表重新选择"
+              >
+                <X size={11} />清空重选
+              </button>
+            )}
+          </div>
         </div>
         <div className="compare-selected-chips">
           {selected.map((security) => (
@@ -759,7 +851,7 @@ export default function MultiStockCompareView({
               const up = latest !== null && latest > 0 && changePercent !== null ? changePercent >= 0 : null;
               return (
                 <div className="compare-stock-head" role="columnheader" key={security.code}>
-                  <button onClick={() => onOpen(result?.payload?.security || security)}>
+                  <button onClick={() => onOpen(result?.payload?.security || security, selected)}>
                     <span>{security.name}<small>{security.code}</small></span>
                     {result?.loading ? (
                       <LoaderCircle className="spin" size={17} />
@@ -811,33 +903,56 @@ export default function MultiStockCompareView({
               );
             })}
           </div>
-          {rows.map((row) => (
-            <div className="compare-metric-row" role="row" key={row.label}>
-              <div className="compare-metric-label" role="rowheader">{row.label}</div>
-              {selected.map((security) => {
-                const result = resultFor(security);
-                if (result?.loading && !result.payload) {
+          {rows.map((row) => {
+            const bestCodes = new Set<string>();
+            if (selected.length >= 2 && row.score) {
+              const scoredItems: Array<{ code: string; value: number }> = [];
+              for (const sec of selected) {
+                const payload = resultFor(sec)?.payload;
+                if (!payload) continue;
+                const val = row.score(payload);
+                if (val !== null && Number.isFinite(val)) {
+                  scoredItems.push({ code: sec.code, value: val });
+                }
+              }
+              if (scoredItems.length >= 2) {
+                const maxVal = Math.max(...scoredItems.map(item => item.value));
+                const minVal = Math.min(...scoredItems.map(item => item.value));
+                if (maxVal > minVal) {
+                  for (const item of scoredItems) {
+                    if (Math.abs(item.value - maxVal) < 1e-9) bestCodes.add(item.code);
+                  }
+                }
+              }
+            }
+            return (
+              <div className="compare-metric-row" role="row" key={row.label}>
+                <div className="compare-metric-label" role="rowheader">{row.label}</div>
+                {selected.map((security) => {
+                  const result = resultFor(security);
+                  if (result?.loading && !result.payload) {
+                    return (
+                      <MetricCell key={`${row.label}-${security.code}`}>
+                        <span className="compare-loading-copy"><LoaderCircle className="spin" size={14} />分析中</span>
+                      </MetricCell>
+                    );
+                  }
+                  if (result?.error || !result?.payload) {
+                    return (
+                      <MetricCell key={`${row.label}-${security.code}`} tone="risk">
+                        <span>{result?.error || "暂无数据"}</span>
+                      </MetricCell>
+                    );
+                  }
                   return (
-                    <MetricCell key={`${row.label}-${security.code}`}>
-                      <span className="compare-loading-copy"><LoaderCircle className="spin" size={14} />分析中</span>
+                    <MetricCell key={`${row.label}-${security.code}`} isBest={bestCodes.has(security.code)}>
+                      {row.render(result.payload, security)}
                     </MetricCell>
                   );
-                }
-                if (result?.error || !result?.payload) {
-                  return (
-                    <MetricCell key={`${row.label}-${security.code}`} tone="risk">
-                      <span>{result?.error || "暂无数据"}</span>
-                    </MetricCell>
-                  );
-                }
-                return (
-                  <MetricCell key={`${row.label}-${security.code}`}>
-                    {row.render(result.payload, security)}
-                  </MetricCell>
-                );
-              })}
-            </div>
-          ))}
+                })}
+              </div>
+            );
+          })}
         </section>
         </div>
       )}

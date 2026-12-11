@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, ListPlus, LoaderCircle, MessagesSquare, RefreshCw, Sparkles } from "lucide-react";
+import { Bot, ListPlus, LoaderCircle, MessagesSquare, RefreshCw, Sparkles, Target } from "lucide-react";
+import { useCockpitAdd } from "../../components/CockpitAddButton";
+import { inferSecid } from "../../domain/securityIdentifiers";
 import { canOpenAgent, openAgentFor } from "../ai-agent/agentModel";
 import { aiErrorMessage, ratingTone } from "../strategy-selection/aiSelectionModel";
-import { AI_CUSTOM_MAX, mergeCustomStocks, profileFacts } from "./aiCustomModel";
+import { AI_CUSTOM_MAX, buildAiQuickPlanTarget, mergeCustomStocks, profileFacts } from "./aiCustomModel";
 import { AiDimBreakdown, AiFrameworkPicker, useAiFrameworks } from "./AiFrameworkParts";
 
 const stamp = (value: AiRanking) => `${value.model} · 数据日 ${value.asOfDate || "--"} · ${new Date(value.generatedAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}${value.cached ? " · 本机已保存" : ""}`;
@@ -27,6 +29,7 @@ export function AiStockReviewPanel({ security, context, agentContext }: {
   const adding = useRef(false);
   const [reload, setReload] = useState(0);
   const frameworks = useAiFrameworks(useCallback(() => setReload(value => value + 1), []));
+  const cockpit = useCockpitAdd(text => setNotice(text));
 
   useEffect(() => {
     const current = ++generation.current;
@@ -88,12 +91,29 @@ export function AiStockReviewPanel({ security, context, agentContext }: {
   const failed = (review?.models || []).filter(model => !model.ok);
 
   const canJumpAi = typeof window !== "undefined" && typeof window.__aStockOpenSettings === "function";
+  const canAddCockpit = /^\d{6}$/.test(security.code);
+  const isPlanned = canAddCockpit && cockpit.plannedCodes.has(security.code);
   return <section className="panel ai-stock-review" aria-label="AI 点评">
     <header className="ai-stock-review-head">
       <div><Bot size={18} /><span><b>AI 点评</b><small>{!configured ? "未配置模型：到「设置 → AI 助手」添加模型配置" : item ? "按日线体检数据和分析框架打分" : "按日线体检数据和分析框架打分点评；点一次调用一次模型，同一数据日的结果保存在本机"}</small></span></div>
       <div className="ai-selection-actions">
         {!configured && canJumpAi && <button type="button" className="secondary-btn" onClick={() => window.__aStockOpenSettings?.("ai")}>去配置 AI</button>}
         {frameworks.available && <AiFrameworkPicker inline catalog={frameworks.catalog} onChoose={id => void frameworks.choose(id)} disabled={busy} />}
+        {canAddCockpit && <button
+          type="button"
+          className={`secondary-btn${isPlanned ? " active" : ""}`}
+          title={isPlanned ? "已在今日驾驶舱，点击可调整买点与止损" : (item?.tradePlan?.stopPrice || profile?.riskReward?.stopPrice ? "按 AI 交易计划 / 赔率预填买点、止损与目标位加入今日驾驶舱" : "一键加入今日驾驶舱")}
+          onClick={() => cockpit.open(buildAiQuickPlanTarget({
+            code: security.code,
+            name: security.name,
+            secid: inferSecid(security.code),
+            referencePrice: profile?.latest ?? null,
+            asOf: review?.asOfDate,
+            ai: item,
+            profile,
+            source: "AI 点评"
+          }))}
+        ><Target size={15} />{isPlanned ? "已在驾驶舱" : "+加入驾驶舱"}</button>}
         {(api.mutateCustomList || (api.customList && api.saveCustomList)) && <button type="button" className="secondary-btn" onClick={() => void addToList()}><ListPlus size={15} />加入我的股票</button>}
         {api.agent && canOpenAgent() && <button type="button" className="secondary-btn" disabled={!configured} title="打开 AI 问股「专家圆桌会诊」，由五席专家从产业、财报估值、量价筹码、短线情绪、逆向排雷深度拆解"
           onClick={() => openAgentFor({ code: security.code, name: security.name, assetType: security.assetType }, "roundtable", agentContext)}><MessagesSquare size={15} />专家圆桌会诊</button>}
@@ -190,5 +210,6 @@ export function AiStockReviewPanel({ security, context, agentContext }: {
       </div>}
     </div>}
     {item && <p className="ai-selection-note">AI 只依据行情数据判断，可能出错，仅供参考，不构成投资建议；发给 AI 的只有代码、名称、行业、行情指标和公开的公司公告标题，不含持仓数量或成本。</p>}
+    {cockpit.modal}
   </section>;
 }

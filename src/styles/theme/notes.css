@@ -134,3 +134,9 @@
 .quick-note-pop textarea { width: 100%; min-height: 72px; resize: vertical; padding: var(--space-sm) var(--space-md); border: 1px solid var(--line-2); border-radius: var(--radius-md); background: var(--surface-2); color: var(--ink-1); font: inherit; font-size: var(--fs-sm); line-height: 1.6; }
 .quick-note-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fs-2xs); color: var(--ink-3); }
 .quick-note-foot .primary-btn { margin-left: auto; }
+
+.notes-quick-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.notes-quick-picks-label { font-size: var(--fs-2xs); color: var(--ink-3); margin-right: 2px; }
+.notes-quick-pill { height: 23px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: var(--radius-full); background: var(--surface-2); color: var(--ink-2); font: inherit; font-size: var(--fs-2xs); cursor: pointer; }
+.notes-quick-pill:hover, .notes-quick-pill.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.notes-badge.synced { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line-2); font-weight: 500; }

@@ -805,3 +805,53 @@ export function buildMarketPulse(review: unknown, today?: string): MarketPulse |
     risks
   };
 }
+
+export type SentinelRoleFilter = "all" | "signal" | "持仓" | "计划" | "做T" | "自选";
+
+export function isSentinelSignalActive(
+  row: UnifiedSentinelRow,
+  planStatus?: PlanReconciliationRow["status"]
+): boolean {
+  return (
+    row.monitorTone === "alert"
+    || row.tTone === "buy"
+    || row.tTone === "sell"
+    || planStatus === "stop-hit"
+    || planStatus === "target-hit"
+    || planStatus === "in-band"
+  );
+}
+
+export function filterSentinelRows(
+  rows: UnifiedSentinelRow[],
+  roleFilter: SentinelRoleFilter,
+  planStatusByCode?: ReadonlyMap<string, Pick<PlanReconciliationRow, "status">>
+): UnifiedSentinelRow[] {
+  if (roleFilter === "all") return rows;
+  if (roleFilter === "signal") {
+    return rows.filter(row => isSentinelSignalActive(row, planStatusByCode?.get(row.code)?.status));
+  }
+  return rows.filter(row => row.roles.includes(roleFilter));
+}
+
+export function summarizeSentinelRoleCounts(
+  rows: UnifiedSentinelRow[],
+  planStatusByCode?: ReadonlyMap<string, Pick<PlanReconciliationRow, "status">>
+): Record<SentinelRoleFilter, number> {
+  const counts: Record<SentinelRoleFilter, number> = {
+    all: rows.length,
+    signal: 0,
+    "持仓": 0,
+    "计划": 0,
+    "做T": 0,
+    "自选": 0
+  };
+  for (const row of rows) {
+    if (isSentinelSignalActive(row, planStatusByCode?.get(row.code)?.status)) counts.signal += 1;
+    if (row.roles.includes("持仓")) counts["持仓"] += 1;
+    if (row.roles.includes("计划")) counts["计划"] += 1;
+    if (row.roles.includes("做T")) counts["做T"] += 1;
+    if (row.roles.includes("自选")) counts["自选"] += 1;
+  }
+  return counts;
+}

@@ -47,14 +47,17 @@ import {
   buildPreopenAuctionRows,
   buildReconciliationNoteText,
   buildUnifiedSentinels,
+  filterSentinelRows,
   isQuoteFromPriorSession,
   reconcilePlansAfterClose,
   resolveDefaultCockpitMode,
+  summarizeSentinelRoleCounts,
   type CockpitQuote,
   type CockpitSessionMode,
   type MarketPulse,
   type MorningPriorityItem,
-  type PlanReconciliationRow
+  type PlanReconciliationRow,
+  type SentinelRoleFilter
 } from "./cockpitModel";
 import MarketPulseCard from "./MarketPulseCard";
 import IndexBoard from "./IndexBoard";
@@ -164,7 +167,7 @@ export interface TodayCockpitProps {
   privacyMask?: boolean;
   onShowToast?: ((msg: string) => void) | undefined;
   onToggleDefaultView: (enabled: boolean) => void;
-  onOpenStock: (security: Security, originLabel?: string) => void;
+  onOpenStock: (security: Security, originLabel?: string, queue?: Security[]) => void;
   onNavigate: (view: WorkspaceView) => void;
   onOpenSettings?: ((category?: string) => void) | undefined;
 }
@@ -403,6 +406,11 @@ export default function TodayCockpitView({
   const pulseLastTryRef = useRef(0);
   const [hasIndexBoard, setHasIndexBoard] = useState(false);
   const [marketSyncNonce, setMarketSyncNonce] = useState(0);
+  const [deskFocus, setDeskFocus] = useState<"all" | "mine" | "market">("all");
+  const [sentinelRoleFilter, setSentinelRoleFilter] = useState<SentinelRoleFilter>("all");
+  const [showAllSentinels, setShowAllSentinels] = useState(false);
+  const [showAllPreopenHoldings, setShowAllPreopenHoldings] = useState(false);
+  const [showAllPreopenAuction, setShowAllPreopenAuction] = useState(false);
 
   const activePlans = useMemo(() => plans.filter(item => !item.archivedAt), [plans]);
   const planByCode = useMemo(() => new Map(activePlans.map(plan => [plan.candidate.security.code, plan])), [activePlans]);
@@ -809,11 +817,23 @@ export default function TodayCockpitView({
   const handlePulseRetry = useCallback(() => { void cockpitCallbacksRef.current.loadMarketPulse(true); }, []);
   const handleOpenReview = useCallback(() => cockpitCallbacksRef.current.onNavigate("review"), []);
   const handleAskAiMarket = useCallback(() => { void openAgentForMarket(); }, []);
-  const handleStableOpenStock = useCallback((security: Security, originLabel?: string) =>
-    cockpitCallbacksRef.current.onOpenStock(security, originLabel), []);
+  const handleStableOpenStock = useCallback((security: Security, originLabel?: string, queue?: Security[]) =>
+    cockpitCallbacksRef.current.onOpenStock(security, originLabel, queue), []);
   const handleStableNavigate = useCallback((next: WorkspaceView) =>
     cockpitCallbacksRef.current.onNavigate(next), []);
   const handleAddToPlan = useCallback((target: QuickPlanTarget) => setAdjustTarget(target), []);
+
+  const jumpToCockpitSection = useCallback((sectionId: string, requiredView: "mine" | "market") => {
+    setDeskFocus(curr => {
+      if (curr === "all" || curr === requiredView) return curr;
+      return "all";
+    });
+    if (typeof window !== "undefined") {
+      window.requestAnimationFrame(() => {
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
+  }, []);
 
   useEffect(() => {
     void loadMarketPulse(false);
@@ -1019,6 +1039,41 @@ export default function TodayCockpitView({
     [planReconciliation]
   );
 
+  const sentinelRoleCounts = useMemo(
+    () => summarizeSentinelRoleCounts(sentinels, planStatusByCode),
+    [sentinels, planStatusByCode]
+  );
+  const filteredSentinels = useMemo(
+    () => filterSentinelRows(sentinels, sentinelRoleFilter, planStatusByCode),
+    [sentinels, sentinelRoleFilter, planStatusByCode]
+  );
+  const visibleSentinels = showAllSentinels ? filteredSentinels : filteredSentinels.slice(0, 18);
+  const visibleHoldingLiveRows = showAllPreopenHoldings ? holdingLiveRows : holdingLiveRows.slice(0, 6);
+
+  const sentinelQueue = useMemo<Security[]>(
+    () => filteredSentinels.map(row => ({ code: row.code, name: row.name, secid: row.secid, assetType: inferAssetType(row.code) })),
+    [filteredSentinels]
+  );
+  const holdingLiveQueue = useMemo<Security[]>(
+    () => holdingLiveRows.map(({ holding }) => ({ code: holding.code, name: holding.name, secid: holding.secid || inferSecid(holding.code), assetType: inferAssetType(holding.code) })),
+    [holdingLiveRows]
+  );
+  const reconcileQueue = useMemo<Security[]>(
+    () => planReconciliation.map(item => {
+      const sec = item.plan.candidate.security;
+      return { code: sec.code, name: sec.name, secid: sec.secid, assetType: sec.assetType || inferAssetType(sec.code) };
+    }),
+    [planReconciliation]
+  );
+  const limitUpRibbonQueue = useMemo<Security[]>(
+    () => (limitUpRibbon ? limitUpRibbon.leaders.map(item => ({ code: item.code, name: item.name, secid: item.secid, assetType: inferAssetType(item.code) })) : []),
+    [limitUpRibbon]
+  );
+  const tQueue = useMemo<Security[]>(
+    () => tAssistant.store.items.map(item => ({ code: item.code, name: item.name, secid: item.secid || inferSecid(item.code), assetType: inferAssetType(item.code) })),
+    [tAssistant.store.items]
+  );
+
   const todayTradesByCode = tAssistant.store.trades[todayDate] || {};
   const todayTradeSummary = useMemo(() => {
     let count = 0;
@@ -1053,6 +1108,11 @@ export default function TodayCockpitView({
             todayDate
           }),
     [mode, holdings, activePlans, stockMonitors.configs, mergedQuotes, todayDate]
+  );
+  const visiblePreopenRows = showAllPreopenAuction ? preopenRows : preopenRows.slice(0, 10);
+  const preopenQueue = useMemo<Security[]>(
+    () => preopenRows.map(row => ({ code: row.code, name: row.name, secid: row.secid, assetType: inferAssetType(row.code) })),
+    [preopenRows]
   );
 
   const morningPriorities = useMemo(
@@ -1384,56 +1444,67 @@ export default function TodayCockpitView({
                 </div>
               </div>
             ) : (
-              <ul className="cockpit-compact-list">
-                {holdingLiveRows.slice(0, 6).map(({ holding, latest, changePct, pnlPct, hasMonitor, triggered }) => (
-                  <li key={holding.code} className="cockpit-note-item cockpit-note-action-row">
-                    <div className="cockpit-holding-live-main">
-                      <button
-                        type="button"
-                        className="link-btn"
-                        onClick={() => onOpenStock({ code: holding.code, name: holding.name, secid: holding.secid, assetType: inferAssetType(holding.code) }, "返回今日驾驶舱")}
-                      >
-                        <b>{holding.name}</b> <small>{holding.code}</small>
-                      </button>
-                      <span className={changePct === null ? "cockpit-muted" : changePct >= 0 ? "tone-up" : "tone-down"}>
-                        {latest !== null ? latest.toFixed(2) : "--"}{changePct !== null ? ` (${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}%)` : ""}
+              <>
+                <ul className="cockpit-compact-list">
+                  {visibleHoldingLiveRows.map(({ holding, latest, changePct, pnlPct, hasMonitor, triggered }) => (
+                    <li key={holding.code} className="cockpit-note-item cockpit-note-action-row">
+                      <div className="cockpit-holding-live-main">
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => onOpenStock({ code: holding.code, name: holding.name, secid: holding.secid, assetType: inferAssetType(holding.code) }, "返回今日驾驶舱", holdingLiveQueue)}
+                        >
+                          <b>{holding.name}</b> <small>{holding.code}</small>
+                        </button>
+                        <span className={changePct === null ? "cockpit-muted" : changePct >= 0 ? "tone-up" : "tone-down"}>
+                          {latest !== null ? latest.toFixed(2) : "--"}{changePct !== null ? ` (${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}%)` : ""}
+                        </span>
+                        {pnlPct !== null && (
+                          <small className={pnlPct >= 0 ? "tone-up" : "tone-down"}>
+                            浮盈亏 {pnlPct >= 0 ? "+" : ""}{pnlPct.toFixed(1)}%
+                          </small>
+                        )}
+                        {triggered ? (
+                          <span className="cockpit-chip danger">预警触发</span>
+                        ) : hasMonitor ? (
+                          <span className="cockpit-chip good">盯盘中</span>
+                        ) : (
+                          <span className="cockpit-chip muted">未设止损</span>
+                        )}
+                      </div>
+                      <span className="cockpit-plan-actions">
+                        {!hasMonitor && stockMonitors.save && (
+                          <button
+                            type="button"
+                            className="table-action"
+                            onClick={() => enableQuickStopLoss(holding.code, holding.name, holding.costPrice)}
+                          >
+                            -5% 止损
+                          </button>
+                        )}
+                        {canOpenAgent() && (
+                          <button
+                            type="button"
+                            className="table-action"
+                            onClick={() => askAiForStock(holding.code, holding.name)}
+                          >
+                            <MessagesSquare size={11} />问AI
+                          </button>
+                        )}
                       </span>
-                      {pnlPct !== null && (
-                        <small className={pnlPct >= 0 ? "tone-up" : "tone-down"}>
-                          浮盈亏 {pnlPct >= 0 ? "+" : ""}{pnlPct.toFixed(1)}%
-                        </small>
-                      )}
-                      {triggered ? (
-                        <span className="cockpit-chip danger">预警触发</span>
-                      ) : hasMonitor ? (
-                        <span className="cockpit-chip good">盯盘中</span>
-                      ) : (
-                        <span className="cockpit-chip muted">未设止损</span>
-                      )}
-                    </div>
-                    <span className="cockpit-plan-actions">
-                      {!hasMonitor && stockMonitors.save && (
-                        <button
-                          type="button"
-                          className="table-action"
-                          onClick={() => enableQuickStopLoss(holding.code, holding.name, holding.costPrice)}
-                        >
-                          -5% 止损
-                        </button>
-                      )}
-                      {canOpenAgent() && (
-                        <button
-                          type="button"
-                          className="table-action"
-                          onClick={() => askAiForStock(holding.code, holding.name)}
-                        >
-                          <MessagesSquare size={11} />问AI
-                        </button>
-                      )}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+                    </li>
+                  ))}
+                </ul>
+                {holdingLiveRows.length > 6 && (
+                  <button
+                    type="button"
+                    className="link-btn cockpit-expand-more-btn"
+                    onClick={() => setShowAllPreopenHoldings(v => !v)}
+                  >
+                    {showAllPreopenHoldings ? "收起为前 6 只持仓" : `展开全部 ${holdingLiveRows.length} 只实盘持仓`}
+                  </button>
+                )}
+              </>
             )}
           </section>
 
@@ -1457,7 +1528,7 @@ export default function TodayCockpitView({
                           <button
                             type="button"
                             className="cockpit-link-row"
-                            onClick={() => onOpenStock({ code: item.code, name: item.name, secid: item.secid, assetType: inferAssetType(item.code) }, "返回今日驾驶舱")}
+                            onClick={() => onOpenStock({ code: item.code, name: item.name, secid: item.secid, assetType: inferAssetType(item.code) }, "返回今日驾驶舱", tQueue)}
                           >
                             <span><b>{item.name}</b> <small>{item.code}</small></span>
                             <span>
@@ -1527,13 +1598,13 @@ export default function TodayCockpitView({
                     </tr>
                   </thead>
                   <tbody>
-                    {preopenRows.slice(0, 10).map(row => (
+                    {visiblePreopenRows.map(row => (
                       <tr key={row.code} className={row.gapTone === "stop-hit" ? "cockpit-row-danger" : undefined}>
                         <td>
                           <button
                             type="button"
                             className="link-btn"
-                            onClick={() => onOpenStock({ code: row.code, name: row.name, secid: row.secid, assetType: inferAssetType(row.code) }, "返回今日驾驶舱")}
+                            onClick={() => onOpenStock({ code: row.code, name: row.name, secid: row.secid, assetType: inferAssetType(row.code) }, "返回今日驾驶舱", preopenQueue)}
                           >
                             <b>{row.name}</b> <small>{row.code}</small>
                           </button>{" "}
@@ -1567,7 +1638,7 @@ export default function TodayCockpitView({
                             <button
                               type="button"
                               className="link-btn"
-                              onClick={() => onOpenStock({ code: row.code, name: row.name, secid: row.secid, assetType: inferAssetType(row.code) }, "返回今日驾驶舱")}
+                              onClick={() => onOpenStock({ code: row.code, name: row.name, secid: row.secid, assetType: inferAssetType(row.code) }, "返回今日驾驶舱", preopenQueue)}
                             >
                               看图
                             </button>
@@ -1578,6 +1649,15 @@ export default function TodayCockpitView({
                     ))}
                   </tbody>
                 </table>
+                {preopenRows.length > 10 && (
+                  <button
+                    type="button"
+                    className="link-btn cockpit-expand-more-btn"
+                    onClick={() => setShowAllPreopenAuction(v => !v)}
+                  >
+                    {showAllPreopenAuction ? "收起为前 10 只" : `展开全部 ${preopenRows.length} 只持仓与计划竞价`}
+                  </button>
+                )}
               </div>
             )}
           </section>
@@ -1593,8 +1673,39 @@ export default function TodayCockpitView({
               <div><Activity size={16} /><h3>实盘实时哨兵（持仓 · 观察 · 做T · 盯盘）</h3></div>
               <small className="cockpit-muted">按风险/信号优先级自动排序，点击标名进入个股工作台</small>
             </header>
+            {sentinels.length > 0 && (
+              <div className="cockpit-sentinel-filters" role="group" aria-label="哨兵身份与信号筛选">
+                {([
+                  ["all", "全部", sentinelRoleCounts.all],
+                  ["signal", "有信号", sentinelRoleCounts.signal],
+                  ["持仓", "持仓", sentinelRoleCounts["持仓"]],
+                  ["计划", "观察计划", sentinelRoleCounts["计划"]],
+                  ["做T", "做T", sentinelRoleCounts["做T"]],
+                  ["自选", "自选", sentinelRoleCounts["自选"]]
+                ] as const).map(([roleId, label, count]) => (
+                  <button
+                    key={roleId}
+                    type="button"
+                    aria-pressed={sentinelRoleFilter === roleId}
+                    className={`table-action${sentinelRoleFilter === roleId ? " active" : ""}`}
+                    onClick={() => {
+                      setSentinelRoleFilter(roleId);
+                      setShowAllSentinels(false);
+                    }}
+                  >
+                    {label}
+                    <small>{count}</small>
+                  </button>
+                ))}
+              </div>
+            )}
             {sentinels.length === 0 ? (
               <div className="cockpit-empty"><p>暂未添加实盘持仓、自选、观察股或做T标的。点右上「添加观察股」或前往选股页加入。</p></div>
+            ) : filteredSentinels.length === 0 ? (
+              <div className="cockpit-empty">
+                <p>当前筛选分类下暂无标的。</p>
+                <button type="button" className="table-action" onClick={() => setSentinelRoleFilter("all")}>显示全部 ({sentinels.length})</button>
+              </div>
             ) : (
               <div className="cockpit-table-wrap">
                 <table className="cockpit-table">
@@ -1609,7 +1720,7 @@ export default function TodayCockpitView({
                     </tr>
                   </thead>
                   <tbody>
-                    {sentinels.slice(0, 18).map(row => {
+                    {visibleSentinels.map(row => {
                       const hasPlan = planByCode.has(row.code);
                       const holding = holdingsByCode.get(row.code);
                       const hasMonitor = Boolean(stockMonitors.configs[row.code]?.enabled);
@@ -1619,7 +1730,7 @@ export default function TodayCockpitView({
                             <button
                               type="button"
                               className="link-btn"
-                              onClick={() => onOpenStock({ code: row.code, name: row.name, secid: row.secid, assetType: inferAssetType(row.code) }, "返回今日驾驶舱")}
+                              onClick={() => onOpenStock({ code: row.code, name: row.name, secid: row.secid, assetType: inferAssetType(row.code) }, "返回今日驾驶舱", sentinelQueue)}
                             >
                               <b>{row.name}</b> <small>{row.code}</small>
                             </button>
@@ -1704,6 +1815,15 @@ export default function TodayCockpitView({
                     })}
                   </tbody>
                 </table>
+                {filteredSentinels.length > 18 && (
+                  <button
+                    type="button"
+                    className="link-btn cockpit-expand-more-btn"
+                    onClick={() => setShowAllSentinels(v => !v)}
+                  >
+                    {showAllSentinels ? "收起为前 18 只" : `展开全部 ${filteredSentinels.length} 只哨兵标的`}
+                  </button>
+                )}
               </div>
             )}
           </section>
@@ -1816,7 +1936,7 @@ export default function TodayCockpitView({
                             <button
                               type="button"
                               className="link-btn"
-                              onClick={() => onOpenStock({ code: sec.code, name: sec.name, secid: sec.secid, assetType: sec.assetType || inferAssetType(sec.code) }, "返回今日驾驶舱")}
+                              onClick={() => onOpenStock({ code: sec.code, name: sec.name, secid: sec.secid, assetType: sec.assetType || inferAssetType(sec.code) }, "返回今日驾驶舱", reconcileQueue)}
                             >
                               <b>{sec.name}</b> <small>{sec.code}</small>
                             </button>
@@ -2208,97 +2328,141 @@ export default function TodayCockpitView({
         onHasBoardChange={setHasIndexBoard}
       />
 
-      {showPersonalDeskFirst && personalDeskSection}
+      <nav className="panel cockpit-focus-bar" aria-label="驾驶舱焦点与区块快跳">
+        <div className="cockpit-focus-modes" role="group" aria-label="驾驶舱视图聚焦">
+          {([
+            ["all", "全部视图"],
+            ["mine", "专注我的股"],
+            ["market", "全市场盘面"]
+          ] as const).map(([focusId, label]) => (
+            <button
+              key={focusId}
+              type="button"
+              aria-pressed={deskFocus === focusId}
+              className={`table-action${deskFocus === focusId ? " active" : ""}`}
+              onClick={() => setDeskFocus(focusId)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="cockpit-focus-jumps" role="group" aria-label="快速跳到驾驶舱分区">
+          <span className="cockpit-focus-jumps-label">直达</span>
+          <button type="button" className="link-btn" onClick={() => jumpToCockpitSection("cockpit-sec-personal", "mine")}>我的盯盘台</button>
+          <button type="button" className="link-btn" onClick={() => jumpToCockpitSection("cockpit-sec-boards", "market")}>板块/排行</button>
+          <button type="button" className="link-btn" onClick={() => jumpToCockpitSection("cockpit-sec-fundflow", "market")}>资金流向</button>
+          <button type="button" className="link-btn" onClick={() => jumpToCockpitSection("cockpit-sec-pulse", "market")}>今日大盘</button>
+          <button type="button" className="link-btn" onClick={() => jumpToCockpitSection("cockpit-sec-anomaly", "market")}>异动雷达</button>
+          <button type="button" className="link-btn" onClick={() => jumpToCockpitSection("cockpit-sec-heat", "market")}>温度/热榜</button>
+        </div>
+      </nav>
 
-      <div className="cockpit-market-split">
-        <HotSectorBoardCard
-          live={live}
-          syncNonce={marketSyncNonce}
-          onOpenStock={handleStableOpenStock}
-          onNavigate={handleStableNavigate}
-        />
-        <StockLeaderboardCard
-          live={live}
-          syncNonce={marketSyncNonce}
-          holdingCodes={holdingCodeSet}
-          onOpenStock={handleStableOpenStock}
-          onAddToPlan={handleAddToPlan}
-          onNavigate={handleStableNavigate}
-        />
-      </div>
-
-      <MarketFundFlowCard
-        live={live}
-        syncNonce={marketSyncNonce}
-        holdingCodes={holdingCodeSet}
-        onOpenStock={handleStableOpenStock}
-        onAddToPlan={handleAddToPlan}
-        onNavigate={handleStableNavigate}
-      />
-
-      <section className={`panel cockpit-pulse${hasIndexBoard ? " is-compact" : ""}`} aria-label="今日大盘">
-        <MarketPulseCard
-          showIndices={!hasIndexBoard}
-          compact={hasIndexBoard}
-          pulse={marketPulse}
-          state={pulseState}
-          onRetry={handlePulseRetry}
-          onOpenReview={handleOpenReview}
-          onAskAi={canOpenAgent() ? handleAskAiMarket : undefined}
-        />
-      </section>
-
-      {limitUpRibbon && (
-        <section className="panel cockpit-limitup-ribbon" aria-label="实时涨停热度">
-          <div className="cockpit-limitup-head">
-            <span className="cockpit-limitup-title">
-              <Flame size={14} />
-              <b>实时涨停</b>
-              <em>{limitUpRibbon.total} 家</em>
-            </span>
-            <span className="cockpit-chip muted">最高 {limitUpRibbon.maxBoards} 连板</span>
-          </div>
-          <div className="cockpit-limitup-leaders">
-            {limitUpRibbon.leaders.map(item => (
-              <button
-                key={item.code}
-                type="button"
-                className="cockpit-limitup-chip"
-                title={[item.code, item.firstSealTime ? `首封 ${item.firstSealTime}` : "", item.reason].filter(Boolean).join(" · ")}
-                onClick={() => onOpenStock({ code: item.code, name: item.name, secid: item.secid, assetType: inferAssetType(item.code) }, "返回今日驾驶舱")}
-              >
-                <b>{item.name}</b>
-                <small>{item.boards > 1 ? `${item.boards}板` : item.firstSealTime ? item.firstSealTime.slice(0, 5) : "首板"}</small>
-              </button>
-            ))}
-          </div>
-          <button type="button" className="link-btn cockpit-limitup-more" onClick={() => onNavigate("dashboard")}>
-            全部涨停 <ArrowUpRight size={13} />
-          </button>
-        </section>
+      {deskFocus !== "market" && showPersonalDeskFirst && (
+        <div id="cockpit-sec-personal" className="cockpit-personal-anchor">
+          {personalDeskSection}
+        </div>
       )}
 
-      <MarketAnomalyRadar
-        live={live}
-        holdingCodes={holdingCodeSet}
-        favoriteCodes={favoriteCodeSet}
-        planCodes={planCodeSet}
-        onOpenStock={handleStableOpenStock}
-        onAddToPlan={handleAddToPlan}
-      />
+      {deskFocus !== "mine" && (
+        <>
+          <div id="cockpit-sec-boards" className="cockpit-market-split">
+            <HotSectorBoardCard
+              live={live}
+              syncNonce={marketSyncNonce}
+              onOpenStock={handleStableOpenStock}
+              onNavigate={handleStableNavigate}
+            />
+            <StockLeaderboardCard
+              live={live}
+              syncNonce={marketSyncNonce}
+              holdingCodes={holdingCodeSet}
+              onOpenStock={handleStableOpenStock}
+              onAddToPlan={handleAddToPlan}
+              onNavigate={handleStableNavigate}
+            />
+          </div>
 
-      <div className="cockpit-heat-grid">
-        <MarketBreadthCard live={live} />
-        <HotStocksCard
-          live={live}
-          holdingCodes={holdingCodeSet}
-          onOpenStock={handleStableOpenStock}
-          onAddToPlan={handleAddToPlan}
-        />
-      </div>
+          <div id="cockpit-sec-fundflow" className="cockpit-section-anchor">
+            <MarketFundFlowCard
+              live={live}
+              syncNonce={marketSyncNonce}
+              holdingCodes={holdingCodeSet}
+              onOpenStock={handleStableOpenStock}
+              onAddToPlan={handleAddToPlan}
+              onNavigate={handleStableNavigate}
+            />
+          </div>
 
+          <section id="cockpit-sec-pulse" className={`panel cockpit-pulse${hasIndexBoard ? " is-compact" : ""}`} aria-label="今日大盘">
+            <MarketPulseCard
+              showIndices={!hasIndexBoard}
+              compact={hasIndexBoard}
+              pulse={marketPulse}
+              state={pulseState}
+              onRetry={handlePulseRetry}
+              onOpenReview={handleOpenReview}
+              onAskAi={canOpenAgent() ? handleAskAiMarket : undefined}
+            />
+          </section>
 
-      {!showPersonalDeskFirst && personalDeskSection}
+          {limitUpRibbon && (
+            <section className="panel cockpit-limitup-ribbon" aria-label="实时涨停热度">
+              <div className="cockpit-limitup-head">
+                <span className="cockpit-limitup-title">
+                  <Flame size={14} />
+                  <b>实时涨停</b>
+                  <em>{limitUpRibbon.total} 家</em>
+                </span>
+                <span className="cockpit-chip muted">最高 {limitUpRibbon.maxBoards} 连板</span>
+              </div>
+              <div className="cockpit-limitup-leaders">
+                {limitUpRibbon.leaders.map(item => (
+                  <button
+                    key={item.code}
+                    type="button"
+                    className="cockpit-limitup-chip"
+                    title={[item.code, item.firstSealTime ? `首封 ${item.firstSealTime}` : "", item.reason].filter(Boolean).join(" · ")}
+                    onClick={() => onOpenStock({ code: item.code, name: item.name, secid: item.secid, assetType: inferAssetType(item.code) }, "返回今日驾驶舱", limitUpRibbonQueue)}
+                  >
+                    <b>{item.name}</b>
+                    <small>{item.boards > 1 ? `${item.boards}板` : item.firstSealTime ? item.firstSealTime.slice(0, 5) : "首板"}</small>
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="link-btn cockpit-limitup-more" onClick={() => onNavigate("dashboard")}>
+                全部涨停 <ArrowUpRight size={13} />
+              </button>
+            </section>
+          )}
+
+          <div id="cockpit-sec-anomaly" className="cockpit-section-anchor">
+            <MarketAnomalyRadar
+              live={live}
+              holdingCodes={holdingCodeSet}
+              favoriteCodes={favoriteCodeSet}
+              planCodes={planCodeSet}
+              onOpenStock={handleStableOpenStock}
+              onAddToPlan={handleAddToPlan}
+            />
+          </div>
+
+          <div id="cockpit-sec-heat" className="cockpit-heat-grid">
+            <MarketBreadthCard live={live} />
+            <HotStocksCard
+              live={live}
+              holdingCodes={holdingCodeSet}
+              onOpenStock={handleStableOpenStock}
+              onAddToPlan={handleAddToPlan}
+            />
+          </div>
+        </>
+      )}
+
+      {deskFocus !== "market" && !showPersonalDeskFirst && (
+        <div id="cockpit-sec-personal" className="cockpit-personal-anchor">
+          {personalDeskSection}
+        </div>
+      )}
       <QuickPlanModal
         target={adjustTarget}
         onClose={() => setAdjustTarget(null)}

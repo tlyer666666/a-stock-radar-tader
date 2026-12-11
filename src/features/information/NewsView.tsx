@@ -115,6 +115,7 @@ export function NewsView({
   const [onlyFavorites, setOnlyFavoritesState] = useState(() => rememberedNewsFilters.onlyFavorites);
   const [query, setQueryState] = useState(() => rememberedNewsFilters.query);
   const [direction, setDirectionState] = useState(() => rememberedNewsFilters.direction);
+  const [highImpactOnly, setHighImpactOnly] = useState(false);
   const [importance, setImportance] = useState("all");
   const [eventType, setEventType] = useState("all");
   const setScope = (value: string) => { rememberedNewsFilters.scope = value; rememberedNewsFilters.onlyFavorites = false; setOnlyFavoritesState(false); setScopeState(value); };
@@ -283,6 +284,10 @@ export function NewsView({
     return (feed.items || []).filter((item) => {
       if (contentType !== "all" && item.type !== contentType) return false;
       if (direction !== "all" && item.direction !== direction) return false;
+      if (!announcementOnly && highImpactOnly) {
+        const isHighImpact = Number(item.importanceScore || 0) >= 75 || Number(item.riskSeverity || 0) >= 1 || item.direction === "negative";
+        if (!isHighImpact) return false;
+      }
       if (announcementOnly && eventType !== "all" && item.eventType !== eventType) return false;
       if (announcementOnly && importance !== "all") {
         const matchesImportance =
@@ -302,7 +307,7 @@ export function NewsView({
       ].join(" ").toLowerCase();
       return text.includes(trimmedQuery);
     });
-  }, [feed.items, contentType, query, direction, announcementOnly, eventType, importance]);
+  }, [feed.items, contentType, query, direction, highImpactOnly, announcementOnly, eventType, importance]);
   const sourceStatus = announcementOnly
     ? (feed.sourceStatus || []).filter((source) => ["announcement", "ths"].includes(source.id))
     : contentType === "flash"
@@ -367,6 +372,58 @@ export function NewsView({
     minutes < 1 ? "刚刚" :
       minutes < 60 ? `${minutes}分钟前` :
         minutes < 1440 ? `${Math.floor(minutes / 60)}小时前` : `${Math.floor(minutes / 1440)}天前`;
+  const openNewsAgent = (item: NewsFeedItem) => {
+    const firstStock = item.relatedStocks?.[0];
+    const firstSector = item.relatedSectors?.[0];
+    if (firstStock && /^\d{6}$/.test(String(firstStock.code || ""))) {
+      openAgentFor(
+        { code: firstStock.code, name: firstStock.name || firstStock.code, assetType: firstStock.assetType },
+        "news",
+        {
+          origin: "news",
+          newsTitle: String(item.title || "").slice(0, 80),
+          ...(item.summary ? { newsSummary: String(item.summary).slice(0, 120) } : {}),
+          ...(item.direction ? { newsDirection: item.direction } : {})
+        }
+      );
+    } else if (firstSector) {
+      openAgentForSector(firstSector, "sector_view");
+    } else {
+      openAgentForMarket("market");
+    }
+  };
+  const renderImpactBox = (id: string) => {
+    const impact = impactById[id];
+    if (!impact) return null;
+    const d = impact.data;
+    return (
+      <div className="news-ai-impact-box" role="region" aria-label="AI 影响拆解">
+        {impact.loading && <p className="news-ai-muted">正在结合持仓、自选与当前板块强度拆解传导链…</p>}
+        {impact.error && <p className="news-ai-error">{impact.error}</p>}
+        {d && (
+          <>
+            <div className="news-ai-head">
+              <strong>{d.headline}</strong>
+              <span>影响 {d.impactLevel} · {d.direction}{d.model ? ` · ${d.model}` : ""}</span>
+            </div>
+            {(d.supplyChain.upstream.length > 0 || d.supplyChain.peers.length > 0 || d.supplyChain.downstream.length > 0) && (
+              <div className="news-ai-chains">
+                {d.supplyChain.upstream.length > 0 && <span><b>上游</b>：{d.supplyChain.upstream.join("、")}</span>}
+                {d.supplyChain.peers.length > 0 && <span><b>同业</b>：{d.supplyChain.peers.join("、")}</span>}
+                {d.supplyChain.downstream.length > 0 && <span><b>下游</b>：{d.supplyChain.downstream.join("、")}</span>}
+              </div>
+            )}
+            {d.portfolioExposure.length > 0 && (
+              <p className="news-ai-row"><b>持仓/自选传导</b>：{d.portfolioExposure.join("；")}</p>
+            )}
+            {d.actionWatch.length > 0 && (
+              <p className="news-ai-row"><b>盘面验证锚点</b>：{d.actionWatch.join("；")}</p>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="information-workspace">
@@ -435,6 +492,16 @@ export function NewsView({
               { id: "neutral", label: "中性" }
             ].map((item) => <button key={item.id} className={direction === item.id ? "active" : ""} onClick={() => setDirection(item.id)}>{item.label}</button>)}
           </div>
+          {!announcementOnly && <div><Gauge size={15} />
+            <button
+              type="button"
+              className={highImpactOnly ? "active" : ""}
+              aria-pressed={highImpactOnly}
+              onClick={() => setHighImpactOnly(prev => !prev)}
+            >
+              仅看重磅与风险
+            </button>
+          </div>}
           {announcementOnly && <div><Gauge size={15} />
             {[
               { id: "all", label: "全部重要性" },
@@ -542,6 +609,35 @@ export function NewsView({
                       ))}
                     </div>
                   )}
+                  <div className="news-pinned-actions">
+                    <button type="button" className="news-ai-btn" disabled={Boolean(impactById[item.id]?.loading)} onClick={() => void analyzeImpact(item)}>
+                      <Sparkles size={12} />
+                      {impactById[item.id]?.loading ? "拆解中…" : impactById[item.id]?.data ? "收起拆解" : "AI 拆解"}
+                    </button>
+                    {canOpenAgent() && (
+                      <button
+                        type="button"
+                        className="news-ai-btn"
+                        title="带此条快讯/公告上下文进入 AI 问股深入追问"
+                        onClick={() => openNewsAgent(item)}
+                      >
+                        <MessagesSquare size={12} />问AI
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="news-ai-btn"
+                      disabled={!item.sourceUrl?.trim()}
+                      onClick={() => {
+                        const url = item.sourceUrl?.trim();
+                        if (!url) return;
+                        void Promise.resolve(window.stockApi?.openExternal?.(url)).catch(() => {});
+                      }}
+                    >
+                      查看原文 <ExternalLink size={12} />
+                    </button>
+                  </div>
+                  {renderImpactBox(item.id)}
                 </article>
                 );
               })}
@@ -588,7 +684,17 @@ export function NewsView({
                   <span className={item.marketConfirmed ? "confirmed" : "pending"}>行情确认 <b>{item.marketConfirmation}</b></span>
                 </div>
                 <div className="news-relations">
-                  {(item.relatedSectors || []).map((sector: string) => <span key={sector}>板块 · {sector}</span>)}
+                  {(item.relatedSectors || []).map((sector: string) => (
+                    <button
+                      type="button"
+                      key={sector}
+                      className={`news-sector-chip${query.trim() === sector ? " active" : ""}`}
+                      title={`点击按板块「${sector}」过滤资讯`}
+                      onClick={() => setQuery(query.trim() === sector ? "" : sector)}
+                    >
+                      板块 · {sector}
+                    </button>
+                  ))}
                   {(item.relatedStocks || []).slice(0, 8).map((stock) => (
                     <Fragment key={`${item.id}-${stock.code}`}>
                       <button onClick={() => onOpenStock(stock)}>
@@ -612,26 +718,7 @@ export function NewsView({
                         type="button"
                         className="news-ai-btn"
                         title="带此条快讯/公告上下文进入 AI 问股深入追问"
-                        onClick={() => {
-                          const firstStock = item.relatedStocks?.[0];
-                          const firstSector = item.relatedSectors?.[0];
-                          if (firstStock && /^\d{6}$/.test(String(firstStock.code || ""))) {
-                            openAgentFor(
-                              { code: firstStock.code, name: firstStock.name || firstStock.code, assetType: firstStock.assetType },
-                              "news",
-                              {
-                                origin: "news",
-                                newsTitle: String(item.title || "").slice(0, 80),
-                                ...(item.summary ? { newsSummary: String(item.summary).slice(0, 120) } : {}),
-                                ...(item.direction ? { newsDirection: item.direction } : {})
-                              }
-                            );
-                          } else if (firstSector) {
-                            openAgentForSector(firstSector, "sector_view");
-                          } else {
-                            openAgentForMarket("market");
-                          }
-                        }}
+                        onClick={() => openNewsAgent(item)}
                       >
                         <MessagesSquare size={13} />问AI
                       </button>
@@ -647,38 +734,7 @@ export function NewsView({
                     >查看原文 <ExternalLink size={14} /></button>
                   </div>
                 </div>
-                {(() => {
-                  const impact = impactById[item.id];
-                  if (!impact) return null;
-                  const d = impact.data;
-                  return (
-                    <div className="news-ai-impact-box" role="region" aria-label="AI 影响拆解">
-                      {impact.loading && <p className="news-ai-muted">正在结合持仓、自选与当前板块强度拆解传导链…</p>}
-                      {impact.error && <p className="news-ai-error">{impact.error}</p>}
-                      {d && (
-                        <>
-                          <div className="news-ai-head">
-                            <strong>{d.headline}</strong>
-                            <span>影响 {d.impactLevel} · {d.direction}{d.model ? ` · ${d.model}` : ""}</span>
-                          </div>
-                          {(d.supplyChain.upstream.length > 0 || d.supplyChain.peers.length > 0 || d.supplyChain.downstream.length > 0) && (
-                            <div className="news-ai-chains">
-                              {d.supplyChain.upstream.length > 0 && <span><b>上游</b>：{d.supplyChain.upstream.join("、")}</span>}
-                              {d.supplyChain.peers.length > 0 && <span><b>同业</b>：{d.supplyChain.peers.join("、")}</span>}
-                              {d.supplyChain.downstream.length > 0 && <span><b>下游</b>：{d.supplyChain.downstream.join("、")}</span>}
-                            </div>
-                          )}
-                          {d.portfolioExposure.length > 0 && (
-                            <p className="news-ai-row"><b>持仓/自选传导</b>：{d.portfolioExposure.join("；")}</p>
-                          )}
-                          {d.actionWatch.length > 0 && (
-                            <p className="news-ai-row"><b>盘面验证锚点</b>：{d.actionWatch.join("；")}</p>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  );
-                })()}
+                {renderImpactBox(item.id)}
               </div>
             </article>
             );

@@ -29,6 +29,30 @@ const readLocalNotes = (): Note[] => {
 
 import { inferSecid } from "../../domain/securityIdentifiers";
 import CockpitAddButton, { useCockpitAdd } from "../../components/CockpitAddButton";
+import { readTrendPlans, TREND_PLAN_STORAGE_KEY } from "../../trendWorkspace";
+
+type QuickFocusTarget = {
+  kind: "holding" | "plan";
+  code: string;
+  name: string;
+  costPrice: number | null;
+  focus: AgentFocus;
+};
+
+function readActivePlanTargets(): Array<{ code: string; name: string; assetType?: Security["assetType"] | undefined }> {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return [];
+    return readTrendPlans(window.localStorage)
+      .plans.filter(plan => !plan.archivedAt && /^\d{6}$/.test(plan.candidate.security.code))
+      .map(plan => ({
+        code: plan.candidate.security.code,
+        name: plan.candidate.security.name,
+        assetType: plan.candidate.security.assetType
+      }));
+  } catch {
+    return [];
+  }
+}
 
 const errorText = (reason: unknown) => aiErrorMessage(reason).replace(/^\[[A-Z_]+\]\s*/, "").replace(/（可重试）$/, "");
 const secidFor = inferSecid;
@@ -72,6 +96,53 @@ export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals
     return entries.length ? Object.fromEntries(entries) : undefined;
   }, [holdings, userContext]);
   const matchedHolding = focus && holdings?.length ? holdings.find(item => item.code === focus.code) : undefined;
+  const [plannedTargets, setPlannedTargets] = useState(readActivePlanTargets);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    const syncPlans = (event?: Event) => {
+      if (event && "key" in event) {
+        const storageEvent = event as StorageEvent;
+        if (storageEvent.key !== null && storageEvent.key !== TREND_PLAN_STORAGE_KEY) return;
+      }
+      setPlannedTargets(readActivePlanTargets());
+    };
+    window.addEventListener("storage", syncPlans);
+    window.addEventListener("a-stock-radar:trend-plans-updated", syncPlans);
+    return () => {
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener("storage", syncPlans);
+        window.removeEventListener("a-stock-radar:trend-plans-updated", syncPlans);
+      }
+    };
+  }, []);
+  const quickTargets = useMemo<QuickFocusTarget[]>(() => {
+    if (embeddedFocus) return [];
+    const items: QuickFocusTarget[] = [];
+    const seen = new Set<string>();
+    for (const holding of (holdings || []).slice(0, 6)) {
+      if (!holding?.code || seen.has(holding.code)) continue;
+      seen.add(holding.code);
+      items.push({
+        kind: "holding",
+        code: holding.code,
+        name: holding.name || holding.code,
+        costPrice: typeof holding.costPrice === "number" && holding.costPrice > 0 ? holding.costPrice : null,
+        focus: focusFromSecurity({ code: holding.code, name: holding.name || holding.code }) || { code: holding.code, name: holding.name || holding.code }
+      });
+    }
+    for (const plan of plannedTargets) {
+      if (!plan.code || seen.has(plan.code) || items.length >= 10) continue;
+      seen.add(plan.code);
+      items.push({
+        kind: "plan",
+        code: plan.code,
+        name: plan.name || plan.code,
+        costPrice: null,
+        focus: focusFromSecurity({ code: plan.code, name: plan.name || plan.code, assetType: plan.assetType }) || { code: plan.code, name: plan.name || plan.code }
+      });
+    }
+    return items;
+  }, [embeddedFocus, holdings, plannedTargets]);
   const effectiveContext = useMemo(() => buildContextForFocus(focus), [buildContextForFocus, focus]);
   const contextLabel = useMemo(() => {
     if (!effectiveContext) return "";
@@ -255,6 +326,15 @@ export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals
 
         <div className="ai-agent-stream" ref={streamRef} aria-live="polite">
           {!messages.length && !running && <Welcome focus={focus} tools={state?.tools || []} disabled={!state?.configured || sending} onTask={useTask}
+            quickTargets={quickTargets}
+            onSelectFocus={setFocus}
+            matchedHoldingCost={matchedHolding && matchedHolding.costPrice > 0 ? matchedHolding.costPrice : null}
+            onQuickDiagnoseHolding={matchedHolding && matchedHolding.costPrice > 0 ? () => {
+              const holdingTask = tasksFor(focus).find(item => item.id === "holding");
+              if (!holdingTask) return;
+              const text = holdingTask.prompt(focus, { costPrice: matchedHolding.costPrice });
+              void send(text, { title: holdingTask.label, ...(effectiveContext ? { userContext: effectiveContext } : {}) });
+            } : undefined}
             skills={(skillIds || []).map(id => state?.skills?.skills.find(skill => skill.id === id)?.name).filter((name): name is string => Boolean(name))} />}
           {messages.map(message => message.role === "user"
             ? <div className="ai-agent-msg user" key={message.id}><div className="ai-agent-bubble">{message.content}</div>
@@ -307,11 +387,49 @@ function ModelPicker({ state, onChoose, onOpenSettings }: { state: AgentState; o
     </select></label>;
 }
 
-function Welcome({ focus, tools, disabled, onTask, skills }: { focus: AgentFocus | null; tools: { id: string; name: string }[]; disabled: boolean; onTask: (task: QuickTask) => void; skills: string[] }) {
+function Welcome({ focus, tools, disabled, onTask, skills, quickTargets = [], onSelectFocus, matchedHoldingCost, onQuickDiagnoseHolding }: {
+  focus: AgentFocus | null;
+  tools: { id: string; name: string }[];
+  disabled: boolean;
+  onTask: (task: QuickTask) => void;
+  skills: string[];
+  quickTargets?: QuickFocusTarget[] | undefined;
+  onSelectFocus?: ((focus: AgentFocus) => void) | undefined;
+  matchedHoldingCost?: number | null | undefined;
+  onQuickDiagnoseHolding?: (() => void) | undefined;
+}) {
   return <div className="ai-agent-welcome">
     <div className="ai-agent-welcome-head"><MessagesSquare size={26} /><div><h2>{focus ? `想了解${focusKind(focus) === "market" ? "大盘" : ` ${focusKind(focus) === "sector" ? focusLabel(focus) : focus.name} `}的什么？` : "选一个对象，或直接问"}</h2>
       <p>{focus ? "点一个快捷问题，或在下面输入你自己的问题。" : "在上方输入股票、ETF 或板块名称，或点「问大盘」；也可以直接问「今天市场怎么样」「半导体 ETF 哪只好」。"}
         {skills.length ? ` 这次按${skills.map(name => `「${name}」`).join("")}的打法分析。` : " 想按某种打法分析，在上方「分析打法」里选。"}</p></div></div>
+    {quickTargets.length > 0 && onSelectFocus && (
+      <div className="ai-agent-my-stocks" role="group" aria-label="快速问持仓与计划">
+        <span className="ai-agent-my-stocks-label">快速问我的股：</span>
+        {quickTargets.map(item => (
+          <button
+            type="button"
+            key={`${item.kind}:${item.code}`}
+            className={`ai-agent-chip${focus?.code === item.code ? " active" : ""}`}
+            disabled={disabled}
+            title={item.kind === "holding" ? `切换分析持仓股 ${item.name}（${item.code}）` : `切换分析驾驶舱计划股 ${item.name}（${item.code}）`}
+            onClick={() => onSelectFocus(item.focus)}
+          >
+            {item.kind === "holding" ? "持仓" : "计划"} · {item.name}{item.costPrice ? ` ¥${item.costPrice}` : ""}
+          </button>
+        ))}
+        {focus && matchedHoldingCost && onQuickDiagnoseHolding && (
+          <button
+            type="button"
+            className="ai-agent-chip accent"
+            disabled={disabled}
+            title="带入已登记的持仓成本直接发送持仓诊断"
+            onClick={onQuickDiagnoseHolding}
+          >
+            一键诊持仓（成本 {matchedHoldingCost} 元）
+          </button>
+        )}
+      </div>
+    )}
     <div className="ai-agent-tasks">
       {tasksFor(focus).map(task => <button type="button" key={task.id} className="ai-agent-task" disabled={disabled} onClick={() => onTask(task)}>
         <b>{task.label}{!task.send && <PenLine size={13} aria-label="填入输入框" />}</b><small>{task.hint}</small></button>)}

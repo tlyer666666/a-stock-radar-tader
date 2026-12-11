@@ -1148,6 +1148,8 @@ export function resolveStockReviewPlanRows(data: StockReviewSnapshot | null | un
   }
 }
 
+type ReviewHoldingRef = { code?: string; name?: string; secid?: string; shares?: number; costPrice?: number };
+
 type ProfessionalReviewProps = {
   active?: boolean;
   onOpenStock?: (stock: { code: string; name: string; secid: string }) => void;
@@ -1156,7 +1158,7 @@ type ProfessionalReviewProps = {
   onSaveMonitor?: ((config: StockMonitorConfig, security: Security) => boolean | Promise<boolean> | void) | undefined;
   onOpenBacktest?: (stock?: { code: string; name: string; secid: string }) => void;
   onNavigate?: (view: string) => void;
-  holdings?: Array<{ code?: string; shares?: number; costPrice?: number }>;
+  holdings?: ReviewHoldingRef[];
 };
 
 export default function ProfessionalReview({
@@ -1190,6 +1192,8 @@ export default function ProfessionalReview({
   const [archive, setArchive] = useState<ReviewRecord[]>(() => loadCurrentArchive(previewMode));
   const [planVersion, setPlanVersion] = useState(0);
   const [toast, setToast] = useState("");
+  const [standaloneHoldings, setStandaloneHoldings] = useState<ReviewHoldingRef[]>([]);
+  const effectiveHoldings = holdings ?? standaloneHoldings;
   // R-04: 把「独立窗口是否可用」提成变量，供按钮的 disabled/title 使用。
   const openReviewWindow = api()?.openProfessionalReviewWindow;
   const searchTimer = useRef<number | undefined>(undefined);
@@ -1375,6 +1379,19 @@ export default function ProfessionalReview({
       if (requestId === marketRequestId.current) setMarketLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (holdings !== undefined) return undefined;
+    const getHoldings = api()?.getHoldings;
+    if (typeof getHoldings !== "function") return undefined;
+    let alive = true;
+    void Promise.resolve(getHoldings())
+      .then(rows => {
+        if (alive && Array.isArray(rows)) setStandaloneHoldings(rows);
+      })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [holdings]);
 
   useEffect(() => {
     void loadMarket(false);
@@ -1604,6 +1621,38 @@ export default function ProfessionalReview({
     }
   };
 
+  const resolveAndLoadStock = async (target: { code?: string | undefined; name: string }) => {
+    const cleanCode = String(target.code || "").trim();
+    const cleanName = String(target.name || "").trim();
+    if (/^\d{6}$/.test(cleanCode)) {
+      void loadStock({ code: cleanCode, name: cleanName || cleanCode });
+      return;
+    }
+    const leaderMatch = (market?.leaders || []).find(item => item.name === cleanName || item.code === cleanName);
+    if (leaderMatch) {
+      void loadStock(leaderMatch);
+      return;
+    }
+    const holdingMatch = effectiveHoldings.find(item => item.name === cleanName && item.code && /^\d{6}$/.test(item.code));
+    if (holdingMatch?.code) {
+      void loadStock({ code: holdingMatch.code, name: holdingMatch.name || cleanName, ...(holdingMatch.secid ? { secid: holdingMatch.secid } : {}) });
+      return;
+    }
+    if (cleanName && typeof api()?.search === "function") {
+      try {
+        const matches = await api()!.search(cleanName);
+        if (Array.isArray(matches) && matches[0]) {
+          void loadStock(matches[0]);
+          return;
+        }
+      } catch {
+        // Fallback to prefilling stock search box below
+      }
+    }
+    changeQuery(cleanName);
+    changeTab("stock");
+  };
+
   return (
     <div className="professional-review">
       <div className="review-workspace-toolbar">
@@ -1661,6 +1710,8 @@ export default function ProfessionalReview({
           onReview={viewingArchivedMarket ? undefined : setAiMarket}
           readOnly={viewingArchivedMarket}
           archivedAiReview={viewingArchivedMarket ? archivedAiMarket : undefined}
+          onOpenStockReview={target => void resolveAndLoadStock(target)}
+          onPlanSaved={msg => { setPlanVersion(v => v + 1); notify(msg); }}
         />
       )}
 
@@ -1718,7 +1769,8 @@ export default function ProfessionalReview({
           onOpenBacktest={onOpenBacktest}
           onAskAgent={canOpenAgent() ? (sec: { code: string; name: string }, costPrice?: number | null) =>
             openAgentFor(sec, "plan", costPrice && costPrice > 0 ? { costPrice } : undefined) : undefined}
-          holdings={holdings}
+          holdings={effectiveHoldings}
+          marketLeaders={market?.leaders}
         />
       )}
 
@@ -1815,6 +1867,47 @@ function MarketReview({ data, loading, error, note, journalTarget, onNote, onSav
           {onOpenBacktest && <button type="button" className="review-link-btn" onClick={() => onOpenBacktest()}>策略回测验证</button>}
           {onAskAgent && <button type="button" className="review-link-btn" onClick={() => onAskAgent()}>AI 问股推演</button>}
         </div>
+      )}
+      {Boolean(data.focusSectors?.length || data.leaders?.length) && (
+        <section className="review-panel review-market-spotlight" aria-label="今日主线与涨停核心梯队直达">
+          {!!data.focusSectors?.length && (
+            <div className="review-spotlight-group">
+              <span className="review-spotlight-label"><Layers3 size={14} />今日主线前排</span>
+              <div className="review-spotlight-chips">
+                {data.focusSectors.slice(0, 5).map((sector: MarketReviewSectorRow) => {
+                  const limitCount = sector.poolLimitUps ?? sector.limitUps;
+                  return (
+                    <span key={`${sector.name}-${sector.reviewRank}`} className="review-spotlight-sector">
+                      <b>#{sector.reviewRank} {sector.name}</b>
+                      {limitCount != null && <em>{fmt(limitCount, 0)}只涨停</em>}
+                      {sector.verdict && <small>{sector.verdict}</small>}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {!!data.leaders?.length && (
+            <div className="review-spotlight-group">
+              <span className="review-spotlight-label"><Sparkles size={14} />涨停梯队直达个股复盘</span>
+              <div className="review-spotlight-chips">
+                {data.leaders.slice(0, 8).map((leader: MarketReviewLeaderRow) => (
+                  <button
+                    key={leader.code}
+                    type="button"
+                    className="review-spotlight-leader"
+                    onClick={() => onOpenStock(leader)}
+                    title={`${leader.name}（${leader.code}）· ${leader.industry || "A股"} · 点击直接进入个股复盘`}
+                  >
+                    <em>{number(leader.consecutiveBoards) > 1 ? `${leader.consecutiveBoards}连板` : "首板"}</em>
+                    <b>{leader.name}</b>
+                    <small>{leader.code}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
       )}
       <DecisionReview decision={data.decision || legacyReviewDecision("市场", data.date)} journal={<ReviewJournal title="记录你的条件判断" note={note} resetKey={journalTarget || `market:${data.date || ""}`} onNote={onNote} onSave={onSave} placeholder="记录支持证据、主要反证、明天需满足的条件，以及本次哪些数据尚未齐备。" />} />
       <details className="review-legacy-details">
@@ -2012,7 +2105,8 @@ type StockReviewProps = {
   planVersion?: number | undefined;
   onOpenBacktest?: ((stock?: { code: string; name: string; secid: string }) => void) | undefined;
   onAskAgent?: ((stock: { code: string; name: string }, costPrice?: number | null) => void) | undefined;
-  holdings?: Array<{ code?: string; shares?: number; costPrice?: number }> | undefined;
+  holdings?: ReviewHoldingRef[] | undefined;
+  marketLeaders?: MarketReviewLeaderRow[] | undefined;
 };
 
 function StockReview({
@@ -2039,7 +2133,8 @@ function StockReview({
   planVersion = 0,
   onOpenBacktest,
   onAskAgent,
-  holdings
+  holdings,
+  marketLeaders
 }: StockReviewProps) {
   const composing = useRef(false);
   const stockCode = String(data?.security?.code || "");
@@ -2219,6 +2314,39 @@ function StockReview({
     onPlanSaved?.(res.created ? `${stockSecurity.name} 已加入今日驾驶舱` : `已更新 ${stockSecurity.name} 的驾驶舱计划`);
   };
 
+  const quickTargets = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ security: Security; tag: string; tone: "holding" | "plan" | "leader" }> = [];
+    const push = (codeRaw: unknown, nameRaw: unknown, secidRaw: unknown, tag: string, tone: "holding" | "plan" | "leader") => {
+      const code = String(codeRaw || "").trim();
+      if (!/^\d{6}$/.test(code) || seen.has(code) || list.length >= 12) return;
+      seen.add(code);
+      list.push({
+        security: { code, name: String(nameRaw || code), secid: String(secidRaw || "") },
+        tag,
+        tone
+      });
+    };
+    for (const h of Array.isArray(holdings) ? holdings : []) {
+      if (Number(h?.shares) > 0) push(h.code, h.name, h.secid, "持仓", "holding");
+    }
+    try {
+      if (typeof window !== "undefined" && window.localStorage) {
+        const plans = readTrendPlans(window.localStorage).plans.filter(p => !p.archivedAt);
+        for (const p of plans) {
+          push(p.candidate.security.code, p.candidate.security.name, p.candidate.security.secid, "计划", "plan");
+        }
+      }
+    } catch {
+      // ignore localStorage restrictions
+    }
+    for (const leader of Array.isArray(marketLeaders) ? marketLeaders : []) {
+      const boards = number(leader.consecutiveBoards);
+      push(leader.code, leader.name, leader.secid, boards > 1 ? `${boards}板` : "首板", "leader");
+    }
+    return list;
+  }, [holdings, marketLeaders, planVersion]);
+
   const planTone = (status: string) =>
     status === "stop-hit" ? "down" : status === "in-band" ? "up" : status === "above-band" ? "warn" : "flat";
   return (
@@ -2241,6 +2369,24 @@ function StockReview({
           )}
         </form>
       </div>
+      {quickTargets.length > 0 && (
+        <div className="review-quick-targets" role="region" aria-label="待复盘快捷标的">
+          <span className="review-quick-targets-label">一键切股复盘：</span>
+          {quickTargets.map(({ security: sec, tag, tone }) => (
+            <button
+              key={sec.code}
+              type="button"
+              className={`review-quick-target-pill tone-${tone}${stockCode === sec.code ? " active" : ""}`}
+              aria-pressed={stockCode === sec.code}
+              onClick={() => onSelect(sec)}
+              title={`切换复盘 ${sec.name}（${sec.code}）`}
+            >
+              <b>{sec.name}</b>
+              <small>{tag}</small>
+            </button>
+          ))}
+        </div>
+      )}
       {loading && <ReviewLoading text="正在读取行情、板块、公告与历史策略证据…" />}
       {error && !loading && <ReviewError text={error} />}
       {!loading && !error && !data && (
@@ -2673,26 +2819,67 @@ type ArchiveViewProps = {
 };
 
 export function ArchiveView({ records, preview, onOpen, onExport }: ArchiveViewProps) {
+  const [typeFilter, setTypeFilter] = useState<"all" | "market" | "stock">("all");
+  const [archiveQuery, setArchiveQuery] = useState("");
+  const marketCount = useMemo(() => records.filter(r => r.type === "market").length, [records]);
+  const stockCount = useMemo(() => records.filter(r => r.type === "stock").length, [records]);
+  const filteredRecords = useMemo(() => {
+    const q = archiveQuery.trim().toLowerCase();
+    return records.filter(record => {
+      if (typeFilter !== "all" && record.type !== typeFilter) return false;
+      if (!q) return true;
+      const hay = `${record.title} ${record.date} ${record.verdict} ${record.note || ""} ${record.ai?.headline || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [records, typeFilter, archiveQuery]);
   return (
     <div className="review-content">
       <section className="review-panel review-archive-head">
         <div><span>REVIEW JOURNAL</span><h2>{preview ? "预览复盘档案" : "复盘档案"}</h2><p>{preview ? "仅保存模拟快照，与正式复盘档案隔离。" : "保留当时看到的数据与判断，防止事后用结果改写记忆。"}</p></div>
         <button onClick={onExport} disabled={!records.length}><Download size={16} />导出全部复盘</button>
       </section>
+      {records.length > 0 && (
+        <div className="review-archive-toolbar" role="region" aria-label="复盘档案筛选">
+          <div className="review-archive-type-tabs" role="group" aria-label="档案类型">
+            <button type="button" className={typeFilter === "all" ? "active" : ""} aria-pressed={typeFilter === "all"} onClick={() => setTypeFilter("all")}>全部 {records.length}</button>
+            <button type="button" className={typeFilter === "market" ? "active" : ""} aria-pressed={typeFilter === "market"} onClick={() => setTypeFilter("market")}>市场 {marketCount}</button>
+            <button type="button" className={typeFilter === "stock" ? "active" : ""} aria-pressed={typeFilter === "stock"} onClick={() => setTypeFilter("stock")}>个股 {stockCount}</button>
+          </div>
+          <label className="review-archive-search">
+            <Search size={14} />
+            <input
+              type="search"
+              aria-label="检索复盘档案"
+              placeholder="按股票、日期、结论或备注检索…"
+              value={archiveQuery}
+              onChange={event => setArchiveQuery(event.target.value)}
+            />
+            {archiveQuery && <button type="button" aria-label="清空档案检索" onClick={() => setArchiveQuery("")}><X size={13} /></button>}
+          </label>
+        </div>
+      )}
       {records.length ? (
-        <section className="review-archive-list">
-          <div className="review-archive-columns" aria-hidden="true"><span>类型</span><span>复盘 / 时间</span><span>当时备注</span><span>复盘判断</span><span>记录口径</span><span /></div>
-          {records.map((record: ReviewRecord) => (
-            <button key={record.id} className="review-panel" onClick={() => onOpen(record)}>
-              <span className={`type ${record.type}`}>{record.type === "market" ? "市场" : "个股"}</span>
-              <div><b>{record.title}</b><small>{formatShanghaiDateTime(record.createdAt)}</small></div>
-              <p>{record.note || "本次复盘未填写主观备注。"}</p>
-              <em>{record.verdict}{record.ai?.headline && <small className="review-archive-ai">AI：{record.ai.cycle ? `【${record.ai.cycle}】` : ""}{record.ai.headline}</small>}</em>
-              <strong>{record.snapshot?.decision ? "条件记录" : `旧诊断 ${record.score}`}</strong>
-              <ChevronRight size={17} />
-            </button>
-          ))}
-        </section>
+        filteredRecords.length ? (
+          <section className="review-archive-list">
+            <div className="review-archive-columns" aria-hidden="true"><span>类型</span><span>复盘 / 时间</span><span>当时备注</span><span>复盘判断</span><span>记录口径</span><span /></div>
+            {filteredRecords.map((record: ReviewRecord) => (
+              <button key={record.id} className="review-panel" onClick={() => onOpen(record)}>
+                <span className={`type ${record.type}`}>{record.type === "market" ? "市场" : "个股"}</span>
+                <div><b>{record.title}</b><small>{formatShanghaiDateTime(record.createdAt)}</small></div>
+                <p>{record.note || "本次复盘未填写主观备注。"}</p>
+                <em>{record.verdict}{record.ai?.headline && <small className="review-archive-ai">AI：{record.ai.cycle ? `【${record.ai.cycle}】` : ""}{record.ai.headline}</small>}</em>
+                <strong>{record.snapshot?.decision ? "条件记录" : `旧诊断 ${record.score}`}</strong>
+                <ChevronRight size={17} />
+              </button>
+            ))}
+          </section>
+        ) : (
+          <div className="review-panel review-stock-empty">
+            <Search size={30} /><h2>没有匹配的复盘档案</h2>
+            <p>当前筛选条件下未找到记录。</p>
+            <button type="button" className="secondary-btn" onClick={() => { setTypeFilter("all"); setArchiveQuery(""); }}>清除筛选</button>
+          </div>
+        )
       ) : (
         <div className="review-panel review-stock-empty">
           <Archive size={36} /><h2>还没有复盘档案</h2><p>在市场或个股复盘页填写笔记并保存后，会在这里形成时间序列记录。</p>

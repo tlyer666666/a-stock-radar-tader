@@ -56,6 +56,42 @@ import { inMarketStreamWindow } from "../cockpit/indexBoardModel";
 import StockPeersPanel from "./StockPeersPanel";
 import StockDragonTigerPanel from "./StockDragonTigerPanel";
 import DsaScorePanel from "./DsaScorePanel";
+import { requestOpenSector } from "../sectors/sectorNavigation";
+
+export function computeStockLimitPrices(
+  quote: Pick<AnalysisQuote, "code" | "name" | "preClose" | "limitUp" | "limitDown"> & { quoteDate?: string | undefined },
+  security: Pick<Security, "code" | "name">,
+  assetLabel = ""
+): { up: number | null; down: number | null } | null {
+  if (assetLabel && assetLabel !== "股票") return null;
+  const explicitUp = nullableNumber(quote.limitUp);
+  const explicitDown = nullableNumber(quote.limitDown);
+  const preClose = nullableNumber(quote.preClose);
+  const qDate = typeof quote.quoteDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(quote.quoteDate.slice(0, 10))
+    ? quote.quoteDate.slice(0, 10)
+    : undefined;
+  const rate = paperPriceLimitRate(
+    String(quote.code || security.code || ""),
+    String(quote.name || security.name || ""),
+    qDate
+  );
+  if (rate === null) {
+    return explicitUp || explicitDown ? { up: explicitUp, down: explicitDown } : null;
+  }
+  const preCents = preClose !== null && preClose > 0 ? Math.round(preClose * 100) : null;
+  const ratePct = Math.round(rate * 100);
+  const up = explicitUp !== null && explicitUp > 0
+    ? explicitUp
+    : preCents !== null
+      ? Math.floor((preCents * (100 + ratePct)) / 100 + 0.5) / 100
+      : null;
+  const down = explicitDown !== null && explicitDown > 0
+    ? explicitDown
+    : preCents !== null
+      ? Math.floor((preCents * (100 - ratePct)) / 100 + 0.5) / 100
+      : null;
+  return up !== null || down !== null ? { up, down } : null;
+}
 
 function MiniBar({ label, value }: { label: string; value: number }) {
   return <div className="mini-bar"><span>{label}<b>{value}</b></span><i><em style={{ width: `${value}%` }} /></i></div>;
@@ -152,9 +188,15 @@ export type DashboardProps = {
   discovering: boolean;
   limitUps: LimitPoolRowRecord[];
   limitPoolMeta: LimitPoolMeta | null;
-  onOpen: (security: Security) => void;
+  onOpen: (security: Security, queue?: Security[]) => void;
   onAdd: (stock: Security) => void;
+  onToggleFavorite?: ((stock: Security) => void) | undefined;
   onOpenMonitor?: ((stock: Security) => void) | undefined;
+  onAddToCompare?: ((security: Security, openNow?: boolean) => void) | undefined;
+  onBatchCompare?: ((securities: Security[]) => void) | undefined;
+  compareCodes?: ReadonlySet<string> | undefined;
+  onNavigateView?: ((view: "sectors" | "compare") => void) | undefined;
+  seqPosition?: { index: number; total: number; prevName?: string | undefined; nextName?: string | undefined } | undefined;
   isFavorite: (code: string) => boolean;
   holdings: HoldingItem[];
   settings: Settings;
@@ -200,7 +242,13 @@ export function Dashboard({
   limitPoolMeta,
   onOpen,
   onAdd,
+  onToggleFavorite,
   onOpenMonitor,
+  onAddToCompare,
+  onBatchCompare,
+  compareCodes,
+  onNavigateView,
+  seqPosition,
   isFavorite,
   holdings,
   settings,
@@ -311,16 +359,41 @@ export function Dashboard({
     };
   }, [agentDrawerOpen]);
   useEffect(() => {
-    if (mode !== "analysis" || (!onPrevStock && !onNextStock) || typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    if (mode !== "analysis" || typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
     const onKey = (event: KeyboardEvent) => {
-      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.isComposing || event.defaultPrevented) return;
-      if (typeof document !== "undefined" && typeof document.querySelector === "function" && document.querySelector("dialog[open]")) return;
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (typeof document !== "undefined" && typeof document.querySelector === "function") {
+        if (document.querySelector("dialog[open]") || document.querySelector('[data-overlay="open"]')) return;
+      }
       const target = event.target as HTMLElement | null;
       if (target) {
         const tag = typeof target.tagName === "string" ? target.tagName.toUpperCase() : "";
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) return;
       }
-      if (event.key === "ArrowUp" && onPrevStock) {
+      if (event.key === "Escape" && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        if (!agentDrawerOpen && !monitorEditorOpen && !quickTradeOpen && !quickPlanTarget && onBack) {
+          event.preventDefault();
+          onBack();
+        }
+        return;
+      }
+      if (!event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        if (event.key === "[" && onPrevStock) {
+          event.preventDefault();
+          onPrevStock();
+          return;
+        }
+        if (event.key === "]" && onNextStock) {
+          event.preventDefault();
+          onNextStock();
+          return;
+        }
+      }
+      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.key === "ArrowLeft" && onBack) {
+        event.preventDefault();
+        onBack();
+      } else if (event.key === "ArrowUp" && onPrevStock) {
         event.preventDefault();
         onPrevStock();
       } else if (event.key === "ArrowDown" && onNextStock) {
@@ -334,7 +407,7 @@ export function Dashboard({
         window.removeEventListener("keydown", onKey);
       }
     };
-  }, [mode, onNextStock, onPrevStock]);
+  }, [mode, onBack, onNextStock, onPrevStock, agentDrawerOpen, monitorEditorOpen, quickTradeOpen, quickPlanTarget]);
   const normalizedLimitUps = useMemo<Array<LimitUpStock & BoardStock>>(() => (
     (limitUps || []).map((row) => ({
       ...row,
@@ -393,11 +466,23 @@ export function Dashboard({
               live={live}
               onOpen={onOpen}
               onAdd={onAdd}
+              onToggleFavorite={onToggleFavorite}
               onOpenMonitor={onOpenMonitor}
               isFavorite={isFavorite}
               onShowToast={onShowToast}
             />
-            <aside className="limit-ladder-sidebar"><ConsecutiveBoardLadder rows={normalizedLimitUps} onOpen={(stock) => onOpen({ code: String(stock.code || ""), name: String(stock.name || stock.code || ""), secid: String(stock.secid || "") })} /></aside>
+            <aside className="limit-ladder-sidebar">
+              <ConsecutiveBoardLadder
+                rows={normalizedLimitUps}
+                onOpen={(stock) => {
+                  const ladderQueue: Security[] = normalizedLimitUps
+                    .filter(r => r.consecutiveBoards >= 2)
+                    .sort((l, r) => r.consecutiveBoards - l.consecutiveBoards || String(l.firstSealTime || "99").localeCompare(String(r.firstSealTime || "99")))
+                    .map(r => ({ code: r.code, name: r.name, secid: r.secid || inferSecid(r.code), assetType: "stock" }));
+                  onOpen({ code: String(stock.code || ""), name: String(stock.name || stock.code || ""), secid: String(stock.secid || "") }, ladderQueue);
+                }}
+              />
+            </aside>
           </div>
         ) : <p className="limit-pool-empty" role="status">当日涨停池还没有数据：交易日开盘后自动刷新，也可以点右上角「刷新涨停池」。涨停池和连板梯队有数据后显示在这里。</p>}
         {loading ? <LoadingState /> : error ? <ErrorState message={error} /> : limitUps.length ? <EmptyInline text="请选择涨停池股票查看详细分析。" /> : null}
@@ -556,13 +641,67 @@ export function Dashboard({
     ? (showFullExecutionDecisionLog ? executionDecisionLog : executionDecisionLog.slice(0, 5))
     : [];
   const hasMoreExecutionDecisionLog = Array.isArray(executionDecisionLog) && executionDecisionLog.length > 5;
+  const computedLimitPrices = computeStockLimitPrices(quote, security, assetLabel);
+  const isAtLimitUpToday = Boolean(
+    !assetLabel &&
+    priceAvailable &&
+    computedLimitPrices?.up !== null &&
+    computedLimitPrices?.up !== undefined &&
+    latestPrice! >= computedLimitPrices.up - 0.005
+  );
+  const stockStatusTag = isAtLimitUpToday
+    ? "当日涨停"
+    : a.limitEvent
+      ? (a.exactNode || a.nextNode || "涨停观察期")
+      : "实时复盘";
+  const providerTag = payload.actualProvider === "ths"
+    ? "同花顺实时"
+    : payload.actualProvider === "ths_free"
+      ? "同花顺免费实时"
+      : "免费实时行情";
+  const sectorDisplayName = String(quote.industry || sector?.name || "").trim();
+  const canDrillSector = Boolean(!assetLabel && sectorDisplayName && sectorDisplayName !== "未分类" && onNavigateView);
+  const quoteRecord = quote as Record<string, unknown>;
+  const floatCapRaw = nullableNumber(quoteRecord.floatMarketCap ?? quoteRecord.circulatingMarketCap);
+  const floatCapInBn = floatCapRaw !== null && floatCapRaw > 0 ? floatCapRaw / 1e8 : null;
+  const preCloseNum = nullableNumber(quote.preClose);
+  const highNum = nullableNumber(quote.high);
+  const lowNum = nullableNumber(quote.low);
+  const amplitudePct = preCloseNum !== null && preCloseNum > 0 && highNum !== null && highNum > 0 && lowNum !== null && lowNum > 0 && highNum >= lowNum
+    ? ((highNum - lowNum) / preCloseNum) * 100
+    : null;
+  const activeSecurityCode = String(quote.code || security.code || "").trim();
+  const inComparePool = Boolean(activeSecurityCode && compareCodes?.has(activeSecurityCode));
+  const passedControlsCount = riskControlsPass.filter(item => item.ok).length;
+  const failedGateNames = riskControlsPass.filter(item => !item.ok).map(item => item.name);
 
   return (
     <div className="terminal-analysis-layout">
       <PageHeading
         eyebrow={assetLabel
           ? `${assetLabel} · 实时行情`
-          : `${quote.industry || "A股"} · 涨停股 · ${payload.actualProvider === "ths" ? "同花顺实时" : payload.actualProvider === "ths_free" ? "同花顺免费实时" : "免费实时行情"}`}
+          : canDrillSector
+            ? (
+              <span className="mw-eyebrow-line">
+                <button
+                  type="button"
+                  className="mw-eyebrow-sector-btn"
+                  title={`点击查看「${sectorDisplayName}」板块成分股与强度排行`}
+                  onClick={() => {
+                    requestOpenSector({
+                      code: /^\d{6}$/.test(String(sector?.code || "")) ? String(sector!.code) : "",
+                      name: sectorDisplayName,
+                      boardType: "industry"
+                    });
+                    onNavigateView!("sectors");
+                  }}
+                >
+                  {sectorDisplayName} ↗
+                </button>
+                {` · ${stockStatusTag} · ${providerTag}`}
+              </span>
+            )
+            : `${sectorDisplayName || "A股"} · ${stockStatusTag} · ${providerTag}`}
         title={
           <span className="stock-title">
             {quote.name}<small>{quote.code}</small>
@@ -574,7 +713,7 @@ export function Dashboard({
         description={`数据更新于 ${new Date(payload.updatedAt).toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}`}
         actions={
           <>
-<button className="secondary-btn analysis-back-btn" onClick={onBack}>
+            <button className="secondary-btn analysis-back-btn" onClick={onBack} title="返回来源列表 (Esc / Alt+←)">
               <ChevronLeft size={17} />
               {backLabel}
             </button>
@@ -585,17 +724,22 @@ export function Dashboard({
                   className="secondary-btn icon-only-btn"
                   disabled={!onPrevStock}
                   onClick={onPrevStock}
-                  title="上一只股票 (Alt+↑)"
+                  title={`上一只股票${seqPosition?.prevName ? `：${seqPosition.prevName}` : ""} ([ 或 Alt+↑)`}
                   aria-label="上一只股票"
                 >
                   <ChevronLeft size={15} />
                 </button>
+                {seqPosition && seqPosition.total > 1 && (
+                  <small className="analysis-seq-count" title="按 [ / ] 或 Alt+↑ / Alt+↓ 按当前列表顺序切股">
+                    {seqPosition.index}/{seqPosition.total}
+                  </small>
+                )}
                 <button
                   type="button"
                   className="secondary-btn icon-only-btn"
                   disabled={!onNextStock}
                   onClick={onNextStock}
-                  title="下一只股票 (Alt+↓)"
+                  title={`下一只股票${seqPosition?.nextName ? `：${seqPosition.nextName}` : ""} (] 或 Alt+↓)`}
                   aria-label="下一只股票"
                 >
                   <ChevronRight size={15} />
@@ -645,6 +789,27 @@ export function Dashboard({
             <Metric label="昨收" value={fmt(quote.preClose)} />
             <Metric label="换手" value={`${fmt(quote.turnover)}%`} />
             <Metric label="成交额" value={fmtMoney(quote.amount)} />
+            <Metric label="振幅" value={amplitudePct !== null ? `${fmt(amplitudePct)}%` : "--"} />
+            <Metric
+              label={floatCapInBn !== null ? "流通 / 总市值" : "总市值"}
+              value={
+                floatCapInBn !== null && marketCapInBn !== null
+                  ? `${fmt(floatCapInBn)} / ${fmt(marketCapInBn)}亿`
+                  : marketCapInBn !== null
+                    ? `${fmt(marketCapInBn)}亿`
+                    : floatCapInBn !== null
+                      ? `${fmt(floatCapInBn)}亿`
+                      : "--"
+              }
+            />
+            {computedLimitPrices ? (
+              <Metric
+                label="涨停 / 跌停"
+                value={`${computedLimitPrices.up !== null ? fmt(computedLimitPrices.up) : "--"} / ${computedLimitPrices.down !== null ? fmt(computedLimitPrices.down) : "--"}`}
+              />
+            ) : (
+              <Metric label="量比" value={nullableNumber(a.volumeRatio) !== null ? `${fmt(a.volumeRatio)}x` : "--"} />
+            )}
           </div>
         </div>
 
@@ -876,6 +1041,28 @@ export function Dashboard({
                     转做T
                   </button>
                 )}
+                {onAddToCompare && /^\d{6}$/.test(activeCode) && (
+                  <button
+                    type="button"
+                    className={`secondary-btn mw-action-btn${inComparePool ? " active" : ""}`}
+                    onClick={() => onAddToCompare({ code: activeCode, name: activeName, secid: security.secid || inferSecid(activeCode), assetType: security.assetType || inferAssetType(activeCode) }, false)}
+                    title={inComparePool ? "已在多股对比池，点击移出" : "加入多股对比池与其他候选横向 PK"}
+                  >
+                    <BarChart3 size={14} />
+                    {inComparePool ? "已在对比" : "+对比"}
+                  </button>
+                )}
+                {inComparePool && onNavigateView && (
+                  <button
+                    type="button"
+                    className="secondary-btn mw-action-btn"
+                    onClick={() => onNavigateView("compare")}
+                    title="打开多股对比工作区"
+                  >
+                    <ExternalLink size={13} />
+                    看对比
+                  </button>
+                )}
                 {canOpenAgent() && (
                   <button
                     ref={agentTriggerRef}
@@ -1098,7 +1285,17 @@ export function Dashboard({
       {!assetLabel ? <StockDragonTigerPanel code={String(quote.code || security.code || "")} /> : null}
 
       {!assetLabel && payload.sector && /^\d{6}$/.test(String(payload.sector.code || "")) ? (
-        <StockPeersPanel code={String(quote.code || security.code || "")} sectorCode={String(payload.sector.code)} sectorName={payload.sector.name} live={live} onOpen={onOpen} />
+        <StockPeersPanel
+          code={String(quote.code || security.code || "")}
+          selfName={String(quote.name || security.name || "")}
+          sectorCode={String(payload.sector.code)}
+          sectorName={payload.sector.name}
+          live={live}
+          compareCodes={compareCodes}
+          onAddToCompare={onAddToCompare}
+          onBatchCompare={onBatchCompare}
+          onOpen={onOpen}
+        />
       ) : null}
 
       {!assetLabel && (() => {
@@ -1220,64 +1417,35 @@ export function Dashboard({
             </small>
           </div>
         </div>
-        <div className="fact-grid">
-          <h4>执行约束</h4>
-          {(riskControlsPass || []).map((item) => (
-            <Fact key={item.name} label={item.name} value={item.ok ? `✅ ${item.value}` : `❌ ${item.value}`} />
-          ))}
+        <div className="mw-exec-takeaways" aria-label="交易执行四要素摘要">
+          <div className={`mw-exec-takeaway-card ${hasTradePlan ? "is-buy" : "is-wait"}`}>
+            <span>结论与纪律</span>
+            <strong>{tradeSignalLabel(tradePlan.signal)}</strong>
+            <small>
+              {hasTradePlan
+                ? `符合 ${passedControlsCount}/${riskControlsPass.length} 项风控门槛`
+                : failedGateNames.length > 0
+                  ? `受限于：${failedGateNames.slice(0, 3).join("、")}`
+                  : (killReasonsText || "等待右侧共振确认")}
+            </small>
+          </div>
+          <div className="mw-exec-takeaway-card">
+            <span>建议仓位</span>
+            <strong>{tradePlan.positionSizePercent != null ? `${String(tradePlan.positionSizePercent)}%` : "--"}</strong>
+            <small>单票上限 {String(tradePlan.maxPositionPercent ?? "--")}% · 风险敞口 {String(tradePlan.atRiskPercent ?? "--")}%</small>
+          </div>
+          <div className="mw-exec-takeaway-card">
+            <span>防守止损位</span>
+            <strong className="green">{tradePlan.stopLossPrice ? fmtMoney(tradePlan.stopLossPrice) : "--"}</strong>
+            <small>{tradePlan.stopLossDistancePercent ? `止损幅度 ${fmt(tradePlan.stopLossDistancePercent)}%` : "按关键支撑防守"}</small>
+          </div>
+          <div className="mw-exec-takeaway-card">
+            <span>预期止盈 / 赔率</span>
+            <strong className="red">{tradePlan.takeProfitPrice ? fmtMoney(tradePlan.takeProfitPrice) : "--"}</strong>
+            <small>盈亏比 {String(tradePlan.riskReward ?? tradeProjection.riskReward ?? "--")} · {tradePlan.takeProfitDistancePercent ? `空间 +${fmt(tradePlan.takeProfitDistancePercent)}%` : "动态跟踪"}</small>
+          </div>
         </div>
-        <div className="execution-grid">
-          <div>
-            <h4>仓位与风控</h4>
-            <div className="fact-grid">
-              <Fact label="最大仓位" value={`${tradePlan.maxPositionPercent ?? "--"}%`} />
-              <Fact label="建议仓位" value={`${tradePlan.positionSizePercent ?? "--"}%`} />
-              <Fact label="单笔风险占比" value={`${tradePlan.atRiskPercent ?? "--"}%`} />
-              <Fact label="止损位" value={tradePlan.stopLossPrice ? fmtMoney(tradePlan.stopLossPrice) : "--"} />
-              <Fact label="止盈位" value={tradePlan.takeProfitPrice ? fmtMoney(tradePlan.takeProfitPrice) : "--"} />
-              <Fact label="止损距离" value={tradePlan.stopLossDistancePercent ? `${fmt(tradePlan.stopLossDistancePercent)}%` : "--"} />
-              <Fact label="止盈距离" value={tradePlan.takeProfitDistancePercent ? `${fmt(tradePlan.takeProfitDistancePercent)}%` : "--"} />
-              <Fact label="风险收益比" value={tradePlan.riskReward == null ? "--" : String(tradePlan.riskReward)} />
-              <Fact label="Kelly系数" value={tradePlan.halfKellyFraction !== undefined ? fmt(tradePlan.halfKellyFraction) : "--"} />
-              <Fact label="Kelly仓位建议" value={tradePlan.kellyPositionPercent !== undefined ? `${fmt(tradePlan.kellyPositionPercent)}%` : "--"} />
-              <Fact label="Kill 开关" value={tradePlan.killSwitchTriggered ? "触发" : "未触发"} />
-              <Fact label="Kill原因" value={killReasonsText || "--"} />
-            </div>
-          </div>
-          <div>
-            <h4>收益与概率</h4>
-            <div className="fact-grid">
-              <Fact label="目标策略" value={tradeProjection.strategyLabel || "--"} />
-              <Fact label="预期回报" value={tradeProjection.expectedReturnPercent !== undefined ? `${fmt(tradeProjection.expectedReturnPercent)}%` : "--"} />
-              <Fact label="净收益率" value={tradeProjection.projectedNetEdge !== undefined ? `${fmt(tradeProjection.projectedNetEdge)}%` : "--"} />
-              <Fact label="期望值" value={tradeProjection.expectancyPoints !== undefined ? `${fmt(tradeProjection.expectancyPoints)}` : "--"} />
-              <Fact label="预期成交率" value={tradeProjection.executionFillRatePercent !== undefined ? `${fmt(tradeProjection.executionFillRatePercent)}%` : "--"} />
-              <Fact label="风控安全系数" value={tradeProjection.rrSafety !== undefined ? `${fmt(tradeProjection.rrSafety)}` : "--"} />
-              <Fact label="TP概率" value={tradeProjection.probabilityTakeProfit !== undefined ? `${fmt(tradeProjection.probabilityTakeProfit)}%` : "--"} />
-              <Fact label="SL概率" value={tradeProjection.probabilityStopLoss !== undefined ? `${fmt(tradeProjection.probabilityStopLoss)}%` : "--"} />
-              <Fact label="超时概率" value={tradeProjection.probabilityTimeExit !== undefined ? `${fmt(tradeProjection.probabilityTimeExit)}%` : "--"} />
-              <Fact label="Kelly仓位" value={tradeProjection.kellyPositionPercent !== undefined ? `${fmt(tradeProjection.kellyPositionPercent)}%` : "--"} />
-              <Fact label="半Kelly" value={tradeProjection.kellyHalfFraction !== undefined ? fmt(tradeProjection.kellyHalfFraction) : "--"} />
-              <Fact label="预计持仓期" value={`${tradeProjection.estimatedHoldingBars ?? 0} 根`} />
-            </div>
-          </div>
-          <div>
-            <h4>约束与执行开关</h4>
-            <div className="fact-grid">
-              <Fact label="风险档位" value={executionRiskProfileLabel} />
-              <Fact label="日内风险上限" value={`${executionPolicy.maxDailyRiskPercent ?? "--"}%`} />
-              <Fact label="最大持仓窗口" value={`${executionPolicy.maxHoldingBars ?? "--"} 根`} />
-              <Fact label="单笔滑点+佣金" value={tradePlan.projectedCommissionPercent !== undefined ? `${tradePlan.projectedCommissionPercent}%` : "--"} />
-              <Fact label="最小成交率" value={`${executionPolicy.minExecutionRatePercent ?? "--"}%`} />
-              <Fact label="最大持仓数" value={`${executionPolicy.maxOpenPositions ?? "--"} 只`} />
-              <Fact label="追踪止损" value={`${executionPolicy.trailingStopPercent ?? "--"}%`} />
-              <Fact label="时间衰减" value={executionPolicy.timeDecayPerBarPercent !== undefined ? `${executionPolicy.timeDecayPerBarPercent}%` : "--"} />
-              <Fact label="连续亏损停手" value={`${executionPolicy.maxConsecutiveLossesForStop ?? "--"} 笔`} />
-              <Fact label="减仓步幅" value={`${executionPolicy.lossStreakStepPercent ?? "--"}% / 笔`} />
-              <Fact label="组合仓位上限" value={`${executionPolicy.maxPortfolioRiskPercent ?? "--"}%`} />
-              <Fact label="行业仓位上限" value={`${executionPolicy.maxSectorExposurePercent ?? "--"}%`} />
-            </div>
-          </div>
+        <div className="mw-paper-inline-row">
           <div>
             <h4>纸面模拟执行</h4>
             <div className="paper-trade-controls">
@@ -1361,6 +1529,70 @@ export function Dashboard({
             </div>
           </div>
         </div>
+        <details className="mw-secondary-details mw-exec-quant-details">
+          <summary>
+            展开底层量化风控与概率参数明细（已过 {passedControlsCount} / {riskControlsPass.length} 项门槛 · Kelly / 概率分布 / 账户风控阈值）
+          </summary>
+          <div className="fact-grid">
+            <h4>执行约束</h4>
+            {(riskControlsPass || []).map((item) => (
+              <Fact key={item.name} label={item.name} value={item.ok ? `✅ ${item.value}` : `❌ ${item.value}`} />
+            ))}
+          </div>
+          <div className="execution-grid">
+            <div>
+              <h4>仓位与风控</h4>
+              <div className="fact-grid">
+                <Fact label="最大仓位" value={`${tradePlan.maxPositionPercent ?? "--"}%`} />
+                <Fact label="建议仓位" value={`${tradePlan.positionSizePercent ?? "--"}%`} />
+                <Fact label="单笔风险占比" value={`${tradePlan.atRiskPercent ?? "--"}%`} />
+                <Fact label="止损位" value={tradePlan.stopLossPrice ? fmtMoney(tradePlan.stopLossPrice) : "--"} />
+                <Fact label="止盈位" value={tradePlan.takeProfitPrice ? fmtMoney(tradePlan.takeProfitPrice) : "--"} />
+                <Fact label="止损距离" value={tradePlan.stopLossDistancePercent ? `${fmt(tradePlan.stopLossDistancePercent)}%` : "--"} />
+                <Fact label="止盈距离" value={tradePlan.takeProfitDistancePercent ? `${fmt(tradePlan.takeProfitDistancePercent)}%` : "--"} />
+                <Fact label="风险收益比" value={tradePlan.riskReward == null ? "--" : String(tradePlan.riskReward)} />
+                <Fact label="Kelly系数" value={tradePlan.halfKellyFraction !== undefined ? fmt(tradePlan.halfKellyFraction) : "--"} />
+                <Fact label="Kelly仓位建议" value={tradePlan.kellyPositionPercent !== undefined ? `${fmt(tradePlan.kellyPositionPercent)}%` : "--"} />
+                <Fact label="Kill 开关" value={tradePlan.killSwitchTriggered ? "触发" : "未触发"} />
+                <Fact label="Kill原因" value={killReasonsText || "--"} />
+              </div>
+            </div>
+            <div>
+              <h4>收益与概率</h4>
+              <div className="fact-grid">
+                <Fact label="目标策略" value={tradeProjection.strategyLabel || "--"} />
+                <Fact label="预期回报" value={tradeProjection.expectedReturnPercent !== undefined ? `${fmt(tradeProjection.expectedReturnPercent)}%` : "--"} />
+                <Fact label="净收益率" value={tradeProjection.projectedNetEdge !== undefined ? `${fmt(tradeProjection.projectedNetEdge)}%` : "--"} />
+                <Fact label="期望值" value={tradeProjection.expectancyPoints !== undefined ? `${fmt(tradeProjection.expectancyPoints)}` : "--"} />
+                <Fact label="预期成交率" value={tradeProjection.executionFillRatePercent !== undefined ? `${fmt(tradeProjection.executionFillRatePercent)}%` : "--"} />
+                <Fact label="风控安全系数" value={tradeProjection.rrSafety !== undefined ? `${fmt(tradeProjection.rrSafety)}` : "--"} />
+                <Fact label="TP概率" value={tradeProjection.probabilityTakeProfit !== undefined ? `${fmt(tradeProjection.probabilityTakeProfit)}%` : "--"} />
+                <Fact label="SL概率" value={tradeProjection.probabilityStopLoss !== undefined ? `${fmt(tradeProjection.probabilityStopLoss)}%` : "--"} />
+                <Fact label="超时概率" value={tradeProjection.probabilityTimeExit !== undefined ? `${fmt(tradeProjection.probabilityTimeExit)}%` : "--"} />
+                <Fact label="Kelly仓位" value={tradeProjection.kellyPositionPercent !== undefined ? `${fmt(tradeProjection.kellyPositionPercent)}%` : "--"} />
+                <Fact label="半Kelly" value={tradeProjection.kellyHalfFraction !== undefined ? fmt(tradeProjection.kellyHalfFraction) : "--"} />
+                <Fact label="预计持仓期" value={`${tradeProjection.estimatedHoldingBars ?? 0} 根`} />
+              </div>
+            </div>
+            <div>
+              <h4>约束与执行开关</h4>
+              <div className="fact-grid">
+                <Fact label="风险档位" value={executionRiskProfileLabel} />
+                <Fact label="日内风险上限" value={`${executionPolicy.maxDailyRiskPercent ?? "--"}%`} />
+                <Fact label="最大持仓窗口" value={`${executionPolicy.maxHoldingBars ?? "--"} 根`} />
+                <Fact label="单笔滑点+佣金" value={tradePlan.projectedCommissionPercent !== undefined ? `${tradePlan.projectedCommissionPercent}%` : "--"} />
+                <Fact label="最小成交率" value={`${executionPolicy.minExecutionRatePercent ?? "--"}%`} />
+                <Fact label="最大持仓数" value={`${executionPolicy.maxOpenPositions ?? "--"} 只`} />
+                <Fact label="追踪止损" value={`${executionPolicy.trailingStopPercent ?? "--"}%`} />
+                <Fact label="时间衰减" value={executionPolicy.timeDecayPerBarPercent !== undefined ? `${executionPolicy.timeDecayPerBarPercent}%` : "--"} />
+                <Fact label="连续亏损停手" value={`${executionPolicy.maxConsecutiveLossesForStop ?? "--"} 笔`} />
+                <Fact label="减仓步幅" value={`${executionPolicy.lossStreakStepPercent ?? "--"}% / 笔`} />
+                <Fact label="组合仓位上限" value={`${executionPolicy.maxPortfolioRiskPercent ?? "--"}%`} />
+                <Fact label="行业仓位上限" value={`${executionPolicy.maxSectorExposurePercent ?? "--"}%`} />
+              </div>
+            </div>
+          </div>
+        </details>
       </section>
 
       <section className="panel paper-sim-panel">

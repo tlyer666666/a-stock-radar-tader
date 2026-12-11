@@ -12,6 +12,7 @@ type QuickPaletteProps = {
   holdings: HoldingItem[];
   favorites: WatchItem[];
   watchlist: WatchItem[];
+  recentStocks?: Security[] | undefined;
   privacyMask?: boolean | undefined;
   onNavigateView: (viewId: string) => void;
   onOpenStock: (security: Security) => void;
@@ -26,6 +27,7 @@ export default function QuickPaletteModal({
   holdings,
   favorites,
   watchlist,
+  recentStocks,
   privacyMask,
   onNavigateView,
   onOpenStock,
@@ -100,10 +102,11 @@ export default function QuickPaletteModal({
         holdings,
         favorites,
         watchlist,
+        ...(recentStocks ? { recentStocks } : {}),
         remoteStocks,
         privacyMask
       }),
-    [query, views, commands, holdings, favorites, watchlist, remoteStocks, privacyMask]
+    [query, views, commands, holdings, favorites, watchlist, recentStocks, remoteStocks, privacyMask]
   );
 
   useEffect(() => {
@@ -201,7 +204,7 @@ export default function QuickPaletteModal({
                 }
               }
             }}
-            placeholder="输入股票代码/名称、工作区（如 驾驶舱 / 做T / 持仓）或快捷指令…"
+            placeholder="搜股票代码/名称、最近浏览，或拼音速跳（如 zb 炸板 / kzz 转债 / fp 复盘 / zt 做T）…"
             aria-label="搜索跳转目标"
           />
           <kbd className="quick-palette-kbd">ESC</kbd>

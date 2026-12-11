@@ -169,7 +169,7 @@ export default function TAssistantView({ api, holdings, live, privacyMask = fals
       <aside className="panel t-assistant-list" aria-label="跟踪的股票">
         {store.items.map(entry => <StockRow key={entry.code} item={entry} runtime={runtimes[entry.code]} active={entry.code === selected} onSelect={() => setSelected(entry.code)} />)}
       </aside>
-      {item && runtime && <StockDetail key={item.code} item={item} runtime={runtime} api={api} live={live} privacyMask={privacyMask} showReplay={store.showReplay} onOpenStock={onOpenStock} onToast={onToast} onSyncCostToHolding={onSyncCostToHolding} display={{ preferences, setPreferences }} />}
+      {item && runtime && <StockDetail key={item.code} item={item} runtime={runtime} matchedHolding={holdings.find(h => h.code === item.code) as HoldingItemWithSellable | undefined} api={api} live={live} privacyMask={privacyMask} showReplay={store.showReplay} onOpenStock={onOpenStock} onToast={onToast} onSyncCostToHolding={onSyncCostToHolding} display={{ preferences, setPreferences }} />}
     </div>}
   </div>;
 }
@@ -191,7 +191,7 @@ function StockRow({ item, runtime, active, onSelect }: { item: TItem; runtime: T
   </button>;
 }
 
-function StockDetail({ item, runtime, api, live, privacyMask = false, showReplay, onOpenStock, onToast, onSyncCostToHolding, display }: { item: TItem; runtime: TRuntime; api: TAssistantApi; live: boolean; privacyMask?: boolean | undefined; showReplay: boolean; onOpenStock: (security: Security) => void; onToast: (message: string) => void; onSyncCostToHolding?: ((code: string, shares: number, newCost: number, name?: string, remainingSellable?: number) => Promise<boolean> | boolean | void) | undefined; display: TToolboxDisplay }) {
+function StockDetail({ item, runtime, matchedHolding, api, live, privacyMask = false, showReplay, onOpenStock, onToast, onSyncCostToHolding, display }: { item: TItem; runtime: TRuntime; matchedHolding?: HoldingItemWithSellable | undefined; api: TAssistantApi; live: boolean; privacyMask?: boolean | undefined; showReplay: boolean; onOpenStock: (security: Security) => void; onToast: (message: string) => void; onSyncCostToHolding?: ((code: string, shares: number, newCost: number, name?: string, remainingSellable?: number) => Promise<boolean> | boolean | void) | undefined; display: TToolboxDisplay }) {
   const { analysis, share } = runtime;
   const day = share?.date || "";
   const trades = useMemo(() => (day ? api.store.trades[day]?.[item.code] || [] : []), [api.store.trades, day, item.code]);
@@ -224,6 +224,7 @@ function StockDetail({ item, runtime, api, live, privacyMask = false, showReplay
   }), [item.config.costPrice, item.config.baseShares, item.config.sellableShares, item.config.style, item.config.minSpreadPct, calibration.suitability, analysis]);
 
   const [aiOpened, setAiOpened] = useState(false), [aiVisible, setAiVisible] = useState(false);
+  const [toolboxCollapsed, setToolboxCollapsed] = useState(false);
   const stale = runtime.signalNote;
   const [tradeError, setTradeError] = useState("");
   const [syncedCostMap, setSyncedCostMap] = useState<TCostSyncMap>(() =>
@@ -276,6 +277,7 @@ function StockDetail({ item, runtime, api, live, privacyMask = false, showReplay
       <div className="t-assistant-stock-actions">
         <small>更新于 {clockOf(runtime.updatedAt)}{runtime.source ? ` · ${runtime.source}` : ""}</small>
         <button type="button" className="link-btn" onClick={() => void api.refresh(item.code)} disabled={runtime.loading}><RefreshCw size={14} />刷新</button>
+        <button type="button" className="link-btn" aria-expanded={!toolboxCollapsed} onClick={() => setToolboxCollapsed(v => !v)}>{toolboxCollapsed ? "展开K线工具箱" : "收起K线工具箱"}</button>
         <button type="button" className="link-btn" onClick={() => onOpenStock(security)}>个股详情</button>
         <button type="button" className="link-btn" aria-expanded={aiVisible} onClick={() => { setAiOpened(true); setAiVisible(true); }}><MessagesSquare size={14} />问 AI 做T思路</button>
         <button type="button" className="link-btn danger" onClick={() => api.removeStock(item.code)}><X size={14} />不再跟踪</button>
@@ -286,7 +288,6 @@ function StockDetail({ item, runtime, api, live, privacyMask = false, showReplay
       <div className="t-inline-ai-actions"><button type="button" className="link-btn" onClick={() => setAiVisible(false)}>收起AI分析</button></div>
       <Suspense fallback={<p role="status">正在打开AI分析…</p>}><InlineAiAgent embeddedFocus={{ code: item.code, name: item.name }} userContext={agentContext} /></Suspense>
     </section>}
-    <TToolbox security={security} live={live} analysis={analysis} display={display} />
 
     {runtime.previousOpenNote && <div className="warning-banner" role="alert"><CircleAlert size={17} />{runtime.previousOpenNote}</div>}
     {stale && <div className="warning-banner" role="alert"><CircleAlert size={17} />{stale}</div>}
@@ -302,7 +303,17 @@ function StockDetail({ item, runtime, api, live, privacyMask = false, showReplay
         {needsApply && <button type="button" className="secondary-btn" onClick={() => api.updateConfig(item.code, { style: calibration.recommendedStyle, minSpreadPct: calibration.recommendedMinSpreadPct })}>一键套用建议参数（{STYLE_LABELS[calibration.recommendedStyle]} · {calibration.recommendedMinSpreadPct.toFixed(1)}%）</button>}
       </div>
       <div className="t-assistant-grid">
-        <SignalCard analysis={analysis} referenceNote={runtime.signalNote} onRecord={() => startDraft(true)} />
+        <SignalCard
+          analysis={analysis}
+          item={item}
+          t0={t0}
+          referenceNote={runtime.signalNote}
+          onUnlockSellable={nextSellable => {
+            api.updateConfig(item.code, { sellableShares: nextSellable });
+            onToast(`已将 ${item.name} 今日可卖更新为 ${nextSellable} 股`);
+          }}
+          onRecord={() => startDraft(true)}
+        />
         {(() => {
           const validTrades = trades.filter(t => t.price > 0 && t.shares > 0);
           const netDelta = validTrades.reduce((acc, t) => acc + (t.side === "buy" ? t.shares : -t.shares), 0);
@@ -398,17 +409,41 @@ function StockDetail({ item, runtime, api, live, privacyMask = false, showReplay
       {tradeError && <p className="warning-banner" role="alert">{tradeError}</p>}
       <div className="t-assistant-grid">
         <TradesCard analysis={analysis} trades={trades} day={day} item={item} draft={draft} setDraft={setDraft} startDraft={() => startDraft(false)} submitDraft={submitDraft} onRemove={id => api.removeTrade(day, item.code, id)} />
-        <ConfigCard item={item} onChange={patch => api.updateConfig(item.code, patch)} />
+        <ConfigCard
+          item={item}
+          matchedHolding={matchedHolding}
+          onChange={patch => api.updateConfig(item.code, patch)}
+          onResyncHolding={holding => {
+            api.updateConfig(item.code, {
+              baseShares: holding.shares,
+              ...(holding.costPrice > 0 ? { costPrice: holding.costPrice } : {}),
+              ...(typeof holding.sellableShares === "number" ? { sellableShares: holding.sellableShares } : {})
+            });
+            onToast(`已从实盘持仓刷新 ${item.name} 底仓与成本`);
+          }}
+        />
       </div>
     </>}
+    <div className="t-toolbox-host" hidden={toolboxCollapsed}>
+      <TToolbox security={security} live={live} analysis={analysis} display={display} />
+    </div>
     <p className="t-assistant-disclaimer">做T提示由分时均价线、波动带、量能和当日格局按固定规则算出，会有误判；单边行情里做T容易卖飞或越买越跌。软件不会下单，成交请在券商软件里自行完成后回来登记。</p>
   </section>;
 }
 
-function SignalCard({ analysis, referenceNote, onRecord }: { analysis: TAnalysis; referenceNote: string; onRecord: () => void }) {
+function SignalCard({ analysis, item, t0, referenceNote, onUnlockSellable, onRecord }: {
+  analysis: TAnalysis;
+  item: TItem;
+  t0: boolean;
+  referenceNote: string;
+  onUnlockSellable: (shares: number) => void;
+  onRecord: () => void;
+}) {
   const { signal } = analysis;
   const actionable = !referenceNote && isActionable(signal);
   const side = actionable ? actionSide(signal.action) : null;
+  const zeroSellableTrap = !t0 && item.config.baseShares > 0 && item.config.sellableShares === 0;
+  const halfSellable = zeroSellableTrap ? paperRoundShares(item.code, item.config.baseShares / 2) : 0;
   return <div className={`panel t-assistant-signal ${sideTone(side)} ${signal.strength}`} aria-live="polite">
     <div className="t-assistant-signal-top">
       <span className="t-assistant-signal-kicker">{referenceNote ? "历史参考 / 待核对" : actionable ? (signal.strength === "strong" ? "强提示" : "提示") : signal.strength === "normal" ? "留意" : "当前"}</span>
@@ -416,6 +451,19 @@ function SignalCard({ analysis, referenceNote, onRecord }: { analysis: TAnalysis
       {actionable && <p className="t-assistant-signal-order">{side === "sell" ? "卖出" : "买入"} <b>{signal.shares}</b> 股 · 参考价 <b>{fmt(signal.price, analysis.priceDigits ?? 2)}</b></p>}
     </div>
     <ul>{signal.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
+    {zeroSellableTrap && (
+      <div className="t-assistant-unlock-bar">
+        <span>当前「今日可卖」为 0 股（T+1 默认不假定新仓可卖，已暂停高抛反T提示）：</span>
+        <button type="button" className="t-assistant-pill" onClick={() => onUnlockSellable(item.config.baseShares)}>
+          非今日新买 · 按底仓全解锁（{item.config.baseShares} 股）
+        </button>
+        {halfSellable > 0 && halfSellable < item.config.baseShares && (
+          <button type="button" className="t-assistant-pill" onClick={() => onUnlockSellable(halfSellable)}>
+            半仓可卖（{halfSellable} 股）
+          </button>
+        )}
+      </div>
+    )}
     {actionable && <button type="button" className="primary-btn" onClick={onRecord}><Plus size={15} />我已成交，登记一笔</button>}
   </div>;
 }
@@ -469,7 +517,46 @@ function TradesCard({ analysis, trades, day, item, draft, setDraft, startDraft, 
   const sorted = [...trades].sort((a, b) => a.time.localeCompare(b.time));
   const open = analysis.open;
   const d = priceDecimalsOf(item.code);
-  const valid = draft && Number(draft.price) > 0 && Math.floor(Number(draft.shares)) > 0 && /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.time);
+  const validPrice = Boolean(draft && Number(draft.price) > 0);
+  const validShares = Boolean(draft && Math.floor(Number(draft.shares)) > 0);
+  const validTime = Boolean(draft && /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.time));
+  const valid = Boolean(draft && validPrice && validShares && validTime);
+  const pricePresets = useMemo(() => {
+    const list: Array<{ label: string; value: string }> = [];
+    const push = (label: string, val: number | null) => {
+      if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+        list.push({ label, value: val.toFixed(d) });
+      }
+    };
+    push("现价", analysis.price);
+    push("均价", analysis.levels.vwap);
+    push("上轨", analysis.levels.upper);
+    push("下轨", analysis.levels.lower);
+    if (open) push(open.kind === "reverse" ? "接回目标" : "卖出目标", open.kind === "reverse" ? analysis.levels.buyTarget : analysis.levels.sellTarget);
+    return list;
+  }, [analysis.levels.buyTarget, analysis.levels.lower, analysis.levels.sellTarget, analysis.levels.upper, analysis.levels.vwap, analysis.price, d, open]);
+
+  const sharePresets = useMemo(() => {
+    const seen = new Set<number>();
+    const list: Array<{ label: string; shares: number }> = [];
+    const push = (label: string, qty: number) => {
+      const n = Math.floor(qty);
+      if (n > 0 && !seen.has(n)) {
+        seen.add(n);
+        list.push({ label, shares: n });
+      }
+    };
+    if (open?.shares) push(open.kind === "reverse" ? `接回未完T(${open.shares})` : `平正T(${open.shares})`, open.shares);
+    if (item.config.tShares > 0) push(`单次T(${item.config.tShares})`, item.config.tShares);
+    if (item.config.baseShares > 0) {
+      push("1/3底仓", paperRoundShares(item.code, item.config.baseShares / 3));
+      push("半仓", paperRoundShares(item.code, item.config.baseShares / 2));
+    }
+    const remSellable = Math.max(0, item.config.sellableShares - analysis.stats.soldShares);
+    if (remSellable > 0) push(`剩余可卖(${remSellable})`, remSellable);
+    return list;
+  }, [analysis.stats.soldShares, item.code, item.config.baseShares, item.config.sellableShares, item.config.tShares, open]);
+
   return <div className="panel t-assistant-trades">
     <div className="t-assistant-card-head">
       <h4>{day} 成交登记</h4>
@@ -487,6 +574,41 @@ function TradesCard({ analysis, trades, day, item, draft, setDraft, startDraft, 
       <label>时间<input value={draft.time} placeholder="10:05" maxLength={5} onChange={event => setDraft({ ...draft, time: event.target.value })} /></label>
       <button type="submit" className="primary-btn" disabled={!valid}>保存</button>
       <button type="button" className="secondary-btn" onClick={() => setDraft(null)}>取消</button>
+      <div className="t-assistant-draft-helpers">
+        {pricePresets.length > 0 && (
+          <div className="t-assistant-pill-row">
+            <span className="t-assistant-pill-label">快捷填价：</span>
+            {pricePresets.map(p => (
+              <button key={p.label} type="button" className={`t-assistant-pill${draft.price === p.value ? " active" : ""}`} onClick={() => setDraft({ ...draft, price: p.value })}>
+                {p.label} {p.value}
+              </button>
+            ))}
+          </div>
+        )}
+        {sharePresets.length > 0 && (
+          <div className="t-assistant-pill-row">
+            <span className="t-assistant-pill-label">快捷股数：</span>
+            {sharePresets.map(s => (
+              <button key={s.label} type="button" className={`t-assistant-pill${draft.shares === String(s.shares) ? " active" : ""}`} onClick={() => setDraft({ ...draft, shares: String(s.shares) })}>
+                {s.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {!valid ? (
+          <p className="t-assistant-draft-hint warn">
+            {!validPrice ? "请填写大于 0 的成交价格" : !validShares ? "请填写大于 0 的成交股数" : "时间请按 HH:MM 格式填写（如 10:05）"}
+          </p>
+        ) : (
+          <p className="t-assistant-draft-hint">
+            本笔金额 ¥{fmtMoney(Number(draft.price) * Math.floor(Number(draft.shares)))} · 预估单边费用 ¥{fmt(
+              draft.side === "buy"
+                ? tBuyFee(Number(draft.price) * Math.floor(Number(draft.shares)), item.config.commissionPercent, item.code)
+                : tSellFee(Number(draft.price) * Math.floor(Number(draft.shares)), item.config.commissionPercent, item.code)
+            )}
+          </p>
+        )}
+      </div>
     </form>}
     {sorted.length ? <table className="t-assistant-table">
       <thead><tr><th>时间</th><th>方向</th><th>价格</th><th>股数</th><th>金额</th><th aria-label="操作" /></tr></thead>
@@ -503,7 +625,12 @@ function TradesCard({ analysis, trades, day, item, draft, setDraft, startDraft, 
   </div>;
 }
 
-function ConfigCard({ item, onChange }: { item: TItem; onChange: (patch: Partial<TConfig>) => void }) {
+function ConfigCard({ item, matchedHolding, onChange, onResyncHolding }: {
+  item: TItem;
+  matchedHolding?: HoldingItemWithSellable | undefined;
+  onChange: (patch: Partial<TConfig>) => void;
+  onResyncHolding?: ((holding: HoldingItemWithSellable) => void) | undefined;
+}) {
   const { config } = item;
   const [text, setText] = useState(() => toText(config));
   useEffect(() => { setText(toText(config)); }, [config]);
@@ -521,6 +648,11 @@ function ConfigCard({ item, onChange }: { item: TItem; onChange: (patch: Partial
   const suggest = paperRoundShares(item.code, config.baseShares / 3);
   const detected = resolveT0(item.code, item.name, "auto");
   const t0 = resolveT0(item.code, item.name, config.tradingRule);
+  const holdingDrifted = Boolean(
+    matchedHolding &&
+    matchedHolding.shares > 0 &&
+    (matchedHolding.shares !== config.baseShares || Math.abs(matchedHolding.costPrice - config.costPrice) >= 0.002)
+  );
   return <div className="panel t-assistant-config">
     <h4>持仓与参数</h4>
     <div className="t-assistant-fields">
@@ -546,8 +678,15 @@ function ConfigCard({ item, onChange }: { item: TItem; onChange: (patch: Partial
         <small>{t0 ? "T+0：当天买入当天可卖；跨境、商品、债券、货币 ETF 适用" : "T+1：当天买入次日才能卖；股票和 A 股股票型 ETF 适用"}。自动识别按代码和名称判断，与券商不符时手动改。</small>
       </label>
     </div>
-    {config.baseShares > 0 && config.sellableShares !== config.baseShares && <div className="t-assistant-config-sync">
-      <button type="button" className="link-btn" onClick={() => onChange({ sellableShares: config.baseShares })}>按底仓同步可卖（{config.baseShares} 股）</button>
+    {(holdingDrifted || (config.baseShares > 0 && config.sellableShares !== config.baseShares)) && <div className="t-assistant-config-sync">
+      {holdingDrifted && matchedHolding && onResyncHolding && (
+        <button type="button" className="link-btn" onClick={() => onResyncHolding(matchedHolding)}>
+          从实盘持仓同步底仓与成本（{matchedHolding.shares} 股 @ ¥{fmt(matchedHolding.costPrice)}）
+        </button>
+      )}
+      {config.baseShares > 0 && config.sellableShares !== config.baseShares && (
+        <button type="button" className="link-btn" onClick={() => onChange({ sellableShares: config.baseShares })}>按底仓同步可卖（{config.baseShares} 股）</button>
+      )}
     </div>}
     <p className="t-assistant-muted">开盘15分钟不新开T；回到均价的空间须覆盖费用与净价差，连续两次价格转向才确认。止损按价格风险触发，不保证成交；请每日核对可卖底仓。{t0 ? "场内基金免印花税和过户费，价格按 0.001 元计。" : ""}</p>
   </div>;

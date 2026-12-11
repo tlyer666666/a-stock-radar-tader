@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw, Trophy } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Layers3, LineChart, RefreshCw, Target, Trophy } from "lucide-react";
 import { PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import { userErrorText } from "../../userErrorText";
 import { startVisibleInterval } from "../../visiblePolling";
 import type { StrategyLeaderboardReport } from "../../shared/ipc-contract";
 import { primeSelectionHubCache } from "../strategy-selection/SelectionHubHeader";
+import { navigateToBacktestWithStrategy, navigateToStrategySignals } from "../strategy-selection/selectionReportStore";
 import { leaderboardHeadline, leaderboardScopeText, rowEdge, rowWinRate, sortLeaderboardRows, verdictLabel, type LeaderboardSort, type LeaderboardSortColumn } from "./leaderboardModel";
 
 const signed = (value: number | null, digits = 1) => value === null || !Number.isFinite(value) ? "--" : `${value > 0 ? "+" : ""}${value.toFixed(digits)}%`;
@@ -115,7 +116,7 @@ export default function StrategyLeaderboardView() {
         <PanelTitle title="全部在用策略" subtitle="按信号日等权的优势排序；点策略展开各持有期与前后两段" icon={Trophy} badge={`${rows.length} 套`} />
         <div className="bond-table-wrap lb-table-wrap" role="region" aria-label="策略实测排行" tabIndex={0}>
           <table className="bond-table lb-table">
-            <thead><tr><th scope="col">#</th><th scope="col">策略</th>{head("edge", "5日 优势")}<th scope="col">5日胜率</th><th scope="col">10日 优势</th><th scope="col">20日 优势</th><th scope="col">结论</th></tr></thead>
+            <thead><tr>{head("rank", "#")}<th scope="col">策略</th>{head("edge", "5日 优势")}{head("winRate", "5日胜率")}{head("edge10", "10日 优势")}{head("edge20", "20日 优势")}<th scope="col">结论</th></tr></thead>
             <tbody>
               {rows.map(row => {
                 const verdict = verdictLabel(row.verdict?.level || "");
@@ -123,52 +124,95 @@ export default function StrategyLeaderboardView() {
                 const primary = row.horizons?.[String(report.primaryHorizon ?? 5)];
                 const edge5 = rowEdge(row, "5");
                 const openRow = () => setExpanded(current => current === row.id ? null : row.id);
-                return <tr key={row.id} className={open ? "lb-open" : undefined} onClick={openRow}>
-                  <td className="lb-rank">{row.featured ? <span className="lb-star" title="精选策略">★</span> : ""}{row.rank ?? "--"}</td>
-                  <td><button type="button" className="bond-identity lb-name" aria-expanded={open} aria-label={`${row.name} 展开明细`} onClick={event => { event.stopPropagation(); openRow(); }}>
-                    <b>{row.name}</b><code>{row.id}</code>{row.featured ? <span className="lb-featured">精选</span> : ""}
-                  </button></td>
-                  <td className={edgeTone(edge5)}><b>{signed(edge5)}</b>{primary?.sampleCount ? <small>{primary.sampleCount} 笔</small> : null}</td>
-                  <td>{pct(rowWinRate(row, "5"))}{primary?.winRateInterval95 ? <small>{primary.winRateInterval95[0]}–{primary.winRateInterval95[1]}%</small> : null}</td>
-                  {(["10", "20"] as const).map(key => {
-                    const stats = row.horizons?.[key];
-                    const edge = stats?.dayWeightedEdge ?? stats?.edgeVsBaseline ?? null;
-                    return <td key={key} className={edgeTone(edge)} title={stats?.sampleCount ? `${stats.sampleCount} 笔交易 · 胜率 ${pct(stats.winRate)} · ${stats.independentSignalDays ?? "--"} 个信号日` : undefined}>
-                      {signed(edge)}{stats?.sampleCount ? <small>{stats.sampleCount} 笔</small> : <small>--</small>}
-                    </td>;
-                  })}
-                  <td><span className={`cockpit-chip ${verdict.tone === "good" ? "good" : verdict.tone === "bad" || verdict.tone === "warn" ? "danger" : "muted"}`} title={row.verdict?.text}>{verdict.text}</span></td>
-                </tr>;
+                return <Fragment key={row.id}>
+                  <tr className={open ? "lb-open" : undefined} onClick={openRow}>
+                    <td className="lb-rank">{row.featured ? <span className="lb-star" title="精选策略">★</span> : ""}{row.rank ?? "--"}</td>
+                    <td><button type="button" className="bond-identity lb-name" aria-expanded={open} aria-label={`${row.name} 展开明细`} title={`点击展开分持有期实测明细（代号：${row.id}）`} onClick={event => { event.stopPropagation(); openRow(); }}>
+                      <b>{row.name}</b>{row.featured ? <span className="lb-featured">精选</span> : ""}
+                    </button></td>
+                    <td className={edgeTone(edge5)}><b>{signed(edge5)}</b>{primary?.sampleCount ? <small>{primary.sampleCount} 笔</small> : null}</td>
+                    <td>{pct(rowWinRate(row, "5"))}{primary?.winRateInterval95 ? <small>{primary.winRateInterval95[0]}–{primary.winRateInterval95[1]}%</small> : null}</td>
+                    {(["10", "20"] as const).map(key => {
+                      const stats = row.horizons?.[key];
+                      const edge = stats?.dayWeightedEdge ?? stats?.edgeVsBaseline ?? null;
+                      return <td key={key} className={edgeTone(edge)} title={stats?.sampleCount ? `${stats.sampleCount} 笔交易 · 胜率 ${pct(stats.winRate)} · ${stats.independentSignalDays ?? "--"} 个信号日` : undefined}>
+                        {signed(edge)}{stats?.sampleCount ? <small>{stats.sampleCount} 笔</small> : <small>--</small>}
+                      </td>;
+                    })}
+                    <td>
+                      <div className="lb-verdict-cell">
+                        <span className={`cockpit-chip ${verdict.tone === "good" ? "good" : verdict.tone === "bad" || verdict.tone === "warn" ? "danger" : "muted"}`} title={row.verdict?.text}>{verdict.text}</span>
+                        <button
+                          type="button"
+                          className="table-action lb-quick-jump"
+                          title={`跳转到策略选股查看「${row.name}」今日选出的股票`}
+                          onClick={event => {
+                            event.stopPropagation();
+                            navigateToStrategySignals(row.id);
+                          }}
+                        >
+                          看选股
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                  {open && (
+                    <tr className="lb-detail-row">
+                      <td colSpan={7}>
+                        <div className="lb-detail" role="region" aria-label={`${row.name} 明细`}>
+                          <div className="lb-detail-head">
+                            <p>{verdict.text}。{row.detail}</p>
+                            <div className="lb-detail-actions" role="group" aria-label={`${row.name} 快捷验证与选股`}>
+                              <button
+                                type="button"
+                                className="primary-btn"
+                                onClick={() => navigateToStrategySignals(row.id)}
+                              >
+                                <Target size={14} />看今日选股
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary-btn"
+                                onClick={() => navigateToBacktestWithStrategy({ backtestMode: "single", strategyIds: [row.id] })}
+                              >
+                                <LineChart size={14} />单股回测此套
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary-btn"
+                                onClick={() => navigateToBacktestWithStrategy({ backtestMode: "portfolio", strategyIds: [row.id] })}
+                              >
+                                <Layers3 size={14} />组合回测此套
+                              </button>
+                            </div>
+                          </div>
+                          <table className="bond-table lb-detail-table">
+                            <thead><tr><th scope="col">持有期</th><th scope="col">交易</th><th scope="col">胜率</th><th scope="col">平均净收益</th><th scope="col">中位净收益</th><th scope="col">优势 / 信号日等权</th><th scope="col">买不到 / 竞价跳过</th></tr></thead>
+                            <tbody>{["5", "10", "20"].map(key => {
+                              const s = row.horizons?.[key];
+                              return <tr key={key}><td>{key} 日</td><td>{s?.sampleCount ?? 0} 笔 / {s?.independentSignalDays ?? "--"} 个信号日</td>
+                                <td>{pct(s?.winRate ?? null)}{s?.winRateInterval95 ? <small>{s.winRateInterval95[0]}–{s.winRateInterval95[1]}%</small> : null}</td>
+                                <td className={edgeTone(s?.averageReturn ?? null)}>{signed(s?.averageReturn ?? null)}</td>
+                                <td className={edgeTone(s?.medianReturn ?? null)}>{signed(s?.medianReturn ?? null)}</td>
+                                <td className={edgeTone(s?.dayWeightedEdge ?? s?.edgeVsBaseline ?? null)}>{signed(s?.dayWeightedEdge ?? s?.edgeVsBaseline ?? null)} / {s?.comparedSignalDays ?? 0} 天</td>
+                                <td>{pct(s?.nextDayUnbuyableRate ?? null)} / {pct(s?.entryGapSkippedRate ?? null)}</td></tr>;
+                            })}
+                            {(row.halves || []).map(half => <tr key={half.label} className="lb-half">
+                              <td>{half.label}<small>{half.from}~{half.to}</small></td><td>{half.sampleCount} 笔</td>
+                              <td>{pct(half.winRate ?? null)}</td><td className={edgeTone(half.averageReturn ?? null)}>{signed(half.averageReturn ?? null)}</td>
+                              <td>--</td><td className={edgeTone(half.dayWeightedEdge)}>{signed(half.dayWeightedEdge)} / {half.comparedSignalDays ?? 0} 天</td><td>--</td></tr>)}
+                            </tbody>
+                          </table>
+                          <small>「买不到」是信号次日一字涨停不能成交；「竞价跳过」是次日竞价高开超 4% 或低开超 5% 不买（与策略库同一口径）。</small>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>;
               })}
             </tbody>
           </table>
         </div>
-        {expanded && (() => {
-          const row = rows.find(item => item.id === expanded);
-          if (!row) return null;
-          const verdict = verdictLabel(row.verdict?.level || "");
-          return <div className="lb-detail" role="region" aria-label={`${row.name} 明细`}>
-            <p>{verdict.text}。{row.detail}</p>
-            <table className="bond-table lb-detail-table">
-              <thead><tr><th scope="col">持有期</th><th scope="col">交易</th><th scope="col">胜率</th><th scope="col">平均净收益</th><th scope="col">中位净收益</th><th scope="col">优势 / 信号日等权</th><th scope="col">买不到 / 竞价跳过</th></tr></thead>
-              <tbody>{["5", "10", "20"].map(key => {
-                const s = row.horizons?.[key];
-                return <tr key={key}><td>{key} 日</td><td>{s?.sampleCount ?? 0} 笔 / {s?.independentSignalDays ?? "--"} 个信号日</td>
-                  <td>{pct(s?.winRate ?? null)}{s?.winRateInterval95 ? <small>{s.winRateInterval95[0]}–{s.winRateInterval95[1]}%</small> : null}</td>
-                  <td className={edgeTone(s?.averageReturn ?? null)}>{signed(s?.averageReturn ?? null)}</td>
-                  <td className={edgeTone(s?.medianReturn ?? null)}>{signed(s?.medianReturn ?? null)}</td>
-                  <td className={edgeTone(s?.dayWeightedEdge ?? s?.edgeVsBaseline ?? null)}>{signed(s?.dayWeightedEdge ?? s?.edgeVsBaseline ?? null)} / {s?.comparedSignalDays ?? 0} 天</td>
-                  <td>{pct(s?.nextDayUnbuyableRate ?? null)} / {pct(s?.entryGapSkippedRate ?? null)}</td></tr>;
-              })}
-              {(row.halves || []).map(half => <tr key={half.label} className="lb-half">
-                <td>{half.label}<small>{half.from}~{half.to}</small></td><td>{half.sampleCount} 笔</td>
-                <td>{pct(half.winRate ?? null)}</td><td className={edgeTone(half.averageReturn ?? null)}>{signed(half.averageReturn ?? null)}</td>
-                <td>--</td><td className={edgeTone(half.dayWeightedEdge)}>{signed(half.dayWeightedEdge)} / {half.comparedSignalDays ?? 0} 天</td><td>--</td></tr>)}
-              </tbody>
-            </table>
-            <small>「买不到」是信号次日一字涨停不能成交；「竞价跳过」是次日竞价高开超 4% 或低开超 5% 不买（与策略库同一口径）。</small>
-          </div>;
-        })()}
         {report.baseline?.["5"] && <p className="lb-baseline">
           基线：同期任意近 15 日涨停股，按同一规则 {report.baseline["5"].sampleCount ?? 0} 笔，胜率 {pct(report.baseline["5"].winRate ?? null)}，平均 {signed(report.baseline["5"].averageReturn ?? null)}。
           生成于 {report.generatedAt ? new Date(report.generatedAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }) : "--"}{typeof report.elapsedSeconds === "number" ? ` · 回放 ${report.elapsedSeconds} 秒` : ""}。

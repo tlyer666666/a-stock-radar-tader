@@ -9,7 +9,7 @@ const { registerTypeScript } = require("../../../qa/register-typescript.cjs");
 const previousCssLoader = require.extensions[".css"];
 require.extensions[".css"] = () => {};
 const restoreTypeScript = registerTypeScript();
-const { Dashboard, resolvePaperCloseAllHandler, ema } = require("./MarketWorkspace.tsx");
+const { Dashboard, resolvePaperCloseAllHandler, ema, computeStockLimitPrices } = require("./MarketWorkspace.tsx");
 const { restoredCompareSelection } = require("./MultiStockCompareView.tsx");
 const { initialSettings } = require("../../domain/settings.ts");
 const { limitPoolProviderLabel, tradeSignalLabel } = require("./marketLabels.ts");
@@ -323,6 +323,57 @@ test("H5: TimeShareChart attaches ResizeObserver when share transitions null -> 
     if (prevResizeObserver === undefined) delete global.ResizeObserver; else global.ResizeObserver = prevResizeObserver;
     if (prevWindow === undefined) delete global.window; else global.window = prevWindow;
   }
+});
+
+test("computeStockLimitPrices calculates exact A-share limit prices and MarketWorkspace renders trader eyebrow, 3x3 quote grid, and decision strip", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-11T06:30:00.000Z") });
+  assert.deepEqual(
+    computeStockLimitPrices({ preClose: 10 }, { code: "600519", name: "贵州茅台", assetType: "stock" }, ""),
+    { up: 11, down: 9 }
+  );
+  // Post 2026-07-06 main-board ST rule is 10%; pre 2026-07-06 historical quoteDate uses 5%
+  assert.deepEqual(
+    computeStockLimitPrices({ preClose: 10 }, { code: "600001", name: "*ST示例", assetType: "stock" }, ""),
+    { up: 11, down: 9 }
+  );
+  assert.deepEqual(
+    computeStockLimitPrices({ preClose: 10, quoteDate: "2026-06-15" }, { code: "600001", name: "*ST示例", assetType: "stock" }, ""),
+    { up: 10.5, down: 9.5 }
+  );
+  assert.deepEqual(
+    computeStockLimitPrices({ preClose: 25.35 }, { code: "300750", name: "宁德时代", assetType: "stock" }, "股票"),
+    { up: 30.42, down: 20.28 }
+  );
+  assert.deepEqual(
+    computeStockLimitPrices({ preClose: 15 }, { code: "830799", name: "艾融软件", assetType: "stock" }, "股票"),
+    { up: 19.5, down: 10.5 }
+  );
+  assert.equal(
+    computeStockLimitPrices({ preClose: 3.5 }, { code: "510300", name: "沪深300ETF", assetType: "etf" }, "ETF"),
+    null
+  );
+
+  const nonLimitMarkup = renderAnalysis(
+    { floatMarketCap: 8_000_000_000, totalMarketCap: 12_000_000_000 },
+    {
+      onNavigateView() {},
+      onAddToCompare() {},
+      compareCodes: new Set(),
+      seqPosition: { index: 2, total: 5, prevName: "前一只", nextName: "后一只" },
+      onPrevStock() {},
+      onNextStock() {}
+    }
+  );
+  assert.doesNotMatch(nonLimitMarkup, />示例行业 · 涨停股</, "non-limit-up stock must not be mislabeled as 涨停股");
+  assert.match(nonLimitMarkup, /mw-eyebrow-sector-btn[^>]*>示例行业 ↗<\/button>/, "sector name in eyebrow should be 1-click drillable");
+  assert.match(nonLimitMarkup, /振幅/);
+  assert.match(nonLimitMarkup, /流通 \/ 总市值/);
+  assert.match(nonLimitMarkup, /涨停 \/ 跌停/);
+  assert.match(nonLimitMarkup, /11\.00 \/ 9\.00/);
+  assert.match(nonLimitMarkup, /2\/5/);
+  assert.match(nonLimitMarkup, /\+对比/);
+  assert.match(nonLimitMarkup, /class="mw-exec-takeaways"/);
+  assert.match(nonLimitMarkup, /mw-exec-quant-details/);
 });
 
 after(() => {

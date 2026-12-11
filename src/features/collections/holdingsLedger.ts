@@ -5,6 +5,7 @@ import {
 import { areSafeLocalWritesPaused } from "../../safeStorage";
 import { shanghaiDateTag } from "../../dateUtils";
 import { detectT0 } from "../../domain/etfTradingRule";
+import { paperLotRule, paperRoundShares } from "../paper-simulation/paperTradingRules";
 import { nextTradingDay } from "../notes/notesModel";
 import { userErrorText } from "../../userErrorText";
 
@@ -55,6 +56,7 @@ export type HoldingTradeResult =
       costPrice: number;
       realizedPnl: number | null;
       dilutedPnl?: number | undefined;
+      t1Warning?: string | undefined;
       summary: string;
     }
   | { ok: false; error: string };
@@ -223,6 +225,15 @@ export function applyHoldingTrade(input: HoldingTradeInput): HoldingTradeResult 
     return { ok: false, error: `卖出股数（${shares} 股）不能超过当前持仓（${existing.shares} 股）` };
   }
 
+  const metaForSell = inferSecurityMeta(code);
+  const isT0OnSell = (existing.assetType || metaForSell.assetType) === "convertibleBond" || detectT0(code, existing.name);
+  const t1Warning = !isT0OnSell
+    && typeof existing.sellableShares === "number"
+    && Number.isFinite(existing.sellableShares)
+    && shares > existing.sellableShares
+    ? `提示：本次卖出 ${shares} 股超出当前登记的今日可用股数（${existing.sellableShares} 股，T+1 锁仓 ${Math.max(0, existing.shares - existing.sellableShares)} 股），请核对券商实际可卖余额`
+    : undefined;
+
   const fullClosePnl = round2((price - existing.costPrice) * shares);
   const remainingShares = existing.shares - shares;
 
@@ -235,6 +246,7 @@ export function applyHoldingTrade(input: HoldingTradeInput): HoldingTradeResult 
       remainingShares: 0,
       costPrice: existing.costPrice,
       realizedPnl: fullClosePnl,
+      ...(t1Warning ? { t1Warning } : {}),
       summary: `${existing.name} 已清仓卖出 ${existing.shares} 股 @ ${price.toFixed(2)}，估算实现盈亏 ${fullClosePnl >= 0 ? "+" : ""}${fullClosePnl.toFixed(2)} 元`
     };
   }
@@ -275,8 +287,59 @@ export function applyHoldingTrade(input: HoldingTradeInput): HoldingTradeResult 
     costPrice: nextCost,
     realizedPnl,
     ...(input.diluteCost ? { dilutedPnl: round2(fullClosePnl - realizedPnl) } : {}),
+    ...(t1Warning ? { t1Warning } : {}),
     summary
   };
+}
+
+/** 按 A 股整手规则生成加减仓快捷股数按钮（减仓优先基于今日可卖股数，并保留零股全清选项）。 */
+export function computeHoldingTradeSharePresets(params: {
+  code: string;
+  side: HoldingTradeSide;
+  totalShares: number;
+  sellableShares?: number | undefined;
+}): Array<{ label: string; shares: number }> {
+  const cleanCode = /^\d{6}$/.test(params.code.trim()) ? params.code.trim() : "600000";
+  const lot = paperLotRule(cleanCode);
+  const seen = new Set<number>();
+  const presets: Array<{ label: string; shares: number }> = [];
+  const push = (label: string, shares: number) => {
+    const intShares = Math.floor(shares);
+    if (!Number.isSafeInteger(intShares) || intShares <= 0 || seen.has(intShares)) return;
+    seen.add(intShares);
+    presets.push({ label, shares: intShares });
+  };
+
+  if (params.side === "sell") {
+    const hasSellable = typeof params.sellableShares === "number" && Number.isFinite(params.sellableShares) && params.sellableShares >= 0;
+    const sellBase = hasSellable && params.sellableShares! > 0 ? Math.min(params.totalShares, Math.floor(params.sellableShares!)) : Math.max(0, Math.floor(params.totalShares));
+    if (sellBase <= 0) return [];
+    for (const [ratio, label] of [[0.25, "1/4"], [1 / 3, "1/3"], [0.5, "半仓"]] as const) {
+      const rounded = paperRoundShares(cleanCode, sellBase * ratio);
+      if (rounded >= lot.min && rounded < sellBase) push(label, rounded);
+    }
+    push(hasSellable && sellBase < params.totalShares ? `全可卖(${sellBase})` : "全部清仓", sellBase);
+    if (hasSellable && sellBase < params.totalShares && params.totalShares > 0) {
+      push(`全持仓(${params.totalShares})`, params.totalShares);
+    }
+    return presets;
+  }
+
+  const base = Math.max(0, Math.floor(params.totalShares));
+  push(`+${lot.min}`, lot.min);
+  if (base > 0) {
+    const third = paperRoundShares(cleanCode, base / 3);
+    const half = paperRoundShares(cleanCode, base / 2);
+    const full = paperRoundShares(cleanCode, base);
+    if (third >= lot.min) push("加1/3", third);
+    if (half >= lot.min) push("加半仓", half);
+    if (full >= lot.min) push("翻倍", full);
+  } else {
+    for (const mult of [2, 5, 10]) {
+      push(`${lot.min * mult}`, lot.min * mult);
+    }
+  }
+  return presets;
 }
 
 const defaultTradeStorage = (): Pick<Storage, "getItem" | "setItem"> | null => {
@@ -388,6 +451,28 @@ export function appendHoldingTradeRecord(
     window.dispatchEvent(new CustomEvent("a-stock-radar:holding-trades-updated"));
   }
   return next;
+}
+
+export function removeHoldingTradeRecord(
+  id: string,
+  storage: Pick<Storage, "getItem" | "setItem"> | null = defaultTradeStorage()
+): { ok: boolean; records: HoldingTradeRecord[] } {
+  const cleanId = String(id || "").trim();
+  const ledger = loadHoldingTradeLedger(storage);
+  if (!cleanId || !storage || areSafeLocalWritesPaused()) {
+    return { ok: false, records: ledger.records };
+  }
+  const next = ledger.records.filter(item => item.id !== cleanId);
+  if (next.length === ledger.records.length) return { ok: true, records: next };
+  try {
+    storage.setItem(HOLDING_TRADES_STORAGE_KEY, JSON.stringify({ records: next, archived: ledger.archived }));
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent("a-stock-radar:holding-trades-updated"));
+    }
+    return { ok: true, records: next };
+  } catch {
+    return { ok: false, records: ledger.records };
+  }
 }
 
 export function clearHoldingTrades(storage: Pick<Storage, "setItem"> | null = defaultTradeStorage()): boolean {

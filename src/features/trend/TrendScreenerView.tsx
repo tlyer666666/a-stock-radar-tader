@@ -1,7 +1,8 @@
 import { SelectionKline } from "../strategy-selection/SelectionKline";
-import { AlertTriangle, ArrowDownRight, ArrowRight, Bookmark, BookmarkCheck, Calculator, Check, ChevronDown, ChevronRight, CircleHelp, ClipboardCheck, Download, Layers3, ListFilter, LoaderCircle, Play, RefreshCw, Search, ShieldCheck, Square, Target, Trash2, TrendingUp, X } from "lucide-react";
+import { AlertTriangle, ArrowDownRight, ArrowRight, Bookmark, BookmarkCheck, Calculator, Check, ChevronDown, ChevronRight, CircleHelp, ClipboardCheck, Download, Layers3, ListFilter, LoaderCircle, MessagesSquare, Play, RefreshCw, Search, ShieldCheck, Square, Target, Trash2, TrendingUp, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TrendCandidate, TrendScanStatus, TrendStrategyId, TrendQualityConfig, TrendStrategySelection, TrendExecutionCheck } from "../../trendScreenerTypes";
+import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
 import { indexTrendCandidates, createSavedTrendPlan, restoreTrendPlan, isQuickObservationCandidate, readTrendPlans, reviewSavedTrendPlan, trendCandidatesCsv, trendPlanId, writeTrendPlans, TREND_PLAN_STORAGE_KEY, type SavedTrendPlan, type TrendReviewDraft, appendTrendScanJournal, readTrendScanJournal, trendScanJournalCsv } from "../../trendWorkspace";
 import { ariaSortOf, sortButtonLabel, sortGlyph, sortRowsBy, toggleColumnSort, type ColumnSort } from "../../domain/columnSort";
 import { calculateTrendPosition, evaluateTrendExit } from "../../trendPlan";
@@ -170,6 +171,60 @@ function PlanCalculator({ candidate, marketGate, draft, onDraftChange, synthetic
       <div className="trend-calc-tabs" role="group" aria-label={`${candidate.security.name}计划计算类型`}><button onClick={() => setTab("entry")} aria-pressed={tab === "entry"}>入场仓位</button><button onClick={() => setTab("exit")} aria-pressed={tab === "exit"}>持有 / 退出复核</button></div>
       <p className="trend-calc-description">冻结参考止损 S = <b>{number(plan.stop)}</b>{plan.minEntry !== undefined && <> · 最低入场 <b>{number(plan.minEntry)}</b></>} · 数据截止 {candidate.asOf}。测算不建立真实持仓，也不会自动下单或退出。</p>
       {tab === "entry" ? <>
+        {!synthetic && (
+          <div className="trend-calc-presets" role="region" aria-label="账户资金与入场价快捷预设">
+            <span>空仓一键预填：</span>
+            {([
+              ["100000", "10万"],
+              ["200000", "20万"],
+              ["500000", "50万"],
+              ["1000000", "100万"]
+            ] as const).map(([capital, label]) => (
+              <button
+                key={capital}
+                type="button"
+                className={`trend-btn trend-btn-small${fields.nav === capital && fields.cash === capital ? " trend-btn-accent" : ""}`}
+                onClick={() => {
+                  const defaultEntry = Number.isFinite(candidate.metrics.close) && candidate.metrics.close > 0 && candidate.metrics.close <= plan.maxEntry
+                    ? candidate.metrics.close.toFixed(2)
+                    : plan.maxEntry.toFixed(2);
+                  onDraftChange({
+                    fields: {
+                      ...fields,
+                      nav: capital,
+                      cash: capital,
+                      entry: fields.entry?.trim() ? fields.entry : defaultEntry,
+                      industry: fields.industry?.trim() ? fields.industry : "0",
+                      portfolio: fields.portfolio?.trim() ? fields.portfolio : "0",
+                      positions: fields.positions?.trim() ? fields.positions : "0",
+                      fees: fields.fees?.trim() ? fields.fees : "0",
+                      portfolioRiskUsed: fields.portfolioRiskUsed?.trim() ? fields.portfolioRiskUsed : "0"
+                    },
+                    checks
+                  });
+                }}
+              >
+                {label}
+              </button>
+            ))}
+            {Number.isFinite(candidate.metrics.close) && candidate.metrics.close > 0 && (
+              <button
+                type="button"
+                className="trend-btn trend-btn-small"
+                onClick={() => onDraftChange({ fields: { ...fields, entry: candidate.metrics.close.toFixed(2) }, checks })}
+              >
+                按收盘 {number(candidate.metrics.close)}
+              </button>
+            )}
+            <button
+              type="button"
+              className="trend-btn trend-btn-small"
+              onClick={() => onDraftChange({ fields: { ...fields, entry: plan.maxEntry.toFixed(2) }, checks })}
+            >
+              按上限 {number(plan.maxEntry)}
+            </button>
+          </div>
+        )}
         <div className="trend-form-grid">
           {field("nav", "账户净资产", "必填", "元")}{field("entry", "拟成交价 P", `≤ ${number(plan.maxEntry)}`, "元")}{field("cash", "可用现金", "实际可用", "元")}
           {field("industry", "已有同业仓位", "无持仓填 0", "%")}{field("portfolio", "已有总仓位", "无持仓填 0", "%")}{field("positions", "已有持仓数量", "无持仓填 0", "只")}
@@ -264,8 +319,15 @@ function CandidateCard({ candidate, isPreview, saved, onSave, onRemove, onOpen, 
   </article>;
 }
 
-function CandidateRow({ candidate, isPreview, saved, workspace, onWorkspaceChange, children }: {
-  candidate: TrendCandidate; isPreview: boolean; saved?: boolean; workspace: RowWorkspace; onWorkspaceChange: RowWorkspaceChange; children: ReactNode;
+function CandidateRow({ candidate, isPreview, saved, workspace, onWorkspaceChange, onOpen, onQuickSave, children }: {
+  candidate: TrendCandidate;
+  isPreview: boolean;
+  saved?: boolean;
+  workspace: RowWorkspace;
+  onWorkspaceChange: RowWorkspaceChange;
+  onOpen?: ((security: Security) => void) | undefined;
+  onQuickSave?: (() => void) | undefined;
+  children: ReactNode;
 }) {
   const { expanded } = workspace;
   const detailId = useId();
@@ -273,9 +335,24 @@ function CandidateRow({ candidate, isPreview, saved, workspace, onWorkspaceChang
   const entryGap = candidate.plan && Number.isFinite(candidate.metrics.close) && candidate.metrics.close > 0
     ? ((candidate.plan.maxEntry - candidate.metrics.close) / candidate.metrics.close) * 100
     : null;
+  const canAskAi = !isPreview && canOpenAgent() && /^\d{6}$/.test(candidate.security.code);
   return <>
     <tr className="trend-result-row">
-      <th scope="row"><b>{candidate.security.name}</b><small>{candidate.security.code}{isPreview ? " · DEMO" : ""}{saved ? " · 已保存" : ""}</small></th>
+      <th scope="row">
+        {onOpen && !isPreview ? (
+          <button
+            type="button"
+            className="trend-row-security-link"
+            onClick={() => onOpen(candidate.security)}
+            aria-label={`查看 ${candidate.security.name} ${candidate.security.code} 个股分析`}
+          >
+            <b>{candidate.security.name}</b>
+            <small>{candidate.security.code}{saved ? " · 已保存" : ""}</small>
+          </button>
+        ) : (
+          <><b>{candidate.security.name}</b><small>{candidate.security.code}{isPreview ? " · DEMO" : ""}{saved ? " · 已保存" : ""}</small></>
+        )}
+      </th>
       <td>{strategyName(candidate.strategy)}</td>
       <td>{candidate.stage === "signal" ? candidate.setup?.label || candidate.patterns.map(pattern => filterLabels[pattern]).join(" / ") || "有效信号" : "趋势观察"}{candidate.evidence.length > 0 && <small> · {passedCount}/{candidate.evidence.length}</small>}</td>
       <td>{candidate.asOf}</td>
@@ -283,7 +360,36 @@ function CandidateRow({ candidate, isPreview, saved, workspace, onWorkspaceChang
       <td className="trend-numeric">{candidate.plan ? number(candidate.plan.stop) : "—"}</td>
       <td className="trend-numeric">{candidate.plan ? <>{number(candidate.plan.maxEntry)}{entryGap !== null && <small> ({entryGap >= 0 ? "+" : ""}{number(entryGap, 1)}%)</small>}</> : "—"}</td>
       <td>{isPreview ? <span>演示数据不请求真实行情</span> : <SelectionKline security={candidate.security} signalDate={candidate.stage === "signal" ? candidate.asOf : undefined} />}</td>
-      <td><button className="trend-text-button" aria-expanded={expanded} aria-controls={detailId} aria-label={`${expanded ? "收起" : "详情与计划"}：${candidate.security.name}`} onClick={() => onWorkspaceChange({ expanded: !expanded })}>{expanded ? "收起" : "详情 / 计划"}<ChevronDown size={14} className={expanded ? "trend-rotate" : ""} /></button></td>
+      <td>
+        <div className="trend-row-actions">
+          {(onQuickSave || saved) && (
+            <button
+              type="button"
+              className={`trend-btn trend-btn-small ${saved ? "is-saved" : "trend-btn-accent"}`}
+              disabled={Boolean(saved) || !onQuickSave}
+              onClick={onQuickSave}
+            >
+              {saved ? <BookmarkCheck size={12} /> : <Bookmark size={12} />}
+              {saved ? "已在驾驶舱" : "+驾驶舱"}
+            </button>
+          )}
+          {canAskAi && (
+            <button
+              type="button"
+              className="trend-btn trend-btn-small"
+              title={`带着趋势信号与止损位向 AI 询问 ${candidate.security.name}`}
+              onClick={() => openAgentWithPrompt(
+                candidate.security,
+                `${candidate.security.name}（${candidate.security.code}）命中趋势模型「${strategyName(candidate.strategy)}」（${candidate.stage === "signal" ? "有效信号" : "趋势观察"}，收盘 ${number(candidate.metrics.close)}${candidate.plan ? `，止损参考 S=${number(candidate.plan.stop)}，最高入场 Pmax=${number(candidate.plan.maxEntry)}` : ""}）。请结合筹码套牢压力、板块共振与大盘环境复核该趋势信号成色。`,
+                { title: `趋势复核 · ${candidate.security.name}` }
+              )}
+            >
+              <MessagesSquare size={12} />问AI
+            </button>
+          )}
+          <button className="trend-text-button" aria-expanded={expanded} aria-controls={detailId} aria-label={`${expanded ? "收起" : "详情与计划"}：${candidate.security.name}`} onClick={() => onWorkspaceChange({ expanded: !expanded })}>{expanded ? "收起" : "详情 / 计划"}<ChevronDown size={14} className={expanded ? "trend-rotate" : ""} /></button>
+        </div>
+      </td>
     </tr>
     {expanded && <tr id={detailId} className="trend-result-details"><td colSpan={9}>{children}</td></tr>}
   </>;
@@ -725,11 +831,11 @@ export default function TrendScreenerView({ onOpen, embedded = false, focusStrat
         const review = saved ? reviewSavedTrendPlan(saved, status, candidateIndex) : { latestCandidate: candidate, ...(status?.asOf ? { latestAsOf: status.asOf } : {}), marketGate };
         const workspace = rowWorkspace(id, saved);
         const onWorkspaceChange: RowWorkspaceChange = patch => changeRowWorkspace(id, patch);
-        return <CandidateRow key={id} candidate={saved?.candidate || candidate} isPreview={Boolean(status?.isPreview)} saved={Boolean(saved)} workspace={workspace} onWorkspaceChange={onWorkspaceChange}><CandidateCard workspace={workspace} onWorkspaceChange={onWorkspaceChange} candidate={saved?.candidate || candidate} {...review} marketGate={marketGate} isPreview={Boolean(status?.isPreview)} {...(saved ? { saved, onDraftChange: (draft: TrendReviewDraft) => updateDraft(saved.id, draft) } : {})} {...(!storage.error ? { onSave: (draft: TrendReviewDraft) => saveCandidate(candidate, draft) } : {})} onOpen={onOpen} /></CandidateRow>;
+        return <CandidateRow key={id} candidate={saved?.candidate || candidate} isPreview={Boolean(status?.isPreview)} saved={Boolean(saved)} workspace={workspace} onWorkspaceChange={onWorkspaceChange} onOpen={onOpen} onQuickSave={!storage.error && !saved ? () => saveCandidate(candidate, workspace.draft) : undefined}><CandidateCard workspace={workspace} onWorkspaceChange={onWorkspaceChange} candidate={saved?.candidate || candidate} {...review} marketGate={marketGate} isPreview={Boolean(status?.isPreview)} {...(saved ? { saved, onDraftChange: (draft: TrendReviewDraft) => updateDraft(saved.id, draft) } : {})} {...(!storage.error ? { onSave: (draft: TrendReviewDraft) => saveCandidate(candidate, draft) } : {})} onOpen={onOpen} /></CandidateRow>;
       })}{planWindow.map((plan) => {
         const workspace = rowWorkspace(plan.id, plan);
         const onWorkspaceChange: RowWorkspaceChange = patch => changeRowWorkspace(plan.id, patch);
-        return <CandidateRow key={plan.id} candidate={plan.candidate} isPreview={plan.isPreview} saved workspace={workspace} onWorkspaceChange={onWorkspaceChange}><CandidateCard workspace={workspace} onWorkspaceChange={onWorkspaceChange} candidate={plan.candidate} isPreview={plan.isPreview} saved={plan} onDraftChange={(draft) => updateDraft(plan.id, draft)} onArchive={() => updatePlans(storage.plans.map(item => { if (item.id !== plan.id) return item; return item.archivedAt ? restoreTrendPlan(item) : { ...item, archivedAt: new Date().toISOString() }; }), plan.archivedAt ? "计划已恢复到使用中列表。" : "计划已归档，快照和复核输入仍保存在本机，可在已归档列表恢复。")} onRemove={() => updatePlans(storage.plans.filter((item) => item.id !== plan.id), `已移除 ${plan.candidate.security.name} 的计划快照。`)} onOpen={onOpen} {...reviewSavedTrendPlan(plan, status, candidateIndex)} marketGate={marketGate} /></CandidateRow>;
+        return <CandidateRow key={plan.id} candidate={plan.candidate} isPreview={plan.isPreview} saved workspace={workspace} onWorkspaceChange={onWorkspaceChange} onOpen={onOpen}><CandidateCard workspace={workspace} onWorkspaceChange={onWorkspaceChange} candidate={plan.candidate} isPreview={plan.isPreview} saved={plan} onDraftChange={(draft) => updateDraft(plan.id, draft)} onArchive={() => updatePlans(storage.plans.map(item => { if (item.id !== plan.id) return item; return item.archivedAt ? restoreTrendPlan(item) : { ...item, archivedAt: new Date().toISOString() }; }), plan.archivedAt ? "计划已恢复到使用中列表。" : "计划已归档，快照和复核输入仍保存在本机，可在已归档列表恢复。")} onRemove={() => updatePlans(storage.plans.filter((item) => item.id !== plan.id), `已移除 ${plan.candidate.security.name} 的计划快照。`)} onOpen={onOpen} {...reviewSavedTrendPlan(plan, status, candidateIndex)} marketGate={marketGate} /></CandidateRow>;
       })}</tbody></table></div>{visibleCount === 0 && <div className="trend-empty"><div>{tab === "plans" ? <Bookmark size={27} /> : <TrendingUp size={27} />}</div>
         <strong>{hiddenByFilters ? "当前筛选没有匹配结果" : tab === "plans" ? planArchive === "archived" ? "尚无归档的计划" : "把值得跟踪的候选，留成下一步计划" : active ? "正在逐只检验趋势与涨停形态" : phase === "idle" ? "从一次全 A 股扫描开始" : "目前没有可展示的研究候选"}</strong>
         <p>{hiddenByFilters ? `已有 ${sourceCount} 条${tab === "plans" ? "计划" : "研究候选"}，当前搜索、${tab === "candidates" ? "形态或" : ""}结果策略筛选没有匹配。清除筛选可查看全部记录。` : tab === "plans" ? planArchive === "archived" ? "在使用中列表展开计划并点击归档，原快照与复核输入会保留，可随时恢复。" : "在候选卡片点击“+驾驶舱”，保存截止日、规则依据和参考价，并在今日驾驶舱跟踪 5 个交易日。" : active ? "候选会随扫描更新。请先关注市场门槛和板块覆盖。" : !complete ? "先完成扫描并查看失败明细；缺失数据不会被当作未命中。" : "当前规则下没有候选，等待新的收盘信号。"}</p>

@@ -446,3 +446,52 @@
 .trend-quality-parameters { border-top:1px solid var(--trend-line); margin-top:13px; padding-top:12px; }
 @media(max-width:1150px){.trend-model-boundaries > div{grid-template-columns:1fr 1fr;}.trend-logic-steps{grid-template-columns:1fr 1fr;}.trend-logic-steps article:last-child{grid-column:1/-1;}}
 @media(max-width:760px){.trend-logic-overview{padding:13px;}.trend-logic-heading{flex-direction:column;gap:9px;}.trend-logic-default{white-space:normal;}.trend-logic-steps,.trend-model-boundaries > div,.trend-core-models .trend-library-grid{grid-template-columns:1fr;}.trend-logic-steps article:last-child{grid-column:auto;}.trend-strategy-settings-head h2 small{display:block;margin:5px 0 0;}}
+
+/* Wave 2 Trader UX: Trend Screener 1-click calculator presets, row security link, row quick actions & custom reason pills */
+.trend-calc-presets,
+.trend-custom-reason-bar,
+.trend-custom-reason-pills,
+.trend-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.trend-calc-presets {
+  margin: 0 0 10px;
+  padding: 7px 10px;
+  border: 1px dashed var(--line-1, var(--line));
+  border-radius: var(--radius-sm);
+  background: var(--hover-bg);
+  font-size: var(--fs-2xs);
+  color: var(--ink-2);
+}
+
+.trend-custom-reason-bar {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--warn-border, var(--line));
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft, var(--hover-bg));
+  font-size: var(--fs-2xs);
+  justify-content: space-between;
+}
+
+.trend-row-security-link {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.trend-row-security-link:hover b {
+  color: var(--accent);
+  text-decoration: underline;
+}

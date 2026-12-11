@@ -1,10 +1,19 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { ClipboardPlus, X } from "lucide-react";
+import { Bell, ClipboardPlus, X } from "lucide-react";
 import { addToCockpit, emitAppToast, COCKPIT_TOAST_ACTION } from "../features/cockpit/cockpitAdd";
 import { useReportHsgtOverlay } from "../features/hsgt/overlayContext";
+import { paperLotRule, paperRoundShares } from "../features/paper-simulation/paperTradingRules";
 import { inferAssetType, inferSecid } from "../domain/securityIdentifiers";
 import { priceDecimalsOf, priceTickOf } from "../domain/etfTradingRule";
+import { saveSafeLocalJson } from "../safeStorage";
+import { MAX_MONITOR_CONDITIONS, normalizeStockMonitorConfig, type StockMonitorConfig } from "../stockMonitorRules";
+import {
+  STOCK_MONITOR_STORAGE_KEY,
+  STOCK_MONITORS_UPDATED_EVENT,
+  isUsableMonitorStorage,
+  loadMonitors
+} from "../useStockMonitors";
 import {
   TREND_PLAN_STORAGE_KEY,
   readTrendPlans,
@@ -212,6 +221,138 @@ export function computeInitialPlanValues(target: QuickPlanTarget): {
   };
 }
 
+export type PlanPositionPreview = {
+  lowRiskPct: number;
+  highRiskPct: number;
+  rrAtLow: number | null;
+  rrAtHigh: number | null;
+  shares: number;
+  minLotShares: number;
+  positionYuan: number;
+  maxLossYuan: number;
+  expectedProfitLowYuan: number | null;
+  expectedProfitHighYuan: number | null;
+};
+
+/** 按 A 股整手规则（主板/创业板 100 股、科创板 200+1 股、可转债 10 张）试算以损定量或拟投金额下的可买股数与盈亏金额。 */
+export function computePlanPositionPreview(params: {
+  code: string;
+  buyLow: number;
+  buyHigh: number;
+  stopPrice: number;
+  targetPrice?: number | null | undefined;
+  sizingMode: "risk" | "capital";
+  budgetYuan: number;
+}): PlanPositionPreview | null {
+  const { code, buyLow, buyHigh, stopPrice, targetPrice, sizingMode, budgetYuan } = params;
+  if (
+    !Number.isFinite(buyLow) ||
+    !Number.isFinite(buyHigh) ||
+    !Number.isFinite(stopPrice) ||
+    buyLow <= 0 ||
+    buyHigh < buyLow ||
+    stopPrice <= 0 ||
+    stopPrice >= buyLow
+  ) {
+    return null;
+  }
+  const lowRiskPct = ((buyLow - stopPrice) / buyLow) * 100;
+  const highRiskPct = ((buyHigh - stopPrice) / buyHigh) * 100;
+  const validTake = typeof targetPrice === "number" && Number.isFinite(targetPrice) && targetPrice > buyHigh ? targetPrice : null;
+  const rrAtLow = validTake !== null ? (validTake - buyLow) / (buyLow - stopPrice) : null;
+  const rrAtHigh = validTake !== null && buyHigh > stopPrice ? (validTake - buyHigh) / (buyHigh - stopPrice) : null;
+
+  const lotRule = paperLotRule(code || "600000");
+  const safeBudget = Number.isFinite(budgetYuan) && budgetYuan > 0 ? budgetYuan : 0;
+  const perShareWorstRisk = buyHigh - stopPrice;
+  const rawShares = safeBudget <= 0
+    ? 0
+    : sizingMode === "risk"
+      ? safeBudget / perShareWorstRisk
+      : safeBudget / buyHigh;
+  const shares = rawShares > 0 ? paperRoundShares(code || "600000", rawShares) : 0;
+  const positionYuan = Math.round(shares * buyHigh);
+  const maxLossYuan = Math.round(shares * perShareWorstRisk);
+  const expectedProfitLowYuan = validTake !== null && shares > 0 ? Math.round(shares * (validTake - buyHigh)) : null;
+  const expectedProfitHighYuan = validTake !== null && shares > 0 ? Math.round(shares * (validTake - buyLow)) : null;
+
+  return {
+    lowRiskPct,
+    highRiskPct,
+    rrAtLow,
+    rrAtHigh,
+    shares,
+    minLotShares: lotRule.min,
+    positionYuan,
+    maxLossYuan,
+    expectedProfitLowYuan,
+    expectedProfitHighYuan
+  };
+}
+
+/** 将次日计划的入场区、止损位、目标位转换为盘中条件监控规则，保留用户原有的非计划条件。 */
+export function buildMonitorConfigFromPlan(params: {
+  code: string;
+  buyLow: number;
+  buyHigh: number;
+  stopPrice: number;
+  targetPrice?: number | null | undefined;
+  referencePrice?: number | null | undefined;
+  existing?: StockMonitorConfig | null | undefined;
+}): StockMonitorConfig | null {
+  const digits = priceDecimalsOf(params.code);
+  const planConditions: Array<{ id: string; field: "latest"; operator: "gte" | "lte"; value: number }> = [];
+  const ref = typeof params.referencePrice === "number" && Number.isFinite(params.referencePrice) && params.referencePrice > 0
+    ? params.referencePrice
+    : null;
+  if (ref === null || ref > params.buyHigh) {
+    planConditions.push({ id: "plan-entry", field: "latest", operator: "lte", value: roundDigits(params.buyHigh, digits) });
+  } else if (ref < params.buyLow) {
+    planConditions.push({ id: "plan-entry", field: "latest", operator: "gte", value: roundDigits(params.buyLow, digits) });
+  }
+  planConditions.push({ id: "plan-stop", field: "latest", operator: "lte", value: roundDigits(params.stopPrice, digits) });
+  if (typeof params.targetPrice === "number" && Number.isFinite(params.targetPrice) && params.targetPrice > params.buyHigh) {
+    planConditions.push({ id: "plan-target", field: "latest", operator: "gte", value: roundDigits(params.targetPrice, digits) });
+  }
+  const preserved = (params.existing?.conditions || []).filter(c => !c.id.startsWith("plan-"));
+  const merged = [...planConditions, ...preserved].slice(0, MAX_MONITOR_CONDITIONS);
+  return normalizeStockMonitorConfig({
+    enabled: true,
+    mode: "any",
+    cooldownMinutes: params.existing?.cooldownMinutes || 15,
+    conditions: merged
+  });
+}
+
+function syncPlanToLocalMonitors(params: {
+  code: string;
+  buyLow: number;
+  buyHigh: number;
+  stopPrice: number;
+  targetPrice?: number | null | undefined;
+  referencePrice?: number | null | undefined;
+}): boolean {
+  try {
+    const disk = loadMonitors();
+    const nextCfg = buildMonitorConfigFromPlan({
+      ...params,
+      existing: disk.configs[params.code]
+    });
+    if (!nextCfg) return false;
+    const nextDoc = { ...disk, configs: { ...disk.configs, [params.code]: nextCfg } };
+    if (!saveSafeLocalJson(STOCK_MONITOR_STORAGE_KEY, nextDoc, isUsableMonitorStorage)) return false;
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      const evt = typeof CustomEvent === "function"
+        ? new CustomEvent(STOCK_MONITORS_UPDATED_EVENT)
+        : ({ type: STOCK_MONITORS_UPDATED_EVENT } as Event);
+      window.dispatchEvent(evt);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function QuickPlanDialogContent({
   target,
   onClose,
@@ -226,6 +367,7 @@ export function QuickPlanDialogContent({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const digits = priceDecimalsOf(target.code);
+  const tick = priceTickOf(target.code);
   const [existingPlan] = useState(() => readActivePlan(target.code));
   const initialDefaults = (() => {
     const saved = existingPlan?.candidate.plan;
@@ -243,6 +385,15 @@ export function QuickPlanDialogContent({
   const [stopPrice, setStopPrice] = useState(initialDefaults.stopPrice);
   const [targetPrice, setTargetPrice] = useState(initialDefaults.targetPrice);
   const [note, setNote] = useState(existingPlan?.reviewDraft?.fields.note || target.defaultNote || "");
+  const [sizingMode, setSizingMode] = useState<"risk" | "capital">("risk");
+  const [budgetText, setBudgetText] = useState("1000");
+  const [syncMonitor, setSyncMonitor] = useState(() => {
+    try {
+      return Boolean(loadMonitors().configs[target.code]?.conditions.some(c => c.id.startsWith("plan-")));
+    } catch {
+      return false;
+    }
+  });
   const [formError, setFormError] = useState("");
   const [fetchedRef, setFetchedRef] = useState<number | null>(
     typeof target.referencePrice === "number" && Number.isFinite(target.referencePrice) && target.referencePrice > 0
@@ -290,6 +441,24 @@ export function QuickPlanDialogContent({
     }).catch(() => undefined);
     return () => { active = false; };
   }, [fetchedRef, target.assetType, target.atr, target.code, target.name, target.secid]);
+
+  const applyStopRatio = (pctDown: number) => {
+    const anchor = Number(buyLow) > 0 ? Number(buyLow) : (fetchedRef ?? 0);
+    if (!(anchor > 0)) return;
+    const nextStop = roundDigits(Math.max(tick, anchor * (1 - pctDown / 100)), digits);
+    setStopPrice(nextStop.toFixed(digits));
+    setFormError("");
+  };
+
+  const applyTargetR = (rMultiple: number) => {
+    const low = Number(buyLow);
+    const high = Number(buyHigh);
+    const stop = Number(stopPrice);
+    if (!(low > 0 && stop > 0 && low > stop)) return;
+    const nextTake = roundDigits(Math.max((high > 0 ? high : low) + tick, low + (low - stop) * rMultiple), digits);
+    setTargetPrice(nextTake.toFixed(digits));
+    setFormError("");
+  };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -410,28 +579,39 @@ export function QuickPlanDialogContent({
       }
     }
 
-    const message = res.created
+    const syncedMonitor = syncMonitor
+      ? syncPlanToLocalMonitors({
+          code: target.code,
+          buyLow: low,
+          buyHigh: high,
+          stopPrice: stop,
+          targetPrice: Number.isFinite(take) ? take : null,
+          referencePrice: fetchedRef
+        })
+      : false;
+
+    const baseMessage = res.created
       ? `${target.name}（${target.code}）已加入今日驾驶舱`
       : `已更新 ${target.name}（${target.code}）的驾驶舱计划`;
+    const message = syncedMonitor ? `${baseMessage} · 已同步开启盘中到价盯盘` : baseMessage;
     emitAppToast(message, COCKPIT_TOAST_ACTION);
     onSaved?.({ code: target.code, name: target.name, created: res.created, message });
     onClose();
   };
 
-  const riskPercentPreview = (() => {
-    const high = Number(buyHigh);
-    const stop = Number(stopPrice);
-    if (!Number.isFinite(high) || !Number.isFinite(stop) || high <= 0 || stop <= 0 || stop >= high) return null;
-    return (((high - stop) / high) * 100).toFixed(2);
-  })();
-
-  const rrPreview = (() => {
-    const low = Number(buyLow);
-    const stop = Number(stopPrice);
-    const take = Number(targetPrice);
-    if (!Number.isFinite(low) || !Number.isFinite(stop) || !Number.isFinite(take) || low <= stop || take <= low) return null;
-    return ((take - low) / (low - stop)).toFixed(2);
-  })();
+  const positionPreview = useMemo(
+    () =>
+      computePlanPositionPreview({
+        code: target.code,
+        buyLow: Number(buyLow),
+        buyHigh: Number(buyHigh),
+        stopPrice: Number(stopPrice),
+        targetPrice: targetPrice.trim() ? Number(targetPrice) : null,
+        sizingMode,
+        budgetYuan: Number(budgetText)
+      }),
+    [budgetText, buyHigh, buyLow, sizingMode, stopPrice, target.code, targetPrice]
+  );
 
   return (
     <dialog
@@ -445,7 +625,7 @@ export function QuickPlanDialogContent({
         borderRadius: 12,
         background: "var(--surface-1)",
         color: "var(--ink-1)",
-        width: "min(460px, 92vw)",
+        width: "min(500px, 92vw)",
         maxWidth: "92vw",
         boxShadow: "0 18px 48px rgba(0, 0, 0, 0.35)"
       }}
@@ -493,7 +673,7 @@ export function QuickPlanDialogContent({
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-            <span>低吸参考价 (buyLow)</span>
+            <span>低吸参考价（元）</span>
             <input
               type="text"
               inputMode="decimal"
@@ -503,9 +683,16 @@ export function QuickPlanDialogContent({
               placeholder="如 14.50"
               autoFocus
             />
+            {fetchedRef !== null && (
+              <span className="quick-plan-pill-row">
+                <button type="button" className="quick-plan-pill" onClick={() => { setBuyLow(roundDigits(fetchedRef * 0.98, digits).toFixed(digits)); setFormError(""); }}>现价-2%</button>
+                <button type="button" className="quick-plan-pill" onClick={() => { setBuyLow(roundDigits(fetchedRef * 0.99, digits).toFixed(digits)); setFormError(""); }}>现价-1%</button>
+                <button type="button" className="quick-plan-pill" onClick={() => { setBuyLow(roundDigits(fetchedRef, digits).toFixed(digits)); setFormError(""); }}>按现价</button>
+              </span>
+            )}
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-            <span>最高入场价 (buyHigh)</span>
+            <span>最高入场价（元）</span>
             <input
               type="text"
               inputMode="decimal"
@@ -514,9 +701,16 @@ export function QuickPlanDialogContent({
               onChange={event => { setBuyHigh(event.target.value); setFormError(""); }}
               placeholder="如 15.00"
             />
+            {fetchedRef !== null && (
+              <span className="quick-plan-pill-row">
+                <button type="button" className="quick-plan-pill" onClick={() => { setBuyHigh(roundDigits(fetchedRef, digits).toFixed(digits)); setFormError(""); }}>按现价</button>
+                <button type="button" className="quick-plan-pill" onClick={() => { setBuyHigh(roundDigits(fetchedRef * 1.02, digits).toFixed(digits)); setFormError(""); }}>现价+2%</button>
+                <button type="button" className="quick-plan-pill" onClick={() => { setBuyHigh(roundDigits(fetchedRef * 1.03, digits).toFixed(digits)); setFormError(""); }}>现价+3%</button>
+              </span>
+            )}
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-            <span>防守止损价 (stopPrice)</span>
+            <span>防守止损价（元）</span>
             <input
               type="text"
               inputMode="decimal"
@@ -525,9 +719,14 @@ export function QuickPlanDialogContent({
               onChange={event => { setStopPrice(event.target.value); setFormError(""); }}
               placeholder="如 13.80"
             />
+            <span className="quick-plan-pill-row">
+              <button type="button" className="quick-plan-pill" onClick={() => applyStopRatio(3)}>低吸-3%</button>
+              <button type="button" className="quick-plan-pill" onClick={() => applyStopRatio(5)}>低吸-5%</button>
+              <button type="button" className="quick-plan-pill" onClick={() => applyStopRatio(7)}>低吸-7%</button>
+            </span>
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-            <span>预期目标价 (targetPrice)</span>
+            <span>预期目标价（元）</span>
             <input
               type="text"
               inputMode="decimal"
@@ -536,11 +735,28 @@ export function QuickPlanDialogContent({
               onChange={event => { setTargetPrice(event.target.value); setFormError(""); }}
               placeholder="如 16.50（可选）"
             />
+            <span className="quick-plan-pill-row">
+              <button type="button" className="quick-plan-pill" onClick={() => applyTargetR(2)}>2倍盈亏比</button>
+              <button type="button" className="quick-plan-pill" onClick={() => applyTargetR(3)}>3倍盈亏比</button>
+              {Number(buyLow) > 0 && (
+                <button
+                  type="button"
+                  className="quick-plan-pill"
+                  onClick={() => {
+                    const base = Math.max(Number(buyLow), Number(buyHigh) || 0);
+                    setTargetPrice(roundDigits(base * 1.1, digits).toFixed(digits));
+                    setFormError("");
+                  }}
+                >
+                  +10%目标
+                </button>
+              )}
+            </span>
           </label>
         </div>
 
         <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-          <span>观察备注 (note)</span>
+          <span>观察与执行纪律备注</span>
           <input
             type="text"
             aria-label="观察计划备注"
@@ -551,12 +767,89 @@ export function QuickPlanDialogContent({
           />
         </label>
 
-        {(riskPercentPreview || rrPreview) && (
-          <div style={{ fontSize: 12, opacity: 0.8, display: "flex", gap: 14 }}>
-            {riskPercentPreview && <span>上限止损风险：<b>{riskPercentPreview}%</b></span>}
-            {rrPreview && <span>估算盈亏比：<b>{rrPreview}:1</b></span>}
-          </div>
+        {positionPreview && (
+          <>
+            <div className="quick-plan-metrics">
+              <span>上限止损风险：<b>{positionPreview.highRiskPct.toFixed(2)}%</b>（低吸 <b>{positionPreview.lowRiskPct.toFixed(2)}%</b>）</span>
+              {positionPreview.rrAtLow !== null && (
+                <span>
+                  盈亏比：低吸 <b>{positionPreview.rrAtLow.toFixed(2)}:1</b>
+                  {positionPreview.rrAtHigh !== null ? ` · 上限 ${positionPreview.rrAtHigh.toFixed(2)}:1` : ""}
+                </span>
+              )}
+            </div>
+
+            <div className="quick-plan-sizer" aria-label="以损定量仓位试算">
+              <div className="quick-plan-sizer-head">
+                <span className="quick-plan-pill-row">
+                  <button
+                    type="button"
+                    className={`quick-plan-pill${sizingMode === "risk" ? " active" : ""}`}
+                    onClick={() => { setSizingMode("risk"); if (Number(budgetText) >= 10000) setBudgetText("1000"); }}
+                  >
+                    以损定量（单笔最多亏）
+                  </button>
+                  <button
+                    type="button"
+                    className={`quick-plan-pill${sizingMode === "capital" ? " active" : ""}`}
+                    onClick={() => { setSizingMode("capital"); if (Number(budgetText) < 5000) setBudgetText("30000"); }}
+                  >
+                    按拟投金额试算
+                  </button>
+                </span>
+                <div className="quick-plan-sizer-controls">
+                  <input
+                    type="number"
+                    min="0"
+                    step="100"
+                    className="quick-plan-sizer-input"
+                    aria-label={sizingMode === "risk" ? "单笔最大可亏金额（元）" : "计划投入仓位金额（元）"}
+                    value={budgetText}
+                    onChange={event => setBudgetText(event.target.value)}
+                  />
+                  <span>元</span>
+                </div>
+              </div>
+              <span className="quick-plan-pill-row">
+                {(sizingMode === "risk"
+                  ? ([["500", "亏500"], ["1000", "亏1千"], ["2000", "亏2千"], ["5000", "亏5千"]] as const)
+                  : ([["10000", "1万"], ["30000", "3万"], ["50000", "5万"], ["100000", "10万"]] as const)
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`quick-plan-pill${budgetText === val ? " active" : ""}`}
+                    onClick={() => setBudgetText(val)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </span>
+              <p className="quick-plan-sizer-result">
+                {positionPreview.shares > 0 ? (
+                  <>
+                    按整手可买 <b>{positionPreview.shares.toLocaleString("zh-CN")}</b> 股 · 约占资 <b>¥{positionPreview.positionYuan.toLocaleString("zh-CN")}</b> · 触及止损最大亏 <b className="down">-¥{positionPreview.maxLossYuan.toLocaleString("zh-CN")}</b>
+                    {positionPreview.expectedProfitLowYuan !== null && positionPreview.expectedProfitHighYuan !== null && (
+                      <> · 触达目标赚 <b className="up">+¥{positionPreview.expectedProfitLowYuan.toLocaleString("zh-CN")}~¥{positionPreview.expectedProfitHighYuan.toLocaleString("zh-CN")}</b></>
+                    )}
+                  </>
+                ) : (
+                  <span>当前预算不足最低起买单位（{positionPreview.minLotShares} 股/张），可上调预算或收窄止损间距。</span>
+                )}
+              </p>
+            </div>
+          </>
         )}
+
+        <label className="quick-plan-sync-check">
+          <input
+            type="checkbox"
+            checked={syncMonitor}
+            onChange={event => setSyncMonitor(event.target.checked)}
+          />
+          <Bell size={13} />
+          <span>保存时同步开启盘中到价盯盘（回踩买点 / 跌破止损 / 触达目标自动提醒）</span>
+        </label>
 
         {formError && <p role="alert" style={{ margin: 0, fontSize: 13, color: "var(--danger, #ef4444)" }}>{formError}</p>}
 

@@ -68,7 +68,7 @@ export interface MarketAnomalyRadarProps {
   holdingCodes: Set<string>;
   favoriteCodes: Set<string>;
   planCodes: Set<string>;
-  onOpenStock: (security: Security, originLabel?: string) => void;
+  onOpenStock: (security: Security, originLabel?: string, queue?: Security[]) => void;
   onAddToPlan: (target: QuickPlanTarget) => void;
 }
 
@@ -308,6 +308,27 @@ export default function MarketAnomalyRadar({
     });
   }, [snapshot, excludeSt, mainBoardOnly, onlyMyStocks, minAmount, selectedSector, keyword, myStockCodes, industries]);
 
+  const anomalyQueue = useMemo<Security[]>(() => {
+    const seen = new Set<string>();
+    const out: Security[] = [];
+    for (const item of filteredItems) {
+      if (!/^\d{6}$/.test(item.code) || seen.has(item.code)) continue;
+      seen.add(item.code);
+      out.push({ code: item.code, name: item.name, secid: item.secid, assetType: inferAssetType(item.code) });
+    }
+    return out;
+  }, [filteredItems]);
+
+  const hotStocksQueue = useMemo<Security[]>(
+    () => (snapshot?.hotStocks || []).slice(0, 6).map(stock => ({
+      code: stock.code,
+      name: stock.name,
+      secid: stock.secid,
+      assetType: inferAssetType(stock.code)
+    })),
+    [snapshot]
+  );
+
   const power = useMemo(() => {
     if (snapshot?.power) return snapshot.power;
     const items = snapshot?.items || [];
@@ -544,7 +565,7 @@ export default function MarketAnomalyRadar({
                     type="button"
                     className="cockpit-limitup-chip"
                     title={`${stock.code} · 最近 ${stock.latestTime} ${stock.latestLabel}`}
-                    onClick={() => onOpenStock({ code: stock.code, name: stock.name, secid: stock.secid, assetType: inferAssetType(stock.code) }, "返回今日驾驶舱")}
+                    onClick={() => onOpenStock({ code: stock.code, name: stock.name, secid: stock.secid, assetType: inferAssetType(stock.code) }, "返回今日驾驶舱", hotStocksQueue)}
                   >
                     <b>{stock.name}</b>
                     <small>{stock.count}次{stock.changePct !== null ? ` ${stock.changePct >= 0 ? "+" : ""}${stock.changePct.toFixed(1)}%` : ""}</small>
@@ -609,7 +630,7 @@ export default function MarketAnomalyRadar({
                       <button
                         type="button"
                         className="link-btn"
-                        onClick={() => onOpenStock({ code: item.code, name: item.name, secid: item.secid, assetType: inferAssetType(item.code) }, "返回今日驾驶舱")}
+                        onClick={() => onOpenStock({ code: item.code, name: item.name, secid: item.secid, assetType: inferAssetType(item.code) }, "返回今日驾驶舱", anomalyQueue)}
                       >
                         <b>{item.name}</b> <small>{item.code}</small>
                       </button>{" "}

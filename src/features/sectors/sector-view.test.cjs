@@ -128,6 +128,8 @@ test("sector page renders a ranking table instead of button rows", () => {
   assert.match(html, /<table class="sector-comparison-table"/);
   assert.doesNotMatch(html, /<button[^>]*class="sector-row/);
   assert.equal((html.match(/aria-label="半导体，展开个股"/g) || []).length, 2, "row state + keyboard-reachable expand button");
+  assert.match(html, /class="sector-name-toggle-btn"/, "sector #rank name is 1-click expandable");
+  assert.match(html, /class="sector-leader-open-btn"[^>]*>中芯国际<\/button>/, "leader stock is 1-click openable from sector table");
 });
 
 test("sector member filters expose aria-pressed (static guard against dropping the attribute)", () => {

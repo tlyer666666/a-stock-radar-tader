@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { CircleAlert, Database, Gauge, KeyRound, LoaderCircle, Lock, ShieldAlert, ShieldCheck, SlidersHorizontal, Target, Wifi } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CircleAlert, Database, Gauge, KeyRound, LoaderCircle, Lock, RotateCcw, ShieldAlert, ShieldCheck, SlidersHorizontal, Target, Wifi } from "lucide-react";
 import { PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import { AiSettingsCard } from "./AiSettingsCard";
 import { BackupSettingsCard } from "../backup/BackupSettingsCard";
@@ -384,6 +384,18 @@ export function SettingsView({
   const masterApiAvailable =
     typeof window !== "undefined" &&
     typeof window.stockApi?.getMasterPasswordStatus === "function";
+  const dirtyKeys = useMemo(() => {
+    const keys = new Set<keyof Settings>([
+      ...(Object.keys(value || {}) as Array<keyof Settings>),
+      ...(Object.keys(draft || {}) as Array<keyof Settings>)
+    ]);
+    const changed: Array<keyof Settings> = [];
+    for (const key of keys) {
+      if (key === "provider") continue;
+      if (JSON.stringify(draft[key]) !== JSON.stringify(value[key])) changed.push(key);
+    }
+    return changed;
+  }, [draft, value]);
 
   return (
     <div className="settings-workspace">
@@ -397,6 +409,30 @@ export function SettingsView({
         { id: "ai", label: "AI 助手" },
         { id: "backup", label: "数据备份" }
       ] as Array<{ id: SettingsCategoryId; label: string }>).map(item => <button type="button" key={item.id} aria-pressed={category === item.id} aria-controls={`settings-${item.id}`} onClick={() => setCategory(item.id)}>{item.label}</button>)}</nav>
+      {loadState === "ready" && dirtyKeys.length > 0 && (
+        <div className="panel settings-dirty-bar" role="status" aria-live="polite">
+          <span><CircleAlert size={16} />当前有 <b>{dirtyKeys.length}</b> 项设置修改尚未保存（切换分类不会自动生效）</span>
+          <div className="settings-dirty-actions">
+            <button
+              type="button"
+              className="secondary-btn"
+              disabled={saving}
+              onClick={() => { setSaveError(""); setDraft({ ...value, provider: "ths" }); }}
+            >
+              <RotateCcw size={15} />放弃未保存修改
+            </button>
+            <button
+              type="button"
+              className="primary-btn"
+              disabled={saving}
+              onClick={() => void saveDraft()}
+            >
+              {saving ? <LoaderCircle className="spin" size={15} /> : <ShieldCheck size={15} />}
+              {saving ? "正在保存" : "立即保存修改"}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="settings-grid">
         <div className="panel settings-card" id="settings-sources" hidden={category !== "sources"}>
           <PanelTitle title="行情主数据源" subtitle={draft.fuyaoApiKey ? "同花顺扶摇行情为主，免费行情、东方财富、腾讯接力" : "同花顺免费行情为主，三线并存"} icon={Database} />
