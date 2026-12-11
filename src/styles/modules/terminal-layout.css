@@ -1,18 +1,4 @@
 /* One shared desktop frame. Page-specific workspaces own their internal grids. */
-:root,:root[data-theme="dark"] {
-  --terminal-bg:var(--page); --terminal-sidebar:var(--sidebar); --terminal-panel:var(--surface-1);
-  --terminal-elevated:var(--surface-2); --terminal-soft:var(--surface-2); --terminal-line:var(--line-2);
-  --terminal-text:var(--ink-1); --terminal-muted:var(--ink-2); --terminal-accent:var(--accent);
-  --terminal-accent-soft:var(--accent-soft); --terminal-action:var(--accent);
-  --terminal-rise:var(--up); --terminal-fall:var(--down); --terminal-warning:var(--warn);
-}
-:root[data-theme="light"] {
-  --terminal-bg:var(--page); --terminal-sidebar:var(--sidebar); --terminal-panel:var(--surface-1);
-  --terminal-elevated:var(--surface-2); --terminal-soft:var(--surface-2); --terminal-line:var(--line-2);
-  --terminal-text:var(--ink-1); --terminal-muted:var(--ink-2); --terminal-accent:var(--accent);
-  --terminal-accent-soft:var(--accent-soft); --terminal-action:var(--accent);
-  --terminal-rise:var(--up); --terminal-fall:var(--down); --terminal-warning:var(--warn);
-}
 html .app-shell.terminal-shell { grid-template-columns:176px minmax(0,1fr); font-size: var(--fs-base); line-height:1.5; }
 html .app-shell.terminal-shell[data-nav-collapsed="true"] { grid-template-columns:56px minmax(0,1fr); }
 html .terminal-shell [hidden] { display:none !important; }
@@ -82,12 +68,4 @@ html .terminal-shell :is(.toast,.strategy-quick-menu,.suggestions) { border-radi
   html .terminal-shell .topbar { gap:8px; padding:7px 12px; }
   html .terminal-shell .search-box { flex:1 1 240px; }
   html .terminal-shell .top-actions { margin-left:auto; }
-}
-@media(max-width:900px) {
-  html .app-shell.terminal-shell[data-nav-collapsed="true"] { grid-template-columns:56px minmax(0,1fr); }
-  html .terminal-shell[data-nav-collapsed="true"] .workspace-navigation :is(.nav-caption,.nav-item span,.nav-item em,.workspace-nav-top>span,.sidebar-focus-toggle small) { display:none; }
-html .terminal-shell[data-nav-collapsed="true"] .workspace-navigation .sidebar-focus-toggle { width:24px; padding:0; }
-  html .terminal-shell[data-nav-collapsed="true"] .workspace-navigation .nav-item { justify-content:center; padding:6px; }
-  html .terminal-shell[data-nav-collapsed="true"] .workspace-nav-top { justify-content:center; padding:0 0 7px; }
-  html .terminal-shell[data-nav-collapsed="true"] .workspace-nav-group + .workspace-nav-group { border-top:1px solid var(--terminal-line); padding-top:10px; }
 }

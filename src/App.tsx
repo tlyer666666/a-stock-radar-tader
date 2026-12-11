@@ -68,6 +68,7 @@ import { initialSettings, normalizeSettings } from "./domain/settings";
 import { saveSafeLocalJson } from "./safeStorage";
 import { COCKPIT_TOAST_EVENT, type AppToastAction } from "./features/cockpit/cockpitAdd";
 import { expireStaleTrendPlans } from "./trendWorkspace";
+import { formatShanghaiTime } from "./dateUtils";
 import { isUsableSecurityCollection, uniqueSecurities } from "./securitySelection";
 
 export {
@@ -864,7 +865,7 @@ function App() {
         ? "收盘快照选股就绪"
         : "行情监控运行中";
   const marketStatusDetail = payload?.updatedAt
-    ? `当前 ${actualProviderLabel} · ${new Date(payload.updatedAt).toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}`
+    ? `当前 ${actualProviderLabel} · ${formatShanghaiTime(payload.updatedAt)}`
     : `主线 ${requestedProviderLabel} · 涨停池 ${limitUps.length} 只`;
 
   // 组合回测与侧边导航视图的回调保持引用稳定，配合 memo 避免轮询时整页重渲染。

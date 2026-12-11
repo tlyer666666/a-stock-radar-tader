@@ -345,7 +345,7 @@ function firstAt(repeat: NoteRepeat, date: string, minutes: number, now: number)
 
 export function detectStockCodes(text: string): string[] {
   return [...new Set(Array.from(
-    text.normalize("NFKC").matchAll(/(?<![\d.])((?:00[0123]\d{3}|30[012]\d{3}|60[0135]\d{3}|68[89]\d{3}|(?:43|83|87|88)\d{4}|920\d{3}|5[01268]\d{4}|159\d{3}|16\d{4}|184\d{3}|11[0138]\d{3}|12[35678]\d{3}))(?!\d)/g),
+    text.normalize("NFKC").matchAll(/(?<![\d.])((?:00[0123]\d{3}|30[012]\d{3}|60[0135]\d{3}|68[89]\d{3}|(?:43|83|87|88)\d{4}|920\d{3}|5\d{5}|15\d{4}|16\d{4}|18[04]\d{3}|11[0138]\d{3}|12[35678]\d{3}))(?!\d)/g),
     match => match[1]!
   ))];
 }
@@ -546,7 +546,15 @@ export function markFired(note: Note, now: number): Note {
 }
 
 export function snooze(note: Note, at: number): Note {
-  return { ...note, remindAt: new Date(at).toISOString(), firedFor: null, lastFiredAt: null, done: false, updatedAt: new Date().toISOString() };
+  return {
+    ...note,
+    remindAt: new Date(at).toISOString(),
+    firedFor: null,
+    lastFiredAt: null,
+    done: false,
+    ...(note.sessionOnly && !inTradingSession(at) ? { sessionOnly: false } : {}),
+    updatedAt: new Date().toISOString()
+  };
 }
 
 /** 列表顺序：等你处理的 → 有提醒的按时间先后 → 没提醒的按新到旧 → 已完成。 */

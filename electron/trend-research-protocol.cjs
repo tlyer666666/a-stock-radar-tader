@@ -76,17 +76,21 @@ function evaluateRange(input, trial, range, stage, dataset, evaluator, extra = {
   const current = normalizeTrendStrategy({ strategyId: trial.strategy.id, config: trial.strategy.config });
   if (current.configHash !== trial.strategy.configHash) fail("registered strategy version integrity mismatch; register a new study");
   let report;
+  let failed = false;
   try {
     report = evaluator({ dataset, from: range.from, to: range.to, splitDate: range.from,
       advancedStrategyId: trial.strategy.id, advancedConfig: trial.strategy.config, execution: trial.execution, account: trial.account });
   } catch (error) {
-    report = { error: error.message, provenance: { dataHash: hash(dataset) }, range,
+    failed = true;
+    const errorMessage = error instanceof Error ? (error.message || error.name || "Evaluation failed") : String(error || "Evaluation failed");
+    report = { error: errorMessage, provenance: { dataHash: hash(dataset) }, range,
       baseline: { samples: [], metrics: null }, advanced: { samples: [], metrics: null },
       qualification: { status: "EVALUATION_FAILED", returnSuperiorityVerified: false } };
   }
   const study = structuredClone(input);
+  const hasFailure = failed || Boolean(report?.error);
   const body = { runId: `${study.studyId}:${study.runs.length + 1}`, trialId: trial.trialId, configHash: trial.configHash,
-    stage, range, status: report.error ? "failed" : "completed", ...(report.error ? { error: report.error } : {}), ...extra, dataHash: report.provenance.dataHash, resultHash: hash({ baseline: report.baseline, advanced: report.advanced }),
+    stage, range, status: hasFailure ? "failed" : "completed", ...(hasFailure ? { error: report.error || "Evaluation failed" } : {}), ...extra, dataHash: report.provenance.dataHash, resultHash: hash({ baseline: report.baseline, advanced: report.advanced }),
     previousHash: study.runs.at(-1)?.recordHash || study.definitionHash };
   study.runs.push({ ...body, recordHash: hash(body) });
   report.researchProtocol = { studyId: study.studyId, trialId: trial.trialId, stage, definitionHash: study.definitionHash,
@@ -156,15 +160,24 @@ function appendForwardRecord(journal, record, now = new Date().toISOString()) {
   if (journal.some(item => item.id === record.id)) fail("duplicate forward record ID");
   let previousHash = null;
   for (const item of journal) { const { recordHash, ...body } = item; if (body.previousHash !== previousHash || hash(body) !== recordHash) fail("forward journal integrity mismatch"); previousHash = recordHash; }
-  const shanghaiDate = value => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value));
-  const localDay = shanghaiDate(now);
+  const shanghaiClockOf = value => {
+    const cn = new Date(Date.parse(value) + 8 * 3600_000);
+    return {
+      date: cn.toISOString().slice(0, 10),
+      minute: cn.getUTCHours() * 60 + cn.getUTCMinutes()
+    };
+  };
+  const shanghaiDate = value => shanghaiClockOf(value).date;
+  const nowClock = shanghaiClockOf(now);
+  const localDay = nowClock.date;
+  const beforeCallAuction = nowClock.minute < 9 * 60 + 25;
   let signal;
   if (record.type === "signal") {
     if (!/^\d{6}$/.test(record.code) || !iso(record.signalDate) || record.signalDate > localDay || !record.strategy?.id || !record.strategy.configHash || !record.source || !record.plan) fail("invalid or future signal");
   } else {
     signal = journal.find(item => item.id === record.signalId && item.type === "signal"); if (!signal) fail("forward record requires existing signalId");
     if (record.type === "expected-fill") {
-      if (!iso(record.executionDate) || record.executionDate <= signal.signalDate || record.executionDate < localDay || !record.assumptions) fail("expected fill must precede its future execution date");
+      if (!iso(record.executionDate) || record.executionDate <= signal.signalDate || record.executionDate < localDay || (record.executionDate === localDay && !beforeCallAuction) || !record.assumptions) fail("expected fill must precede its future execution date");
       if (journal.some(item => item.type === "expected-fill" && item.signalId === record.signalId)) fail("expected fill already frozen");
     } else if (record.type === "actual-fill") {
       if (!timestamp(record.filledAt) || Date.parse(record.filledAt) > current || Date.parse(record.filledAt) > observed) fail("future actual fill forbidden");
@@ -190,7 +203,11 @@ function appendForwardRecord(journal, record, now = new Date().toISOString()) {
   }
   const body = { ...structuredClone(record), recordedAt: now, previousHash,
     ...(record.type === "actual-fill" ? { executionDateMatchesExpectation, executionSessionMatchesExpectation, mismatchReasons } : {}),
-    prospective: record.type === "signal" ? record.signalDate === localDay : record.type === "expected-fill" ? signal.prospective && record.executionDate > localDay : Boolean(signal.prospective && expected?.prospective && mismatchReasons.length === 0),
+    prospective: record.type === "signal"
+      ? record.signalDate === localDay
+      : record.type === "expected-fill"
+        ? Boolean(signal.prospective && (record.executionDate > localDay || (record.executionDate === localDay && beforeCallAuction)))
+        : Boolean(signal.prospective && expected?.prospective && mismatchReasons.length === 0),
     returnSuperiorityVerified: false };
   return [...journal, { ...body, recordHash: hash(body) }];
 }

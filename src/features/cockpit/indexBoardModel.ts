@@ -73,7 +73,9 @@ export function sparklinePath(points: number[], preClose: number | null, { width
 /** 一句话概括：几个主要指数谁强谁弱，以及两市量能与涨跌家数。 */
 export function indexBoardHeadline(snapshot: IndexBoardSnapshot | null): string {
   if (!snapshot) return "";
-  const quoted = snapshot.indices.filter(item => finite(item.changePct));
+  const quoted = snapshot.indices.filter(
+    item => finite(item.changePct) && (!snapshot.tradingDate || !item.date || item.date === snapshot.tradingDate)
+  );
   if (!quoted.length) return "";
   const ups = quoted.filter(item => (item.changePct as number) > 0).length;
   const sorted = [...quoted].sort((a, b) => (b.changePct as number) - (a.changePct as number));
@@ -145,13 +147,19 @@ export function applyIndexTick(snapshot: IndexBoardSnapshot | null, tick: Pick<I
     return next;
   });
   if (!changed) return snapshot;
+  const tradingDate = indices.map(item => item.date).filter(Boolean).sort().at(-1) || snapshot.tradingDate;
   const sh = indices.find(item => item.code === "000001");
   const sz = indices.find(item => item.code === "399001");
-  const both = (key: "amount" | "up" | "down" | "flat") => sh && sz && finite(sh[key]) && finite(sz[key]) ? (sh[key] as number) + (sz[key] as number) : null;
+  const sameSession = Boolean(
+    sh && sz && (!tradingDate || ((!sh.date || sh.date === tradingDate) && (!sz.date || sz.date === tradingDate)))
+  );
+  const both = (key: "amount" | "up" | "down" | "flat") =>
+    sameSession && sh && sz && finite(sh[key]) && finite(sz[key]) ? (sh[key] as number) + (sz[key] as number) : null;
   const totals = snapshot.totals && sh && sz
-    ? { ...snapshot.totals, amount: both("amount") ?? snapshot.totals.amount, up: both("up") ?? snapshot.totals.up, down: both("down") ?? snapshot.totals.down, flat: both("flat") ?? snapshot.totals.flat }
+    ? sameSession
+      ? { ...snapshot.totals, amount: both("amount") ?? snapshot.totals.amount, up: both("up") ?? snapshot.totals.up, down: both("down") ?? snapshot.totals.down, flat: both("flat") ?? snapshot.totals.flat }
+      : { ...snapshot.totals, amount: null, up: null, down: null, flat: null }
     : snapshot.totals;
-  const tradingDate = indices.map(item => item.date).filter(Boolean).sort().at(-1) || snapshot.tradingDate;
   const missing = indices.filter(item => item.latest === null).map(item => item.name);
   const { missing: _oldMissing, ...rest } = snapshot;
   return { ...rest, indices, totals, tradingDate, ...(missing.length ? { missing } : {}) };
@@ -182,9 +190,15 @@ export function mergeIndexSnapshot(prev: IndexBoardSnapshot | null, next: IndexB
   const tradingDate = indices.map(item => item.date).filter(Boolean).sort().at(-1) || merged.tradingDate;
   const sh = indices.find(item => item.code === "000001");
   const sz = indices.find(item => item.code === "399001");
-  const both = (key: "amount" | "up" | "down" | "flat") => sh && sz && finite(sh[key]) && finite(sz[key]) ? (sh[key] as number) + (sz[key] as number) : null;
+  const sameSession = Boolean(
+    sh && sz && (!tradingDate || ((!sh.date || sh.date === tradingDate) && (!sz.date || sz.date === tradingDate)))
+  );
+  const both = (key: "amount" | "up" | "down" | "flat") =>
+    sameSession && sh && sz && finite(sh[key]) && finite(sz[key]) ? (sh[key] as number) + (sz[key] as number) : null;
   const totals = merged.totals && sh && sz
-    ? { ...merged.totals, amount: both("amount") ?? merged.totals.amount, up: both("up") ?? merged.totals.up, down: both("down") ?? merged.totals.down, flat: both("flat") ?? merged.totals.flat }
+    ? sameSession
+      ? { ...merged.totals, amount: both("amount") ?? merged.totals.amount, up: both("up") ?? merged.totals.up, down: both("down") ?? merged.totals.down, flat: both("flat") ?? merged.totals.flat }
+      : { ...merged.totals, amount: null, up: null, down: null, flat: null }
     : merged.totals;
   const missing = indices.filter(item => item.latest === null).map(item => item.name);
   const { missing: _oldMissing, ...rest } = merged;

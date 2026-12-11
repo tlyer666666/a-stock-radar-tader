@@ -1,3 +1,4 @@
+import "../../styles/theme/ai-agent.css";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import {
   Bot, Check, ChevronDown, CircleAlert, CircleStop, Copy, ExternalLink, LoaderCircle, MessagesSquare, PenLine, Plus, RotateCcw, Search, SendHorizontal, Settings, Trash2, Wrench, X
@@ -540,7 +541,14 @@ function StockPicker({ focus, onChange, disabled }: { focus: AgentFocus | null; 
     let cancelled = false;
     const stop = startVisibleInterval(() => {
       void quoteApi(toSecurity(focus)).then(value => {
-        const latest = Number(value?.quote?.latest), changePct = Number(value?.quote?.changePct);
+        const rawLatest: unknown = value?.quote?.latest;
+        const rawPct: unknown = value?.quote?.changePct;
+        const latest = typeof rawLatest === "number"
+          ? rawLatest
+          : (typeof rawLatest === "string" && rawLatest.trim() !== "" ? Number(rawLatest) : Number.NaN);
+        const changePct = typeof rawPct === "number"
+          ? rawPct
+          : (typeof rawPct === "string" && rawPct.trim() !== "" ? Number(rawPct) : Number.NaN);
         if (!cancelled) setQuote({ latest: Number.isFinite(latest) && latest > 0 ? latest : null, changePct: Number.isFinite(changePct) ? changePct : null });
       }).catch(() => { /* Optional preview quote; panel stays functional without quote header. */ });
     }, 30_000, { immediate: true });

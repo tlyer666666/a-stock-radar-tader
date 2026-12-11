@@ -89,18 +89,20 @@ function createMarketSourceHealth({ now = () => Date.now() } = {}) {
   function state(id) {
     let current = states.get(id);
     if (!current) {
-      current = { id, failures: 0, openUntil: 0, lastOkAt: 0, lastFailAt: 0, lastError: "", lastLatencyMs: null, successCount: 0, failureCount: 0 };
+      current = { id, failures: 0, openUntil: 0, probing: false, lastOkAt: 0, lastFailAt: 0, lastError: "", lastLatencyMs: null, successCount: 0, failureCount: 0 };
       states.set(id, current);
     }
     return current;
   }
 
   function isOpen(id) {
-    return state(id).openUntil > now();
+    const current = state(id);
+    return current.openUntil > now() || current.probing === true;
   }
 
   function recordSuccess(id, latencyMs = null) {
     const current = state(id);
+    current.probing = false;
     current.failures = 0;
     current.openUntil = 0;
     current.lastOkAt = now();
@@ -109,8 +111,9 @@ function createMarketSourceHealth({ now = () => Date.now() } = {}) {
   }
 
   function recordFailure(id, error, latencyMs = null, signal) {
-    if (signal?.aborted) return;
     const current = state(id);
+    current.probing = false;
+    if (signal?.aborted) return;
     if (Number.isFinite(latencyMs)) current.lastLatencyMs = Math.round(latencyMs);
     if (!isProviderFault(error)) {
       // 个股数据缺失：线路是通的，不计入连续失败，也不改变线路状态。
@@ -136,7 +139,15 @@ function createMarketSourceHealth({ now = () => Date.now() } = {}) {
     signal?.throwIfAborted();
     const usable = steps.filter(Boolean);
     const attempts = [];
-    const tryStep = async (step) => {
+    const tryStep = async (step, claimHalfOpen = false) => {
+      const current = state(step.id);
+      if (claimHalfOpen && current.openUntil > 0 && current.openUntil <= now()) {
+        if (current.probing) {
+          attempts.push({ id: step.id, ok: false, skipped: true, error: "半开探测中，暂时跳过" });
+          return null;
+        }
+        current.probing = true;
+      }
       const startedAt = now();
       try {
         signal?.throwIfAborted();
@@ -146,6 +157,7 @@ function createMarketSourceHealth({ now = () => Date.now() } = {}) {
         attempts.push({ id: step.id, ok: true });
         return { value, id: step.id, attempts };
       } catch (error) {
+        current.probing = false;
         // 单次请求超时在 http-client 里表现为 TimeoutError（ETIMEDOUT），只有调用方明确
         // 处于退出/取消状态（shouldStop）时才中止整条链，否则按本路失败处理并接力。
         signal?.throwIfAborted();
@@ -156,14 +168,15 @@ function createMarketSourceHealth({ now = () => Date.now() } = {}) {
       }
     };
     const closed = usable.filter((step) => !isOpen(step.id));
-    for (const step of usable) if (isOpen(step.id)) attempts.push({ id: step.id, ok: false, skipped: true, error: "熔断中，暂时跳过" });
-    for (const step of closed) {
-      const result = await tryStep(step);
-      if (result) return result;
-    }
-    if (!closed.length) {
+    if (closed.length) {
+      for (const step of usable) if (isOpen(step.id)) attempts.push({ id: step.id, ok: false, skipped: true, error: "熔断中，暂时跳过" });
+      for (const step of closed) {
+        const result = await tryStep(step, true);
+        if (result) return result;
+      }
+    } else {
       for (const step of usable) {
-        const result = await tryStep(step);
+        const result = await tryStep(step, false);
         if (result) return result;
       }
     }

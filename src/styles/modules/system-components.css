@@ -769,6 +769,39 @@ html .trend-text-button {
   transition: color var(--dur-fast) var(--ease-out);
 }
 
+/* 跨窗口通用反馈条（主窗口设置与独立复盘窗口 AI 面板共用） */
+.test-result {
+  margin-top: 12px;
+  min-height: 34px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  font-size: var(--fs-2xs);
+  background: var(--hover-bg);
+}
+
+.test-result > span {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.test-result.ok > span {
+  background: var(--success);
+}
+
+.test-result.fail > span {
+  background: var(--danger);
+}
+
+.test-result small {
+  color: var(--ink-2);
+  margin-left: auto;
+}
+
 /* ============================================================
  * §10 登记备注（详见《专项D-组件视觉.md》）
  * 1) .danger-btn 的 border-color 被既有 !important 占据，本层仅覆盖文字/底色（R-01）；

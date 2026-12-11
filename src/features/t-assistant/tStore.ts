@@ -165,7 +165,12 @@ export function collectRolledTradeIdsThrough(store: Pick<TStore, "trades">, code
  * 滚入 `item.config.baseShares`（记录在 `item.rolledTradeIds`），还原该日开盘前的底仓配置，
  * 避免次日盘前复盘或点击「同步成本到持仓」时将已滚入底仓的净股数二次叠加/扣减。
  */
-export function configBeforeRolledTradesForDate(item: TItem, trades: ReadonlyArray<TTrade>, date: string | undefined): TConfig {
+export function configBeforeRolledTradesForDate(
+  item: TItem,
+  trades: ReadonlyArray<TTrade>,
+  date: string | undefined,
+  today = shanghaiDay()
+): TConfig {
   if (!date || !trades.length || !item.rolledTradeIds?.length) return item.config;
   const rolledSet = new Set(item.rolledTradeIds);
   let rolledDelta = 0;
@@ -177,10 +182,12 @@ export function configBeforeRolledTradesForDate(item: TItem, trades: ReadonlyArr
   }
   if (!anyRolled) return item.config;
   const preRollBase = Math.max(0, item.config.baseShares - rolledDelta);
+  // 仅回看历史交易日（date < today）时将开盘可卖底仓还原为 preRollBase；同日调整底仓时保留当日 T+1 冻结上限。
+  const preRollSellable = date < today ? preRollBase : Math.min(item.config.sellableShares, preRollBase);
   return normalizeTConfig({
     ...item.config,
     baseShares: preRollBase,
-    sellableShares: preRollBase
+    sellableShares: preRollSellable
   }, item.code, item.name);
 }
 
@@ -195,7 +202,7 @@ export function rolloverTStoreForDay(
   holdings?: Array<{ code: string; shares?: number; costPrice?: number }>
 ): { store: TStore; changed: boolean; rolled: Array<{ code: string; name: string; sellableShares: number; baseShares: number }> } {
   const holdingByCode = new Map((holdings || []).map(h => [String(h.code || ""), h]));
-  if (store.lastRolloverDay === today) {
+  if (store.lastRolloverDay === today || !isTradingDay(today)) {
     let filledCost = false;
     const items = store.items.map(item => {
       const h = holdingByCode.get(item.code);

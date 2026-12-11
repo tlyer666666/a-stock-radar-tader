@@ -165,6 +165,14 @@ function buildTradePlan(analysis, quote, history, settings) {
     ? atr
     : Math.abs((quote.open || latest) - (quote.preClose || latest)) || latest * 0.012;
   const tick = Number(quote?.pricePrecision) === 3 ? 0.001 : 0.01;
+  const isSuspended = quote?.suspended === true || /停牌|暂停上市/.test(String(quote?.marketStatus || quote?.tradeStatus || ""));
+  const isLockedLimitUp = !isSuspended
+    && Number(quote?.limitUp) > 0
+    && latest >= Number(quote.limitUp) - tick * 0.5
+    && Number(quote?.high) > 0
+    && Number(quote?.low) > 0
+    && Math.abs(Number(quote.high) - Number(quote.low)) < tick * 0.5;
+  const untradeable = isSuspended || isLockedLimitUp;
   const stopLossDistance = atrDistance * atrMultipleStop;
   const targetDistance = atrDistance * atrMultipleTake;
   const rawStopPrice = roundPrice(latest - stopLossDistance);
@@ -187,24 +195,27 @@ function buildTradePlan(analysis, quote, history, settings) {
   const confidence = clamp(scoreRate * historicalPenalty * nodePenalty * riskFactor, 0.1, 1);
   const stopLossExposureRatio = accountRiskPercent / riskDistancePercent;
   const basePosition = clamp(stopLossExposureRatio * 100, 0, maxPositionPercent);
-  const positionSizePercent = stopInvalid
+  const positionSizePercent = stopInvalid || untradeable
     ? 0
     : clamp(basePosition * confidence, 0, maxPositionPercent);
   const riskReward = !stopInvalid && effectiveStopDistance > 0
     ? Number(targetDistance / effectiveStopDistance)
     : Number.NaN;
-  const maxLossBudgetPercent = stopInvalid
+  const maxLossBudgetPercent = stopInvalid || untradeable
     ? 0
     : Math.max(0, (positionSizePercent * riskDistancePercent) / 100);
   let signal = "WAIT";
-  if (!stopInvalid && analysis.alertQualified && analysis.strategyQualified && historicalPass) {
+  if (!stopInvalid && !untradeable && analysis.alertQualified && analysis.strategyQualified && historicalPass) {
     if (analysis.mrs >= 82 && riskReward >= 1.7) signal = "BUY_AGGRESSIVE";
     else if (analysis.mrs >= 70 && riskReward >= 1.2) signal = "BUY";
     else signal = "OBSERVE";
   }
+  const blockedReason = isSuspended ? "当前停牌不可交易" : isLockedLimitUp ? "当前一字涨停封死难以成交" : "";
   return {
     signal,
-    entryPrice: roundPrice(latest),
+    tradable: !untradeable,
+    ...(blockedReason ? { blockedReason } : {}),
+    entryPrice: roundPrice(latest, tick === 0.001 ? 3 : 2),
     positionSizePercent: Number(positionSizePercent.toFixed(2)),
     maxPositionPercent,
     maxLossBudgetPercent: Number(maxLossBudgetPercent.toFixed(2)),
@@ -350,9 +361,10 @@ function analyzeHistory(
   const limitEvent = events.at(-1) || null;
   const daysSince = limitEvent ? history.length - 1 - limitEvent.index : null;
   const since = limitEvent ? history.slice(limitEvent.index) : history.slice(-10);
+  const postLimitBars = limitEvent ? history.slice(limitEvent.index + 1) : [];
   const supportLow = limitEvent?.low || 0;
-  const minLow = Math.min(...since.map((x) => x.low));
-  const heldSupport = limitEvent ? minLow >= supportLow - 0.001 : false;
+  const postMinLow = postLimitBars.length ? Math.min(...postLimitBars.map((x) => x.low)) : null;
+  const heldSupport = limitEvent ? (postMinLow === null || postMinLow >= supportLow - 0.001) : false;
   const supportDistance = limitEvent
     ? ((latest.close - supportLow) / supportLow) * 100
     : 0;
@@ -394,23 +406,27 @@ function analyzeHistory(
       const day = cnNow.getUTCDay();
       if (day === 0 || day === 6) return 1;
       const minutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes();
-      // 09:15-09:30 集合竞价尚未进入连续竞价 240 分钟线性成交区间，不做 20 倍线性放大以免误触发 2x 放量硬否决
-      if (minutes <= 9 * 60 + 30 || minutes >= 15 * 60) return 1;
+      // 09:15-09:30 集合竞价尚未进入连续竞价，成交量仅占全天极小比例：返回 null 标记盘前竞价态，避免被误判为 0.02x 极度缩量
+      if (minutes < 9 * 60 + 30) return null;
+      if (minutes === 9 * 60 + 30) return 0.08;
+      if (minutes >= 15 * 60) return 1;
       const traded = minutes <= 11 * 60 + 30 ? minutes - (9 * 60 + 30)
         : minutes < 13 * 60 ? 120
         : 120 + (minutes - 13 * 60);
       return Math.max(0.08, traded / 240);
     } catch { return 1; }
   })();
-  const volumeRatio = avgVol5 ? comparableVolume(latest) / (sessionVolumeFraction * avgVol5) : 0;
+  const volumeRatio = sessionVolumeFraction === null
+    ? 1
+    : (avgVol5 ? comparableVolume(latest) / (sessionVolumeFraction * avgVol5) : 0);
   const avgTurn20 = average(history.slice(-21, -1).map((x) => x.turnover).filter((v) => Number.isFinite(v) && v > 0));
   const latestTurnover = finiteOrNull(latest.turnover);
-  const projectedLatestTurnover = latestTurnover !== null && latestTurnover > 0
+  const projectedLatestTurnover = sessionVolumeFraction !== null && latestTurnover !== null && latestTurnover > 0
     ? latestTurnover / sessionVolumeFraction
     : null;
   const relativeTurnover = avgTurn20 && projectedLatestTurnover !== null ? projectedLatestTurnover / avgTurn20 : null;
-  const maxDrawdown = limitEvent
-    ? ((limitEvent.close - minLow) / limitEvent.close) * 100
+  const maxDrawdown = limitEvent && postMinLow !== null && limitEvent.close > 0
+    ? Math.max(0, ((limitEvent.close - postMinLow) / limitEvent.close) * 100)
     : 0;
   const closePosition =
     latest.high === latest.low
@@ -995,43 +1011,66 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
   const safeReplayHistory = Array.isArray(replayHistory) && replayHistory.length && Number(replayHistory.actualAdjustment ?? 0) === 0
     ? replayHistory
     : (Array.isArray(core.history) && Number(core.history.actualAdjustment ?? 1) === 0 ? core.history : []);
+  const priceDecimals = security.assetType === "etf" || security.assetType === "convertibleBond" ? 3 : 2;
   const sanitizeIndicatorHistory = (rows) => {
     if (!Array.isArray(rows) || rows.length < 2 || Number(rows.actualAdjustment ?? 1) !== 0) {
-      return { rows, basisTruncated: false };
+      return { rows, basisTruncated: false, basisBridged: false };
     }
     let factor = 1;
     let cutFrom = 0;
+    let bridged = false;
     const adjusted = rows.map((row) => ({ ...row }));
     for (let i = adjusted.length - 1; i >= 1; i -= 1) {
-      const curr = adjusted[i];
       const prev = adjusted[i - 1];
-      const prevClose = Number(prev?.close);
-      const refClose = finiteOrNull(curr?.preClose) ?? finiteOrNull(curr?.previousClose);
+      const origCurr = rows[i];
+      const prevClose = Number(rows[i - 1]?.close);
+      let refClose = finiteOrNull(origCurr?.preClose) ?? finiteOrNull(origCurr?.previousClose);
+      if (!(refClose !== null && refClose > 0)) {
+        const origClose = Number(origCurr?.close);
+        const origChange = finiteOrNull(origCurr?.change);
+        const origPct = finiteOrNull(origCurr?.changePct) ?? finiteOrNull(origCurr?.changePercent);
+        if (origChange !== null && origClose - origChange > 0) {
+          refClose = origClose - origChange;
+        } else if (origPct !== null && origPct > -99 && origClose > 0) {
+          refClose = origClose / (1 + origPct / 100);
+        }
+      }
       if (refClose !== null && refClose > 0 && prevClose > 0 && Math.abs(refClose / prevClose - 1) > 0.002) {
         factor *= refClose / prevClose;
       } else {
         const issue = priceBasisIssueAt(rows, i, security.code, core.quote?.name || security.name || "");
         if (issue) {
-          cutFrom = i;
-          break;
+          if (adjusted.length - i >= 21) {
+            cutFrom = i;
+            break;
+          }
+          // 近期 20 个交易日内发生除权且应急源缺失昨收时：不能截断至 <21 根（会直接击穿 analyzeHistory 最小样本门槛），
+          // 也不能原样放行未复权断崖；用当日开盘/收盘连续桥接历史价格尺度并显式给出复权近似告警。
+          const bridgeRef = Number(origCurr?.open) > 0 ? Number(origCurr.open) : Number(origCurr?.close);
+          if (bridgeRef > 0 && prevClose > 0) {
+            factor *= bridgeRef / prevClose;
+            bridged = true;
+          }
         }
       }
       if (Math.abs(factor - 1) > 1e-6) {
-        prev.open = roundPrice(Number(prev.open) * factor);
-        prev.high = roundPrice(Number(prev.high) * factor);
-        prev.low = roundPrice(Number(prev.low) * factor);
-        prev.close = roundPrice(prevClose * factor);
+        prev.open = roundPrice(Number(rows[i - 1].open) * factor, priceDecimals);
+        prev.high = roundPrice(Number(rows[i - 1].high) * factor, priceDecimals);
+        prev.low = roundPrice(Number(rows[i - 1].low) * factor, priceDecimals);
+        prev.close = roundPrice(prevClose * factor, priceDecimals);
       }
     }
-    if (cutFrom > 0 && adjusted.length - cutFrom >= 5) {
-      return { rows: adjusted.slice(cutFrom), basisTruncated: true };
+    if (cutFrom > 0 && adjusted.length - cutFrom >= 21) {
+      return { rows: adjusted.slice(cutFrom), basisTruncated: true, basisBridged: false };
     }
-    return { rows: adjusted, basisTruncated: false };
+    return { rows: adjusted, basisTruncated: false, basisBridged: bridged };
   };
   const sanitizedIndicator = sanitizeIndicatorHistory(core.history);
   const indicatorHistory = sanitizedIndicator.rows;
-  if (sanitizedIndicator.basisTruncated) {
-    const notice = "前复权源暂不可用，已截断除权断点前的未复权日线以避免均线与止损失真";
+  if (sanitizedIndicator.basisTruncated || sanitizedIndicator.basisBridged) {
+    const notice = sanitizedIndicator.basisTruncated
+      ? "前复权源暂不可用，已截断除权断点前的未复权日线以避免均线与止损失真"
+      : "前复权源暂不可用且近20日内存在除权跳变，已对断点前日线做连续比例桥接，均线与ATR仅供参考";
     core.warning = core.warning ? `${core.warning}；${notice}` : notice;
   }
   const sector = isStockAsset

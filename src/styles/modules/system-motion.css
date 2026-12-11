@@ -88,6 +88,16 @@ textarea {
   }
 }
 
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
 /* ============================================================
  * §4 工具类
  *    .anim-fade-in-up —— 弹层/卡片进场：挂上即用，fill:both 保证首帧即隐

@@ -402,7 +402,10 @@ function createFactorScreen({ fetchJson, readQuotes, loadBars, now = () => Date.
           code: String(row.SECURITY_CODE), name: String(row.SECURITY_NAME_ABBR || row.SECURITY_CODE), industry: String(row.PUBLISHNAME || ""),
           report: { period: best.period, label: String(row.DATATYPE || "").replace(/\s+/g, ""), noticeDate: String(row.NOTICE_DATE || "").slice(0, 10), eps: num(row.BASIC_EPS), revenueYoyPct: num(row.YSTZ), netProfitYoyPct: num(row.SJLTZ), roePct: num(row.WEIGHTAVG_ROE), grossMarginPct: num(row.XSMLL), bps: num(row.BPS), opCashPerShare: num(row.MGJYXJJE) }
         })) };
-        if (!flightSignal.aborted) reportCache = { value, expiresAt: now() + REPORT_CACHE_MS };
+        if (!flightSignal.aborted) {
+          const ttlMs = value.complete ? REPORT_CACHE_MS : Math.min(REPORT_CACHE_MS, 5 * 60_000);
+          reportCache = { value, expiresAt: now() + ttlMs };
+        }
         return value;
       })();
       const flight = { promise, controller, subscribers: new Set() };

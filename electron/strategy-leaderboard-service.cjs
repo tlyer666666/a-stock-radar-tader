@@ -42,7 +42,7 @@ function createStrategyLeaderboardService({
   async function readChunk(candidates) {
     const histories = {};
     const usable = [];
-    let latest = "";
+    const lastDates = [];
     let cursor = 0;
     await Promise.all(Array.from({ length: Math.min(readConcurrency, candidates.length) }, async () => {
       while (cursor < candidates.length) {
@@ -56,11 +56,14 @@ function createStrategyLeaderboardService({
         histories[candidate.code] = rows;
         usable.push(candidate);
         const last = String(rows.at(-1)?.date || "");
-        if (last > latest) latest = last;
+        if (last) lastDates.push(last);
       }
     }));
     // 并发读取会打乱顺序；按代码排序，保证同样的库得到同样的结果。
     usable.sort((left, right) => left.code.localeCompare(right.code));
+    lastDates.sort();
+    // 采用中位/主流截止日而非 Math.max，防止单只刚打开过的个股掩盖 99% 旧日线库过期状态。
+    const latest = lastDates.length ? lastDates[Math.floor(lastDates.length / 2)] : "";
     return { histories, usable, latest };
   }
 

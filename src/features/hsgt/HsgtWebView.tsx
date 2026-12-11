@@ -8,7 +8,7 @@ type Bounds = { x: number; y: number; width: number; height: number };
 type Action = "home" | "login" | "reload" | "back" | "external" | "logout";
 
 export const HSGT_DOM_OVERLAY_SELECTOR =
-  'dialog[open], [aria-modal="true"]:not(dialog):not([hidden]), .suggestions, .copilot-popover, .notes-popup-stack, [role="menu"]:not([hidden]), details[open].limit-columns-settings, details[open].page-heading-help, .ai-framework-picker.is-open, .sector-suggestions:not(:empty), .mw-agent-drawer, [data-overlay="open"]';
+  'dialog[open], [aria-modal="true"]:not(dialog):not([hidden]), [role="dialog"]:not(dialog):not([hidden]), .toast-stack:not(:empty), .suggestions, .copilot-popover, .notes-popup-stack, [role="menu"]:not([hidden]), details[open].limit-columns-settings, details[open].page-heading-help, .ai-framework-picker.is-open, .sector-suggestions:not(:empty), .mw-agent-drawer, [data-overlay="open"]';
 
 /** 占位区域与可见区域（滚动容器、窗口）的交集：网页视图不会盖到导航栏或标题栏上。 */
 export function visibleBounds(rect: Bounds, clips: Bounds[]): Bounds | null {
@@ -85,9 +85,25 @@ export default function HsgtWebView({ onOpenStock }: { onOpenStock?: ((code: str
     void action.then(next => {
       if (revision.current !== ticket) return;
       shown.current = next.open;
-      lastFailedAction.current = null;
-      lastRetryAt.current = 0;
-      setState(next);
+      if (bounds && !next.open) {
+        lastBounds.current = "retry";
+        lastFailedAction.current = actionKind;
+        lastRetryAt.current = Date.now();
+      } else {
+        lastFailedAction.current = null;
+        lastRetryAt.current = 0;
+      }
+      setState(prev => (
+        prev &&
+        prev.open === next.open &&
+        prev.canGoBack === next.canGoBack &&
+        prev.loading === next.loading &&
+        prev.error === next.error &&
+        prev.detectedStockCode === next.detectedStockCode &&
+        prev.url === next.url
+          ? prev
+          : next
+      ));
     }).catch(() => {
       if (revision.current !== ticket) return;
       // Keep a failed hide eligible for retry too.

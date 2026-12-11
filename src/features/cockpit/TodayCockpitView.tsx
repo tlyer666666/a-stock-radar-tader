@@ -26,7 +26,7 @@ import {
   WalletCards,
   X
 } from "lucide-react";
-import { archiveTrendPlan, expireStaleTrendPlans, readTrendPlans, PLAN_COCKPIT_TRADING_DAYS, type SavedTrendPlan } from "../../trendWorkspace";
+import { archiveTrendPlan, expireStaleTrendPlans, readTrendPlans, PLAN_COCKPIT_TRADING_DAYS, TREND_PLAN_STORAGE_KEY, type SavedTrendPlan } from "../../trendWorkspace";
 import QuickPlanModal, { type QuickPlanTarget } from "../../components/QuickPlanModal";
 import type { WorkspaceView } from "../../workspaceView";
 import type { CopilotAlertItem, MarketSessionPhase } from "../../copilotBriefing";
@@ -256,12 +256,15 @@ export const CockpitIndexBoardSection = memo(function CockpitIndexBoardSection({
     const canStream = typeof api?.subscribeIndexStream === "function" && typeof api?.onIndexTick === "function";
     const unlisten = canStream ? api!.onIndexTick!(tick => {
       if (!tick || !Array.isArray(tick.quotes)) return;
-      indexTickRef.current = Number(tick.atMs) || Date.now();
+      const tickMs = Number(tick.atMs) || Date.now();
+      indexTickRef.current = tickMs;
+      let didMerge = false;
       setIndexBoard(prev => {
         const merged = applyIndexTick(prev, tick);
-        if (merged !== prev) setIndexTickAt(indexTickRef.current);
+        didMerge = merged !== prev;
         return merged;
       });
+      if (didMerge) setIndexTickAt(tickMs);
     }) : () => {};
     const renew = () => {
       if (typeof document !== "undefined" && document.hidden) return;
@@ -339,6 +342,14 @@ export default function TodayCockpitView({
   onOpenSettings
 }: TodayCockpitProps) {
   const [manualMode, setManualMode] = useState<CockpitSessionMode | null>(null);
+  const autoMode = resolveDefaultCockpitMode(phase);
+  const prevAutoModeRef = useRef(autoMode);
+  useEffect(() => {
+    if (prevAutoModeRef.current !== autoMode) {
+      prevAutoModeRef.current = autoMode;
+      setManualMode(null);
+    }
+  }, [autoMode]);
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
     try {
       return typeof window !== "undefined" && window.localStorage?.getItem(ONBOARDING_DISMISSED_KEY) === "1";
@@ -346,7 +357,7 @@ export default function TodayCockpitView({
       return false;
     }
   });
-  const mode = manualMode || resolveDefaultCockpitMode(phase);
+  const mode = manualMode || autoMode;
 
   const dismissOnboarding = () => {
     setOnboardingDismissed(true);
@@ -583,6 +594,7 @@ export default function TodayCockpitView({
     limitUps,
     sentinelCodes,
     latestQuotes: stockMonitors.latestQuotes,
+    monitorConfigs: stockMonitors.configs,
     tItems: tAssistant.store.items,
     watchlist
   });
@@ -592,11 +604,12 @@ export default function TodayCockpitView({
     limitUps,
     sentinelCodes,
     latestQuotes: stockMonitors.latestQuotes,
+    monitorConfigs: stockMonitors.configs,
     tItems: tAssistant.store.items,
     watchlist
   };
 
-  const dailyFetchRef = useRef<{ newsAt: number }>({ newsAt: 0 });
+  const dailyFetchRef = useRef<{ newsAt: number; expiredDay?: string }>({ newsAt: 0 });
   const refreshCockpit = useCallback(async (withQuotes = true, manual = false) => {
     if (!manual && manualRefreshInFlight.current) return;
     const requestId = ++generation.current;
@@ -610,18 +623,25 @@ export default function TodayCockpitView({
     try {
       try {
         if (typeof window !== "undefined") {
-          expireStaleTrendPlans(window.localStorage);
-          const freshPlans = readTrendPlans(window.localStorage).plans;
-          freshPlans
-            .filter(item => !item.archivedAt)
-            .forEach(plan => /^\d{6}$/.test(plan.candidate?.security?.code || "") && currentCodes.add(plan.candidate.security.code));
-          setPlans(prev => (
-            !manual &&
-            prev.length === freshPlans.length &&
-            prev.every((p, idx) => p.id === freshPlans[idx]?.id && p.archivedAt === freshPlans[idx]?.archivedAt && p.savedAt === freshPlans[idx]?.savedAt)
-              ? prev
-              : freshPlans
-          ));
+          const todayKey = todayShanghaiDate();
+          if (manual || dailyFetchRef.current.expiredDay !== todayKey) {
+            expireStaleTrendPlans(window.localStorage);
+            dailyFetchRef.current.expiredDay = todayKey;
+            const freshPlans = readTrendPlans(window.localStorage).plans;
+            freshPlans
+              .filter(item => !item.archivedAt)
+              .forEach(plan => /^\d{6}$/.test(plan.candidate?.security?.code || "") && currentCodes.add(plan.candidate.security.code));
+            setPlans(prev => (
+              !manual && JSON.stringify(prev) === JSON.stringify(freshPlans)
+                ? prev
+                : freshPlans
+            ));
+          } else {
+            const freshPlans = readTrendPlans(window.localStorage).plans;
+            freshPlans
+              .filter(item => !item.archivedAt)
+              .forEach(plan => /^\d{6}$/.test(plan.candidate?.security?.code || "") && currentCodes.add(plan.candidate.security.code));
+          }
         }
       } catch {
         // ignore storage restrictions
@@ -646,7 +666,7 @@ export default function TodayCockpitView({
       if (generation.current !== requestId) return;
 
       if (feedData && Array.isArray(feedData.items)) {
-        dailyFetchRef.current = { newsAt: Date.now() };
+        dailyFetchRef.current.newsAt = Date.now();
         const focusCodeSet = new Set(focusCodes);
         const focused = feedData.items.filter((item: NewsEntry) => {
           const itemCodes = [
@@ -666,6 +686,7 @@ export default function TodayCockpitView({
         const toFetch = manual
           ? focusCodes.slice(0, 28)
           : focusCodes.filter(code => {
+              if (!refreshContextRef.current.monitorConfigs?.[code]?.enabled) return true;
               const existingRaw = refreshContextRef.current.latestQuotes[code];
               if (!existingRaw) return true;
               return isQuoteFromPriorSession(extractCockpitQuote(existingRaw, code), todayNow);
@@ -710,10 +731,41 @@ export default function TodayCockpitView({
               if (extracted && extracted.code) nextMap[extracted.code] = extracted;
             });
           }
-          if (Object.keys(nextMap).length > 0) setLiveQuotes(prev => ({ ...prev, ...nextMap }));
+          if (Object.keys(nextMap).length > 0) {
+            setLiveQuotes(prev => {
+              let changed = false;
+              const next: Record<string, CockpitQuote> = {};
+              for (const code of currentCodes) {
+                if (prev[code]) next[code] = prev[code];
+              }
+              if (Object.keys(next).length !== Object.keys(prev).length) changed = true;
+              for (const [code, incoming] of Object.entries(nextMap)) {
+                const existing = next[code];
+                if (
+                  !existing ||
+                  !Object.is(existing.latest, incoming.latest) ||
+                  !Object.is(existing.price, incoming.price) ||
+                  !Object.is(existing.changePct, incoming.changePct) ||
+                  !Object.is(existing.open, incoming.open) ||
+                  !Object.is(existing.high, incoming.high) ||
+                  !Object.is(existing.low, incoming.low) ||
+                  !Object.is(existing.prevClose, incoming.prevClose) ||
+                  !Object.is(existing.quoteDate, incoming.quoteDate)
+                ) {
+                  next[code] = incoming;
+                  changed = true;
+                }
+              }
+              return changed ? next : prev;
+            });
+          }
         }
       }
-      setLastRefreshedAt(new Date().toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }));
+      if (manual) {
+        setLastRefreshedAt(new Date().toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }));
+      } else {
+        setLastRefreshedAt(prev => prev || new Date().toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }));
+      }
     } finally {
       if (generation.current === requestId) {
         manualRefreshInFlight.current = false;
@@ -794,17 +846,64 @@ export default function TodayCockpitView({
     }, 15_000);
   }, [live, refreshCockpit]);
 
-  const mergedQuotes = useMemo(() => {
-    const merged: Record<string, CockpitQuote> = { ...liveQuotes };
-    for (const [code, raw] of Object.entries(stockMonitors.latestQuotes || {})) {
-      const extracted = extractCockpitQuote(raw, code);
-      if (extracted) merged[code] = extracted;
-    }
-    return merged;
-  }, [liveQuotes, stockMonitors.latestQuotes]);
-  mergedQuotesRef.current = mergedQuotes;
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    const syncPlansFromStorage = () => {
+      try {
+        expireStaleTrendPlans(window.localStorage);
+        const freshPlans = readTrendPlans(window.localStorage).plans;
+        setPlans(prev => (JSON.stringify(prev) === JSON.stringify(freshPlans) ? prev : freshPlans));
+      } catch {
+        // ignore storage access errors
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === TREND_PLAN_STORAGE_KEY) syncPlansFromStorage();
+    };
+    window.addEventListener("a-stock-radar:trend-plans-updated", syncPlansFromStorage);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("a-stock-radar:trend-plans-updated", syncPlansFromStorage);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
 
   const todayDate = todayShanghaiDate();
+
+  const mergedQuotes = useMemo(() => {
+    const merged: Record<string, CockpitQuote> = { ...liveQuotes };
+    const quoteTimestampMs = (quote: CockpitQuote): number => {
+      const ms = Date.parse(String(quote.quoteAt || quote.updatedAt || ""));
+      return Number.isFinite(ms) ? ms : Number.NaN;
+    };
+    for (const [code, raw] of Object.entries(stockMonitors.latestQuotes || {})) {
+      const extracted = extractCockpitQuote(raw, code);
+      if (!extracted) continue;
+      const current = merged[code];
+      if (!current) {
+        merged[code] = extracted;
+        continue;
+      }
+      const currentPrior = isQuoteFromPriorSession(current, todayDate);
+      const nextPrior = isQuoteFromPriorSession(extracted, todayDate);
+      if (!currentPrior && nextPrior) continue;
+      if (currentPrior && !nextPrior) {
+        merged[code] = extracted;
+        continue;
+      }
+      const currentMs = quoteTimestampMs(current);
+      const nextMs = quoteTimestampMs(extracted);
+      if (Number.isFinite(currentMs) && Number.isFinite(nextMs)) {
+        if (nextMs >= currentMs) merged[code] = extracted;
+      } else if (!Number.isFinite(currentMs) && Number.isFinite(nextMs)) {
+        merged[code] = extracted;
+      } else if (!Number.isFinite(currentMs) && !Number.isFinite(nextMs)) {
+        merged[code] = extracted;
+      }
+    }
+    return merged;
+  }, [liveQuotes, stockMonitors.latestQuotes, todayDate]);
+  mergedQuotesRef.current = mergedQuotes;
 
   const sentinels = useMemo(
     () =>
@@ -830,9 +929,27 @@ export default function TodayCockpitView({
     () => new Map(holdings.map(h => [h.code, h])),
     [holdings]
   );
-  const holdingCodeSet = useMemo(() => new Set(holdings.map(h => h.code)), [holdings]);
-  const favoriteCodeSet = useMemo(() => new Set(favorites.map(f => f.code)), [favorites]);
-  const planCodeSet = useMemo(() => new Set(activePlans.map(p => p.candidate.security.code)), [activePlans]);
+  const holdingSetCacheRef = useRef<{ sig: string; set: Set<string> }>({ sig: "\0", set: new Set() });
+  const favoriteSetCacheRef = useRef<{ sig: string; set: Set<string> }>({ sig: "\0", set: new Set() });
+  const planSetCacheRef = useRef<{ sig: string; set: Set<string> }>({ sig: "\0", set: new Set() });
+  const holdingCodeSet = useMemo(() => {
+    const codes = holdings.map(h => h.code);
+    const sig = [...codes].sort().join(",");
+    if (sig !== holdingSetCacheRef.current.sig) holdingSetCacheRef.current = { sig, set: new Set(codes) };
+    return holdingSetCacheRef.current.set;
+  }, [holdings]);
+  const favoriteCodeSet = useMemo(() => {
+    const codes = favorites.map(f => f.code);
+    const sig = [...codes].sort().join(",");
+    if (sig !== favoriteSetCacheRef.current.sig) favoriteSetCacheRef.current = { sig, set: new Set(codes) };
+    return favoriteSetCacheRef.current.set;
+  }, [favorites]);
+  const planCodeSet = useMemo(() => {
+    const codes = activePlans.map(p => p.candidate.security.code);
+    const sig = [...codes].sort().join(",");
+    if (sig !== planSetCacheRef.current.sig) planSetCacheRef.current = { sig, set: new Set(codes) };
+    return planSetCacheRef.current.set;
+  }, [activePlans]);
 
   const holdingLiveRows = useMemo(() => {
     if (mode !== "preopen") return [];

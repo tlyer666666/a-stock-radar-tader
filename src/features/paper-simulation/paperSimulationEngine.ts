@@ -119,7 +119,12 @@ export const evaluatePaperKillSwitch = (state: PaperSimulationState, settings: S
   if (portfolioDrawdownTrigger) hardReasons.push(`累计亏损超阈值：${lossPressureRatio.toFixed(2)} 倍`);
   if (nearLossPressureTrigger) warningReasons.push(`累计亏损逼近阈值：${lossPressureRatio.toFixed(2)} 倍`);
   if (portfolioExposureTrigger) hardReasons.push(`组合持仓超限 ${portfolioExposurePercent.toFixed(1)}%`);
-  if (openUnrealizedLoss > 0 && safe.maxSectorExposurePercent) {
+  const priceOnlyLoss = normalized.openPositions.reduce(
+    (sum, position) => sum + (position.entryPrice - position.latestPrice) * position.shares,
+    0
+  );
+  const lossWarnThreshold = dailyLossLimit > 0 ? dailyLossLimit * 0.25 : normalized.initialCapital * 0.005;
+  if (priceOnlyLoss > 0 && priceOnlyLoss >= lossWarnThreshold) {
     warningReasons.push(`持仓浮亏压力 ${(openUnrealizedLoss / Math.max(1, normalized.initialCapital) * 100).toFixed(1)}%`);
   }
   const reasons = [...hardReasons, ...warningReasons];

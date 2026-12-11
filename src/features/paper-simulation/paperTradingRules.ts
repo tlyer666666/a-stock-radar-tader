@@ -1,5 +1,5 @@
 import { shanghaiDateTag } from "../../dateUtils";
-import { detectT0, isExchangeFundCode, priceTickOf } from "../../domain/etfTradingRule";
+import { detectT0, isConvertibleBondCode, isExchangeFundCode, priceTickOf } from "../../domain/etfTradingRule";
 import { nullableNumber } from "../../numericValue";
 import type { PaperPosition } from "../../domain/paperSimulationTypes";
 import type { AnalysisPayload } from "../market/analysisTypes";
@@ -8,6 +8,10 @@ import { isTradingDay } from "../notes/notesModel";
 const positive = (value: unknown) => { const n = nullableNumber(value); return n !== null && n > 0 ? n : null; };
 export const paperPriceLimitRate = (code: string, name = "", date = shanghaiDateTag()): number | null => {
   const normalized = String(code || "").trim();
+  if (isConvertibleBondCode(normalized)) {
+    if (/^[NC]/i.test(name)) return null;
+    return .2;
+  }
   if (isExchangeFundCode(normalized)) {
     // 科创板（588/589 或名称含科创/双创）与创业板主题 ETF 涨跌幅限制为 20%，其余场内基金默认 10%。
     if (/^58[89]\d{3}$/.test(normalized) || /科创|双创|创业板|创50|创成长|创蓝筹|创大盘/.test(name)) return .2;
@@ -24,15 +28,15 @@ export const paperPriceLimitRate = (code: string, name = "", date = shanghaiDate
   return /\*?ST/i.test(name) && date < "2026-07-06" ? .05 : .1;
 };
 // Broker commission is a user setting; this simulation models a RMB 5 minimum.
-// ChinaClear transfer fee 0.01‰ both sides; stamp tax 0.5‰ seller only (exchange funds are exempt from stamp tax & transfer fee).
+// ChinaClear transfer fee 0.01‰ both sides; stamp tax 0.5‰ seller only (exchange funds & convertible bonds are exempt from stamp tax & stock transfer fee).
 export const calcAshareBuyFee = (value: number, commissionPercent: number, code = "") =>
-  isExchangeFundCode(code)
+  (isExchangeFundCode(code) || isConvertibleBondCode(code))
     ? Math.max(5, value * commissionPercent / 100)
     : Math.max(5, value * commissionPercent / 100) + value * .00001;
 export const calcAshareSellFee = (value: number, commissionPercent: number, code = "") =>
-  isExchangeFundCode(code)
+  (isExchangeFundCode(code) || isConvertibleBondCode(code))
     ? Math.max(5, value * commissionPercent / 100)
-    : calcAshareBuyFee(value, commissionPercent) + value * .0005;
+    : calcAshareBuyFee(value, commissionPercent, code) + value * .0005;
 export const paperDate = (value: string): string => /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : Number.isFinite(Date.parse(value)) ? shanghaiDateTag(new Date(value)) : "";
 
 export const isPostShanghai1500 = (isoString: string): boolean => {
@@ -198,10 +202,11 @@ export const paperMatchBlock = (position: PaperPosition, side: "buy" | "sell", e
   return "";
 };
 
-/** 申报数量规则：科创板（688/689）单笔不少于 200 股、超出部分 1 股递增；北交所不少于 100 股、1 股递增；其余 100 股整数倍。 */
+/** 申报数量规则：可转债单笔不少于 10 张（10 张递增）；科创板（688/689）不少于 200 股、1 股递增；北交所不少于 100 股、1 股递增；其余 100 股整数倍。 */
 export const paperLotRule = (code: string): { min: number; step: number } =>
-  /^68[89]\d{3}$/.test(code) ? { min: 200, step: 1 }
-    : /^(?:(?:43|83|87|88)\d{4}|920\d{3})$/.test(code) ? { min: 100, step: 1 } : { min: 100, step: 100 };
+  isConvertibleBondCode(code) ? { min: 10, step: 10 }
+    : /^68[89]\d{3}$/.test(code) ? { min: 200, step: 1 }
+      : /^(?:(?:43|83|87|88)\d{4}|920\d{3})$/.test(code) ? { min: 100, step: 1 } : { min: 100, step: 100 };
 /** 把可买股数按申报规则向下取整；不足最低申报数返回 0。 */
 export const paperRoundShares = (code: string, shares: number): number => {
   const { min, step } = paperLotRule(code);

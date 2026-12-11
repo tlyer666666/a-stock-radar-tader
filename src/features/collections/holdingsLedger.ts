@@ -4,6 +4,7 @@ import {
 } from "../../stockMonitorRules";
 import { areSafeLocalWritesPaused } from "../../safeStorage";
 import { shanghaiDateTag } from "../../dateUtils";
+import { detectT0 } from "../../domain/etfTradingRule";
 import { nextTradingDay } from "../notes/notesModel";
 import { userErrorText } from "../../userErrorText";
 
@@ -111,7 +112,7 @@ export function settleHoldingsForDay(
     ) {
       return item;
     }
-    if (item.assetType === "convertibleBond") {
+    if (item.assetType === "convertibleBond" || detectT0(item.code, item.name)) {
       changed = true;
       return { ...item, sellableShares: item.shares, sellableAsOf: today };
     }
@@ -151,7 +152,13 @@ export function applyHoldingTrade(input: HoldingTradeInput): HoldingTradeResult 
   const now = input.now || new Date().toISOString();
   const rawTradeDay = shanghaiDateTag(now, new Date(Number.NaN));
   const validTradeDay = /^\d{4}-\d{2}-\d{2}$/.test(rawTradeDay) ? rawTradeDay : undefined;
-  const existing = input.items.find(item => item.code === code);
+  const rawExisting = input.items.find(item => item.code === code);
+  const hasExplicitSellableDate =
+    typeof rawExisting?.sellableAsOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawExisting.sellableAsOf);
+  const existing =
+    rawExisting && validTradeDay && hasExplicitSellableDate
+      ? settleHoldingsForDay([rawExisting], validTradeDay).items[0]
+      : rawExisting;
   const noteTrimmed = typeof input.note === "string" ? input.note.trim().slice(0, 160) : "";
 
   if (input.side === "buy") {
@@ -172,6 +179,10 @@ export function applyHoldingTrade(input: HoldingTradeInput): HoldingTradeResult 
     const resolvedThscode = existing?.thscode || input.thscode || meta.thscode;
     const resolvedMarketName = existing?.marketName || input.marketName || meta.marketName;
     const hasExistingSellable = typeof existing?.sellableShares === "number" && Number.isFinite(existing.sellableShares);
+    const isT0Asset = meta.assetType === "convertibleBond" || detectT0(code, resolvedName);
+    const nextSellableOnBuy = hasExistingSellable
+      ? (isT0Asset ? Math.min(totalShares, existing!.sellableShares! + shares) : existing!.sellableShares!)
+      : (isT0Asset ? totalShares : undefined);
     const nextItem: HoldingItem = {
       ...meta,
       ...(existing || {}),
@@ -181,7 +192,8 @@ export function applyHoldingTrade(input: HoldingTradeInput): HoldingTradeResult 
       ...(resolvedThscode ? { thscode: resolvedThscode } : {}),
       ...(resolvedMarketName ? { marketName: resolvedMarketName } : {}),
       shares: totalShares,
-      ...(hasExistingSellable && validTradeDay ? { sellableAsOf: validTradeDay } : {}),
+      ...(nextSellableOnBuy !== undefined ? { sellableShares: nextSellableOnBuy } : {}),
+      ...((hasExistingSellable || isT0Asset) && validTradeDay ? { sellableAsOf: validTradeDay } : {}),
       costPrice: weightedCost,
       note: noteTrimmed || existing?.note || "",
       createdAt: existing?.createdAt || now,

@@ -4,7 +4,9 @@ import { Activity, ArrowDown, ArrowUp, CircleAlert, LoaderCircle, RefreshCw, Sea
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
 import StockRowActions from "../../components/StockRowActions";
 import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
-import { whenVisible } from "../../visiblePolling";
+import { startVisibleInterval } from "../../visiblePolling";
+import { inMarketStreamWindow } from "../cockpit/indexBoardModel";
+import { inferSecurityMeta } from "../../domain/securityIdentifiers";
 import { fmtMoney, fmtPercent } from "../../domain/formatters";
 import { formatShanghaiDate, formatShanghaiDateTime, formatShanghaiTime, shanghaiDateTag } from "../../dateUtils";
 import { userErrorText } from "../../userErrorText";
@@ -20,6 +22,7 @@ export type FailedBoardViewState = {
   query: string;
   excludeOneWord: boolean;
   sort: { key: SortKey; direction: "asc" | "desc" };
+  userSorted?: boolean | undefined;
 };
 export type FailedBoardCache = {
   latestResponse: PreviousLimitUpFailedBoardSnapshot | null;
@@ -101,11 +104,8 @@ const getStatusLabel = (snapshot: PreviousLimitUpFailedBoardSnapshot | null, sta
 };
 
 const toSecurity = (row: Pick<PreviousLimitUpFailedBoardRow, "code" | "name">): Security => ({
-  code: row.code,
+  ...inferSecurityMeta(row.code),
   name: row.name,
-  secid: `${/^(6|68)/.test(row.code) ? "1" : "0"}.${row.code}`,
-  thscode: `${row.code}.${/^(6|68)/.test(row.code) ? "SH" : /^(?:(?:43|83|87|88)\d{4}|920\d{3})$/.test(row.code) ? "BJ" : "SZ"}`,
-  marketName: /^(6|68)/.test(row.code) ? "沪A" : /^(?:(?:43|83|87|88)\d{4}|920\d{3})$/.test(row.code) ? "北A" : "深A",
   assetType: "stock"
 });
 
@@ -297,7 +297,7 @@ export default function PreviousLimitUpFailedBoards({
   const [localView, setLocalView] = useState(viewState || defaultViewState);
   const { mode, query, selectedDate, excludeOneWord, sort } = localView;
   const [scopeOverride, setScopeOverride] = useState<"failed" | "all-previous" | null>(null);
-  const [userSorted, setUserSorted] = useState(false);
+  const userSorted = Boolean(localView.userSorted);
   const [refreshNotice, setRefreshNotice] = useState<RefreshNotice | null>(null);
   const busyRef = useRef(false);
   const mountedRef = useRef(false);
@@ -384,8 +384,13 @@ export default function PreviousLimitUpFailedBoards({
 
   useEffect(() => {
     if (!live) return;
-    const timer = window.setInterval(whenVisible(() => { void refresh(); }), 15_000);
-    return () => window.clearInterval(timer);
+    let lastAutoAt = Date.now();
+    return startVisibleInterval(() => {
+      const now = Date.now();
+      if (!inMarketStreamWindow(now) && now - lastAutoAt < 180_000) return;
+      lastAutoAt = now;
+      void refresh();
+    }, 15_000);
   }, [live, refresh]);
 
   const displayedSnapshot = lastGoodSnapshot || latestResponse;
@@ -416,31 +421,35 @@ export default function PreviousLimitUpFailedBoards({
   }, [query, selectedDay, sort]);
 
   const setSortKey = (key: SortKey) => {
-    setUserSorted(true);
     setLocalView(current => ({
       ...current,
-      sort: current.sort.key === key
+      userSorted: true,
+      sort: current.sort.key === key && (!showingAllPrevious || current.userSorted)
         ? { key, direction: current.sort.direction === "asc" ? "desc" : "asc" }
         : { key, direction: key === "changePct" && !showingAllPrevious ? "asc" : "desc" }
     }));
   };
 
+  const defaultBoardOrderActive = mode === "previous-intersection" && showingAllPrevious && !userSorted;
+
   const sortHeader = (key: SortKey, label: string) => (
     <button className="puf-sort-button" type="button" onClick={() => setSortKey(key)}>
       {label}
-      {sort.key === key ? (sort.direction === "asc" ? <ArrowUp size={12} /> : <ArrowDown size={12} />) : <span className="puf-sort-placeholder">↕</span>}
+      {!defaultBoardOrderActive && sort.key === key
+        ? (sort.direction === "asc" ? <ArrowUp size={12} /> : <ArrowDown size={12} />)
+        : <span className="puf-sort-placeholder">↕</span>}
     </button>
   );
 
   // B-12：可排序表头补 aria-sort（与 LimitUpPool 的 role=grid 写法一致），
   // 读屏用户能听出「当前按哪一列、升序还是降序」。
   const ariaSort = (key: SortKey): "ascending" | "descending" | "none" =>
-    sort.key === key ? (sort.direction === "asc" ? "ascending" : "descending") : "none";
+    !defaultBoardOrderActive && sort.key === key ? (sort.direction === "asc" ? "ascending" : "descending") : "none";
 
   const statusSnapshot = latestResponse || displayedSnapshot;
   const sourceSnapshot = displayedSnapshot || statusSnapshot;
   const isPreview = Boolean(displayedSnapshot?.isPreview || statusSnapshot?.isPreview);
-  const isPreOpenSnapshot = Boolean(displayedSnapshot?.preOpen);
+  const isPreOpenSnapshot = latestResponse ? Boolean(latestResponse.preOpen) : Boolean(displayedSnapshot?.preOpen);
   const hasConfirmedEmpty = lastGoodSnapshot?.status === "ready" && activeIntersectionRows.length === 0;
 
   const isPreviousMode = mode === "previous-intersection";

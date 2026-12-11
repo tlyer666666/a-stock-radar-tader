@@ -57,11 +57,13 @@ export function AiMarketReviewPanel({
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
-    const onUnlocked = () => setReloadTick(value => value + 1);
-    window.addEventListener("a-stock-radar:master-unlocked", onUnlocked);
+    const onReload = () => setReloadTick(value => value + 1);
+    window.addEventListener("a-stock-radar:master-unlocked", onReload);
+    window.addEventListener("a-stock-radar:ai-config-changed", onReload);
     return () => {
       if (typeof window.removeEventListener === "function") {
-        window.removeEventListener("a-stock-radar:master-unlocked", onUnlocked);
+        window.removeEventListener("a-stock-radar:master-unlocked", onReload);
+        window.removeEventListener("a-stock-radar:ai-config-changed", onReload);
       }
     };
   }, []);

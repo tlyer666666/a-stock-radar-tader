@@ -60,7 +60,7 @@ const thsSealSource = createThsSealSource({
   log: message => { if (process.env.ASTOCK_DEBUG) console.warn(message); }
 });
 async function readLimitSeals(input = {}, options = {}) {
-  return thsSealSource.read(input, { signal: options?.signal || serviceSignal() });
+  return thsSealSource.read(input, { signal: serviceSignal(options?.signal) });
 }
 const { createConvertibleSource } = require("./ths-convertible.cjs");
 const convertibleBatchQuotes = (bonds, signal) =>
@@ -73,7 +73,7 @@ function configureConvertibleRosterStore(store) {
 async function getConvertibleBonds(options = {}) {
   return convertibleSource.load({
     forceRefresh: options?.forceRefresh === true,
-    signal: serviceSignal(),
+    signal: serviceSignal(options?.signal),
     waitForQuotes: options?.waitForQuotes !== false
   });
 }
@@ -83,20 +83,24 @@ const etfMarket = createEtfMarket({
   fetchText: (...args) => fetchFallbackText(...args)
 });
 async function getEtfMarket(options = {}) {
-  return etfMarket.load({ forceRefresh: options?.forceRefresh === true, signal: serviceSignal() });
+  return etfMarket.load({ forceRefresh: options?.forceRefresh === true, signal: serviceSignal(options?.signal) });
 }
 // 腾讯 / 新浪等 GBK 文本行情的通用读取（东方财富 push2 断连时的备用通道共用）。
 const { fetchArrayBufferWithPolicy } = require("./http-client.cjs");
 async function fetchFallbackText(url, options = {}, timeoutMs = 6000, encoding = "gb18030") {
-  const { headers: extraHeaders, ...rest } = options || {};
-  const buffer = await fetchArrayBufferWithPolicy(url, rest, {
+  const { headers: extraHeaders, signal, ...rest } = options || {};
+  const effectiveSignal = serviceSignal(signal);
+  const buffer = await serviceRuntime.track(() => _runtime.trackServiceRequest(fetchArrayBufferWithPolicy(url, {
+    ...rest,
+    ...(effectiveSignal ? { signal: effectiveSignal } : {})
+  }, {
     timeoutMs,
     retries: 1,
     headers: {
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/138.0.0.0 Safari/537.36",
       ...(extraHeaders && typeof extraHeaders === "object" ? extraHeaders : {})
     }
-  });
+  })));
   return new TextDecoder(encoding).decode(buffer);
 }
 // 全球市场与外围资讯（AI 问股的 global_markets / global_news）。
@@ -106,17 +110,17 @@ const globalMarket = createGlobalMarket({
   fetchText: fetchFallbackText
 });
 async function getGlobalMarkets(options = {}) {
-  return globalMarket.loadMarkets({ forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
+  return globalMarket.loadMarkets({ forceRefresh: options?.forceRefresh === true, signal: serviceSignal(options?.signal) });
 }
 async function getGlobalNews(options = {}) {
-  return globalMarket.loadNews({ forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal(),
+  return globalMarket.loadNews({ forceRefresh: options?.forceRefresh === true, signal: serviceSignal(options?.signal),
     hours: Number(options?.hours) || 18, limit: Number(options?.limit) || 30 });
 }
 // 基本面（业绩报表），AI 问股的 fundamentals 工具用。
 const { createFundamentals } = require("./fundamentals.cjs");
 const fundamentals = createFundamentals({ fetchJson: (url, options, timeoutMs) => _runtime.fetchJson(url, options, timeoutMs) });
 async function getFundamentals(code, options = {}) {
-  return fundamentals.load(code, { signal: options?.signal || serviceSignal() });
+  return fundamentals.load(code, { signal: serviceSignal(options?.signal) });
 }
 // 同花顺风格盯盘数据：个股五档 + 逐笔、同花顺热股榜、全市场涨跌分布。
 const { createMarketPulseFeeds } = require("./market-pulse-feeds.cjs");
@@ -140,7 +144,7 @@ async function getHotSectorBoards(options = {}) {
     market: options?.market,
     excludeSt: options?.excludeSt === true,
     forceRefresh: options?.forceRefresh === true,
-    signal: options?.signal || serviceSignal()
+    signal: serviceSignal(options?.signal)
   });
 }
 // 同花顺资金流向（全 A 四档结构 + 行业/概念/个股净流入与净流出对比）。
@@ -153,7 +157,7 @@ async function getMarketFundFlow(options = {}) {
   return marketFundFlow.load({
     scope: options?.scope,
     forceRefresh: options?.forceRefresh === true,
-    signal: options?.signal || serviceSignal()
+    signal: serviceSignal(options?.signal)
   });
 }
 // 驾驶舱指数条（同花顺手机版首页的指数区：上证、深证、创业板、科创50、北证50、沪深300 等）。
@@ -164,19 +168,19 @@ const indexBoard = createIndexBoard({
   fetchBreadth: ({ signal } = {}) => marketPulseFeeds.marketBreadth({ signal })
 });
 async function getIndexBoard(options = {}) {
-  return indexBoard.load({ forceRefresh: options?.forceRefresh === true, withTrends: options?.withTrends !== false, signal: options?.signal || serviceSignal() });
+  return indexBoard.load({ forceRefresh: options?.forceRefresh === true, withTrends: options?.withTrends !== false, signal: serviceSignal(options?.signal) });
 }
 async function getStockTape(options = {}) {
-  return marketPulseFeeds.stockTape({ code: options?.code, forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
+  return marketPulseFeeds.stockTape({ code: options?.code, forceRefresh: options?.forceRefresh === true, signal: serviceSignal(options?.signal) });
 }
 async function getDayBigTrades(options = {}) {
-  return marketPulseFeeds.dayBigTrades({ code: options?.code, forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
+  return marketPulseFeeds.dayBigTrades({ code: options?.code, forceRefresh: options?.forceRefresh === true, signal: serviceSignal(options?.signal) });
 }
 async function getHotStocks(options = {}) {
-  return marketPulseFeeds.hotList({ period: options?.period, forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
+  return marketPulseFeeds.hotList({ period: options?.period, forceRefresh: options?.forceRefresh === true, signal: serviceSignal(options?.signal) });
 }
 async function getMarketBreadth(options = {}) {
-  return marketPulseFeeds.marketBreadth({ forceRefresh: options?.forceRefresh === true, signal: options?.signal || serviceSignal() });
+  return marketPulseFeeds.marketBreadth({ forceRefresh: options?.forceRefresh === true, signal: serviceSignal(options?.signal) });
 }
 // 个股页「同行业涨幅排行」：同花顺行业成分 + 实时涨跌，标出当前股票的板块内名次。
 async function getStockPeers(options = {}) {
@@ -221,12 +225,12 @@ async function getMarketAnomalies(options = {}) {
     category: options?.category,
     limit: options?.limit,
     forceRefresh: options?.forceRefresh === true,
-    signal: options?.signal || serviceSignal()
+    signal: serviceSignal(options?.signal)
   });
 }
 /** 指数实时推送的 1 秒快照轮询（不走缓存，返回 stock 字段格式，供 index-stream.cjs 与 SSE 推送合并）。 */
 async function pollIndexQuotes(options = {}) {
-  return indexBoard.pollRaw({ signal: options?.signal || serviceSignal() });
+  return indexBoard.pollRaw({ signal: serviceSignal(options?.signal) });
 }
 const { priceLimitRate } = require("./price-limit-rules.cjs");
 const { workerScriptPath } = require("./worker-runner.cjs");

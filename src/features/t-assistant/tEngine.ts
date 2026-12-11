@@ -243,12 +243,6 @@ function profitTarget(kind: "reverse" | "forward", entry: number, shares: number
   return kind === "reverse" ? Math.floor(low * ticks + 1e-7) / ticks : Math.ceil(high * ticks - 1e-7) / ticks;
 }
 
-function std(values: number[]) {
-  if (values.length < 2) return 0;
-  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
-  return Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (values.length - 1));
-}
-
 function buildSmartCalibration(params: {
   sampleCount: number;
   sigmaPct: number;
@@ -381,28 +375,61 @@ export function evaluateAt(points: TimeSharePoint[], index: number, context: Con
   const fmt = (value: number) => value.toFixed(decimals);
   const price = now.price, vwap = now.average > 0 ? now.average : price;
   const preClose = context.preClose;
-  const history = points.slice(0, index + 1);
-  const window = history.slice(-90);
-  const deviations = window.map(point => (point.price - point.average) / (point.average || point.price));
-  const sigmaPct = std(deviations) * 100;
+  const historyLen = index + 1;
+  const windowStart = Math.max(0, historyLen - 90);
+  const windowLen = historyLen - windowStart;
+  let devSum = 0;
+  for (let i = windowStart; i <= index; i += 1) {
+    const pt = points[i]!;
+    devSum += (pt.price - pt.average) / (pt.average || pt.price);
+  }
+  const devMean = windowLen > 0 ? devSum / windowLen : 0;
+  let devVarSum = 0;
+  for (let i = windowStart; i <= index; i += 1) {
+    const pt = points[i]!;
+    const d = (pt.price - pt.average) / (pt.average || pt.price) - devMean;
+    devVarSum += d * d;
+  }
+  const sigmaPct = (windowLen > 0 ? Math.sqrt(devVarSum / windowLen) : 0) * 100;
   const halfBandPct = Math.max(BAND_K[config.style] * sigmaPct, config.minSpreadPct / 2, 0.3);
   const upper = vwap * (1 + halfBandPct / 100), lower = vwap * (1 - halfBandPct / 100);
-  const high = Math.max(...history.map(point => point.price)), low = Math.min(...history.map(point => point.price));
+  const recent60Start = Math.max(0, historyLen - 60);
+  const recent60Len = historyLen - recent60Start;
+  const last5Start = Math.max(0, historyLen - 5);
+  const last5Len = historyLen - last5Start;
+  let high = -Infinity;
+  let low = Infinity;
+  let aboveCount = 0;
+  let sessionVolSum = 0;
+  let recentHigh = -Infinity;
+  let recentLow = Infinity;
+  let recentVolSum = 0;
+  for (let i = 0; i <= index; i += 1) {
+    const pt = points[i]!;
+    if (pt.price > high) high = pt.price;
+    if (pt.price < low) low = pt.price;
+    if (i >= 1) sessionVolSum += pt.volume;
+    if (i >= recent60Start && pt.price > pt.average) aboveCount += 1;
+    if (i >= last5Start) {
+      if (pt.price > recentHigh) recentHigh = pt.price;
+      if (pt.price < recentLow) recentLow = pt.price;
+      recentVolSum += pt.volume;
+    }
+  }
   const { limitUp, limitDown } = priceLimits(context.code, context.name, preClose, context.date, {
     limitUp: context.limitUp,
     limitDown: context.limitDown
   });
 
   // 当日格局：近 30 分钟均价线和价格的涨跌 + 近 60 分钟价格在均价线上方的时间占比。
-  const back = history[Math.max(0, history.length - 31)]!;
+  const back = points[Math.max(0, historyLen - 31)]!;
   const vwapSlope = pct(vwap, back.average || back.price);
   // 看近 60 分钟：一波急拉急跌只占半小时，不算单边；持续一小时站在均价线一侧才算。
-  const recent60 = history.slice(-60);
-  const aboveShare = recent60.filter(point => point.price > point.average).length / Math.max(1, recent60.length);
+  const aboveShare = aboveCount / Math.max(1, recent60Len);
   // 均价线是累计平均，趋势里会滞后，所以同时看近 30 分钟价格本身的涨跌。
   const priceSlope = pct(price, back.price);
   // 开盘头 20 分钟样本太少，不下「单边」的结论。
-  const settled = history.length >= 20;
+  const settled = historyLen >= 20;
   const regime: TRegime = !settled ? "range" : aboveShare >= 0.8 && (vwapSlope > 0.25 || priceSlope > 0.6) ? "up"
     : aboveShare <= 0.2 && (vwapSlope < -0.25 || priceSlope < -0.6) ? "down" : "range";
   const regimeText = !settled ? "开盘不久，方向还没走出来" : regime === "up" ? "单边上涨：价格持续在均价线上方，倒T容易卖飞" : regime === "down" ? "单边下跌：价格持续在均价线下方，正T容易接飞刀"
@@ -410,16 +437,14 @@ export function evaluateAt(points: TimeSharePoint[], index: number, context: Con
     : aboveShare <= 0.2 ? "偏弱震荡：近一小时一直在均价线下方，但没有继续走低；反弹到上轨附近才考虑高抛"
     : "震荡：价格围绕均价线来回，适合高抛低吸";
 
-  const last5 = history.slice(-5), prev = history[history.length - 2] ?? now;
-  const recentHigh = Math.max(...last5.map(point => point.price)), recentLow = Math.min(...last5.map(point => point.price));
-  const prev2 = history[history.length - 3] ?? prev;
+  const prev = index >= 1 ? points[index - 1]! : now;
+  const prev2 = index >= 2 ? points[index - 2]! : prev;
   const turningDown = price < prev.price && prev.price < prev2.price;
   const turningUp = price > prev.price && prev.price > prev2.price;
-  const ref3 = history[Math.max(0, history.length - 4)]!;
+  const ref3 = points[Math.max(0, historyLen - 4)]!;
   const momentumPct = pct(price, ref3.price);
-  const sessionVolumes = history.slice(1).map(point => point.volume);
-  const averageVolume = sessionVolumes.length ? sessionVolumes.reduce((sum, value) => sum + value, 0) / sessionVolumes.length : 0;
-  const recentVolume = last5.reduce((sum, point) => sum + point.volume, 0) / last5.length;
+  const averageVolume = index >= 1 ? sessionVolSum / index : 0;
+  const recentVolume = last5Len > 0 ? recentVolSum / last5Len : 0;
   const volumeRatio = averageVolume > 0 ? recentVolume / averageVolume : 1;
   const deviationPct = pct(price, vwap);
   // 急拉（急跌）远离均价线两倍带宽以上、并已从 5 分钟高点（低点）回落（反弹）0.3%：单边里也允许小仓位做一次。
@@ -435,7 +460,7 @@ export function evaluateAt(points: TimeSharePoint[], index: number, context: Con
   let sellTarget: number | null = null, buyTarget: number | null = null, stop: number | null = null;
   const amplitudePct = preClose > 0 ? ((high - low) / preClose) * 100 : 0;
   const calibration = buildSmartCalibration({
-    sampleCount: history.length,
+    sampleCount: historyLen,
     sigmaPct,
     amplitudePct,
     regime,
@@ -455,7 +480,7 @@ export function evaluateAt(points: TimeSharePoint[], index: number, context: Con
 
   if (!open && t0 && config.tShares <= 0 && config.sellableShares <= 0) return wait("先填做T股数", ["T+0 品种当天买入当天可卖，没有底仓也能先买后卖；请在「持仓与参数」里填写每次做T的股数（有底仓的同时填写底仓和可卖）"]);
   if (!open && !t0 && (config.sellableShares <= 0 || config.tShares <= 0)) return wait("先填底仓", ["做T需要已有可卖底仓（T+1），请先在「持仓与参数」里填写底仓和今日可卖股数"]);
-  if (history.length < 5) return wait("数据不足", ["开盘不足 5 分钟，等分时走出来再看"]);
+  if (historyLen < 5) return wait("数据不足", ["开盘不足 5 分钟，等分时走出来再看"]);
   if (now.slot >= 240) {
     return wait("今日已收盘", open ? [`还有${open.kind === "reverse" ? "倒T未接回" : "正T未卖出"} ${open.shares} 股，持仓股数和计划不一致，明天开盘留意处理`] : ["收盘后不再给提示；可以看下方的信号回放检验参数，下个交易日开盘自动跟踪"]);
   }

@@ -592,28 +592,62 @@ async function quoteFederation(security, core, settings) {
   }
 
   const auxiliaryPromise = collectAuxiliarySources(security, settings);
+  const priorEastAttempt = Array.isArray(core.attempts)
+    ? core.attempts.find(item => item?.id === "eastmoney" && item.ok === false)
+    : null;
+  const resolveEastVerifier = () => {
+    if (priorEastAttempt) {
+      return Promise.resolve({
+        id: "eastmoney",
+        name: "东方财富行情",
+        kind: "免费公开行情",
+        role: "交叉校验",
+        enabled: true,
+        ok: false,
+        realtime: true,
+        latencyMs: Number.isFinite(priorEastAttempt.latencyMs) ? priorEastAttempt.latencyMs : null,
+        message: priorEastAttempt.skipped
+          ? "连续失败，正在等待自动重试"
+          : (priorEastAttempt.error === "AbortError" ? "请求超时" : String(priorEastAttempt.error || "请求失败"))
+      });
+    }
+    if (marketSourceHealth.isOpen("eastmoney")) {
+      return Promise.resolve({
+        id: "eastmoney",
+        name: "东方财富行情",
+        kind: "免费公开行情",
+        role: "交叉校验",
+        enabled: true,
+        ok: false,
+        realtime: true,
+        latencyMs: null,
+        message: "连续失败，正在等待自动重试"
+      });
+    }
+    return timedQuoteSource(
+      () => eastQuote(security),
+      {
+        id: "eastmoney",
+        name: "东方财富行情",
+        kind: "免费公开行情",
+        role: "交叉校验"
+      }
+    );
+  };
   let secondaryPromise;
   if (primaryIsThs) {
     const publicQuote = core.verificationQuote;
     const verificationMeta = quoteProviderMeta(
       core.verificationProvider || "eastmoney"
     );
-    secondaryPromise = Promise.resolve(
-      publicQuote
-        ? sourceFromQuote(verificationMeta.id, verificationMeta.name, publicQuote, {
+    secondaryPromise = publicQuote
+      ? Promise.resolve(
+          sourceFromQuote(verificationMeta.id, verificationMeta.name, publicQuote, {
             kind: "免费公开行情",
             role: "交叉校验"
           })
-        : timedQuoteSource(
-            () => eastQuote(security),
-            {
-              id: "eastmoney",
-              name: "东方财富行情",
-              kind: "免费公开行情",
-              role: "交叉校验"
-            }
-          )
-    );
+        )
+      : resolveEastVerifier();
   } else if (requestedThs && !String(settings.refreshToken || "").trim()) {
     // 同花顺免费行情本轮没有成功（主源已由东方财富/腾讯接力）：若当次链路已试过 ths_free 则直接复用其失败诊断，避免再阻塞一次超时并翻倍熔断计数。
     const priorThsAttempt = Array.isArray(core.attempts)
@@ -668,12 +702,7 @@ async function quoteFederation(security, core, settings) {
   const eastVerifierPromise =
     primaryMeta.id === "eastmoney" || primaryIsThs
       ? Promise.resolve(null)
-      : timedQuoteSource(() => eastQuote(security), {
-          id: "eastmoney",
-          name: "东方财富行情",
-          kind: "免费公开行情",
-          role: "交叉校验"
-        });
+      : resolveEastVerifier();
   const [auxiliary, secondary, eastVerifier] = await Promise.all([
     auxiliaryPromise,
     secondaryPromise,
@@ -706,7 +735,7 @@ async function getQuoteSnapshot(input, settings = {}) {
   if (selectedThs && !String(settings.refreshToken || "").trim()) {
     // 未配置 QuantAPI：同花顺免费行情为主源，东方财富/腾讯接力。
     const freeQuote = await marketQuoteChain(security);
-    return {
+    const result = {
       quote: freeQuote.quote,
       actualProvider: freeQuote.actualProvider,
       requestedPrimary: "ths",
@@ -715,6 +744,10 @@ async function getQuoteSnapshot(input, settings = {}) {
       updatedAt: new Date().toISOString(),
       latencyMs: Date.now() - startedAt
     };
+    if (Array.isArray(freeQuote.attempts)) {
+      Object.defineProperty(result, "attempts", { value: freeQuote.attempts, enumerable: false });
+    }
+    return result;
   }
   let thsFailure = null;
   if (selectedThs) {
@@ -736,7 +769,7 @@ async function getQuoteSnapshot(input, settings = {}) {
   const publicQuote = selectedThs
     ? await marketQuoteChain(security)
     : await publicQuoteWithFallback(security);
-  return {
+  const result = {
     quote: publicQuote.quote,
     actualProvider: publicQuote.actualProvider,
     requestedPrimary: selectedThs ? "ths" : "eastmoney",
@@ -750,6 +783,10 @@ async function getQuoteSnapshot(input, settings = {}) {
     updatedAt: new Date().toISOString(),
     latencyMs: Date.now() - startedAt
   };
+  if (Array.isArray(publicQuote.attempts)) {
+    Object.defineProperty(result, "attempts", { value: publicQuote.attempts, enumerable: false });
+  }
+  return result;
 }
 
 async function getDataFederation(input, settings = {}) {
@@ -769,7 +806,8 @@ async function getDataFederation(input, settings = {}) {
       actualProvider: snapshot.actualProvider,
       requestedPrimary: snapshot.requestedPrimary,
       primaryStatus: snapshot.primaryStatus,
-      providerLatencyMs: snapshot.latencyMs
+      providerLatencyMs: snapshot.latencyMs,
+      ...(Array.isArray(snapshot.attempts) ? { attempts: snapshot.attempts } : {})
     };
     return quoteFederation(security, core, settings);
   });
@@ -868,7 +906,13 @@ async function timeShareForSecurity(security, options) {
     }
   }
   const fallback = await chartForSecurity(security, "1", { ...options, range: "1d", adjustment: "none" });
-  return { ...fallback, interval: "time", note: "实时分时暂不可用，按当日 1 分钟线推算" };
+  const fallbackTradingDate = fallback.tradingDate || String(fallback.rows?.at(-1)?.date || "").slice(0, 10);
+  return {
+    ...fallback,
+    interval: "time",
+    ...(fallbackTradingDate ? { tradingDate: fallbackTradingDate } : {}),
+    note: "实时分时暂不可用，按当日 1 分钟线推算"
+  };
 }
 
 async function chartForSecurity(security, interval, options) {
@@ -885,7 +929,7 @@ async function chartForSecurity(security, interval, options) {
     ? Math.max(20, Math.min(3000, Math.round(requestedLimit)))
     : ranges[range];
   const adjustment = chartAdjustment(options?.adjustment);
-  const isMinute = Number(frame) > 0 && Number(frame) < 100;
+  const isMinute = !["101", "102", "103"].includes(frame);
   const warmup = isMinute ? 80 : 120;
   const requestLimit = Math.min(3200, visibleLimit + warmup);
   const ttlMs =

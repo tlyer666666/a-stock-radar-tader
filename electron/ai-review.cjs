@@ -524,15 +524,17 @@ function createAiReview({ ai }) {
     const messages = [{ role: "user", content: JSON.stringify({ overview: input, remainingRounds: MAX_SKILL_ROUNDS }) }];
     const steps = [], results = [];
     const done = new Set();
-    let lastPreview = "";
-    const emitToken = (_delta, full, meta) => {
-      if (typeof onProgress !== "function") return;
-      const text = extractReviewStreamPreview(full) || String(meta?.reasoning || "").trim();
-      if (text && text !== lastPreview) {
-        lastPreview = text;
-        onProgress({ channel: "market-review", asOfDate: input.date, phase: "token", text });
-      }
-    };
+    const pump = createReviewStreamPump(
+      onProgress,
+      (full, meta) => {
+        const preview = extractReviewStreamPreview(full);
+        if (preview) return preview;
+        const reasoning = String(meta?.reasoning || "").trim();
+        return reasoning ? clip(`思考推理中：${reasoning.replace(/\s+/g, " ").slice(-260)}`, 260) : "";
+      },
+      text => ({ channel: "market-review", asOfDate: input.date, phase: "token", text }),
+      signal
+    );
     const emitSteps = (round, extra = {}) => {
       if (typeof onProgress !== "function") return;
       onProgress({
@@ -544,56 +546,64 @@ function createAiReview({ ai }) {
         ...extra
       });
     };
-    for (let round = 0; round <= MAX_SKILL_ROUNDS; round += 1) {
-      const reply = await ai.chat({
-        system, messages, json: true, temperature: 0.3, maxTokens: 6000, signal,
-        ...(typeof onProgress === "function" ? { onToken: emitToken } : {})
-      });
-      const thought = clip(reply?.thought, 80);
-      const final = reply?.final && typeof reply.final === "object" ? reply.final : (reply?.headline || reply?.market) ? reply : null;
-      if (final) {
-        steps.push({ thought, calls: [] });
-        emitSteps(round, { thought });
-        const validated = validateMarketReview(final, input, namesFromResults(results), stockNamesFromResults(results, input));
-        let reportText = "";
-        if (deepReport) {
-          emitSteps(round + 1, { thought: "正在撰写机构级盘后深度复盘长文…" });
-          reportText = await writeDeepReport({ input, review: validated, results, instructions, signal, onProgress });
+    try {
+      for (let round = 0; round <= MAX_SKILL_ROUNDS; round += 1) {
+        const reply = await ai.chat({
+          system, messages, json: true, temperature: 0.3, maxTokens: 6000, signal,
+          ...(pump ? { onToken: pump } : {})
+        });
+        pump?.flush?.();
+        const thought = clip(reply?.thought, 80);
+        const final = reply?.final && typeof reply.final === "object" ? reply.final : (reply?.headline || reply?.market) ? reply : null;
+        if (final) {
+          steps.push({ thought, calls: [] });
+          emitSteps(round, { thought });
+          const validated = validateMarketReview(final, input, namesFromResults(results), stockNamesFromResults(results, input));
+          pump?.close(true);
+          let reportText = "";
+          if (deepReport) {
+            emitSteps(round + 1, { thought: "正在撰写机构级盘后深度复盘长文…" });
+            reportText = await writeDeepReport({ input, review: validated, results, instructions, signal, onProgress });
+          }
+          return stamp(input.date, { ...validated, ...(reportText ? { deepReport: reportText } : {}), mode: "skills", steps: steps.filter(step => step.thought || step.calls.length) });
         }
-        return stamp(input.date, { ...validated, ...(reportText ? { deepReport: reportText } : {}), mode: "skills", steps: steps.filter(step => step.thought || step.calls.length) });
+        const calls = list(reply?.calls, 8).map(call => ({ skill: String(call?.skill || ""), args: call?.args && typeof call.args === "object" && !Array.isArray(call.args) ? call.args : {} }))
+          .filter(call => call.skill && !done.has(`${call.skill}:${JSON.stringify(call.args)}`)).slice(0, MAX_CALLS_PER_ROUND);
+        if (round === MAX_SKILL_ROUNDS || !calls.length) {
+          if (round === MAX_SKILL_ROUNDS) break;
+          messages.push({ role: "assistant", content: JSON.stringify(reply || {}) }, { role: "user", content: JSON.stringify({ instruction: "请调用技能，或直接输出 final。" }) });
+          continue;
+        }
+        calls.forEach(call => done.add(`${call.skill}:${JSON.stringify(call.args)}`));
+        const pendingCalls = calls.map(call => ({
+          skill: call.skill,
+          name: call.skill,
+          ok: true,
+          summary: "正在调用技能取数...",
+          args: clip(JSON.stringify(call.args), 60)
+        }));
+        emitSteps(round, { thought, pendingStep: { thought, calls: pendingCalls } });
+        const outcome = await Promise.all(calls.map(call => skills.runSkill(call.skill, call.args, { signal })));
+        results.push(...outcome);
+        steps.push({ thought, calls: outcome.map((item, index) => ({ skill: item.skill, name: item.name, ok: item.ok, summary: item.summary, args: clip(JSON.stringify(calls[index].args), 60) })) });
+        emitSteps(round, { thought });
+        const remaining = MAX_SKILL_ROUNDS - round - 1;
+        messages.push({ role: "assistant", content: JSON.stringify({ thought, calls }) },
+          { role: "user", content: boundedJson({ skillResults: outcome.map(item => ({ skill: item.skill, ok: item.ok, summary: item.summary, data: item.data })), remainingRounds: remaining,
+            ...(remaining === 0 ? { instruction: "调用次数已用完，下一步必须输出 final。" } : {}) }, 18000, 7) });
       }
-      const calls = list(reply?.calls, 8).map(call => ({ skill: String(call?.skill || ""), args: call?.args && typeof call.args === "object" && !Array.isArray(call.args) ? call.args : {} }))
-        .filter(call => call.skill && !done.has(`${call.skill}:${JSON.stringify(call.args)}`)).slice(0, MAX_CALLS_PER_ROUND);
-      if (round === MAX_SKILL_ROUNDS || !calls.length) {
-        if (round === MAX_SKILL_ROUNDS) break;
-        messages.push({ role: "assistant", content: JSON.stringify(reply || {}) }, { role: "user", content: JSON.stringify({ instruction: "请调用技能，或直接输出 final。" }) });
-        continue;
-      }
-      calls.forEach(call => done.add(`${call.skill}:${JSON.stringify(call.args)}`));
-      const pendingCalls = calls.map(call => ({
-        skill: call.skill,
-        name: call.skill,
-        ok: true,
-        summary: "正在调用技能取数...",
-        args: clip(JSON.stringify(call.args), 60)
-      }));
-      emitSteps(round, { thought, pendingStep: { thought, calls: pendingCalls } });
-      const outcome = await Promise.all(calls.map(call => skills.runSkill(call.skill, call.args, { signal })));
-      results.push(...outcome);
-      steps.push({ thought, calls: outcome.map((item, index) => ({ skill: item.skill, name: item.name, ok: item.ok, summary: item.summary, args: clip(JSON.stringify(calls[index].args), 60) })) });
-      emitSteps(round, { thought });
-      const remaining = MAX_SKILL_ROUNDS - round - 1;
-      messages.push({ role: "assistant", content: JSON.stringify({ thought, calls }) },
-        { role: "user", content: boundedJson({ skillResults: outcome.map(item => ({ skill: item.skill, ok: item.ok, summary: item.summary, data: item.data })), remainingRounds: remaining,
-          ...(remaining === 0 ? { instruction: "调用次数已用完，下一步必须输出 final。" } : {}) }, 18000, 7) });
+      // 兜底：AI 没给结论，用已拿到的技能结果按普通模式写一次。
+      const fallback = await ai.chat({ system: withInstructions(MARKET_SYSTEM, instructions), json: true, temperature: 0.4, maxTokens: 6000, signal,
+        ...(pump ? { onToken: pump } : {}),
+        user: boundedJson({ ...input, skillResults: results.filter(item => item.ok).map(item => ({ skill: item.skill, summary: item.summary, data: item.data })) }, 20000, 7) });
+      const validated = validateMarketReview(fallback, input, namesFromResults(results), stockNamesFromResults(results, input));
+      pump?.close(true);
+      const reportText = deepReport ? await writeDeepReport({ input, review: validated, results, instructions, signal, onProgress }) : "";
+      return stamp(input.date, { ...validated, ...(reportText ? { deepReport: reportText } : {}), mode: "skills", steps: steps.filter(step => step.thought || step.calls.length) });
+    } catch (error) {
+      pump?.close(false);
+      throw error;
     }
-    // 兜底：AI 没给结论，用已拿到的技能结果按普通模式写一次。
-    const fallback = await ai.chat({ system: withInstructions(MARKET_SYSTEM, instructions), json: true, temperature: 0.4, maxTokens: 6000, signal,
-      ...(typeof onProgress === "function" ? { onToken: emitToken } : {}),
-      user: boundedJson({ ...input, skillResults: results.filter(item => item.ok).map(item => ({ skill: item.skill, summary: item.summary, data: item.data })) }, 20000, 7) });
-    const validated = validateMarketReview(fallback, input, namesFromResults(results), stockNamesFromResults(results, input));
-    const reportText = deepReport ? await writeDeepReport({ input, review: validated, results, instructions, signal, onProgress }) : "";
-    return stamp(input.date, { ...validated, ...(reportText ? { deepReport: reportText } : {}), mode: "skills", steps: steps.filter(step => step.thought || step.calls.length) });
   }
 
   async function lookback({ previous, snapshot } = {}, { signal } = {}) {

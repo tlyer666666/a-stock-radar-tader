@@ -368,21 +368,21 @@ export const MEMBER_PAGE_SIZE = 50;
 
 /** B-10：成员排序（涨幅降序，未知值排尾）+ 过滤。纯函数，便于单测与缓存。 */
 export function orderSectorMembers(constituents: SectorMemberItem[], filter: string, query: string) {
-  const normalizedQuery = query.trim();
+  const normalizedQuery = query.trim().toLowerCase();
   return constituents
-    .slice()
-    .sort((left: SectorMemberItem, right: SectorMemberItem) => (right.changePct ?? -Infinity) - (left.changePct ?? -Infinity))
     .filter((item: SectorMemberItem) => {
-      const name = String(item?.name ?? "");
-      const code = String(item?.code ?? "");
-      const queryMatched = !normalizedQuery || name.includes(normalizedQuery) || code.includes(normalizedQuery);
       const filterMatched =
         filter === "all" ||
         (filter === "limitUp" && item.isLimitUp) ||
         (filter === "up" && item.changePct != null && item.changePct > 0) ||
         (filter === "down" && item.changePct != null && item.changePct < 0);
-      return queryMatched && filterMatched;
-    });
+      if (!filterMatched) return false;
+      if (!normalizedQuery) return true;
+      const name = String(item?.name ?? "").toLowerCase();
+      const code = String(item?.code ?? "").toLowerCase();
+      return name.includes(normalizedQuery) || code.includes(normalizedQuery);
+    })
+    .sort((left: SectorMemberItem, right: SectorMemberItem) => (right.changePct ?? -Infinity) - (left.changePct ?? -Infinity));
 }
 
 const TABLE_BLOCK: CSSProperties = { display: "block", width: "100%" };
@@ -501,7 +501,7 @@ export function SectorMemberTable({
             return (
               <tr className={`member-row${showFunds ? "" : " no-funds"}`} key={item.code}>
                 <th scope="row" style={MEMBER_CELL}>
-                  <button type="button" style={ROW_OPEN_BUTTON} onClick={() => onOpenStock(item)}>
+                  <button type="button" style={ROW_OPEN_BUTTON} onClick={() => onOpenStock(sec)}>
                     <span style={STACKED}><b>{item.name}</b><small>{item.code}</small></span>
                   </button>
                 </th>
@@ -879,7 +879,15 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
       } else if (detailFlushTimer.current === undefined) {
         detailFlushTimer.current = window.setTimeout(flushPendingDetailCounts, Math.max(16, 200 - elapsed));
       }
-    }).catch(() => { /* A fresh board snapshot permits another attempt. */ });
+      }).catch(() => {
+      if (countRequests.current?.snapshot === boardSnapshot && countRequests.current.requests.get(item.name) === request) {
+        window.setTimeout(() => {
+          if (countRequests.current?.snapshot === boardSnapshot && countRequests.current.requests.get(item.name) === request) {
+            countRequests.current.requests.delete(item.name);
+          }
+        }, 5_000);
+      }
+    });
     countRequests.current.requests.set(item.name, request);
     return request;
   }, [boardSnapshot, dedicatedSector, flushPendingDetailCounts]);
@@ -1139,10 +1147,12 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
   );
   const sectorHistory = sector?.history || [];
   const historyAmounts = sectorHistory.map((day: SectorHistoryPoint) => Number(day.amount || 0));
+  const positiveHistoryAmounts = historyAmounts.filter((amount: number) => amount > 0);
   const maxHistoryAmount = Math.max(1, ...historyAmounts);
-  const averageHistoryAmount = historyAmounts.length
-    ? historyAmounts.reduce((sum: number, amount: number) => sum + amount, 0) / historyAmounts.length
+  const averageHistoryAmount = positiveHistoryAmounts.length
+    ? positiveHistoryAmounts.reduce((sum: number, amount: number) => sum + amount, 0) / positiveHistoryAmounts.length
     : 0;
+  const historyWindowLabel = sectorHistory.length ? `近${sectorHistory.length}日` : "近期";
 
   const memberLimitStatusKnown = sector?.boardType !== "exchange" || sector?.constituents.some((item: SectorMemberItem) => item.limitStatusKnown);
 
@@ -1425,7 +1435,7 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
                     <b>{level.label}</b>
                     <span>
                       {level.stocks.map((stock: SectorLadderStock) => (
-                        <button key={stock.code} onClick={() => onOpenStock({ code: stock.code, name: stock.name, secid: stock.secid || "" })}>
+                        <button key={stock.code} onClick={() => onOpenStock({ code: stock.code, name: stock.name, secid: stock.secid || inferSecid(stock.code), assetType: "stock" })}>
                           {stock.name}<small>{stock.firstSealTime || "--"} · 开板{stock.openBoardCount ?? 0}</small>
                         </button>
                       ))}
@@ -1483,7 +1493,7 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
                 <div><span>板块上涨广度</span><b>{sector.breadth == null ? "--" : `${fmt(sector.breadth * 100, 1)}%`}</b><small>{sector.memberCount ?? "--"} 只成分股内部比较</small></div>
                 <div><span>成分股平均涨幅</span><b>{sector.memberAverageReturn == null ? "--" : `${sector.memberAverageReturn > 0 ? "+" : ""}${fmt(sector.memberAverageReturn)}%`}</b><small>相对{marketReturnLabel(sector.marketSnapshot)} {sector.relativeReturn == null ? "--" : `${sector.relativeReturn > 0 ? "+" : ""}${fmt(sector.relativeReturn)}%`}</small></div>
                 <div><span>涨停扩散</span><b>{sector.limitUps == null ? "--" : `${sector.limitUps} 家`}</b><small>占全市场涨停池 {sector.poolShare == null ? "--" : `${fmt(sector.poolShare * 100, 1)}%`}</small></div>
-                <div><span>成交热度</span><b>{sector.amountHeat == null ? "--" : `${fmt(sector.amountHeat)}x`}</b><small>板块成交额 / 15日均额</small></div>
+                <div><span>成交热度</span><b>{sector.amountHeat == null ? "--" : `${fmt(sector.amountHeat)}x`}</b><small>板块成交额 / 前5日均额</small></div>
                 <div><span>五日持续性</span><b>{sector.persistence == null ? "--" : `${fmt(sector.persistence * 100, 0)}%`}</b><small>5日板块指数收涨比率</small></div>
                 <div><span>成分平均换手</span><b>{sector.memberAverageTurnover == null ? "--" : `${fmt(sector.memberAverageTurnover)}%`}</b><small>用于识别热度是否过高</small></div>
                 <div><span>上涨股成交参与</span><b>{sector.advancingAmountShare == null ? "--" : `${fmt(sector.advancingAmountShare * 100, 1)}%`}</b><small>上涨成分成交额 / 板块总成交额</small></div>
@@ -1495,7 +1505,7 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
               </div>
             </div>
             <div className="panel sector-history">
-              <PanelTitle title="近5日强弱轨迹" subtitle="上方为每日涨跌，下方为成交量柱" icon={Activity} />
+              <PanelTitle title={`${historyWindowLabel}强弱轨迹`} subtitle="上方为每日涨跌，下方为成交额柱" icon={Activity} />
               <div className="bar-chart">
                 {sectorHistory.map((day: SectorHistoryPoint, index: number) => (
                   <div key={day.date || index} title={`${day.date || ""} ${day.changePct ?? "--"}%`}>
@@ -1506,7 +1516,7 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
               <div className="sector-volume-head">
                 <span>成交量能</span>
                 <b className={sector.amountHeat == null ? "" : sector.amountHeat >= 1 ? "red" : "green"}>
-                  最近 / 5日均量 {sector.amountHeat == null ? "--" : `${fmt(sector.amountHeat)}x`}
+                  当日 / 前5日均额 {sector.amountHeat == null ? "--" : `${fmt(sector.amountHeat)}x`}
                 </b>
               </div>
               <div className="sector-volume-chart">
@@ -1524,8 +1534,8 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
                 })}
               </div>
               <div className="sector-volume-legend">
-                <span><i className="hot" />高于15日均量</span>
-                <span><i />低于15日均量</span>
+                <span><i className="hot" />高于{historyWindowLabel}均额</span>
+                <span><i />低于{historyWindowLabel}均额</span>
               </div>
             </div>
           </div>

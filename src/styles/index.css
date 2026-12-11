@@ -29,11 +29,6 @@
 @import "./theme/states.css";
 @import "./theme/responsive.css";
 @import "./theme/audit-remediation.css";
-@import "./theme/portfolio-audit.css";
-
-@import "./theme/selection-kline.css";
-@import "./theme/ai-agent.css";
-@import "./theme/t-assistant.css";
 @import "./theme/notes.css";
 @import "./theme/selection-hub.css";
 @import "./theme/watch-desk.css";

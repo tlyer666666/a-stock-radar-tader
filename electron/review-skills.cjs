@@ -65,7 +65,14 @@ function createReviewSkills(sources, { cacheTtlMs = 60_000, now = () => Date.now
       fuyaoAt = now();
       const pending = Promise.resolve()
         .then(() => sources.loadFuyao({ signal }))
-        .then(value => value?.available ? value : null)
+        .then(value => {
+          if (value?.available) return value;
+          if (fuyaoPromise === pending) {
+            fuyaoPromise = null;
+            fuyaoAt = 0;
+          }
+          return null;
+        })
         .catch(error => {
           if (fuyaoPromise === pending) {
             fuyaoPromise = null;

@@ -115,6 +115,9 @@ function createIndexStream({
     try { emit({ at: new Date(lastTickAt).toISOString(), atMs: lastTickAt, quotes }); } catch { /* 页面不在不影响推送 */ }
   }
 
+  const cnDayOfSec = sec => (sec !== null && sec > 0 ? new Date(sec * 1000 + 8 * 3600_000).toISOString().slice(0, 10) : "");
+  const INTRADAY_INDEX_FIELDS = ["f43", "f44", "f45", "f46", "f47", "f48", "f113", "f114", "f115", "f169", "f170"];
+
   function accept(meta, event, { fromStream = true } = {}) {
     if (!event || event.rc !== 0 || !event.data || typeof event.data !== "object") return;
     const previous = fields.get(meta.secid) || {};
@@ -127,10 +130,21 @@ function createIndexStream({
       const latestValue = num(incoming.f43);
       if (latestValue === null || latestValue <= 0) delete incoming.f43;
     }
-    const merged = event.full === 1 && fromStream ? { ...incoming } : { ...previous, ...incoming };
+    const incomingDay = cnDayOfSec(incomingStamp);
+    const knownDay = cnDayOfSec(knownStamp);
+    let base = previous;
+    if (incomingDay && knownDay && incomingDay !== knownDay) {
+      base = { ...previous };
+      for (const field of INTRADAY_INDEX_FIELDS) delete base[field];
+    }
+    const merged = event.full === 1 && fromStream ? { ...incoming } : { ...base, ...incoming };
     fields.set(meta.secid, merged);
     if (fromStream) connected.add(meta.secid);
-    const changed = Object.keys(merged).some(key => key !== "f86" && merged[key] !== previous[key]);
+    const allKeys = new Set([...Object.keys(previous), ...Object.keys(merged)]);
+    let changed = false;
+    for (const key of allKeys) {
+      if (key !== "f86" && merged[key] !== previous[key]) { changed = true; break; }
+    }
     if (!changed) return;
     pending.add(meta.secid);
     // 同一轮事件循环里到达的多条（多个指数同一时刻更新）合成一批，0ms 定时即发，不额外等待。

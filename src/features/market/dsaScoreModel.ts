@@ -80,13 +80,16 @@ export function dsaScore(rows: DsaRow[]): DsaScore | null {
     : bias5 < 2 ? "贴近 MA5，介入好时机" : bias5 < 5 ? "略高于 MA5，可小仓" : "乖离过高，严禁追高";
   parts.push({ label: "乖离", score: biasScore, max: 20, note: `离 MA5 ${bias5 >= 0 ? "+" : ""}${bias5.toFixed(2)}%：${biasNote}` });
 
-  // 量能（15）：当日量 / 前 5 日均量（缺失成交量时按中性 10 分处理，不误判为缩量回调）
+  // 量能（15）：当日量 / 前 5 日均量（缺失成交量或盘前/停牌 0 成交量时按中性 10 分处理，不误判为缩量回调）
   const prevVols = [V[i - 1]!, V[i - 2]!, V[i - 3]!, V[i - 4]!, V[i - 5]!];
-  const hasVol = Number.isFinite(V[i]!) && V[i]! >= 0 && prevVols.every(v => Number.isFinite(v) && v >= 0);
-  const v5 = hasVol ? prevVols.reduce((s, v) => s + v, 0) / 5 : 0;
-  const volumeRatio = hasVol && v5 > 0 ? V[i]! / v5 : 1;
+  const validPrevVols = prevVols.filter(v => Number.isFinite(v) && v > 0);
+  const curVol = V[i]!;
+  const hasVol = Number.isFinite(curVol) && curVol >= 0 && prevVols.every(v => Number.isFinite(v) && v >= 0);
+  const v5 = hasVol && validPrevVols.length > 0 ? validPrevVols.reduce((s, v) => s + v, 0) / validPrevVols.length : 0;
+  const volumeRatio = hasVol && curVol > 0 && v5 > 0 ? curVol / v5 : 1;
   const chg = C[i - 1]! > 0 ? (price - C[i - 1]!) / C[i - 1]! : 0;
   const [volScore, volNote] = !hasVol || v5 <= 0 ? [10, "量能数据缺失，按中性计"]
+    : curVol === 0 ? [10, "当日无成交，按中性计"]
     : volumeRatio >= 1.5 ? (chg > 0 ? [12, "放量上涨"] : [0, "放量下跌"])
     : volumeRatio <= 0.7 ? (chg > 0 ? [6, "缩量上涨，动能不足"] : [15, "缩量回调，洗盘特征"]) : [10, "量能正常"];
   parts.push({ label: "量能", score: volScore as number, max: 15, note: `量比 ${volumeRatio.toFixed(2)}：${volNote}` });

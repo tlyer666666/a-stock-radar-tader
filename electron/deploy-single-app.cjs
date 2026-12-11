@@ -24,7 +24,25 @@ const EXECUTABLE = path.join("Contents", "MacOS", PRODUCT);
 const VERSION = require("../package.json").version;
 
 const log = message => process.stdout.write(`[deploy] ${message}\n`);
-const sha256 = file => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+const { Buffer: NodeBuffer } = require("node:buffer");
+const HASH_CHUNK_BUF = NodeBuffer.allocUnsafe(4 * 1024 * 1024);
+function sha256(file) {
+  if (typeof fs.openSync !== "function" || typeof fs.readSync !== "function") {
+    return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  }
+  const hash = crypto.createHash("sha256");
+  const fd = fs.openSync(file, "r");
+  try {
+    for (;;) {
+      const bytes = fs.readSync(fd, HASH_CHUNK_BUF, 0, HASH_CHUNK_BUF.length, null);
+      if (bytes <= 0) break;
+      hash.update(bytes === HASH_CHUNK_BUF.length ? HASH_CHUNK_BUF : HASH_CHUNK_BUF.subarray(0, bytes));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest("hex");
+}
 
 function targetDirectory() {
   const configured = String(process.env.ASTOCK_APP_DIR || "").trim();

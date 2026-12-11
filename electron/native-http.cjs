@@ -159,7 +159,10 @@ async function fetchNative(input, options = {}, limit = 32 * 1024 * 1024, depth 
     const abort = () => fail(aborted(signal));
     const customLookup = typeof options.lookup === 'function' ? options.lookup : undefined;
     const lookup = options.publicOnly ? (customLookup ? createPublicLookup(customLookup) : DEFAULT_PUBLIC_LOOKUP) : customLookup;
-    const defaultAgent = options.streamResponse === true ? false : (url.protocol === 'https:' ? pooledHttpsAgent : pooledHttpAgent);
+    // Node Agent.getName() 忽略 lookup：publicOnly 或自定义 lookup 时不与通用 keep-alive 池共用套接字，防止复用内网连接绕过公网校验。
+    const defaultAgent = (options.streamResponse === true || Boolean(lookup))
+      ? false
+      : (url.protocol === 'https:' ? pooledHttpsAgent : pooledHttpAgent);
     const agent = options.agent !== undefined ? options.agent : defaultAgent;
     const reqOptions = { method, headers: Object.fromEntries(headers), signal, agent, ...(lookup ? { lookup } : {}) };
     const request = (url.protocol === 'https:' ? https : http).request(url, reqOptions, incoming => {
@@ -282,10 +285,18 @@ async function fetchNative(input, options = {}, limit = 32 * 1024 * 1024, depth 
         resolve(result);
         return;
       }
-      const chunks = []; let received = 0;
+      const chunks = []; let received = 0, incomingEnded = false;
       incoming.on('data', chunk => { if (settled) return; received += chunk.length; if (received > limit) fail(sizeError()); else chunks.push(chunk); });
+      incoming.once('close', () => {
+        if (!incomingEnded && !settled) fail(Object.assign(new Error('行情响应提前断开'), { code: 'ECONNRESET' }));
+      });
       incoming.once('end', async () => {
+        incomingEnded = true;
         if (settled) return;
+        if (!incoming.complete) {
+          fail(Object.assign(new Error('行情响应提前断开'), { code: 'ECONNRESET' }));
+          return;
+        }
         try {
           let bytes = Buffer.concat(chunks);
           for (const coding of [...codings].reverse()) {

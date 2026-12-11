@@ -1,37 +1,6 @@
-/* Terminal 1.0 — shared presentation layer. Trading behavior lives in the existing views. */
-:root,
-:root[data-theme="dark"] {
-  --terminal-bg: var(--page);
-  --terminal-sidebar: var(--sidebar);
-  --terminal-panel: var(--surface-1);
-  --terminal-elevated: var(--surface-2);
-  --terminal-line: var(--line-2);
-  --terminal-text: var(--ink-1);
-  --terminal-muted: var(--ink-2);
-  --terminal-accent: var(--accent);
-  --terminal-accent-soft: var(--accent-soft);
-  --terminal-rise: var(--up);
-  --terminal-fall: var(--down);
-  --terminal-warning: var(--warn);
-  color: var(--terminal-text);
-  background: var(--terminal-bg);
-}
-:root[data-theme="light"] {
-  --terminal-bg: var(--page);
-  --terminal-sidebar: var(--sidebar);
-  --terminal-panel: var(--surface-1);
-  --terminal-elevated: var(--surface-2);
-  --terminal-line: var(--line-2);
-  --terminal-text: var(--ink-1);
-  --terminal-muted: var(--ink-2);
-  --terminal-accent: var(--accent);
-  --terminal-accent-soft: var(--accent-soft);
-  --terminal-rise: var(--up);
-  --terminal-fall: var(--down);
-  --terminal-warning: var(--warn);
-  color: var(--terminal-text); background: var(--terminal-bg);
-}
-html body, body:has([data-workspace="trend-screener"]) { min-width: 700px; min-height: 560px; }
+/* Terminal 1.0 — shared presentation layer. Tokens live in tokens.css. */
+:root { color: var(--terminal-text); background: var(--terminal-bg); }
+html body { min-width: 700px; min-height: 560px; }
 button, input, select, textarea { font-family: inherit; }
 html .app-shell.terminal-shell { background: var(--terminal-bg); color: var(--terminal-text); grid-template-columns: 190px minmax(0,1fr); grid-template-rows: 32px minmax(0,1fr); height: 100dvh; font-size: var(--fs-base); }
 .terminal-shell *, .terminal-shell *::before, .terminal-shell *::after { box-sizing: border-box; }
@@ -127,8 +96,6 @@ html .terminal-shell .signal-grid { gap: 1px; background: var(--terminal-line); 
 html .terminal-shell .signal-card { border: 0; border-radius: 0; padding: 16px; }
 
 /* Other existing modules share the terminal's denser desktop grid. */
-html .terminal-shell :is(.favorites-grid,.watch-grid) { grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); gap: 12px; padding: 16px; }
-html .terminal-shell :is(.favorite-card,.watch-card) { min-height: 150px; padding: 17px; }
 html .terminal-shell .settings-grid { grid-template-columns: minmax(0,1.1fr) minmax(0,.9fr); align-items: start; gap: 18px; }
 html .terminal-shell .settings-card { padding: 22px; }
 html .terminal-shell .provider-options label { background: var(--terminal-bg); border-color: var(--terminal-line); border-radius: var(--radius-sm); }
@@ -155,7 +122,7 @@ html .terminal-shell .backtest-setup-panel > .backtest-form-grid { grid-template
 html .terminal-shell .portfolio-backtest-view { color: var(--terminal-text); }
 html .terminal-shell :is(.pbt-panel,.pbt-account-disclosure,.pbt-basket-card,.pbt-stat,.pbt-result-card) { background: var(--terminal-panel); border-color: var(--terminal-line); border-radius: var(--radius-md); }
 html .terminal-shell :is(.pbt-page-head,.pbt-result-head) h1 { font-size: var(--fs-2xl); }
-html .terminal-shell :is(.table-wrap,.table-scroll,.backtest-table-wrap,.holdings-table-wrap,.pbt-table-wrap,.compare-table-wrap) { overflow-x: auto; max-width: 100%; }
+html .terminal-shell .pbt-table-wrap { overflow-x: auto; max-width: 100%; }
 
 @media (min-width: 1700px) {
   html .app-shell.terminal-shell { grid-template-columns: 206px minmax(0,1fr); }

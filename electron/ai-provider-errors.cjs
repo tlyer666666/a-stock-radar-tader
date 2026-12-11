@@ -27,9 +27,13 @@ const KINDS = Object.freeze({
   rate: { code: "AI_RATE_LIMITED", text: "AI 接口限流或繁忙，请稍后再试", cooldownMs: 0 }
 });
 
-/** 报错原文展示前：抹掉令牌片段和请求编号，压成一行，限长。 */
-function scrub(value) {
-  return String(value || "")
+/** 报错原文展示前：抹掉完整 API Key（在限长截断之前，覆盖非 sk- 前缀令牌）、令牌片段和请求编号，压成一行，限长。 */
+function scrub(value, apiKey = "") {
+  let text = String(value || "");
+  if (typeof apiKey === "string" && apiKey.length >= 8 && text.includes(apiKey)) {
+    text = text.split(apiKey).join("***");
+  }
+  return text
     .replace(/\b(?:sk|ak|tk|key)-[A-Za-z0-9_\-*.]{6,}/gi, "***")
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer ***")
     .replace(/[（(]\s*request[ _-]?id\s*[:：][^)）]*[)）]/gi, "")
@@ -76,16 +80,16 @@ function parseProviderBody(body) {
 }
 
 /** 接口自己给的报错原文（已抹掉令牌、限长），用来拼进提示里；没有就是空串。 */
-function providerDetail({ bodyText = "", body = null } = {}) {
+function providerDetail({ bodyText = "", body = null, apiKey = "" } = {}) {
   const info = parseProviderBody(body ?? bodyText);
-  return scrub(info.message || info.type || info.code);
+  return scrub(info.message || info.type || info.code, apiKey);
 }
 
 /**
- * @param {{ status?: number, bodyText?: string, body?: unknown }} input body 是已经解析好的对象（流式响应里的 error 事件、HTTP 200 的报错正文）。
+ * @param {{ status?: number, bodyText?: string, body?: unknown, apiKey?: string }} input body 是已经解析好的对象（流式响应里的 error 事件、HTTP 200 的报错正文）。
  * @returns {{ kind: keyof typeof KINDS, detail: string, certain: boolean } | null} certain=false 表示只凭状态码 429 判断，正文没认出来。
  */
-function classifyProviderFailure({ status = 0, bodyText = "", body = null } = {}) {
+function classifyProviderFailure({ status = 0, bodyText = "", body = null, apiKey = "" } = {}) {
   const info = parseProviderBody(body ?? bodyText);
   // 错误码多是下划线写法，足够特殊：在 code/type 和消息正文里都找（中转站常把上游的错误码拼进消息）。
   const hay = `${info.code} ${info.type} ${info.message}`.toLowerCase();
@@ -107,16 +111,16 @@ function classifyProviderFailure({ status = 0, bodyText = "", body = null } = {}
     || says(/maximum context length|context length exceeded|context window|prompt is too long|input is too long|request too large|reduce the length of the messages|range of input length|上下文长度|上下文.{0,8}(?:超|过长)|输入.{0,8}过长/i))) kind = "context";
   else if (windowed || coded(/rate_limit|overloaded/)
     || says(/rate limit|too many requests|请求过于频繁|请求频率|频率限制|负载已饱和|(?:服务|服务器|系统)繁忙/i)) kind = "rate";
-  if (kind) return { kind, detail: scrub(info.message), certain: true };
-  return Number(status) === 429 ? { kind: "rate", detail: scrub(info.message), certain: false } : null;
+  if (kind) return { kind, detail: scrub(info.message, apiKey), certain: true };
+  return Number(status) === 429 ? { kind: "rate", detail: scrub(info.message, apiKey), certain: false } : null;
 }
 
 /**
  * 能确定原因时返回一个带分类的 Error（code、status、aiFailureKind、cooldownMs），否则返回 null。
- * @param {{ status?: number, bodyText?: string, body?: unknown, retryAfterMs?: number }} input
+ * @param {{ status?: number, bodyText?: string, body?: unknown, retryAfterMs?: number, apiKey?: string }} input
  */
-function providerFailure({ status = 0, bodyText = "", body = null, retryAfterMs = 0 } = {}) {
-  const found = classifyProviderFailure({ status, bodyText, body });
+function providerFailure({ status = 0, bodyText = "", body = null, retryAfterMs = 0, apiKey = "" } = {}) {
+  const found = classifyProviderFailure({ status, bodyText, body, apiKey });
   if (!found) return null;
   const spec = KINDS[found.kind];
   let message = spec.text;

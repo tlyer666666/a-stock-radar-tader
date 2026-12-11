@@ -274,11 +274,43 @@ function registerAiIpc({
     else hub.update(id, { ...(payload.status !== undefined ? { status: payload.status } : {}), ...(Object.hasOwn(payload, "feedback") ? { feedback: payload.feedback } : {}) });
     return signalList({});
   });
+  const senderAgentRuns = new WeakMap();
+  const bindAgentSenderCancel = (sender, runId) => {
+    if (!runId || !sender || typeof sender.once !== "function" || typeof sender.removeListener !== "function") return;
+    let activeRuns = senderAgentRuns.get(sender);
+    if (!activeRuns) {
+      activeRuns = new Set();
+      senderAgentRuns.set(sender, activeRuns);
+      const cancelAll = () => {
+        for (const id of activeRuns) {
+          try { stockAgent().cancel(id); } catch { /* ignore */ }
+        }
+        activeRuns.clear();
+      };
+      const onNavigation = (details, _url, legacySameDocument, legacyMainFrame) => {
+        const isMainFrame = typeof details?.isMainFrame === "boolean" ? details.isMainFrame : legacyMainFrame;
+        const isSameDocument = typeof details?.isSameDocument === "boolean" ? details.isSameDocument : legacySameDocument;
+        if (isMainFrame !== false && isSameDocument !== true) cancelAll();
+      };
+      sender.once("destroyed", cancelAll);
+      sender.once("render-process-gone", cancelAll);
+      if (typeof sender.on === "function") sender.on("did-start-navigation", onNavigation);
+    } else if (activeRuns.size > 16) {
+      for (const id of [...activeRuns]) {
+        try {
+          if (!stockAgent().poll(id)?.running) activeRuns.delete(id);
+        } catch {
+          activeRuns.delete(id);
+        }
+      }
+    }
+    activeRuns.add(String(runId));
+  };
   handleTrustedIpc("agent:state", () => stockAgent().state());
   handleTrustedIpc("agent:conversation", (_, id) => stockAgent().conversation(String(id || "").slice(0, 80)));
-  handleTrustedIpc("agent:start", (_, input) => {
+  handleTrustedIpc("agent:start", (event, input) => {
     const payload = aiPayload(input);
-    return stockAgent().start({
+    const started = stockAgent().start({
       message: typeof payload.message === "string" ? payload.message : "",
       title: typeof payload.title === "string" ? payload.title.slice(0, 16) : "",
       conversationId: typeof payload.conversationId === "string" ? payload.conversationId.slice(0, 80) : "",
@@ -288,6 +320,8 @@ function registerAiIpc({
       ...(payload.userContext && typeof payload.userContext === "object" && !Array.isArray(payload.userContext) ? { userContext: payload.userContext } : {}),
       allowPersonalContext: payload.allowPersonalContext !== false
     });
+    if (started?.runId) bindAgentSenderCancel(event?.sender, started.runId);
+    return started;
   });
   handleTrustedIpc("agent:poll", (_, runId) => stockAgent().poll(String(runId || "").slice(0, 80)));
   handleTrustedIpc("agent:cancel", (_, runId) => stockAgent().cancel(String(runId || "").slice(0, 80)));

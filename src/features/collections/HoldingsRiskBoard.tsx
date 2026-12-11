@@ -3,6 +3,7 @@ import { ShieldAlert } from "lucide-react";
 import { loadSafeLocalJson, saveSafeLocalJson } from "../../safeStorage";
 import { EQUITY_KEY, buildRiskReport, holdingsKey, recordEquity, sanitizeEquityHistory, type AiRiskSignal, type EquityPoint, type RiskHolding, type RiskQuote, type RiskReport } from "./holdingsRisk";
 import { cnParts, cnTime, isTradingDay } from "../notes/notesModel";
+import { inferAssetType, isExchangeFundCode } from "../../domain/securityIdentifiers";
 
 /** 展示用（纯渲染，便于测试）。 */
 export function RiskBoardView({ report }: { report: RiskReport }) {
@@ -64,8 +65,8 @@ export default function HoldingsRiskBoard({ holdings, quotes }: { holdings: Risk
     return trimmed && trimmed !== "未分类" ? trimmed : "";
   };
   const fallbackIndustry = (code: string) =>
-    /^(?:5\d{5}|159\d{3}|16\d{4}|184\d{3})$/.test(code) ? "ETF"
-      : /^(?:11\d{4}|12[3-8]\d{3})$/.test(code) ? "可转债" : "";
+    isExchangeFundCode(code) ? "ETF"
+      : inferAssetType(code) === "convertibleBond" ? "可转债" : "";
   const merged = useMemo(() => Object.fromEntries(Object.entries(quotes).map(([code, quote]) => [
     code,
     quote ? { ...quote, industry: validIndustry(industries[code]) || validIndustry(quote.industry) || fallbackIndustry(code) } : quote

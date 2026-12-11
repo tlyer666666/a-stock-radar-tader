@@ -1,3 +1,4 @@
+import "../../styles/theme/portfolio-audit.css";
 import { createServiceJobScope } from "../../serviceJobClient";
 import {
   Activity,
@@ -516,6 +517,22 @@ const normalizeSignalTimeline = (
     }));
   }
 
+  type TradeItem = (typeof trades)[number];
+  const tradeById = new Map<string, TradeItem>();
+  const tradeBySignal = new Map<string, TradeItem>();
+  const tradeByEntry = new Map<string, TradeItem>();
+  for (const trade of trades) {
+    if (trade.id && !tradeById.has(trade.id)) tradeById.set(trade.id, trade);
+    if (trade.signalDate) {
+      const k = `${trade.code}|${trade.signalDate}`;
+      if (!tradeBySignal.has(k)) tradeBySignal.set(k, trade);
+    }
+    if (trade.entryDate) {
+      const k = `${trade.code}|${trade.entryDate}`;
+      if (!tradeByEntry.has(k)) tradeByEntry.set(k, trade);
+    }
+  }
+
   return candidates.map((item, index) => {
     const security = asRecord(item.security);
     const stock = asRecord(item.stock);
@@ -524,13 +541,10 @@ const normalizeSignalTimeline = (
     const date = String(item.signalDate || item.date || item.tradeDate || item.matchedDate || item.triggerDate || item.__groupDate || "").slice(0, 10) || "日期未知";
     const rawStatus = String(item.executionStatus || execution.status || item.status || item.result || "").toLowerCase();
     const explicitExecuted = item.executed ?? item.traded ?? item.filled ?? execution.executed;
-    const matchingTrade = trades.find((trade) =>
-      trade.code === code && (
-        Boolean(trade.signalDate && trade.signalDate === date) ||
-        Boolean(item.entryDate && trade.entryDate === String(item.entryDate).slice(0, 10)) ||
-        Boolean(item.tradeId && trade.id === String(item.tradeId))
-      )
-    );
+    const matchingTrade =
+      (item.tradeId ? tradeById.get(String(item.tradeId)) : undefined) ||
+      tradeBySignal.get(`${code}|${date}`) ||
+      (item.entryDate ? tradeByEntry.get(`${code}|${String(item.entryDate).slice(0, 10)}`) : undefined);
     const executed = explicitExecuted === true ||
       Boolean(matchingTrade) ||
       /executed|filled|traded|entered|bought|成交|已买入/.test(rawStatus);
@@ -576,7 +590,14 @@ const normalizeSignalTimeline = (
 
 const groupSignalTimeline = (rows: SignalTimelineRow[]): SignalDateGroup[] => {
   const groups = new Map<string, SignalTimelineRow[]>();
-  rows.forEach((row) => groups.set(row.date, [...(groups.get(row.date) || []), row]));
+  for (const row of rows) {
+    let bucket = groups.get(row.date);
+    if (!bucket) {
+      bucket = [];
+      groups.set(row.date, bucket);
+    }
+    bucket.push(row);
+  }
   return [...groups.entries()]
     .map(([date, dateRows]) => ({ date, rows: dateRows }))
     .sort((left, right) => right.date.localeCompare(left.date));
@@ -589,7 +610,7 @@ const formatNumber = (value: unknown, digits = 2) => {
 
 const formatPercent = (value: unknown, digits = 2) => {
   const number = numberOrNull(value);
-  return number === null ? "--" : `${number >= 0 ? "+" : ""}${number.toFixed(digits)}%`;
+  return number === null ? "--" : `${number > 0 ? "+" : ""}${number.toFixed(digits)}%`;
 };
 
 const moneyLargeFmt = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY", maximumFractionDigits: 0 });
@@ -610,33 +631,42 @@ function EquityCurve({ points, startingCapital }: { points: EquityPoint[]; start
   useEffect(() => setHoverIndex(null), [points]);
   // useId 必须在提前返回之前：同一个图表从「无曲线」变成「有曲线」时，hook 数量不一致会直接白屏。
   const chartId = useId().replace(/:/g, "");
-  if (!points.length) {
-    return <div className="pbt-empty-chart"><BarChart3 size={28} /><span>接口未返回权益曲线</span></div>;
-  }
   const width = 1000;
   const height = 280;
   const bounds = { left: 68, right: 18, top: 24, bottom: 42 };
   const plotWidth = width - bounds.left - bounds.right;
   const plotHeight = height - bounds.top - bounds.bottom;
-  const values = points.map((item) => item.equity);
-  const rawMinimum = Math.min(...values, ...(startingCapital === null ? [] : [startingCapital]));
-  const rawMaximum = Math.max(...values, ...(startingCapital === null ? [] : [startingCapital]));
-  const padding = Math.max((rawMaximum - rawMinimum) * 0.12, rawMaximum * 0.008, 1);
-  const minimum = rawMinimum - padding;
-  const maximum = rawMaximum + padding;
-  const range = Math.max(1, maximum - minimum);
+  const geometry = useMemo(() => {
+    if (!points.length) return null;
+    let rawMinimum = startingCapital === null ? Infinity : startingCapital;
+    let rawMaximum = startingCapital === null ? -Infinity : startingCapital;
+    for (const item of points) {
+      if (item.equity < rawMinimum) rawMinimum = item.equity;
+      if (item.equity > rawMaximum) rawMaximum = item.equity;
+    }
+    const padding = Math.max((rawMaximum - rawMinimum) * 0.12, rawMaximum * 0.008, 1);
+    const minimum = rawMinimum - padding;
+    const maximum = rawMaximum + padding;
+    const range = Math.max(1, maximum - minimum);
+    const xAt = (index: number) => bounds.left + (points.length === 1 ? plotWidth / 2 : index / (points.length - 1) * plotWidth);
+    const yAt = (value: number) => bounds.top + (maximum - value) / range * plotHeight;
+    const linePath = points.map((item, index) => `${index ? "L" : "M"}${xAt(index).toFixed(2)},${yAt(item.equity).toFixed(2)}`).join(" ");
+    const areaPath = `${linePath} L${xAt(points.length - 1)},${bounds.top + plotHeight} L${xAt(0)},${bounds.top + plotHeight} Z`;
+    const start = points[0]?.equity ?? startingCapital ?? 0;
+    const finish = points.at(-1)?.equity ?? start;
+    const dateLabelIndexes = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
+    return { minimum, maximum, range, linePath, areaPath, rising: finish >= start, dateLabelIndexes };
+  }, [points, startingCapital, bounds.left, bounds.top, plotWidth, plotHeight]);
+  if (!points.length || !geometry) {
+    return <div className="pbt-empty-chart"><BarChart3 size={28} /><span>接口未返回权益曲线</span></div>;
+  }
+  const { maximum, range, linePath, areaPath, rising, dateLabelIndexes } = geometry;
   const xAt = (index: number) => bounds.left + (points.length === 1 ? plotWidth / 2 : index / (points.length - 1) * plotWidth);
   const yAt = (value: number) => bounds.top + (maximum - value) / range * plotHeight;
-  const linePath = points.map((item, index) => `${index ? "L" : "M"}${xAt(index).toFixed(2)},${yAt(item.equity).toFixed(2)}`).join(" ");
-  const areaPath = `${linePath} L${xAt(points.length - 1)},${bounds.top + plotHeight} L${xAt(0)},${bounds.top + plotHeight} Z`;
-  const start = points[0]?.equity ?? startingCapital ?? 0;
-  const finish = points.at(-1)?.equity ?? start;
-  const rising = finish >= start;
   const areaGradientId = `pbt-equity-area-${chartId}`;
   const active = Math.min(points.length - 1, Math.max(0, hoverIndex ?? points.length - 1));
   const hover = points[active] || points[points.length - 1];
   if (!hover) return null;
-  const dateLabelIndexes = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
 
   return (
     <div className="pbt-equity-chart-wrap">
@@ -674,7 +704,8 @@ function EquityCurve({ points, startingCapital }: { points: EquityPoint[]; start
           const rect = event.currentTarget.getBoundingClientRect();
           const localX = (event.clientX - rect.left) / Math.max(1, rect.width) * width;
           const ratio = Math.min(1, Math.max(0, (localX - bounds.left) / plotWidth));
-          setHoverIndex(Math.round(ratio * Math.max(0, points.length - 1)));
+          const nextIdx = Math.round(ratio * Math.max(0, points.length - 1));
+          setHoverIndex(prev => prev === nextIdx ? prev : nextIdx);
         }}
       >
         <defs>
@@ -830,6 +861,8 @@ export default function PortfolioBacktestView({
 
   useEffect(() => {
     if (!initialSecurities.length) return;
+    requestId.current += 1; void backtestJobs.current.cancelAll();
+    setRunning(false);
     strategyUniverseRequestId.current += 1; void universeJobs.current.cancelAll();
     setStrategyUniverseLoading(false);
     setStrategyUniverseError("");
@@ -849,12 +882,16 @@ export default function PortfolioBacktestView({
 
   useEffect(() => {
     if (!contextStrategyIds.length) return;
+    requestId.current += 1; void backtestJobs.current.cancelAll();
+    setRunning(false);
     strategyUniverseRequestId.current += 1; void universeJobs.current.cancelAll();
     setStrategyUniverseLoading(false);
-    setStrategyUniverseMeta(null);
+    if (!(initialSecurities.length > 0 && initialStrategyContext?.universeSource === "strategy_current_matches")) {
+      setStrategyUniverseMeta(null);
+    }
     setSelectedStrategyIds(contextStrategyIds);
     setMinimumVotes(Math.min(contextStrategyIds.length, Math.max(1, initialStrategyContext?.minimumVotes || 1)));
-  }, [contextSignature, initialStrategyContext?.minimumVotes]);
+  }, [contextSignature, initialStrategyContext?.minimumVotes, initialStrategyContext?.universeSource, initialSecuritySignature]);
 
   useEffect(() => {
     let active = true;

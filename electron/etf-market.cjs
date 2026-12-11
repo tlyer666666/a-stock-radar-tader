@@ -289,7 +289,9 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
     const byCode = new Map();
     const warnings = [];
     let coreEquityMissing = false;
-    if (!skipEastmoney) {
+    const collectEastmoneyGroups = async () => {
+      const groupWarnings = [];
+      let missingCore = false;
       const results = new Array(GROUPS.length);
       let cursor = 0;
       const worker = async () => {
@@ -307,20 +309,28 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
       await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, GROUPS.length)) }, worker));
       results.forEach((result, index) => {
         if (!result.ok) {
-          warnings.push(`${GROUPS[index].label} ETF 本轮没读到（${String(result.error?.message || result.error).slice(0, 40)}），稍后自动重试`);
-          if (index === 0) coreEquityMissing = true;
+          groupWarnings.push(`${GROUPS[index].label} ETF 本轮没读到（${String(result.error?.message || result.error).slice(0, 40)}），稍后自动重试`);
+          if (index === 0) missingCore = true;
           return;
         }
         if (result.partialError) {
-          warnings.push(`${GROUPS[index].label} ETF 分页未读全（${String(result.partialError?.message || result.partialError).slice(0, 40)}），稍后自动重试`);
+          groupWarnings.push(`${GROUPS[index].label} ETF 分页未读全（${String(result.partialError?.message || result.partialError).slice(0, 40)}），稍后自动重试`);
         }
-        if (index === 0 && result.items.length === 0) coreEquityMissing = true;
+        if (index === 0 && result.items.length === 0) missingCore = true;
         for (const item of result.items) if (!byCode.has(item.code)) byCode.set(item.code, item);
       });
+      return { groupWarnings, missingCore };
+    };
+
+    if (!skipEastmoney) {
+      const { groupWarnings, missingCore } = await collectEastmoneyGroups();
+      warnings.push(...groupWarnings);
+      coreEquityMissing = missingCore;
     }
 
     if (byCode.size === 0 || coreEquityMissing) {
       if (byCode.size === 0 && !skipEastmoney) eastmoneyDownUntil = now() + EAST_COOLDOWN_MS;
+      let sinaFailureWarning = "";
       try {
         const sinaResult = await readSinaFallback(signal);
         const sinaItems = sinaResult.items;
@@ -346,9 +356,24 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
           for (const item of sinaItems) {
             if (!byCode.has(item.code)) byCode.set(item.code, item);
           }
+        } else {
+          sinaFailureWarning = "新浪备用通道本轮未返回有效 ETF 行情，稍后自动重试";
         }
-      } catch {
+      } catch (sinaError) {
         signal?.throwIfAborted?.();
+        sinaFailureWarning = `新浪备用通道暂不可用（${String(sinaError?.message || sinaError).slice(0, 40)}），稍后自动重试`;
+      }
+      if (skipEastmoney && byCode.size === 0) {
+        // 冷却期内新浪备用也失败时立即回探东方财富，避免静默返回空列表且无告警。
+        const { groupWarnings } = await collectEastmoneyGroups();
+        if (byCode.size > 0 && groupWarnings.length === 0) {
+          eastmoneyDownUntil = 0;
+        } else {
+          warnings.push(...groupWarnings);
+          if (sinaFailureWarning) warnings.push(sinaFailureWarning);
+        }
+      } else if (sinaFailureWarning && byCode.size === 0) {
+        warnings.push(sinaFailureWarning);
       }
     } else if (warnings.length === 0) {
       eastmoneyDownUntil = 0;
@@ -361,7 +386,7 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
       summary: summarize(items, now()),
       topThemes: topThemes(items),
       highPremiumPercent: HIGH_PREMIUM_PERCENT,
-      complete: warnings.length === 0,
+      complete: items.length > 0 && warnings.length === 0,
       source: "东方财富 ETF 行情",
       warnings: [...new Set(warnings)]
     };
@@ -413,7 +438,13 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
           && !value.complete
           && value.items.length < cached.value.items.length * 0.5
           && (now() - Date.parse(cached.value.fetchedAt || "") <= 5 * 60_000);
-        if (currentGen === generation && !controller.signal.aborted && value.items.length && !keepPrevComplete) {
+        if (keepPrevComplete) {
+          if (currentGen === generation && !controller.signal.aborted) {
+            cached = { value: cached.value, expiresAt: now() + 10_000 };
+          }
+          return cached.value;
+        }
+        if (currentGen === generation && !controller.signal.aborted && value.items.length) {
           cached = { value, expiresAt: now() + (value.complete ? CACHE_MS : 10_000) };
         }
         return value;

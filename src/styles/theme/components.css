@@ -7301,6 +7301,7 @@ html .terminal-shell .member-row.no-funds {
 
 @media (prefers-reduced-motion: reduce) {
   .index-board-live i,
+  .seal-live,
   .index-card.flash-up .index-card-price,
   .index-card.flash-down .index-card-price { animation: none; }
 }

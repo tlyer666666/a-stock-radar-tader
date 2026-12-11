@@ -184,6 +184,16 @@ export default function MultiStockCompareView({
   const searchRequestId = useRef(0);
   const analysisRequestId = useRef(0);
   const pendingForceCodes = useRef<Set<string>>(new Set());
+  const inFlightByCodeRef = useRef<Map<string, { token: number; force: boolean }>>(new Map());
+  const fetchedAtByCodeRef = useRef<Map<string, number>>(new Map());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      inFlightByCodeRef.current.clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (initializedSelection.current || selected.length || !candidateList.length) return;
@@ -228,9 +238,10 @@ export default function MultiStockCompareView({
   }, [results]);
 
   useEffect(() => {
-    const requestId = ++analysisRequestId.current;
     if (!selected.length) {
       pendingForceCodes.current.clear();
+      inFlightByCodeRef.current.clear();
+      fetchedAtByCodeRef.current.clear();
       setResults({});
       return;
     }
@@ -240,47 +251,65 @@ export default function MultiStockCompareView({
     for (const code of [...pendingForceCodes.current]) {
       if (!selectedCodes.has(code)) pendingForceCodes.current.delete(code);
     }
+    for (const code of [...inFlightByCodeRef.current.keys()]) {
+      if (!selectedCodes.has(code)) inFlightByCodeRef.current.delete(code);
+    }
+    for (const code of [...fetchedAtByCodeRef.current.keys()]) {
+      if (!selectedCodes.has(code)) fetchedAtByCodeRef.current.delete(code);
+    }
     if (forceReload) {
       for (const security of selected) pendingForceCodes.current.add(security.code);
     }
+    const nowMs = Date.now();
     const targets = selected.filter((security) => {
-      if (pendingForceCodes.current.has(security.code)) return true;
-      const existing = results[security.code];
-      return !existing?.payload;
+      const code = security.code;
+      const force = pendingForceCodes.current.has(code);
+      const running = inFlightByCodeRef.current.get(code);
+      if (running && (!force || running.force)) return false;
+      if (force) return true;
+      const existing = results[code];
+      if (!existing?.payload) return true;
+      const fetchedAt = fetchedAtByCodeRef.current.get(code) ?? nowMs;
+      return nowMs - fetchedAt > 120_000;
     });
     setResults((current) => {
       const targetCodes = new Set(targets.map((security) => security.code));
       const next = Object.fromEntries(
         Object.entries(current).filter(([code]) => selectedCodes.has(code)).map(([code, result]) => [
           code,
-          result.loading && !targetCodes.has(code) ? { ...result, loading: false } : result
+          result.loading && !targetCodes.has(code) && !inFlightByCodeRef.current.has(code)
+            ? { ...result, loading: false }
+            : result
         ])
       );
       for (const security of targets) {
+        const prevPayload = current[security.code]?.payload || null;
         next[security.code] = {
-          loading: true,
+          loading: !prevPayload || pendingForceCodes.current.has(security.code),
           error: "",
-          payload: current[security.code]?.payload || null
+          payload: prevPayload
         };
       }
       return next;
     });
     if (!targets.length) return;
-    const publish = (code: string, result: CompareResult) => {
-      if (requestId !== analysisRequestId.current) return;
+    const publish = (code: string, token: number, result: CompareResult) => {
+      if (!mountedRef.current || inFlightByCodeRef.current.get(code)?.token !== token) return;
+      inFlightByCodeRef.current.delete(code);
       pendingForceCodes.current.delete(code);
-      setResults((current) => requestId === analysisRequestId.current
-        ? { ...current, [code]: result }
-        : current);
+      if (result.payload) fetchedAtByCodeRef.current.set(code, Date.now());
+      setResults((current) => {
+        if (!mountedRef.current) return current;
+        return { ...current, [code]: result };
+      });
     };
-    const analyzeSecurity = async (security: Security): Promise<ComparePayload> => {
-      const force = pendingForceCodes.current.has(security.code);
+    const analyzeSecurity = async (security: Security, token: number, force: boolean): Promise<ComparePayload> => {
       try {
         return force
           ? await window.stockApi.analyze(security, { forceRefresh: true })
           : await window.stockApi.analyze(security);
       } catch (analysisError) {
-        if (requestId !== analysisRequestId.current) throw analysisError;
+        if (!mountedRef.current || inFlightByCodeRef.current.get(security.code)?.token !== token) throw analysisError;
         const [snapshot, chart] = await Promise.all([
           window.stockApi.getQuoteSnapshot(security),
           window.stockApi.getChart(security, "101", {
@@ -308,20 +337,18 @@ export default function MultiStockCompareView({
       }
     };
     for (const security of targets) {
-      void analyzeSecurity(security).then(
-        (payload) => publish(security.code, { loading: false, error: "", payload }),
-        (error) => publish(security.code, {
+      const token = ++analysisRequestId.current;
+      const force = pendingForceCodes.current.has(security.code);
+      inFlightByCodeRef.current.set(security.code, { token, force });
+      void analyzeSecurity(security, token, force).then(
+        (payload) => publish(security.code, token, { loading: false, error: "", payload }),
+        (error) => publish(security.code, token, {
           loading: false,
           error: userErrorText(error),
           payload: null
         })
       );
     }
-    return () => {
-      if (requestId === analysisRequestId.current) {
-        analysisRequestId.current += 1;
-      }
-    };
     // Results are intentionally omitted: selection changes only analyze missing stocks,
     // while reloadToken explicitly requests a full recalculation.
   }, [signature, reloadToken]);
@@ -354,6 +381,7 @@ export default function MultiStockCompareView({
             if (!existing?.payload) continue;
             const incomingQuote = snapshot?.quote && typeof snapshot.quote === "object" ? snapshot.quote : null;
             const mergedQuote = { ...existing.payload.quote };
+            let rowChanged = false;
             if (incomingQuote) {
               const incomingLatest = toFinite((incomingQuote as Record<string, unknown>).latest);
               const hasValidIncomingPrice = incomingLatest !== null && incomingLatest > 0;
@@ -366,12 +394,18 @@ export default function MultiStockCompareView({
                 if (positivePriceKeys.has(k)) {
                   const numVal = toFinite(v);
                   if (numVal === null || numVal <= 0 || missing.has(k)) continue;
-                  (mergedQuote as Record<string, unknown>)[k] = numVal;
+                  if (!Object.is((mergedQuote as Record<string, unknown>)[k], numVal)) {
+                    (mergedQuote as Record<string, unknown>)[k] = numVal;
+                    rowChanged = true;
+                  }
                   continue;
                 }
                 if (v === null || v === undefined || missing.has(k)) {
                   if (hasValidIncomingPrice && (k === "changePct" || k === "change")) {
-                    (mergedQuote as Record<string, unknown>)[k] = null;
+                    if ((mergedQuote as Record<string, unknown>)[k] !== null) {
+                      (mergedQuote as Record<string, unknown>)[k] = null;
+                      rowChanged = true;
+                    }
                   }
                   continue;
                 }
@@ -379,16 +413,21 @@ export default function MultiStockCompareView({
                   const text = String(v).trim();
                   if (!text || text === "未分类") continue;
                 }
-                (mergedQuote as Record<string, unknown>)[k] = v;
+                if (!Object.is((mergedQuote as Record<string, unknown>)[k], v)) {
+                  (mergedQuote as Record<string, unknown>)[k] = v;
+                  rowChanged = true;
+                }
               }
             }
+            const nextProvider = snapshot?.actualProvider || existing.payload.actualProvider || "";
+            if (!rowChanged && nextProvider === (existing.payload.actualProvider || "")) continue;
             changed = true;
             next[code] = {
               ...existing,
               payload: {
                 ...existing.payload,
                 quote: mergedQuote,
-                actualProvider: snapshot?.actualProvider || existing.payload.actualProvider || "",
+                actualProvider: nextProvider,
                 updatedAt: snapshot?.updatedAt || new Date().toISOString()
               }
             };

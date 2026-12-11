@@ -2,25 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Archive, CircleAlert, Cloud, FolderOpen, KeyRound, LoaderCircle, RotateCcw, Save, Trash2 } from "lucide-react";
 import { PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import { ConfirmDialog, type ConfirmDialogRequest } from "../../components/terminal/ConfirmDialog";
-import { backupApi, collectLocalData, restoreBackup, type BackupFile, type BackupStatus } from "./backupClient";
+import { backupApi, collectLocalData, isCloudSyncFolder, restoreBackup, type BackupFile, type BackupStatus } from "./backupClient";
 import { userErrorText } from "../../userErrorText";
 
-const CLOUD_SYNC_SEGMENT_RE =
-  /\/mobile documents\/|\/icloud|\/onedrive|\/dropbox|\/google drive|\/坚果云|\/nutstore|\/baidunetdisk/i;
-
-export function isCloudSyncFolder(folder: string, suggestions: Array<{ path: string }> = []): boolean {
-  const trimmed = String(folder || "").trim();
-  if (!trimmed) return false;
-  const normalized = trimmed.replace(/\\/g, "/").replace(/\/+$/, "");
-  if (!normalized) return false;
-  const lower = normalized.toLowerCase();
-  for (const item of suggestions) {
-    const sp = String(item?.path || "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-    if (!sp) continue;
-    if (lower === sp || lower.startsWith(`${sp}/`)) return true;
-  }
-  return CLOUD_SYNC_SEGMENT_RE.test(`${normalized}/`);
-}
+export { isCloudSyncFolder };
 
 const cleanError = (error: unknown) => (userErrorText(error))
   .replace(/^Error invoking remote method '[^']+': (?:[A-Za-z]*Error: )?/, "").replace(/^\[[A-Z_]+\]\s*/, "");
@@ -52,6 +37,7 @@ export function BackupSettingsCard({ hidden }: { hidden: boolean }) {
   } | null>(null);
   const mountedRef = useRef(true);
   const restoreSeqRef = useRef(0);
+  const statusSeqRef = useRef(0);
   const lastFolderRef = useRef("");
 
   useEffect(() => {
@@ -72,17 +58,29 @@ export function BackupSettingsCard({ hidden }: { hidden: boolean }) {
 
   const load = useCallback(async () => {
     if (!api) return;
+    const seq = ++statusSeqRef.current;
     try {
       const next = await api.status();
-      if (mountedRef.current) setStatus(next);
+      if (mountedRef.current && statusSeqRef.current === seq) setStatus(next);
     } catch (error) {
-      if (mountedRef.current) setMessage({ tone: "error", text: cleanError(error) });
+      if (mountedRef.current && statusSeqRef.current === seq) setMessage({ tone: "error", text: cleanError(error) });
     }
   }, [api]);
   useEffect(() => { if (!hidden) void load(); }, [hidden, load]);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    const onUnlocked = () => { if (!hidden) void load(); };
+    window.addEventListener("a-stock-radar:master-unlocked", onUnlocked);
+    return () => {
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener("a-stock-radar:master-unlocked", onUnlocked);
+      }
+    };
+  }, [hidden, load]);
 
   const act = async (label: string, run: () => Promise<BackupStatus | void>, done?: string) => {
     if (busy) return;
+    statusSeqRef.current += 1;
     setBusy(label); setMessage(null);
     try {
       const next = await run();
@@ -151,6 +149,7 @@ export function BackupSettingsCard({ hidden }: { hidden: boolean }) {
   const runCleanup = async (target: "web-cache" | "stale-bars" | "daily-bars" | "legacy-profile") => {
     const cleanup = typeof window !== "undefined" ? window.stockApi?.cleanupStorageCache : undefined;
     if (typeof cleanup !== "function" || busy) return;
+    statusSeqRef.current += 1;
     setBusy(`cleanup:${target}`);
     setMessage(null);
     try {
@@ -177,7 +176,10 @@ export function BackupSettingsCard({ hidden }: { hidden: boolean }) {
   const folderLabel = status?.suggestions.find(item => item.path === status.folder)?.label;
   const cloudSyncSelected = Boolean(status?.folder && isCloudSyncFolder(status.folder, status.suggestions || []));
   const cloudUnencrypted = Boolean(cloudSyncSelected && !status?.hasPassword);
-  const cloudPlaintextBlocked = Boolean(cloudUnencrypted && !allowPlaintextCloud);
+  const effectiveAllowPlaintextCloud = typeof status?.allowPlaintextCloud === "boolean"
+    ? status.allowPlaintextCloud
+    : allowPlaintextCloud;
+  const cloudPlaintextBlocked = Boolean(cloudUnencrypted && !effectiveAllowPlaintextCloud);
   const passwordTooShort = password.length > 0 && password.length < 8;
   const cleanupApi = typeof window !== "undefined" ? window.stockApi?.cleanupStorageCache : undefined;
 
@@ -225,9 +227,13 @@ export function BackupSettingsCard({ hidden }: { hidden: boolean }) {
             <label className="backup-toggle">
               <input
                 type="checkbox"
-                checked={allowPlaintextCloud}
+                checked={effectiveAllowPlaintextCloud}
                 disabled={Boolean(busy)}
-                onChange={event => setAllowPlaintextCloud(event.target.checked)}
+                onChange={event => {
+                  const nextChecked = event.target.checked;
+                  setAllowPlaintextCloud(nextChecked);
+                  void act("consent", () => api.configure({ allowPlaintextCloud: nextChecked }));
+                }}
               />
               <span>我知晓未加密备份包含明文持仓、成本与笔记</span>
             </label>

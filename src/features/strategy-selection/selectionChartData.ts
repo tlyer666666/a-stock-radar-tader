@@ -46,7 +46,7 @@ function pump() {
       release();
     }, 45_000);
     void job.scope.run(requestId => window.stockApi.getChart(job.security, '101', { limit: 120, adjustment: 'front', forceRefresh: job.forceRefresh, requestId, timeoutMs: 35_000 })).then(normalize).then(data => {
-      if (timedOut) return;
+      if (timedOut || job.cancelling) return;
       const newer = cache.get(job.cacheKey);
       if (newer && newer.sequence > job.sequence) data = newer.data;
       else {
@@ -56,7 +56,7 @@ function pump() {
       while (cache.size > 100) cache.delete(cache.keys().next().value!);
       for (const listener of watchers.get(job.cacheKey) || []) listener(data, '');
     }).catch((error: unknown) => {
-      if (!timedOut) for (const listener of job.listeners) listener(null, userErrorText(error, 'K线加载失败'));
+      if (!timedOut && !job.cancelling) for (const listener of job.listeners) listener(null, userErrorText(error, 'K线加载失败'));
     }).finally(() => { clearTimeout(timer); release(); });
   }
 }
@@ -88,7 +88,11 @@ export function subscribeSelectionChart(security: Security, listener: (data: Sel
     job.listeners.delete(listener);
     if (!job.listeners.size) {
       if (job.running) queueMicrotask(() => {
-        if (!job.listeners.size && jobs.get(requestKey) === job) { job.cancelling = true; void job.scope.cancelAll(); }
+        if (!job.listeners.size && jobs.get(requestKey) === job) {
+          job.cancelling = true;
+          jobs.delete(requestKey);
+          void job.scope.cancelAll();
+        }
       });
       else if (jobs.get(requestKey) === job) jobs.delete(requestKey);
     }

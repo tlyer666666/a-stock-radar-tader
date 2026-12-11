@@ -63,12 +63,14 @@ function registerTypeScript() {
   }
   const previousTs = require.extensions[".ts"];
   const previousTsx = require.extensions[".tsx"];
+  const hadCss = Boolean(require.extensions[".css"]);
   const compile = (module, filename) => {
     const source = fs.readFileSync(filename, "utf8");
     module._compile(transpileCached(filename, source), filename);
   };
   require.extensions[".ts"] = compile;
   require.extensions[".tsx"] = compile;
+  if (!hadCss) require.extensions[".css"] = () => {};
   return () => {
     if (hadAppVersion) global.__APP_VERSION__ = previousAppVersion;
     else delete global.__APP_VERSION__;
@@ -76,6 +78,7 @@ function registerTypeScript() {
     else delete require.extensions[".ts"];
     if (previousTsx) require.extensions[".tsx"] = previousTsx;
     else delete require.extensions[".tsx"];
+    if (!hadCss) delete require.extensions[".css"];
   };
 }
 

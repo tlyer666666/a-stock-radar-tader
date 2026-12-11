@@ -93,14 +93,17 @@ export default function StockTapePanel({ code, live = true, digits = 2 }: { code
       ) : (
         <div className="stock-tape-body">
           <div className="stock-tape-book" role="table" aria-label="五档买卖盘">
-            {asks.slice().reverse().map((level, i) => (
-              <div className="stock-tape-level ask" role="row" key={`a${i}`}>
-                <span className="lvl">卖{asks.length - i}</span>
-                <span className={`px ${toneOf(level.price, pre)}`}>{priceText(level.price, digits)}</span>
-                <span className="vol">{hands(level.volume)}</span>
-                <i className="bar" style={{ width: `${((level.volume || 0) / maxVol) * 100}%` }} aria-hidden="true" />
-              </div>
-            ))}
+            {[4, 3, 2, 1, 0].map(slotIdx => {
+              const level = asks[slotIdx] ?? null;
+              return (
+                <div className="stock-tape-level ask" role="row" key={`a${slotIdx}`}>
+                  <span className="lvl">卖{slotIdx + 1}</span>
+                  <span className={`px ${level ? toneOf(level.price, pre) : ""}`}>{level ? priceText(level.price, digits) : "--"}</span>
+                  <span className="vol">{level ? hands(level.volume) : "--"}</span>
+                  <i className="bar" style={{ width: `${level ? ((level.volume || 0) / maxVol) * 100 : 0}%` }} aria-hidden="true" />
+                </div>
+              );
+            })}
             <div className="stock-tape-mid">
               <b className={toneOf(tape.latest, pre)}>{priceText(tape.latest, digits)}</b>
               <small className={tape.changePct === null ? "" : tape.changePct >= 0 ? "rise" : "fall"}>
@@ -110,14 +113,17 @@ export default function StockTapePanel({ code, live = true, digits = 2 }: { code
                 <small className={tape.commissionRatio >= 0 ? "rise" : "fall"} title="委比 =（委买 − 委卖）÷（委买 + 委卖）">委比 {tape.commissionRatio >= 0 ? "+" : ""}{tape.commissionRatio.toFixed(2)}%</small>
               )}
             </div>
-            {bids.map((level, i) => (
-              <div className="stock-tape-level bid" role="row" key={`b${i}`}>
-                <span className="lvl">买{i + 1}</span>
-                <span className={`px ${toneOf(level.price, pre)}`}>{priceText(level.price, digits)}</span>
-                <span className="vol">{hands(level.volume)}</span>
-                <i className="bar" style={{ width: `${((level.volume || 0) / maxVol) * 100}%` }} aria-hidden="true" />
-              </div>
-            ))}
+            {[0, 1, 2, 3, 4].map(slotIdx => {
+              const level = bids[slotIdx] ?? null;
+              return (
+                <div className="stock-tape-level bid" role="row" key={`b${slotIdx}`}>
+                  <span className="lvl">买{slotIdx + 1}</span>
+                  <span className={`px ${level ? toneOf(level.price, pre) : ""}`}>{level ? priceText(level.price, digits) : "--"}</span>
+                  <span className="vol">{level ? hands(level.volume) : "--"}</span>
+                  <i className="bar" style={{ width: `${level ? ((level.volume || 0) / maxVol) * 100 : 0}%` }} aria-hidden="true" />
+                </div>
+              );
+            })}
             {outerPct !== null && (
               <div className="stock-tape-io" title="外盘：主动买入成交量；内盘：主动卖出成交量（单位：手）">
                 <span className="rise">外盘 {hands(outer)}</span>

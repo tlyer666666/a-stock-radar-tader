@@ -4,7 +4,6 @@ const { createTradingCalendar, validDate } = require("./trend-trading-calendar.c
 
 const numeric = value => value !== "" && value !== null && value !== undefined && Number.isFinite(Number(value));
 const positive = value => numeric(value) && Number(value) > 0;
-const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length;
 const median = values => {
   const sorted = [...values].sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
@@ -12,9 +11,17 @@ const median = values => {
 const rawDate = row => String(row?.date ?? row?.tradeDate ?? row?.time ?? "");
 
 function validPriceRow(row) {
-  if (![row?.open, row?.high, row?.low, row?.close].every(positive)) return false;
-  const [open, high, low, close] = [row.open, row.high, row.low, row.close].map(Number);
-  return high >= Math.max(open, close) && low <= Math.min(open, close) && high >= low;
+  if (!row) return false;
+  const open = typeof row.open === "number" ? row.open : (row.open !== "" && row.open != null ? Number(row.open) : NaN);
+  const high = typeof row.high === "number" ? row.high : (row.high !== "" && row.high != null ? Number(row.high) : NaN);
+  const low = typeof row.low === "number" ? row.low : (row.low !== "" && row.low != null ? Number(row.low) : NaN);
+  const close = typeof row.close === "number" ? row.close : (row.close !== "" && row.close != null ? Number(row.close) : NaN);
+  if (!(open > 0 && high > 0 && low > 0 && close > 0 && Number.isFinite(open) && Number.isFinite(high) && Number.isFinite(low) && Number.isFinite(close))) {
+    return false;
+  }
+  const maxOc = open > close ? open : close;
+  const minOc = open < close ? open : close;
+  return high >= maxOc && low <= minOc && high >= low;
 }
 
 /** Validate raw rows before any sorting, deduplication or invalid-row removal. */
@@ -69,28 +76,60 @@ const relativeParameters = Object.freeze({ recentLimitMinAge: 2, recentLimitMaxA
 function relativeStrengthAt(history, index, benchmark = [], precomputed = null) {
   const cfg = relativeParameters;
   if (index < cfg.relativeLongPeriod) return { passed: false, reason: "insufficient_history" };
-  const recent = history.slice(index - cfg.relativeLongPeriod, index + 1);
+  const current = history[index];
+  const currentDate = current.date;
   const benchmarkByDate = precomputed?.benchmarkByDate instanceof Map
     ? precomputed.benchmarkByDate
-    : new Map(benchmark.filter(row => rawDate(row) <= history[index].date).map(row => [rawDate(row), row]));
-  const market = recent.map(row => row.date <= history[index].date ? benchmarkByDate.get(row.date) : undefined);
-  if (market.some(row => !row || !validPriceRow(row)) || recent.some(row => !validPriceRow(row) || !positive(row.volume) || !positive(row.amount))) return { passed: false, reason: "incomplete_relative_window" };
+    : new Map(benchmark.filter(row => rawDate(row) <= currentDate).map(row => [rawDate(row), row]));
+  const startIdx = index - cfg.relativeLongPeriod;
+  let marketSum60 = 0;
+  let marketFirstClose = 0;
+  let market20AgoClose = 0;
+  let marketLastClose = 0;
+  for (let i = startIdx; i <= index; i += 1) {
+    const sRow = history[i];
+    if (!validPriceRow(sRow) || !positive(sRow.volume) || !positive(sRow.amount)) {
+      return { passed: false, reason: "incomplete_relative_window" };
+    }
+    const mRow = sRow.date <= currentDate ? benchmarkByDate.get(sRow.date) : undefined;
+    if (!mRow || !validPriceRow(mRow)) {
+      return { passed: false, reason: "incomplete_relative_window" };
+    }
+    const mClose = Number(mRow.close);
+    if (i === startIdx) marketFirstClose = mClose;
+    else marketSum60 += mClose;
+    if (i === index - 20) market20AgoClose = mClose;
+    if (i === index) marketLastClose = mClose;
+  }
   const closes = Array.isArray(precomputed?.closes) && precomputed.closes.length === history.length
     ? precomputed.closes
     : history.map(row => Number(row.close));
   const close = closes[index];
-  const averageClose = (end, period) => mean(closes.slice(end - period + 1, end + 1));
+  const averageClose = (end, period) => {
+    let sum = 0;
+    for (let i = end - period + 1; i <= end; i += 1) sum += closes[i];
+    return sum / period;
+  };
   const ma20 = averageClose(index, 20), ma60 = averageClose(index, 60), previousMa20 = averageClose(index - 5, 20);
-  const marketClose = Number(market.at(-1).close), marketMa60 = mean(market.slice(-60).map(row => Number(row.close)));
+  const marketClose = marketLastClose, marketMa60 = marketSum60 / 60;
   const stockReturn20 = close / closes[index - 20] - 1, stockReturn60 = close / closes[index - 60] - 1;
-  const marketReturn20 = marketClose / Number(market.at(-21).close) - 1, marketReturn60 = marketClose / Number(market[0].close) - 1;
-  const high60 = Math.max(...closes.slice(index - 59, index + 1));
-  const atr14 = mean(history.slice(index - 13, index + 1).map((row, offset) => {
-    const previousClose = closes[index - 14 + offset];
-    return Math.max(Number(row.high) - Number(row.low), Math.abs(Number(row.high) - previousClose), Math.abs(Number(row.low) - previousClose));
-  }));
-  const medianAmount20 = median(history.slice(index - 19, index + 1).map(row => Number(row.amount)));
-  const extension = close - ma20, current = history[index];
+  const marketReturn20 = marketClose / market20AgoClose - 1, marketReturn60 = marketClose / marketFirstClose - 1;
+  let high60 = -Infinity;
+  for (let i = index - 59; i <= index; i += 1) {
+    if (closes[i] > high60) high60 = closes[i];
+  }
+  let trSum = 0;
+  for (let i = index - 13; i <= index; i += 1) {
+    const r = history[i];
+    const h = Number(r.high), l = Number(r.low), pc = closes[i - 1];
+    const tr1 = h - l, tr2 = Math.abs(h - pc), tr3 = Math.abs(l - pc);
+    trSum += tr1 >= tr2 ? (tr1 >= tr3 ? tr1 : tr3) : (tr2 >= tr3 ? tr2 : tr3);
+  }
+  const atr14 = trSum / 14;
+  const amounts20 = new Array(20);
+  for (let k = 0; k < 20; k += 1) amounts20[k] = Number(history[index - 19 + k].amount);
+  const medianAmount20 = median(amounts20);
+  const extension = close - ma20;
   const passed = close > ma20 && ma20 > ma60 && ma20 > previousMa20 && stockReturn20 > marketReturn20 && stockReturn60 > marketReturn60 &&
     marketClose >= marketMa60 && close >= high60 * .9 && close / ma20 <= 1.1 && extension <= atr14 * 2 &&
     medianAmount20 >= cfg.minMedianAmount && Number(current.high) > Number(current.low);
@@ -122,9 +161,16 @@ const relativeDefinition = {
 const LOW_POSITION = Object.freeze({ lookback: 100, minBars: 60, maxPosition: 0.6 });
 function preLimitRangePosition(history, eventIndex, { lookback = LOW_POSITION.lookback, minBars = LOW_POSITION.minBars } = {}) {
   if (!Array.isArray(history) || !Number.isInteger(eventIndex) || eventIndex < 1) return null;
-  const rows = history.slice(Math.max(0, eventIndex - lookback), eventIndex);
-  if (rows.length < minBars || rows.some(row => !validPriceRow(row))) return null;
-  const high = Math.max(...rows.map(row => Number(row.high))), low = Math.min(...rows.map(row => Number(row.low)));
+  const start = Math.max(0, eventIndex - lookback);
+  if (eventIndex - start < minBars) return null;
+  let high = -Infinity, low = Infinity;
+  for (let i = start; i < eventIndex; i += 1) {
+    const row = history[i];
+    if (!validPriceRow(row)) return null;
+    const h = Number(row.high), l = Number(row.low);
+    if (h > high) high = h;
+    if (l < low) low = l;
+  }
   const reference = Number(history[eventIndex - 1].close);
   return high > low ? (reference - low) / (high - low) : null;
 }

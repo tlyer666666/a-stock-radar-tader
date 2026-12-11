@@ -27,7 +27,7 @@ const MAX_CRASH_COUNT = 3;
 const MIN_ZOOM_FACTOR = 0.5;
 const MAX_ZOOM_FACTOR = 2.5;
 const EXTERNAL_OPEN_COOLDOWN_MS = 2000;
-const ALLOWED_EXTERNAL_DISPOSITIONS = new Set(["default", "foreground-tab", "new-window"]);
+const ALLOWED_COMMANDS = new Set(["home", "login", "reload", "back", "external", "logout"]);
 
 function normalizeZoomFactor(factor) {
   const numeric = Number(factor);
@@ -135,16 +135,11 @@ function createThsWebViewManager({
     const contents = createdView.webContents;
     contents.setWindowOpenHandler((details = {}) => {
       if (view !== createdView) return { action: "deny" };
-      const { url, disposition, userGesture } = details || {};
-      // 同花顺页面里弹出的同站页面（登录框、个股页）就在本视图打开；站外链接交给系统浏览器。
+      const { url } = details || {};
+      // 同花顺页面里弹出的同站页面（登录框、个股页）就在本视图打开；
+      // Electron 44 HandlerDetails 不提供可靠的 userGesture，站外弹窗统一静默拦截（需要外开时走工具栏「在浏览器打开」）。
       if (allowedThsUrl(url)) {
         void loadUrl(url);
-        return { action: "deny" };
-      }
-      const blockedByGesture = userGesture === false;
-      const blockedByDisposition = typeof disposition === "string" && !ALLOWED_EXTERNAL_DISPOSITIONS.has(disposition);
-      if (!blockedByGesture && !blockedByDisposition) {
-        safeExternal(url);
       }
       return { action: "deny" };
     });
@@ -324,6 +319,26 @@ function createThsWebViewManager({
       return state();
     },
     async command({ action } = {}) {
+      if (!ALLOWED_COMMANDS.has(action)) {
+        throw Object.assign(new TypeError("未知的沪深港通网页操作"), { code: "INVALID_IPC_PAYLOAD" });
+      }
+      if (action === "logout") {
+        // 只清除这个嵌入网页自己的会话数据（同花顺登录状态与缓存），即使视图未创建或已销毁也清理持久分区。
+        const owner = view;
+        const contents = owner && !owner.webContents.isDestroyed() ? owner.webContents : null;
+        const ses = session.fromPartition(THS_WEB_PARTITION);
+        await ses.clearStorageData();
+        await ses.clearCache?.();
+        if (!owner) {
+          if (!view) { crashCount = 0; lastError = ""; }
+          return state();
+        }
+        if (view !== owner || !contents || contents.isDestroyed()) return state();
+        crashCount = 0;
+        lastError = "";
+        await load("hsgt");
+        return state();
+      }
       if ((action === "reload" || action === "home" || action === "login") && (!view || view.webContents.isDestroyed())) {
         crashCount = 0;
         lastError = "";
@@ -334,7 +349,6 @@ function createThsWebViewManager({
         return state();
       }
       if (!view || view.webContents.isDestroyed()) return state();
-      const owner = view;
       const contents = view.webContents;
       if (action === "home") { crashCount = 0; lastError = ""; await load("hsgt"); }
       else if (action === "login") { crashCount = 0; lastError = ""; await load("login"); }
@@ -344,14 +358,6 @@ function createThsWebViewManager({
         if (contents.navigationHistory?.canGoBack?.()) contents.navigationHistory.goBack();
         else if (contents.canGoBack?.()) contents.goBack();
       } else if (action === "external") safeExternal(contents.getURL(), { bypassRateLimit: true });
-      else if (action === "logout") {
-        // 只清除这个嵌入网页自己的会话数据（同花顺登录状态与缓存），不影响软件其他数据。
-        const ses = session.fromPartition(THS_WEB_PARTITION);
-        await ses.clearStorageData();
-        await ses.clearCache?.();
-        if (view !== owner || contents.isDestroyed()) return state();
-        await load("hsgt");
-      } else throw Object.assign(new TypeError("未知的沪深港通网页操作"), { code: "INVALID_IPC_PAYLOAD" });
       return state();
     },
     state,

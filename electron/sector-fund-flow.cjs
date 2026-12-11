@@ -63,11 +63,11 @@ function createSectorFundFlowSource({ fetchJson, readQuoteFallback = null, runti
     return rows.length ? { rows, checkedAt } : null;
   }
 
-  async function batch(securities, forceRefresh) {
+  async function batch(securities, forceRefresh, explicitSignal) {
     const key = securities.map(item => item.secid).join(',');
     return runtime.cached(cache, key, 60000, async () => {
       const requested = new Set(securities.map(item => item.secid));
-      const callerSignal = runtime.signal();
+      const callerSignal = runtime.signal(explicitSignal);
       const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(6000)]);
       const skipEastmoney = !forceRefresh && eastmoneyDownUntil > now() && typeof readQuoteFallback === 'function';
       if (skipEastmoney) {
@@ -145,7 +145,7 @@ function createSectorFundFlowSource({ fetchJson, readQuoteFallback = null, runti
         runtime.signal(options.signal).throwIfAborted();
         const chunk = chunks[cursor++];
         try {
-          const result = await batch(chunk, options.forceRefresh === true);
+          const result = await batch(chunk, options.forceRefresh === true, options.signal);
           for (const [secid, value] of result.rows) values.set(secid, value);
         } catch {
           runtime.signal(options.signal).throwIfAborted();
@@ -163,7 +163,7 @@ function createSectorFundFlowSource({ fetchJson, readQuoteFallback = null, runti
       // 行情时间是今天且已过 09:25 集合竞价撮合后才覆盖（09:25 前未撮合报价与开盘前昨日缓存不覆盖成分页）。
       const quoteMs = quote?.asOf ? Date.parse(quote.asOf) : NaN;
       const live = quote && Number.isFinite(quoteMs) && shanghaiDate(quoteMs) === shanghaiDate(now())
-        && !(shanghaiMinute(now()) < 9 * 60 + 25 && shanghaiMinute(quoteMs) < 9 * 60 + 25)
+        && shanghaiMinute(now()) >= 9 * 60 + 25 && shanghaiMinute(quoteMs) >= 9 * 60 + 25
         ? { latest: quote.latest, ...(quote.changePct !== null ? { changePct: quote.changePct } : {}), ...(quote.amount !== null ? { amount: quote.amount } : {}),
           ...(quote.turnover !== null ? { turnover: quote.turnover } : {}), ...(quote.preClose !== null ? { preClose: quote.preClose } : {}),
           ...(quote.high !== null ? { high: quote.high } : {}), ...(quote.low !== null ? { low: quote.low } : {}), ...(quote.open !== null ? { open: quote.open } : {}),

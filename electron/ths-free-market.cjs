@@ -86,7 +86,7 @@ function resolveThsFreeSymbol(security) {
   if (assetType === "stock") return { market: "hs", code };
   if (assetType === "convertibleBond") {
     if (/^11[0138]\d{3}$/.test(code)) return { market: "19", code };
-    if (/^12[378]\d{3}$/.test(code)) return { market: "35", code };
+    if (/^12[35678]\d{3}$/.test(code)) return { market: "35", code };
   }
   return null;
 }
@@ -101,16 +101,47 @@ function lotSize(security) {
   return String(security?.assetType || "stock") === "convertibleBond" ? 10 : 100;
 }
 
-function requestHeaders() {
+function requestHeaders(forceRefreshToken = false) {
   const headers = thsHeaders(THS_STOCK_REFERER);
-  const token = getHexinToken();
+  const token = getHexinToken(forceRefreshToken);
   if (token) headers.Cookie = `v=${token}`;
   return headers;
 }
 
 async function readJsonp(url, policy, signal) {
-  const bytes = await fetchArrayBufferWithPolicy(url, { headers: requestHeaders(), signal }, policy);
+  let bytes;
+  try {
+    bytes = await fetchArrayBufferWithPolicy(url, { headers: requestHeaders(false), signal }, policy);
+  } catch (error) {
+    signal?.throwIfAborted?.();
+    const isAuthBlocked = [401, 403].includes(Number(error?.status)) || /\b40[13]\b/.test(String(error?.message || ""));
+    if (!isAuthBlocked) throw error;
+    bytes = await fetchArrayBufferWithPolicy(url, { headers: requestHeaders(true), signal }, policy);
+  }
   return unwrapJsonp(new TextDecoder("utf-8").decode(bytes));
+}
+
+function posNum(value) {
+  const parsed = num(value);
+  return parsed !== null && parsed > 0 ? parsed : null;
+}
+
+function beijingMinutes(ms) {
+  const text = new Date(ms + 8 * 3600 * 1000).toISOString();
+  return Number(text.slice(11, 13)) * 60 + Number(text.slice(14, 16));
+}
+
+function tradingSessionLagSeconds(serverMs, updatedMs) {
+  if (serverMs === null || updatedMs === null) return null;
+  const raw = Math.max(0, Math.round((serverMs - updatedMs) / 1000));
+  if (
+    beijingDate(serverMs) === beijingDate(updatedMs) &&
+    beijingMinutes(updatedMs) <= 11 * 60 + 30 &&
+    beijingMinutes(serverMs) >= 13 * 60
+  ) {
+    return Math.max(0, raw - 90 * 60);
+  }
+  return raw;
 }
 
 /** "2026-10-21 23:13:51 北京时间" / "2026-10-21 15:00" → epoch ms（按北京时间解释）。 */
@@ -172,13 +203,13 @@ function normalizeThsFreeQuote(security, items) {
   if (updatedMs === null) throw thsFreeError("同花顺免费行情缺少行情时间", "THS_FREE_NO_TIME");
   const serverMs = parseBeijingTime(items.time);
   const status = String(items.stockStatus || "");
-  const lagSeconds = serverMs === null ? null : Math.round((serverMs - updatedMs) / 1000);
+  const lagSeconds = serverMs === null ? null : tradingSessionLagSeconds(serverMs, updatedMs);
   if (isTradingStatus(status) && lagSeconds !== null && lagSeconds > MAX_TRADING_LAG_SECONDS) {
     throw thsFreeError(`同花顺免费行情盘中已 ${lagSeconds} 秒未更新`, "THS_FREE_STALE", { lagSeconds });
   }
-  const preClose = num(items["6"]);
+  const preClose = posNum(items["6"]);
   const shares = num(items["13"]);
-  const changePct = num(items["199112"]) ?? (preClose > 0 ? (latest / preClose - 1) * 100 : null);
+  const changePct = num(items["199112"]) ?? (preClose !== null ? (latest / preClose - 1) * 100 : null);
   const values = {
     latest,
     changePct,
@@ -194,22 +225,22 @@ function normalizeThsFreeQuote(security, items) {
     assetLabel: security.marketName || "A股",
     pricePrecision: decimalsOf(items["10"]),
     latest,
-    high: num(items["8"]),
-    low: num(items["9"]),
-    open: num(items["7"]),
+    high: posNum(items["8"]),
+    low: posNum(items["9"]),
+    open: posNum(items["7"]),
     volume: shares === null ? null : shares / lotSize(security),
     volumeUnit: "lots",
     amount: values.amount,
     volumeRatio: num(items["1771976"]),
-    limitUp: num(items["69"]),
-    limitDown: num(items["70"]),
+    limitUp: posNum(items["69"]),
+    limitDown: posNum(items["70"]),
     preClose,
-    totalMarketCap: num(items["3475914"]),
-    floatMarketCap: num(items["3541450"]),
+    totalMarketCap: posNum(items["3475914"]),
+    floatMarketCap: posNum(items["3541450"]),
     // 免费网关不给行业；留空让调用方用缓存或保留原值，避免把真实行业覆盖成「未分类」。
     industry: String(security.industry || ""),
     turnover: values.turnover,
-    change: num(items["264648"]) ?? (preClose > 0 ? latest - preClose : null),
+    change: num(items["264648"]) ?? (preClose !== null ? latest - preClose : null),
     changePct,
     amplitude: num(items["526792"]),
     quoteAt: new Date(updatedMs).toISOString(),

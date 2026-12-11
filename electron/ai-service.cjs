@@ -772,7 +772,7 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
       const savedMs = Date.parse(String(hit.savedAt || hit.value?.generatedAt || ""));
       const dayStartMs = Date.parse(`${targetDate}T00:00:00+08:00`);
       const closeMs = Date.parse(`${targetDate}T15:10:00+08:00`);
-      return Number.isFinite(savedMs) && savedMs >= dayStartMs && savedMs < closeMs && Date.now() >= closeMs;
+      return Number.isFinite(savedMs) && savedMs >= dayStartMs && savedMs < closeMs && now() >= closeMs;
     };
     const { config, instructions, key } = keyedCacheKey(kind, asOfDate, extra, snap);
     if (!force) { const hit = readEntries().find(entry => entry.key === key); if (hit && !isExpiredIntradayHit(hit, asOfDate)) return { ...hit.value, cached: true }; }
@@ -792,7 +792,7 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
       const savedMs = Date.parse(String(hit.savedAt || hit.value?.generatedAt || ""));
       const dayStartMs = Date.parse(`${asOfDate}T00:00:00+08:00`);
       const closeMs = Date.parse(`${asOfDate}T15:10:00+08:00`);
-      if (Number.isFinite(savedMs) && savedMs >= dayStartMs && savedMs < closeMs && Date.now() >= closeMs) return null;
+      if (Number.isFinite(savedMs) && savedMs >= dayStartMs && savedMs < closeMs && now() >= closeMs) return null;
     }
     return hit ? { ...hit.value, cached: true } : null;
   };

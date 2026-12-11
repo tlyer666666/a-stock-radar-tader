@@ -7,7 +7,7 @@
 }
 :root .terminal-shell :is(.primary-btn, .trend-btn-accent):hover:not(:disabled) { background: var(--action-fill-hover); border-color: var(--action-fill-hover); }
 :root .terminal-shell :is(.primary-btn, .trend-btn-accent):active:not(:disabled) { background: var(--action-fill-active); }
-:root .app-shell.terminal-shell :is(button.active, button[aria-selected="true"], button[aria-pressed="true"]):not(.nav-item, .primary-btn, .window-control, .danger) {
+:root .app-shell.terminal-shell :is(button.active, button[aria-selected="true"], button[aria-pressed="true"]):not(.nav-item, .primary-btn, .window-control, .danger, .buy, .sell, .privacy-mask-btn, .hot-sectors-sort, .stock-rank-market) {
   color: var(--accent-hover); background-color: var(--selected-bg); border-color: var(--accent); font-weight: var(--fw-semibold);
 }
 :root .app-shell.terminal-shell .workspace-navigation .nav-item::before { width: 2px; background: var(--navigation-indicator); }
@@ -15,7 +15,7 @@
 :root .terminal-shell :is(.table-action.danger, button.danger, .danger-btn) { color: var(--danger); }
 :root .terminal-shell :is(.table-action.danger, button.danger, .danger-btn):hover { background: var(--danger-soft); border-color: var(--danger-border); }
 :root .app-shell.terminal-shell .holdings-table .holdings-row-actions .table-action.danger { color: var(--danger); }
-:root .terminal-shell :is(.suggestions, .limit-columns-panel, .strategy-quick-menu, .page-heading-help > div, [role="listbox"], [role="menu"]) { border: 1px solid var(--line-2); box-shadow: var(--shadow-3); }
+:root .terminal-shell :is(.suggestions, .limit-columns-panel, .page-heading-help > div, [role="listbox"], [role="menu"]) { border: 1px solid var(--line-2); box-shadow: var(--shadow-3); }
 
 :root .app-shell.terminal-shell :is(.watch-stock-table, .trend-result-table, .sector-explorer-table, .pbt-stock-table) :is(th, td) { height: var(--terminal-row-h); padding: 2px 8px; font-variant-numeric: tabular-nums; }
 :root .app-shell.terminal-shell :is(.watch-stock-table, .trend-result-table, .sector-explorer-table, .pbt-stock-table) tbody tr:not(.trend-result-details):nth-child(even),
@@ -58,7 +58,7 @@
 }
 :root .terminal-shell .holdings-table .tr:not(.th) {
   content-visibility: auto;
-  contain-intrinsic-size: auto var(--terminal-row-h);
+  contain-intrinsic-size: auto 80px;
 }
 :root .terminal-shell .limit-analysis-row > div { min-width: 0; padding: 2px 7px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 :root .terminal-shell .limit-analysis-row > .num { text-align: right; }

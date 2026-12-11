@@ -734,8 +734,8 @@ async function fuyaoDailyHistory(security, { limit = 160, fqt = 1, signal } = {}
       if (signal?.aborted) throw error;
     }
   }
-  const result = thsFreeMarket.withDerivedFields(rows).slice(-Math.max(1, Number(limit) || 160));
   const adjustment = bars.index ? 0 : Number(fqt) === 0 ? 0 : Number(fqt) === 2 ? 2 : 1;
+  const result = thsFreeMarket.withDerivedFields(rows, { preserveMissingBasis: adjustment === 0 }).slice(-Math.max(1, Number(limit) || 160));
   Object.defineProperty(result, "dataSource", { value: bars.index ? "fuyao_index" : adjustment === 1 ? "fuyao_qfq" : adjustment === 2 ? "fuyao_hfq" : "fuyao_unadjusted", enumerable: false });
   Object.defineProperty(result, "actualAdjustment", { value: adjustment, enumerable: false });
   return result;
@@ -750,10 +750,16 @@ function fuyaoUsable() {
   return fuyao.configured() && !marketSourceHealth.isOpen("fuyao_history");
 }
 
+function untrackedFuyaoHistory(security, options) {
+  return Promise.resolve().then(() => serviceRuntime.track(() => trackServiceRequest(
+    fuyaoDailyHistory(security, { ...options, signal: options?.signal || serviceSignal() })
+  )));
+}
+
 async function trackedFuyaoHistory(security, options) {
   const started = Date.now();
   try {
-    const rows = await Promise.resolve().then(() => serviceRuntime.track(() => trackServiceRequest(fuyaoDailyHistory(security, { ...options, signal: options?.signal || serviceSignal() }))));
+    const rows = await untrackedFuyaoHistory(security, options);
     marketSourceHealth.recordSuccess("fuyao_history", Date.now() - started);
     return rows;
   } catch (error) {
@@ -771,8 +777,14 @@ const trendThsLane = Object.freeze({
   quote: (security, options) => thsFreeMarket.thsFreeQuote(security, options),
   history: async (security, options = {}) => {
     if (fuyaoUsable()) {
-      try { return await trackedFuyaoHistory(security, { limit: options.limit, fqt: options.fqt, signal: options.signal }); }
-      catch (error) { if (options.signal?.aborted) throw error; }
+      const started = Date.now();
+      try {
+        // 成功路径由扫描适配器统一记录一次 fuyao_history；此处仅在吞掉扶摇异常并降级到免费源时记录失败，避免双重计数。
+        return await untrackedFuyaoHistory(security, { limit: options.limit, fqt: options.fqt, signal: options.signal });
+      } catch (error) {
+        if (options.signal?.aborted || serviceSignal()?.aborted) throw error;
+        marketSourceHealth.recordFailure("fuyao_history", error, Date.now() - started);
+      }
     }
     return thsFreeMarket.thsFreeDailyHistory(security, options);
   },
@@ -787,19 +799,22 @@ const trendThsLane = Object.freeze({
  * request parameter and is shared by the history and chart endpoints. */
 function eastmoneyKlineRow(line) {
   const v = line.split(",");
+  const closeVal = Number(v[2]);
+  const changeVal = finiteOrNull(v[9]);
+  const rawPreClose = changeVal !== null ? Math.round((closeVal - changeVal) * 10000) / 10000 : 0;
   return {
     date: v[0],
     open: Number(v[1]),
-    close: Number(v[2]),
+    close: closeVal,
     high: Number(v[3]),
     low: Number(v[4]),
     volume: finiteOrNull(v[5]),
     volumeUnit: "lots",
-    ...(finiteOrNull(v[9]) !== null && Number(v[2]) - Number(v[9]) > 0 ? { preClose: roundPrice(Number(v[2]) - Number(v[9])) } : {}),
+    ...(changeVal !== null && rawPreClose > 0 ? { preClose: rawPreClose } : {}),
     amount: finiteOrNull(v[6]),
     amplitude: finiteOrNull(v[7]),
     changePct: finiteOrNull(v[8]),
-    change: finiteOrNull(v[9]),
+    change: changeVal,
     turnover: finiteOrNull(v[10])
   };
 }
@@ -838,7 +853,8 @@ async function thsFreeHistory(security, limit = 160, fqt = 1) {
 }
 
 async function fuyaoHistoryStep(security, limit, fqt) {
-  const raw = await trackedFuyaoHistory(security, { limit, fqt });
+  // runChain 外层已统一负责 fuyao_history 的成功/失败健康统计，内部不再走 trackedFuyaoHistory 以免双倍记账。
+  const raw = await untrackedFuyaoHistory(security, { limit, fqt });
   const rows = validateHistoryRows(raw, { source: "fuyao", minimumRows: Math.min(20, Math.max(1, Number(limit) || 1)) });
   Object.defineProperty(rows, "dataSource", { value: raw.dataSource, enumerable: false });
   Object.defineProperty(rows, "actualAdjustment", { value: raw.actualAdjustment, enumerable: false });
@@ -923,8 +939,9 @@ async function tencentHistory(security, limit = 160, fqt = 0) {
   );
   let lines = extractLines(payload);
   if (!lines.length) throw new Error(`腾讯历史行情为空：${symbol}`);
-  if (usedAdjustedField && safeLimit > 640 && lines.length >= 640 && lines.length < safeLimit) {
-    for (let pageIndex = 0; pageIndex < 3 && lines.length < safeLimit; pageIndex += 1) {
+  if (safeLimit > 640 && lines.length >= 640 && lines.length < safeLimit) {
+    const maxExtraPages = Math.min(8, Math.ceil((safeLimit - lines.length) / 600) + 1);
+    for (let pageIndex = 0; pageIndex < maxExtraPages && lines.length < safeLimit; pageIndex += 1) {
       serviceRuntime.checkpoint();
       const earliestDate = String(lines[0]?.[0] || "");
       const earliestMs = Date.parse(`${earliestDate}T00:00:00Z`);
@@ -1029,7 +1046,7 @@ async function sinaKline(security, interval = "101", limit = 160) {
     turnover: null
   })), {
     source: "sina",
-    preserveTime: Number(frame) > 0 && Number(frame) < 100,
+    preserveTime: !["101", "102", "103"].includes(String(frame)),
     minimumRows: Math.min(20, Math.max(1, Number(limit) || 1))
   });
   Object.defineProperty(rows, "dataSource", {
@@ -1533,9 +1550,20 @@ function todayInShanghai() {
 }
 
 function finiteOrNull(value) {
-  if (value === null || value === undefined || value === "") return null;
-  const numeric = Number(String(value).replace(/,/g, "").replace(/%$/, ""));
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const cleaned = value.trim().replace(/,/g, "").replace(/%$/, "").trim();
+  if (!cleaned || cleaned === "-" || cleaned === "--") return null;
+  const numeric = Number(cleaned);
   return Number.isFinite(numeric) ? numeric : null;
+}
+
+function finiteOrDefault(...candidates) {
+  for (const candidate of candidates) {
+    const parsed = finiteOrNull(candidate);
+    if (parsed !== null) return parsed;
+  }
+  return 0;
 }
 
 async function strategySignalMapConcurrent(items, concurrency, worker) {
@@ -2127,12 +2155,12 @@ async function executePortfolioBacktest(input = {}, serviceSettings = {}, runtim
   );
   const lotSize = Math.round(clamp(Number(request.lotSize) || 100, 1, 10000));
   const commissionBps = clamp(
-    Number(request.commissionBps ?? settings.commissionBps ?? 7),
+    finiteOrDefault(request.commissionBps, settings.commissionBps, 7),
     0,
     60
   );
   const slippageBps = clamp(
-    Number(request.slippageBps ?? settings.slippageBps ?? 2),
+    finiteOrDefault(request.slippageBps, settings.slippageBps, 2),
     0,
     60
   );
@@ -2719,20 +2747,20 @@ async function executeBacktest(input, serviceSettings = {}, options = {}) {
   const strategyIds = [...new Set([...selectedIds, "riskVeto"])]
     .filter(Boolean);
   const minProjectedNetEdgePercent = clamp(
-    Number(serviceBacktestSettings.minProjectedNetEdgePercent ?? 0.2),
+    finiteOrDefault(serviceBacktestSettings.minProjectedNetEdgePercent, 0.2),
     -5,
     10
   );
   const minExpectancyPoints = clamp(
-    Number(serviceBacktestSettings.minExpectancyPoints ?? 0.2),
+    finiteOrDefault(serviceBacktestSettings.minExpectancyPoints, 0.2),
     -5,
     8
   );
   const minHistorySamples = Number.isFinite(Number(options.minSamples))
     ? Math.max(8, Math.round(Number(options.minSamples)))
     : Math.max(8, Math.round(Number(serviceBacktestSettings.minSamples || 8)));
-  const commissionBps = clamp(Number(serviceBacktestSettings.commissionBps ?? 7), 0, 60);
-  const slippageBps = clamp(Number(serviceBacktestSettings.slippageBps ?? 2), 0, 60);
+  const commissionBps = clamp(finiteOrDefault(serviceBacktestSettings.commissionBps, 7), 0, 60);
+  const slippageBps = clamp(finiteOrDefault(serviceBacktestSettings.slippageBps, 2), 0, 60);
   const expectedCostPercent = (roundTripBps({ ...DEFAULT_COSTS, commissionBps, slippageBps })) / 100;
 
   const [historyResult, benchmarkResult] = await Promise.allSettled([
@@ -2848,6 +2876,7 @@ async function executeBacktest(input, serviceSettings = {}, options = {}) {
       maxDrawdown: -22,
       roundTripCostBps: roundTripBps({ ...DEFAULT_COSTS, commissionBps, slippageBps }),
       outOfSampleRatio: 0.3,
+      maxSingleStockShare: 1,
       signalFrom,
       signalTo,
       customEntryPrice

@@ -462,7 +462,7 @@ const sectorLimitCounts = require("../sector-limit-counts.cjs").createSectorLimi
 });
 
 module.exports = {
-  fuyaoApiKeyProvider,
+  fuyaoApiKeyProvider: (...args) => fuyaoApiKeyProvider(...args),
   fuyao,
   serviceController,
   workerRunner,

@@ -139,6 +139,7 @@ function IndexBoard({ snapshot, state, today, trendByName, tickAt = 0, defaultCo
   const selected = visibleIndices.find(item => item.code === selectedCode) || null;
   const breadthTotal = totals && totals.up !== null && totals.down !== null ? totals.up + totals.down + (totals.flat ?? 0) : 0;
   const lastTime = snapshot.indices
+    .filter(item => !snapshot.tradingDate || !item.date || item.date === snapshot.tradingDate)
     .map(item => item.time)
     .filter(Boolean)
     .sort((a, b) => normalizeIndexTime(a).localeCompare(normalizeIndexTime(b)))

@@ -50,10 +50,12 @@ function safeChmod(targetPath, mode) {
 }
 
 function tightenDbFiles(filePath) {
-  if (process.platform === "win32" || !filePath || filePath === ":memory:") return;
+  if (process.platform === "win32" || !filePath || filePath === ":memory:") return true;
+  let allPresentAndTightened = true;
   for (const suffix of ["", "-wal", "-shm"]) {
-    safeChmod(`${filePath}${suffix}`, 0o600);
+    if (!safeChmod(`${filePath}${suffix}`, 0o600)) allPresentAndTightened = false;
   }
+  return allPresentAndTightened;
 }
 
 function isSqliteCorruptionError(error) {
@@ -232,6 +234,7 @@ function createLocalKvStore({
         stmtRemove: instance.prepare("DELETE FROM kv_store WHERE key = ?"),
         stmtKeys: instance.prepare("SELECT key FROM kv_store ORDER BY key ASC"),
         stmtEntriesAll: instance.prepare("SELECT key, value FROM kv_store ORDER BY key ASC"),
+        stmtEntriesRange: instance.prepare("SELECT key, value FROM kv_store WHERE key >= ? AND key < ? ORDER BY key ASC"),
         stmtStats: instance.prepare(
           `SELECT COUNT(*) AS count, COALESCE(SUM(${byteLenExpr}), 0) AS totalBytes FROM kv_store`
         )
@@ -289,7 +292,7 @@ function createLocalKvStore({
     }
   }
 
-  const { db, stmtGet, stmtGetSize, stmtSet, stmtRemove, stmtKeys, stmtEntriesAll, stmtStats, initialStats } = opened;
+  const { db, stmtGet, stmtGetSize, stmtSet, stmtRemove, stmtKeys, stmtEntriesAll, stmtEntriesRange, stmtStats, initialStats } = opened;
   const readDbStats = () => {
     const row = stmtStats.get() || { count: 0, totalBytes: 0 };
     return {
@@ -355,8 +358,7 @@ function createLocalKvStore({
       }
       cachedStats = { count: nextCount, totalBytes: nextTotalBytes };
       if (!sidecarsTightened) {
-        tightenDbFiles(resolvedPath);
-        sidecarsTightened = true;
+        sidecarsTightened = tightenDbFiles(resolvedPath);
       }
       return true;
     },
@@ -390,8 +392,7 @@ function createLocalKvStore({
         throw error;
       }
       cachedStats = nextStats || readDbStats();
-      tightenDbFiles(resolvedPath);
-      sidecarsTightened = true;
+      sidecarsTightened = tightenDbFiles(resolvedPath);
       return true;
     },
     remove(key) {
@@ -414,8 +415,7 @@ function createLocalKvStore({
         };
       }
       if (!sidecarsTightened) {
-        tightenDbFiles(resolvedPath);
-        sidecarsTightened = true;
+        sidecarsTightened = tightenDbFiles(resolvedPath);
       }
       return removed;
     },
@@ -426,13 +426,19 @@ function createLocalKvStore({
     entries(prefix = "") {
       ensureOpen();
       const wanted = typeof prefix === "string" ? prefix : "";
+      if (!wanted) {
+        return stmtEntriesAll.all().map((row) => [String(row.key), String(row.value)]);
+      }
+      const lastCode = wanted.charCodeAt(wanted.length - 1);
+      if (lastCode < 0xffff) {
+        const upper = `${wanted.slice(0, -1)}${String.fromCharCode(lastCode + 1)}`;
+        return stmtEntriesRange.all(wanted, upper).map((row) => [String(row.key), String(row.value)]);
+      }
       const rows = stmtEntriesAll.all();
       const result = [];
       for (let i = 0; i < rows.length; i += 1) {
         const k = String(rows[i].key);
-        if (!wanted || k.startsWith(wanted)) {
-          result.push([k, String(rows[i].value)]);
-        }
+        if (k.startsWith(wanted)) result.push([k, String(rows[i].value)]);
       }
       return result;
     },

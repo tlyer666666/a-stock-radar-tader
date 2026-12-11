@@ -4,12 +4,102 @@ const { producerContext } = require('./service-context.cjs');
 const { BoundedCache } = require('./bounded-cache.cjs');
 const { createHash } = require('node:crypto');
 
+const IGNORED_SEMANTIC_KEYS = new Set(['requestId', 'signal', 'timeoutMs']);
+
+function updateSemanticHash(hash, input, seen) {
+  if (input === null || input === undefined) {
+    hash.update('N;');
+    return;
+  }
+  const kind = typeof input;
+  if (kind === 'boolean') {
+    hash.update(input ? 'B1;' : 'B0;');
+    return;
+  }
+  if (kind === 'number') {
+    if (!Number.isFinite(input)) {
+      hash.update('N;');
+    } else {
+      hash.update(`D${Object.is(input, -0) ? '0' : String(input)};`);
+    }
+    return;
+  }
+  if (kind === 'bigint') {
+    hash.update(`I${input.toString()};`);
+    return;
+  }
+  if (kind === 'string') {
+    hash.update(`S${input.length}:${input};`);
+    return;
+  }
+  if (kind !== 'object') {
+    hash.update('N;');
+    return;
+  }
+  if (input instanceof Date) {
+    const time = input.getTime();
+    hash.update(Number.isFinite(time) ? `T${input.toISOString()};` : 'N;');
+    return;
+  }
+  if (input instanceof RegExp) {
+    const text = String(input);
+    hash.update(`R${text.length}:${text};`);
+    return;
+  }
+  const visited = seen || new WeakSet();
+  if (visited.has(input)) {
+    throw new TypeError('Converting circular structure to JSON');
+  }
+  visited.add(input);
+  try {
+    if (Array.isArray(input)) {
+      hash.update(`A${input.length}[`);
+      for (let i = 0; i < input.length; i += 1) {
+        const item = input[i];
+        const t = typeof item;
+        if (item === undefined || t === 'function' || t === 'symbol') hash.update('N;');
+        else updateSemanticHash(hash, item, visited);
+      }
+      hash.update(']');
+      return;
+    }
+    if (input instanceof Set) {
+      hash.update(`E${input.size}[`);
+      for (const item of input) updateSemanticHash(hash, item, visited);
+      hash.update(']');
+      return;
+    }
+    if (input instanceof Map) {
+      hash.update(`M${input.size}{`);
+      for (const [k, v] of input) {
+        updateSemanticHash(hash, k, visited);
+        hash.update(':');
+        updateSemanticHash(hash, v, visited);
+      }
+      hash.update('}');
+      return;
+    }
+    const keys = Object.keys(input).sort();
+    hash.update('O{');
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
+      if (IGNORED_SEMANTIC_KEYS.has(key)) continue;
+      const val = input[key];
+      const valType = typeof val;
+      if (val === undefined || valType === 'function' || valType === 'symbol') continue;
+      hash.update(`K${key.length}:${key}=`);
+      updateSemanticHash(hash, val, visited);
+    }
+    hash.update('}');
+  } finally {
+    visited.delete(input);
+  }
+}
+
 function semanticKey(value) {
-  const normalize = input => Array.isArray(input) ? input.map(normalize)
-    : input && typeof input === 'object'
-      ? Object.fromEntries(Object.keys(input).sort().filter(key => !['requestId', 'signal', 'timeoutMs'].includes(key)).map(key => [key, normalize(input[key])]))
-      : input;
-  return createHash('sha256').update(JSON.stringify(normalize(value)) ?? 'null').digest('hex');
+  const hash = createHash('sha256');
+  updateSemanticHash(hash, value, null);
+  return hash.digest('hex');
 }
 function createServiceRuntime({ controller = new AbortController(), jobOptions = {}, cacheJobOptions = {}, now = () => Date.now() } = {}) {
   const jobs = createJobLifecycle(jobOptions);

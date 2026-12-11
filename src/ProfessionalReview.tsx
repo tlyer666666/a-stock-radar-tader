@@ -613,7 +613,7 @@ export function stockReviewFromPayload(
   const convergenceCount = convergenceChecks.filter(Boolean).length;
   const convergenceScore = clamp((convergenceCount / convergenceChecks.length) * 100);
   const preliminaryTrigger = Math.max(0, number(tradePlan.triggerPrice || tradePlan.entryPrice));
-  const preliminaryStop = Math.max(0, number(tradePlan.stopPrice));
+  const preliminaryStop = tradePlan.stopInvalid ? 0 : Math.max(0, number(tradePlan.stopLossPrice ?? tradePlan.stopPrice));
   const preliminaryTarget = Math.max(0, number(tradePlan.takeProfitPrice || tradePlan.targetPrice));
   const preliminaryRiskReward = preliminaryTrigger > preliminaryStop
     ? (preliminaryTarget - preliminaryTrigger) / (preliminaryTrigger - preliminaryStop)
@@ -1886,17 +1886,22 @@ function MarketReview({ data, loading, error, note, journalTarget, onNote, onSav
           <div className="review-index-row head">
             <span>指数</span><span>1日</span><span>3日</span><span>5日</span><span>MA结构</span><span>量能</span><span>评分</span>
           </div>
-          {(data.indices || []).map((item: MarketReviewIndexRow) => (
-            <div className="review-index-row" key={item.code}>
-              <span><b>{item.name}</b><small>{item.date}</small></span>
-              <span className={number(item.returns?.r1) >= 0 ? "review-up" : "review-down"}>{pct(item.returns?.r1)}</span>
-              <span className={number(item.returns?.r3) >= 0 ? "review-up" : "review-down"}>{pct(item.returns?.r3)}</span>
-              <span className={number(item.returns?.r5) >= 0 ? "review-up" : "review-down"}>{pct(item.returns?.r5)}</span>
-              <span><b>{item.trend}</b><small>MA5 {fmt(item.ma5, 0)} / MA20 {fmt(item.ma20, 0)}</small></span>
-              <span>{unit(item.volumeRatio, 2, "x")}</span>
-              <span><strong>{item.score}</strong></span>
-            </div>
-          ))}
+          {(data.indices || []).map((item: MarketReviewIndexRow) => {
+            const r1 = nullableNumber(item.returns?.r1);
+            const r3 = nullableNumber(item.returns?.r3);
+            const r5 = nullableNumber(item.returns?.r5);
+            return (
+              <div className="review-index-row" key={item.code}>
+                <span><b>{item.name}</b><small>{item.date}</small></span>
+                <span className={r1 === null || r1 === 0 ? "" : r1 > 0 ? "review-up" : "review-down"}>{pct(item.returns?.r1)}</span>
+                <span className={r3 === null || r3 === 0 ? "" : r3 > 0 ? "review-up" : "review-down"}>{pct(item.returns?.r3)}</span>
+                <span className={r5 === null || r5 === 0 ? "" : r5 > 0 ? "review-up" : "review-down"}>{pct(item.returns?.r5)}</span>
+                <span><b>{item.trend}</b><small>MA5 {fmt(item.ma5, 0)} / MA20 {fmt(item.ma20, 0)}</small></span>
+                <span>{unit(item.volumeRatio, 2, "x")}</span>
+                <span><strong>{item.score}</strong></span>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -2254,8 +2259,12 @@ function StockReview({
               <p>{data.decision?.stage || "原始详情可查，阶段待重新计算"}</p>
             </div>
             <div className="review-stock-price">
-              <span>最新价</span><b>{fmt(data.quote?.latest, 2)}</b>
-              <em className={number(data.quote?.changePct) >= 0 ? "review-up" : "review-down"}>{pct(data.quote?.changePct)}</em>
+              <span>最新价</span><b>{nullableNumber(data.quote?.latest) !== null && Number(data.quote?.latest) > 0 ? fmt(data.quote?.latest, 2) : "--"}</b>
+              {(() => {
+                const validPx = nullableNumber(data.quote?.latest) !== null && Number(data.quote?.latest) > 0;
+                const chg = validPx ? nullableNumber(data.quote?.changePct) : null;
+                return <em className={chg === null || chg === 0 ? "" : chg > 0 ? "review-up" : "review-down"}>{validPx ? pct(data.quote?.changePct) : "--"}</em>;
+              })()}
             </div>
             <div className="review-horizon"><strong>2–6 周</strong><span>趋势观察</span></div>
           </section>

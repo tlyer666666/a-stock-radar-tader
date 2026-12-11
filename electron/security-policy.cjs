@@ -55,6 +55,7 @@ function isAllowedRendererNavigation(targetUrl, rendererEntryUrl) {
     if (entry.protocol === "file:") {
       return (
         target.protocol === "file:" &&
+        target.search === entry.search &&
         target.host.toLowerCase() === entry.host.toLowerCase() &&
         decodeURIComponent(target.pathname).toLowerCase() ===
           decodeURIComponent(entry.pathname).toLowerCase()

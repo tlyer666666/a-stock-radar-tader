@@ -110,20 +110,30 @@ async function tencentQuote(security, { signal } = {}) {
   const rawAmount = Number(tradeSummary[2]);
   // 成交额优先级保持原样：先看 tradeSummary[2]（元），缺失时才回退 fields[37]（万元 × 10000）。
   const summaryAmount = Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : null;
+  const positivePrice = (raw) => {
+    const parsedValue = optionalNumber(raw);
+    return parsedValue !== null && parsedValue > 0 ? parsedValue : null;
+  };
+  const positiveScaled = (raw, scale) => {
+    const parsedValue = scaledNumber(raw, scale);
+    return parsedValue !== null && parsedValue > 0 ? parsedValue : null;
+  };
+  const stateTag = String(fields[40] || "").trim().toUpperCase();
+  const isSuspended = stateTag === "S" || stateTag === "D" || stateTag === "U";
   const parsed = {
-    preClose: optionalNumber(fields[4]),
-    open: optionalNumber(fields[5]),
-    high: optionalNumber(fields[33]),
-    low: optionalNumber(fields[34]),
+    preClose: positivePrice(fields[4]),
+    open: positivePrice(fields[5]),
+    high: positivePrice(fields[33]),
+    low: positivePrice(fields[34]),
     volume: optionalNumber(fields[36]),
     amount: summaryAmount !== null ? summaryAmount : scaledNumber(fields[37], 10000),
     turnover: optionalNumber(fields[38]),
     volumeRatio: optionalNumber(fields[49]),
     amplitude: optionalNumber(fields[43]),
-    floatMarketCap: scaledNumber(fields[44], 1e8),
-    totalMarketCap: scaledNumber(fields[45], 1e8),
-    limitUp: optionalNumber(fields[47]),
-    limitDown: optionalNumber(fields[48]),
+    floatMarketCap: positiveScaled(fields[44], 1e8),
+    totalMarketCap: positiveScaled(fields[45], 1e8),
+    limitUp: positivePrice(fields[47]),
+    limitDown: positivePrice(fields[48]),
     change: optionalNumber(fields[31]),
     changePct: optionalNumber(fields[32])
   };
@@ -142,6 +152,7 @@ async function tencentQuote(security, { signal } = {}) {
     enabled: true,
     ok: true,
     realtime: true,
+    ...(isSuspended ? { suspended: true, tradeStatus: "suspended" } : {}),
     securityName: String(fields[1] || security.name || security.code),
     securityCode: String(fields[2] || security.code),
     pricePrecision,
@@ -318,10 +329,33 @@ function median(values) {
     : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+function extractConsensusQuoteDate(source) {
+  const raw = String(source?.updatedAt || source?.quoteAt || "").trim();
+  const match = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : "";
+}
+
 function buildQuoteConsensus(sources = []) {
-  const live = sources.filter(
-    (source) => source.ok && source.realtime && Number.isFinite(Number(source.latest))
+  const rawLive = sources.filter(
+    (source) =>
+      source &&
+      source.ok &&
+      source.realtime &&
+      !source.suspended &&
+      source.latest !== null &&
+      source.latest !== "" &&
+      typeof source.latest !== "boolean" &&
+      Number.isFinite(Number(source.latest)) &&
+      Number(source.latest) > 0
   );
+  const dated = rawLive.map(extractConsensusQuoteDate).filter(Boolean).sort();
+  const newestDate = dated.at(-1) || "";
+  const live = newestDate
+    ? rawLive.filter((source) => {
+        const d = extractConsensusQuoteDate(source);
+        return !d || d === newestDate;
+      })
+    : rawLive;
   const prices = live.map((source) => Number(source.latest));
   const consensusPrice = median(prices);
   const spreadPct =

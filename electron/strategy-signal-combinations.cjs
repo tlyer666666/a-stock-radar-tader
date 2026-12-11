@@ -113,9 +113,12 @@ function prepareCombinationTimeline(history, code, name, benchmark = [], options
   const output = new Array(history.length);
   for (let index = 0; index <= endLimit; index += 1) {
     const row = history[index];
+    const rOpen = row.open, rHigh = row.high, rLow = row.low, rClose = row.close;
+    const maxOc = rOpen > rClose ? rOpen : rClose;
+    const minOc = rOpen < rClose ? rOpen : rClose;
     if (!iso(row.date) || (index && row.date <= history[index - 1].date) ||
-        ![row.open, row.high, row.low, row.close].every(value => finite(value) && value > 0) ||
-        row.high < Math.max(row.open, row.close) || row.low > Math.min(row.open, row.close)) invalidPricePrefix++;
+        !(finite(rOpen) && rOpen > 0 && finite(rHigh) && rHigh > 0 && finite(rLow) && rLow > 0 && finite(rClose) && rClose > 0) ||
+        rHigh < maxOc || rLow > minOc) invalidPricePrefix++;
     const prevCalendarEnd = calendarEnd;
     while (calendar[calendarEnd + 1] <= row.date) calendarEnd++;
     if (calendar[calendarEnd] === row.date) {
@@ -137,9 +140,12 @@ function prepareCombinationTimeline(history, code, name, benchmark = [], options
     const limit = latest && index - latest.index < common.recentLimitSessions ? latest.event : null;
     const relativeLimit = latest && index - latest.index <= selectionRules.relativeDefinition.parameters.recentLimitMaxAge ? latest.event : null;
     const eligible = Boolean(boardRate(code, row.date)) && nonStName && (index - lastStIndex >= common.recentLimitSessions);
-    const trend = [row.close, ma[common.maTrend][index], ma[common.maLong][index], ma[common.maTrend][index - common.maFast]].every(finite) &&
-      row.close > ma[common.maTrend][index] && ma[common.maTrend][index] > ma[common.maLong][index] &&
-      ma[common.maTrend][index] > ma[common.maTrend][index - common.maFast] && row.close / ma[common.maTrend][index] <= 1 + common.maxMa20ExtensionPercent / 100;
+    const maTrendNow = ma[common.maTrend][index];
+    const maLongNow = ma[common.maLong][index];
+    const maTrendPrev = ma[common.maTrend][index - common.maFast];
+    const trend = finite(rClose) && finite(maTrendNow) && finite(maLongNow) && finite(maTrendPrev) &&
+      rClose > maTrendNow && maTrendNow > maLongNow &&
+      maTrendNow > maTrendPrev && rClose / maTrendNow <= 1 + common.maxMa20ExtensionPercent / 100;
     const widths = boll.width.slice(Math.max(0, index - b.widthLookback), index);
     const widthMedian = widths.length === b.widthLookback && widths.every(finite) ? median(widths) : null;
     let closeHigh = -Infinity;

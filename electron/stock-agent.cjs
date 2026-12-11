@@ -391,6 +391,10 @@ function compactToolPayloadMessage(content) {
     if (Array.isArray(copy.toolResults)) {
       copy.toolResults = shrinkList(copy.toolResults);
       changed = true;
+      const partialCompacted = JSON.stringify(copy);
+      if (partialCompacted.length <= 2400 && partialCompacted.length < raw.length) {
+        return partialCompacted;
+      }
     }
     if (Array.isArray(copy.initialData)) {
       copy.initialData = shrinkList(copy.initialData);
@@ -775,7 +779,7 @@ function isAgentStore(value) {
 function createStockAgentService({ clientFor, resolveProfile, listProfiles = () => ({ profiles: [], activeId: "" }), tools, store = null,
   // AI 建议池：recordDecision 把个股/ETF 的结构化计划入库并返回建议摘要；adviceReview 读取这只股票以前的建议与事后结果。
   recordDecision = null, adviceReview = null, multiPass = false,
-  clock = () => defaultClock(), now = () => Date.now(), id = () => randomUUID(), onEvent = () => {} }) {
+  now = () => Date.now(), clock = () => defaultClock(now()), id = () => randomUUID(), onEvent = () => {} }) {
   const shutdownController = new AbortController();
   const runs = new Map();
   const turns = new Set();
@@ -930,6 +934,7 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
     const streamPump = (() => {
       let pendingRaw = "";
       let pendingMode = "json";
+      let lastEmittedText = "";
       let timer = null;
       let closed = false;
       const flush = () => {
@@ -943,7 +948,8 @@ function createStockAgentService({ clientFor, resolveProfile, listProfiles = () 
           : mode === "reasoning"
             ? clip(`思考推理中：${oneLine(raw.slice(-260), 220)}`, 260)
             : extractStreamPreview(raw);
-        if (!text) return;
+        if (!text || text === lastEmittedText) return;
+        lastEmittedText = text;
         run.streamText = text;
         emitEvent({ channel: "agent", runId: run.id, conversationId: thread.id, phase: "token", text });
       };

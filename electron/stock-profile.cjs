@@ -139,7 +139,11 @@ function buildChipProfile(bars) {
     let pv = 0, vSum = 0;
     for (const row of slice) {
       const typical = (row.high + row.low + row.close) / 3;
-      const weight = row.amount && row.amount > 0 ? row.amount : row.volume && row.volume > 0 ? row.volume * typical : 1;
+      const weight = row.volume && row.volume > 0
+        ? row.volume
+        : row.amount && row.amount > 0
+          ? row.amount / Math.max(typical, 0.01)
+          : 1;
       pv += typical * weight;
       vSum += weight;
     }
@@ -305,6 +309,12 @@ function summarizeFundamentals(raw, latestPrice = null, announcements = []) {
   const profYoy = finite(latest.netProfitYoyPct);
   const prevProfYoy = finite(prev?.netProfitYoyPct);
   const roePct = finite(latest.roePct);
+  const periodStr = String(latest.period || "");
+  const roeAnnualFactor = periodStr.endsWith("-03-31") ? 4
+    : periodStr.endsWith("-06-30") ? 2
+      : periodStr.endsWith("-09-30") ? (4 / 3)
+        : 1;
+  const annualizedRoePct = roePct !== null ? roePct * roeAnnualFactor : null;
   const grossMarginPct = finite(latest.grossMarginPct);
   const prevMargin = finite(prev?.grossMarginPct);
   const eps = finite(latest.eps);
@@ -340,8 +350,8 @@ function summarizeFundamentals(raw, latestPrice = null, announcements = []) {
   let qualityGrade = "中";
   if (riskNotices.length > 0 || redFlags.length >= 2 || (ttmEps !== null && ttmEps <= 0 && (profYoy ?? 0) <= -30)) qualityGrade = "风险";
   else if (redFlags.length === 1) qualityGrade = "弱";
-  else if ((roePct ?? 0) >= 12 && (profYoy ?? 0) >= 15 && (revYoy ?? 0) >= 10 && (cashflowRatio === null || cashflowRatio >= 0.6)) qualityGrade = "优";
-  else if ((roePct ?? 0) >= 6 && (profYoy ?? -99) >= 0) qualityGrade = "良";
+  else if ((annualizedRoePct ?? 0) >= 12 && (profYoy ?? 0) >= 15 && (revYoy ?? 0) >= 10 && (cashflowRatio === null || cashflowRatio >= 0.6)) qualityGrade = "优";
+  else if ((annualizedRoePct ?? 0) >= 6 && (profYoy ?? -99) >= 0) qualityGrade = "良";
 
   return {
     period: latest.period,

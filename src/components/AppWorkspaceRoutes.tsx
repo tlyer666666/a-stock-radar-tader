@@ -19,7 +19,9 @@ import type { CopilotAlertItem, resolveMarketSessionPhase } from "../copilotBrie
 import type { WorkspaceView as View } from "../workspaceView";
 import type { ExecutionDecisionLog, PaperSimulationState } from "../features/paper-simulation/paperSimulationTypes";
 import type { PaperClosedPosition } from "../domain/paperSimulationTypes";
-import { inferSecid } from "../domain/securityIdentifiers";
+import { inferSecid, inferSecurityMeta } from "../domain/securityIdentifiers";
+import { detectT0 } from "../domain/etfTradingRule";
+import { shanghaiDateTag } from "../dateUtils";
 import { clampHoldingCostPrice } from "../features/collections/holdingsLedger";
 import type { useWorkspaceCollections } from "../features/collections/useWorkspaceCollections";
 import type { usePaperTrading } from "../features/paper-simulation/usePaperTrading";
@@ -129,15 +131,15 @@ function KeepAlivePortfolioBacktest({
   onOpenSingle: () => void;
   onOpenSecurity: (security: Security) => void;
 }) {
-  const frozenPropsRef = useRef({ backLabel, initialStrategyContext });
+  const frozenPropsRef = useRef({ backLabel, initialStrategyContext, initialSecurities });
   if (active) {
-    frozenPropsRef.current = { backLabel, initialStrategyContext };
+    frozenPropsRef.current = { backLabel, initialStrategyContext, initialSecurities };
   }
   return (
     <PortfolioBacktestView
       active={active}
       initialStrategyContext={frozenPropsRef.current.initialStrategyContext}
-      initialSecurities={initialSecurities}
+      initialSecurities={frozenPropsRef.current.initialSecurities}
       onBack={onBack}
       backLabel={frozenPropsRef.current.backLabel}
       onOpenSingle={onOpenSingle}
@@ -497,7 +499,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
                 // 涨停池里的「监控」只加入自选，已在自选的不会被取消。
                 void addFavoriteSecurity(stock);
               }}
-              isFavorite={(code: string) => favoriteItems.some((item) => item.code === code)}
+              isFavorite={(code: string) => favoriteCodes.has(code)}
               holdings={holdings}
               settings={settings}
               analysisTarget={analysisTarget}
@@ -541,7 +543,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               onToggleFavorite={handleToggleFavoriteSecurity}
               onOpenMonitor={onOpenMonitor}
               onShowToast={showToast}
-              isFavorite={(code) => favoriteItems.some((item) => item.code === code)}
+              isFavorite={(code) => favoriteCodes.has(code)}
             />
           </Suspense>
         </WorkspaceErrorBoundary>
@@ -817,30 +819,52 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
                 const safeShares = Math.max(1, Math.round(shares));
                 return saveHoldings(items => {
                   const nowIso = new Date().toISOString();
+                  const todayTag = shanghaiDateTag(nowIso);
+                  const meta = inferSecurityMeta(code);
+                  const explicitSellable = typeof remainingSellable === "number" && Number.isFinite(remainingSellable)
+                    ? Math.max(0, Math.min(Math.floor(remainingSellable), safeShares))
+                    : undefined;
                   if (items.some(item => item.code === code)) {
-                    return items.map(item =>
-                      item.code === code
-                        ? {
-                            ...item,
-                            shares: safeShares,
-                            ...(typeof remainingSellable === "number" && Number.isFinite(remainingSellable)
-                              ? { sellableShares: Math.max(0, Math.min(Math.floor(remainingSellable), safeShares)) }
-                              : typeof item.sellableShares === "number" && Number.isFinite(item.sellableShares)
-                                ? { sellableShares: Math.max(0, Math.min(Math.floor(item.sellableShares), safeShares)) }
-                                : {}),
-                            costPrice: clampedCost,
-                            updatedAt: nowIso
-                          }
-                        : item
-                    );
+                    return items.map(item => {
+                      if (item.code !== code) return item;
+                      const nextSellable = explicitSellable !== undefined
+                        ? explicitSellable
+                        : typeof item.sellableShares === "number" && Number.isFinite(item.sellableShares)
+                          ? Math.max(0, Math.min(Math.floor(item.sellableShares), safeShares))
+                          : undefined;
+                      const nextSellableAsOf = explicitSellable !== undefined
+                        ? todayTag
+                        : item.sellableAsOf;
+                      return {
+                        ...meta,
+                        ...item,
+                        shares: safeShares,
+                        ...(nextSellable !== undefined
+                          ? {
+                              sellableShares: nextSellable,
+                              ...(nextSellableAsOf ? { sellableAsOf: nextSellableAsOf } : {})
+                            }
+                          : {}),
+                        costPrice: clampedCost,
+                        updatedAt: nowIso
+                      };
+                    });
                   }
+                  const initialSellable = explicitSellable !== undefined
+                    ? explicitSellable
+                    : (meta.assetType === "convertibleBond" || detectT0(code, String(name || "")))
+                      ? safeShares
+                      : 0;
                   return [
                     ...items,
                     {
+                      ...meta,
                       code,
                       name: String(name || code),
-                      secid: inferSecid(code),
+                      secid: meta.secid || inferSecid(code),
                       shares: safeShares,
+                      sellableShares: initialSellable,
+                      sellableAsOf: todayTag,
                       costPrice: clampedCost,
                       note: "做T助手同步",
                       createdAt: nowIso,

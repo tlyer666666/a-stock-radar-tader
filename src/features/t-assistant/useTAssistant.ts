@@ -262,6 +262,21 @@ export function useTAssistant({ live, holdings, onAlert, privacyMask = false }: 
     };
   }, [live, codes, loadAll, store.voice]);
 
+  const priorStatsByCode = useMemo(() => {
+    const byCode: Record<string, Record<string, { rounds: number; wins: number }>> = {};
+    for (const item of store.items) {
+      const perDay: Record<string, { rounds: number; wins: number }> = {};
+      for (const [dayKey, dayMap] of Object.entries(store.trades || {})) {
+        const list = dayMap?.[item.code];
+        if (!Array.isArray(list) || !list.length) continue;
+        const settled = settleTrades(list, item.config, item.code).stats;
+        perDay[dayKey] = { rounds: settled.rounds, wins: settled.wins ?? 0 };
+      }
+      byCode[item.code] = perDay;
+    }
+    return byCode;
+  }, [store.items, store.trades]);
+
   const runtimes = useMemo(() => {
     const result: Record<string, TRuntime> = {};
     const now = new Date();
@@ -271,13 +286,11 @@ export function useTAssistant({ live, holdings, onAlert, privacyMask = false }: 
       const trades = share ? store.trades[share.date]?.[item.code] || [] : [];
       let priorRounds = 0;
       let priorWins = 0;
-      for (const [dayKey, dayMap] of Object.entries(store.trades || {})) {
+      const perDay = priorStatsByCode[item.code] || {};
+      for (const [dayKey, dayStat] of Object.entries(perDay)) {
         if (share && dayKey === share.date) continue;
-        const list = dayMap?.[item.code];
-        if (!Array.isArray(list) || !list.length) continue;
-        const settled = settleTrades(list, item.config, item.code).stats;
-        priorRounds += settled.rounds;
-        priorWins += settled.wins ?? 0;
+        priorRounds += dayStat.rounds;
+        priorWins += dayStat.wins;
       }
       const context = { code: item.code, name: item.name };
       const prior = share ? previousOpenT(store, item.code, share.date) : null;
@@ -303,7 +316,7 @@ export function useTAssistant({ live, holdings, onAlert, privacyMask = false }: 
       };
     }
     return result;
-  }, [store, shares, volatilities, clockTick, live]);
+  }, [store, shares, volatilities, clockTick, live, priorStatsByCode]);
 
   // 新信号提醒：只在交易时段、只提醒最新一分钟的信号。
   useEffect(() => {
@@ -398,6 +411,7 @@ export function useTAssistant({ live, holdings, onAlert, privacyMask = false }: 
     queuedManual.current.delete(code);
     delete alerted.current[code];
     delete volatilitiesRef.current[code];
+    delete volatilityRetryRef.current[code];
     const nextShares = { ...sharesRef.current };
     delete nextShares[code];
     sharesRef.current = nextShares;

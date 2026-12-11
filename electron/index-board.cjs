@@ -220,16 +220,22 @@ function createIndexBoard({ fetchJson, fetchText = null, fetchBreadth = null, no
     }
   }
 
+  let cacheGeneration = 0;
+
   async function quotes(forceRefresh, signal) {
     signal?.throwIfAborted?.();
     if (!forceRefresh && quoteCache && quoteCache.expiresAt > now()) return quoteCache.value;
-    if (!quotePending) {
+    if (forceRefresh || !quotePending) {
+      const reqGen = forceRefresh ? ++cacheGeneration : cacheGeneration;
       const skipEastmoney = !forceRefresh && eastmoneyDownUntil > now();
       // 共用的这一次请求不带任何调用方的取消信号：否则第一个调用方取消，会连累后面搭车的调用方。
-      quotePending = fetchQuotes(undefined, { skipEastmoney }).then(value => {
-        if (value.some(item => item.latest !== null)) quoteCache = { value, expiresAt: now() + QUOTE_CACHE_MS };
+      const flight = fetchQuotes(undefined, { skipEastmoney }).then(value => {
+        if (reqGen === cacheGeneration && value.some(item => item.latest !== null)) {
+          quoteCache = { value, expiresAt: now() + QUOTE_CACHE_MS };
+        }
         return value;
-      }).finally(() => { quotePending = null; });
+      }).finally(() => { if (quotePending === flight) quotePending = null; });
+      quotePending = flight;
     }
     return waitWithSignal(quotePending, signal);
   }
@@ -241,6 +247,7 @@ function createIndexBoard({ fetchJson, fetchText = null, fetchBreadth = null, no
     if (!forceRefresh && trendDownUntil > now()) return hit?.value || null;
     let pending = !forceRefresh ? hit?.pending : null;
     if (!pending) {
+      const reqGen = cacheGeneration;
       const url = `${TRENDS_URL}?secid=${meta.secid}&fields1=f1,f2,f8&fields2=f51,f53&iscr=0&ndays=1`;
       // 分时请求同样不绑定单个调用方的取消信号，避免首个调用方取消导致并发调用方分时退化为 null。
       pending = fetchJson(url, { headers: { Referer: "https://quote.eastmoney.com/" } }, 4500)
@@ -248,7 +255,9 @@ function createIndexBoard({ fetchJson, fetchText = null, fetchBreadth = null, no
         .then(value => {
           trendFailures = 0;
           trendDownUntil = 0;
-          trendCache.set(meta.secid, { value, expiresAt: now() + TREND_CACHE_MS });
+          if (reqGen === cacheGeneration) {
+            trendCache.set(meta.secid, { value, expiresAt: now() + TREND_CACHE_MS });
+          }
           return value;
         })
         .catch(() => {
@@ -290,7 +299,13 @@ function createIndexBoard({ fetchJson, fetchText = null, fetchBreadth = null, no
     if ((!totals || (totals.up === null && totals.down === null)) && typeof fetchBreadth === "function") {
       const breadth = await fetchBreadth({ signal }).catch(() => { signal?.throwIfAborted?.(); return null; });
       if (breadth && num(breadth.up) !== null && num(breadth.down) !== null) {
-        totals = { amount: totals?.amount ?? null, up: num(breadth.up), down: num(breadth.down), flat: num(breadth.flat) };
+        totals = {
+          amount: totals?.amount ?? null,
+          up: num(breadth.up),
+          down: num(breadth.down),
+          flat: num(breadth.flat),
+          scope: breadth.scope || totals?.scope || "沪深两市（不含北交所）"
+        };
       }
     }
     return {
@@ -349,6 +364,7 @@ function createIndexBoard({ fetchJson, fetchText = null, fetchBreadth = null, no
     load,
     pollRaw,
     clearCache: () => {
+      cacheGeneration += 1;
       quoteCache = null;
       quotePending = null;
       eastmoneyDownUntil = 0;

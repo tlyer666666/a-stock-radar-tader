@@ -19,7 +19,14 @@ export const AI_INSTRUCTION_EXAMPLES = {
 
 type Editing = { id: string | null; name: string; baseUrl: string; model: string; apiKey: string; hasKey: boolean };
 const blank = (): Editing => ({ id: null, name: "", baseUrl: "", model: "", apiKey: "", hasKey: false });
-const cleanError = (error: unknown) => (userErrorText(error)).replace(/^Error invoking remote method '[^']+': (?:[A-Za-z]*Error: )?/, "");
+const cleanError = (error: unknown) => userErrorText(error);
+const emitAiConfigChanged = () => {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    try {
+      window.dispatchEvent(new CustomEvent("a-stock-radar:ai-config-changed"));
+    } catch { /* ignore synthetic test environments */ }
+  }
+};
 
 /**
  * 设置 → AI 助手：多套模型配置（名称/地址/模型/Key，可随时切换）+ 自定义 AI 要求（打分偏好、总结格式）。
@@ -31,6 +38,7 @@ export function AiSettingsCard({ hidden, draft, setDraft, onSave, saving, saveEr
   const api = typeof window === "undefined" ? undefined : window.stockApi?.ai;
   const [list, setList] = useState<AiProfileList | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const profileRevision = useRef(0);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -61,6 +69,7 @@ export function AiSettingsCard({ hidden, draft, setDraft, onSave, saving, saveEr
   const acceptProfiles = (value: AiProfileList) => {
     profileRevision.current += 1; // An acknowledged mutation outranks an earlier list read.
     setList(value);
+    emitAiConfigChanged();
   };
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
@@ -100,8 +109,15 @@ export function AiSettingsCard({ hidden, draft, setDraft, onSave, saving, saveEr
             <small>{profile.model} · {profile.baseUrl}{profile.hasKey ? "" : " · 未填 Key"}</small></div>
           <span>
             {!active && <button type="button" className="secondary-btn" disabled={busy} onClick={() => act(async () => { acceptProfiles(await api.activateProfile(profile.id)); setMessage({ ok: true, text: `已切换到「${profile.name}」。` }); })}>设为使用</button>}
-            <button type="button" className="secondary-btn" disabled={busy} onClick={() => startEdit(profile)} aria-label={`编辑 ${profile.name}`}><Pencil size={14} />编辑</button>
-            <button type="button" className="secondary-btn danger-btn" disabled={busy} onClick={() => act(async () => { acceptProfiles(await api.deleteProfile(profile.id)); if (editing?.id === profile.id) setEditing(null); })} aria-label={`删除 ${profile.name}`}><Trash2 size={14} /></button>
+            <button type="button" className="secondary-btn" disabled={busy} onClick={() => { setConfirmDeleteId(null); startEdit(profile); }} aria-label={`编辑 ${profile.name}`}><Pencil size={14} />编辑</button>
+            {confirmDeleteId === profile.id ? (
+              <>
+                <button type="button" className="secondary-btn danger-btn" disabled={busy} onClick={() => { setConfirmDeleteId(null); void act(async () => { acceptProfiles(await api.deleteProfile(profile.id)); if (editing?.id === profile.id) setEditing(null); }); }}>确认删除</button>
+                <button type="button" className="secondary-btn" disabled={busy} onClick={() => setConfirmDeleteId(null)}>取消</button>
+              </>
+            ) : (
+              <button type="button" className="secondary-btn danger-btn" disabled={busy} onClick={() => setConfirmDeleteId(profile.id)} aria-label={`删除 ${profile.name}`}><Trash2 size={14} /></button>
+            )}
           </span>
         </li>;
       })}</ul>
@@ -168,7 +184,7 @@ function AiFrameworkSettings() {
   const save = async (input: { active?: AiFrameworkInfo["id"]; custom?: AiCustomFramework }, text: string) => {
     if (busy || !api.saveFramework) return;
     setBusy(true); setMessage(null);
-    try { const next = await api.saveFramework(input); setCatalog(next); setDraft(structuredClone(next.custom)); setMessage({ ok: true, text }); }
+    try { const next = await api.saveFramework(input); setCatalog(next); setDraft(structuredClone(next.custom)); setMessage({ ok: true, text }); emitAiConfigChanged(); }
     catch (error) { setMessage({ ok: false, text: cleanError(error) }); }
     finally { setBusy(false); }
   };

@@ -34,13 +34,14 @@ function createTrendExecutionChecker({ fetchQuote, now = () => new Date(), calen
     const upperLimit=finitePositive(quote?.limitUp ?? quote?.upperLimit)?(quote.limitUp ?? quote.upperLimit):null;
     const lowerLimit=finitePositive(quote?.limitDown ?? quote?.lowerLimit)?(quote.limitDown ?? quote.lowerLimit):null;
     const reasons=[];
+    const freshQuote=Number.isFinite(quoteEpoch)&&age>=0&&age<=60000&&priceDate===window.executionDate;
     if(String(quote?.code||'')!==code || (quote?.secid && quote.secid!==secid))reasons.push('返回行情证券身份与请求不一致');
-    if(!Number.isFinite(quoteEpoch)||age<0||age>60000||priceDate!==window.executionDate)reasons.push('缺少当日60秒内的源端报价时间，不能用请求时间代替');
+    if(!freshQuote)reasons.push('缺少当日60秒内的源端报价时间，不能用请求时间代替');
     if(latest===null||upperLimit===null||lowerLimit===null||lowerLimit>=upperLimit||(latest!==null&&upperLimit!==null&&latest>upperLimit+.005)||(latest!==null&&lowerLimit!==null&&latest<lowerLimit-.005))reasons.push('实际价格或源端涨跌停价缺失/冲突');
     if(suspended===null)reasons.push('行情源未明确提供当前停牌状态，需接入可确认交易状态的数据');
     let state=reasons.length?'unknown':'ready';
     if(suspended===true || isRiskSecurityName(String(quote?.name||security.name||''))) {state='blocked';reasons.push('当前停牌或风险警示/退市状态不满足开仓条件');}
-    if(latest!==null&&upperLimit!==null&&latest>=upperLimit-.005){state='blocked';reasons.push('当前报价处于涨停价格，不据此假设能够成交');}
+    if(freshQuote&&latest!==null&&upperLimit!==null&&latest>=upperLimit-.005){state='blocked';reasons.push('当前报价处于涨停价格，不据此假设能够成交');}
     if(!reasons.length)reasons.push('报价、源端限价与交易状态检查通过；仍须核对账户权限、公告及公司行为');
     const validUntil=Number.isFinite(quoteEpoch)?new Date(Math.min(quoteEpoch+60000,Date.parse(window.validUntil))).toISOString():null;
     return {...base,checkedAt:checked.toISOString(),state,reasons,latest,upperLimit,lowerLimit,suspended,priceDate,source:String(quote?.source||'未标明行情来源'),validUntil,

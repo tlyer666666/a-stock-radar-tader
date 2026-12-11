@@ -612,6 +612,11 @@ async function fetchPublicFeed(settings) {
   return { items: [...thsReports, ...announcements, ...clsTelegraphs, ...fast], status };
 }
 
+function itemStockCodesSignature(item) {
+  if (!Array.isArray(item?.relatedStocks) || !item.relatedStocks.length) return "";
+  return [...new Set(item.relatedStocks.map(stock => String(stock?.code || "")).filter(Boolean))].sort().join(",");
+}
+
 function dedupeItems(items) {
   const seenIds = new Set();
   const titleWindow = new Map();
@@ -619,8 +624,15 @@ function dedupeItems(items) {
   for (const item of items.map(item => ({ ...item })).sort((a, b) => (parseTimeMs(b.publishedAt) ?? -Infinity) - (parseTimeMs(a.publishedAt) ?? -Infinity))) {
     if (seenIds.has(item.id)) continue;
     seenIds.add(item.id);
-    const titleKey = normalizeTitle(item.title);
-    const prior = titleWindow.get(titleKey);
+    const baseTitleKey = normalizeTitle(item.title);
+    const stockSig = itemStockCodesSignature(item);
+    // 个股专属公告（如不同公司同日发布「第三季度报告」「股东增持计划公告」）不可跨代码合并吞掉。
+    const titleKey = (item.category === "announcement" && stockSig) ? `${baseTitleKey}::${stockSig}` : baseTitleKey;
+    let prior = titleWindow.get(titleKey);
+    if (prior && stockSig) {
+      const priorSig = itemStockCodesSignature(prior);
+      if (priorSig && priorSig !== stockSig) prior = undefined;
+    }
     const priorMs = prior ? parseTimeMs(prior.publishedAt) : null;
     const itemMs = parseTimeMs(item.publishedAt);
     const withinWindow = prior && (

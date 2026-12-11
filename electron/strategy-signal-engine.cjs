@@ -2406,16 +2406,21 @@ function buildStabilityAudit(samples, options) {
   const worstBucketDrawdown = buckets.length
     ? Math.min(...buckets.map((bucket) => Number(bucket.maxDrawdown)))
     : null;
+  const maxAllowedShare = Number.isFinite(Number(options?.maxSingleStockShare))
+    ? Math.max(0.05, Math.min(1, Number(options.maxSingleStockShare)))
+    : 0.35;
   const accepted =
     positiveBucketRate >= 2 / 3 &&
     Number(worstBucketDrawdown) >= options.maxDrawdown &&
-    maxCodeShare <= 0.35;
+    maxCodeShare <= maxAllowedShare;
   const reasons = [];
   if (positiveBucketRate < 2 / 3) reasons.push("少于三分之二时间分段取得正收益");
   if (Number(worstBucketDrawdown) < options.maxDrawdown) {
     reasons.push(`分段最差回撤低于 ${options.maxDrawdown}% 底线`);
   }
-  if (maxCodeShare > 0.35) reasons.push("单只股票样本占比超过35%");
+  if (maxCodeShare > maxAllowedShare) {
+    reasons.push(`单只股票样本占比超过${Math.round(maxAllowedShare * 100)}%`);
+  }
   return {
     available: true,
     accepted,
@@ -3434,6 +3439,11 @@ function resolvedOptions(raw = {}) {
       0.15,
       0.5
     ),
+    maxSingleStockShare: clamp(
+      numberOrNull(raw.maxSingleStockShare, 0.35),
+      0.05,
+      1
+    ),
     walkForwardFolds: Math.round(
       clamp(
         numberOrNull(raw.walkForwardFolds, DEFAULT_OPTIONS.walkForwardFolds),
@@ -4152,6 +4162,31 @@ function buildStrategySignalReport(
     }
   }
 
+  const preparedCurrentStocks = [];
+  for (const { candidate, identity } of candidateByCode.values()) {
+    if (isRiskSecurityName(identity.name)) continue;
+    if (requestedCurrentCodes && !requestedCurrentCodes.has(identity.code)) continue;
+    const history =
+      replayHistories.get(identity.code) ||
+      normalizeHistory(historyForCode(historiesByCode, identity.code));
+    if (history.length < options.minCurrentHistoryBars) continue;
+    const baseFeature = replayHistories.has(identity.code)
+      ? latestFeatureByCode.get(identity.code) || null
+      : history.length
+        ? featureSnapshot(history, history.length - 1, identity.code, identity.name)
+        : null;
+    if (!baseFeature) continue;
+    const feature = enhanceCurrentFeature(
+      baseFeature,
+      candidate,
+      identity.code,
+      identity.name
+    );
+    if (feature.riskVeto === false) continue;
+    const isFlaggedSt = [candidate?.isST, candidate?.st, candidate?.security?.isST, candidate?.quote?.isST].some((value) => value === true);
+    preparedCurrentStocks.push({ candidate, identity, feature, historyLength: history.length, isFlaggedSt });
+  }
+
   const strategies = ALL_STRATEGY_DEFINITIONS.map((definition) => {
     const accumulator = replayByStrategyId.get(definition.id);
     const allSamples = accumulator.allSamples;
@@ -4171,30 +4206,13 @@ function buildStrategySignalReport(
       validationVersion: "robust-v2"
     };
     const stocks = [];
-    for (const { candidate, identity } of candidateByCode.values()) {
-      const requiresTechnicalEligibility = Boolean(definition.technicalId) || definition.id === "relative_strength_pullback";
-      if (requiresTechnicalEligibility && [candidate?.isST, candidate?.st, candidate?.security?.isST, candidate?.quote?.isST].some(value => value === true)) continue;
-      if (isRiskSecurityName(identity.name)) continue;
-      if (requestedCurrentCodes && !requestedCurrentCodes.has(identity.code)) continue;
-      const history =
-        replayHistories.get(identity.code) ||
-        normalizeHistory(historyForCode(historiesByCode, identity.code));
-      if (history.length < options.minCurrentHistoryBars) continue;
-      const baseFeature = replayHistories.has(identity.code)
-        ? latestFeatureByCode.get(identity.code) || null
-        : history.length
-          ? featureSnapshot(history, history.length - 1, identity.code, identity.name)
-          : null;
-      if (!baseFeature) continue;
-      const feature = enhanceCurrentFeature(
-        baseFeature,
-        candidate,
-        identity.code,
-        identity.name
-      );
-      if (!definition.matches(feature) || feature.riskVeto === false) continue;
+    const requiresTechnicalEligibility = Boolean(definition.technicalId) || definition.id === "relative_strength_pullback";
+    for (let sIdx = 0; sIdx < preparedCurrentStocks.length; sIdx += 1) {
+      const entry = preparedCurrentStocks[sIdx];
+      if (requiresTechnicalEligibility && entry.isFlaggedSt) continue;
+      if (!definition.matches(entry.feature)) continue;
       stocks.push(
-        stockSignal(definition, candidate, identity, feature, history.length)
+        stockSignal(definition, entry.candidate, entry.identity, entry.feature, entry.historyLength)
       );
     }
     stocks.sort(
@@ -4345,7 +4363,7 @@ function buildSelectedStrategyReplay(
   if (!code) throw new Error("缺少可回放的股票代码");
   const context = preparedContext || stockReplayContext(security, rawHistory, benchmarkReplayContext(rawBenchmarkHistory));
   const { history, benchmark, benchmarkByDate, nextMarketDateByDate, regimeState, featureTimeline } = context;
-  const options = resolvedOptions(rawOptions);
+  const options = resolvedOptions({ maxSingleStockShare: 1, ...rawOptions });
   const minimumVotes = Math.round(
     clamp(
       numberOrNull(rawOptions.minimumVotes, definitions.length > 1 ? 2 : 1),
@@ -4543,7 +4561,7 @@ function buildSelectedStrategyPortfolioReplay(
         missingNextMarketDay:
           replayMissingNextMarketDayCount + missingNextMarketDayCount
       },
-      options
+      { ...options, maxSingleStockShare: 1 }
     );
     const perSecurityRegime = buildRegimeEvidence(
       tradableSamples,

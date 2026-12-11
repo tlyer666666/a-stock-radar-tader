@@ -241,6 +241,7 @@ function createReviewWindowManager({ BrowserWindow, screen, root, packaged, devU
         if (!isAllowedRendererNavigation(nextUrl, target)) event?.preventDefault?.();
       });
       created.webContents.on('will-frame-navigate', (event, url) => {
+        if (event?.isMainFrame === true) return;
         const nextUrl = typeof url === 'string' ? url : String(event?.url || '');
         if (nextUrl === 'about:blank' || isAllowedRendererNavigation(nextUrl, target)) return;
         event?.preventDefault?.();

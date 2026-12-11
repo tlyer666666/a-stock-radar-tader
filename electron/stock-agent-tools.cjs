@@ -267,11 +267,23 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
         return match ? Number(match[1]) * 60 + Number(match[2]) : null;
       };
       const pct = price => preClose > 0 && finite(price) !== null ? round((price / preClose - 1) * 100) : null;
+      const priceDigits = /^(?:5\d{5}|15\d{4}|16\d{4}|18[04]\d{3}|11[0138]\d{3}|12[35678]\d{3})$/.test(security.code) ? 3 : 2;
+      const roundP = val => round(val, priceDigits);
       let high = rows[0], low = rows[0];
-      for (const row of rows) { if (row.close > high.close) high = row; if (row.close < low.close) low = row; }
+      let pvSum = 0, vSum = 0;
+      for (const row of rows) {
+        if (row.close > high.close) high = row;
+        if (row.close < low.close) low = row;
+        const vol = finite(row.volume);
+        if (vol !== null && vol > 0) {
+          pvSum += row.close * vol;
+          vSum += vol;
+        }
+      }
       const last = rows.at(-1), first = rows[0];
       const lastMinutes = toMinutes(time(last));
-      const average = finite(last.average);
+      const rawAvg = finite(last.average);
+      const average = rawAvg !== null && rawAvg > 0 ? rawAvg : (vSum > 0 ? pvSum / vSum : null);
       const at = hhmm => rows.filter(row => time(row) <= hhmm).at(-1);
       const nodes = ["09:45", "10:00", "10:30", "11:00", "11:30", "13:30", "14:00", "14:30", "15:00"].map(hhmm => {
         const targetMinutes = toMinutes(hhmm);
@@ -279,17 +291,23 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
         const row = at(hhmm);
         const rowMinutes = row ? toMinutes(time(row)) : null;
         return row && rowMinutes !== null && rowMinutes >= targetMinutes - 15
-          ? { time: hhmm, price: round(row.close), pct: pct(row.close) }
+          ? { time: hhmm, price: roundP(row.close), pct: pct(row.close) }
           : null;
       }).filter(Boolean);
       const amountOf = list => list.reduce((sum, row) => sum + (finite(row.amount) || 0), 0);
       const morning = rows.filter(row => time(row) <= "11:30"), afternoon = rows.filter(row => time(row) >= "13:00");
-      const above = rows.filter(row => finite(row.average) && row.close >= row.average).length;
+      let runningPv = 0, runningV = 0, above = 0;
+      for (const row of rows) {
+        const vol = finite(row.volume);
+        if (vol !== null && vol > 0) { runningPv += row.close * vol; runningV += vol; }
+        const rowAvg = finite(row.average) > 0 ? finite(row.average) : (runningV > 0 ? runningPv / runningV : null);
+        if (rowAvg !== null && row.close >= rowAvg) above += 1;
+      }
       const data = {
-        code: security.code, date: String(share.tradingDate || share.date || String(first.date || "").slice(0, 10)), preClose: round(preClose),
-        open: round(first.close), openPct: pct(first.close), latest: round(last.close), latestPct: pct(last.close), latestTime: time(last),
-        high: { price: round(high.close), pct: pct(high.close), time: time(high) }, low: { price: round(low.close), pct: pct(low.close), time: time(low) },
-        average: round(average), latestVsAveragePct: average ? round((last.close / average - 1) * 100) : null,
+        code: security.code, date: String(share.tradingDate || share.date || String(first.date || "").slice(0, 10)), preClose: roundP(preClose),
+        open: roundP(first.close), openPct: pct(first.close), latest: roundP(last.close), latestPct: pct(last.close), latestTime: time(last),
+        high: { price: roundP(high.close), pct: pct(high.close), time: time(high) }, low: { price: roundP(low.close), pct: pct(low.close), time: time(low) },
+        average: roundP(average), latestVsAveragePct: average ? round((last.close / average - 1) * 100) : null,
         minutesAboveAveragePct: rows.length ? Math.round(above / rows.length * 100) : null,
         morningAmountYi: yi(amountOf(morning)), afternoonAmountYi: yi(amountOf(afternoon)), nodes, ...(share.note ? { note: clip(share.note, 40) } : {})
       };
@@ -788,9 +806,9 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
             let buyAmount = 0, sellAmount = 0, buyCount = 0, sellCount = 0;
             for (const item of tradeItems) {
               const amt = finite(item?.amount) ?? (finite(item?.price) && finite(item?.volume) ? item.price * item.volume * 100 : 0);
-              const side = String(item?.side || item?.direction || item?.type || "");
-              if (/买|B|up|in/i.test(side)) { buyAmount += amt; buyCount += 1; }
-              else if (/卖|S|down|out/i.test(side)) { sellAmount += amt; sellCount += 1; }
+              const side = String(item?.side || item?.direction || item?.type || "").trim();
+              if (/买|外盘|^(?:b|buy|up|in|bid|bull)$/i.test(side) || /(?:^|[^a-z])(?:buy|bid|inflow)(?:[^a-z]|$)/i.test(side)) { buyAmount += amt; buyCount += 1; }
+              else if (/卖|内盘|^(?:s|sell|down|out|ask|bear)$/i.test(side) || /(?:^|[^a-z])(?:sell|ask|outflow)(?:[^a-z]|$)/i.test(side)) { sellAmount += amt; sellCount += 1; }
             }
             return {
               count: tradeItems.length,
@@ -972,7 +990,8 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
       const allHoldings = take(rawHoldings, 40).filter(item => /^\d{6}$/.test(String(item?.code || ""))).map(item => {
         const shares = strictNum(item?.shares);
         const rawCost = strictNum(item?.costPrice);
-        const costPrice = rawCost !== null && rawCost > 0 ? round(rawCost) : null;
+        const costDigits = /^(?:5\d{5}|15\d{4}|16\d{4}|18[04]\d{3}|11[0138]\d{3}|12[35678]\d{3})$/.test(String(item.code)) ? 3 : 2;
+        const costPrice = rawCost !== null && rawCost > 0 ? round(rawCost, costDigits) : null;
         const explicitWeight = strictNum(item?.weightPct);
         const weightPct = explicitWeight !== null && explicitWeight > 0 ? round(explicitWeight, 1)
           : totalCost > 0 && shares !== null && shares > 0 && costPrice !== null && costPrice > 0 ? round((shares * costPrice / totalCost) * 100, 1) : null;
@@ -1079,7 +1098,7 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
         takePrice: round(finite(item.takePrice), 3),
         holdingBars: intArg(item.holdingBars, 0, 500, 0)
       }));
-      const notes = take(raw?.notes, 20).filter(item => !code || !item?.code || String(item.code) === code).slice(0, 10).map(item => ({
+      const notes = take(raw?.notes, 20).filter(item => !code || String(item?.code || "") === code).slice(0, 10).map(item => ({
         code: String(item.code || ""),
         text: clip(item.text, 60),
         when: clip(item.when, 16),

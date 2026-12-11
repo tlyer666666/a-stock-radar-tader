@@ -3,7 +3,6 @@ import { Activity, CircleAlert, ExternalLink, FileText, Filter, Gauge, MessagesS
 import { PageHeading, PanelTitle, LoadingState } from "../../components/terminal/TerminalPrimitives";
 import { whenVisible } from "../../visiblePolling";
 import { formatShanghaiTime, formatShanghaiDateTime, newsTimeText } from "../../dateUtils";
-import { readTrendPlans } from "../../trendWorkspace";
 import { informationTabs, type InformationTab } from "./informationModel";
 import type { AnalysisPayload } from "../market/analysisTypes";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
@@ -249,7 +248,9 @@ export function NewsView({
       5,
       Number(feed.refreshAfterSeconds || settings.newsRefreshSeconds || 6)
     );
-    const retrySeconds = Math.min(60, baseSeconds * 2 ** Math.max(0, refreshCycle.failures - 1));
+    const retrySeconds = refreshCycle.failures > 0
+      ? Math.min(60, baseSeconds * 2 ** Math.max(0, refreshCycle.failures - 1))
+      : baseSeconds;
     let timer: number | undefined;
     const refreshWhenVisible = whenVisible(() => void loadFeed(false));
     const schedule = () => {
@@ -275,27 +276,33 @@ export function NewsView({
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [autoRefresh, loading, refreshCycle, settings.newsRefreshSeconds, feed.refreshAfterSeconds, feed.updatedAt, loadFeed]);
+  }, [autoRefresh, hasLoadedFeed, loading, refreshCycle, settings.newsRefreshSeconds, feed.refreshAfterSeconds, feed.updatedAt, loadFeed]);
 
-  const visibleItems = useMemo(() => (feed.items || []).filter((item) => {
-    const text = [
-      item.title,
-      item.summary,
-      item.source,
-      item.eventType,
-      ...(item.relatedSectors || []),
-      ...(item.relatedStocks || []).flatMap((stock) => [stock.code, stock.name])
-    ].join(" ").toLowerCase();
-    const matchesImportance = importance === "all" ||
-      (importance === "major" && Number(item.importanceScore || 0) >= 75) ||
-      (importance === "risk" && (Number(item.riskSeverity || 0) >= 1 || item.direction === "negative")) ||
-      (importance === "corrected" && item.status === "corrected");
-    return (contentType === "all" || item.type === contentType) &&
-      (!query.trim() || text.includes(query.trim().toLowerCase())) &&
-      (direction === "all" || item.direction === direction) &&
-      (!announcementOnly || eventType === "all" || item.eventType === eventType) &&
-      (!announcementOnly || matchesImportance);
-  }), [feed.items, contentType, query, direction, announcementOnly, eventType, importance]);
+  const visibleItems = useMemo(() => {
+    const trimmedQuery = query.trim().toLowerCase();
+    return (feed.items || []).filter((item) => {
+      if (contentType !== "all" && item.type !== contentType) return false;
+      if (direction !== "all" && item.direction !== direction) return false;
+      if (announcementOnly && eventType !== "all" && item.eventType !== eventType) return false;
+      if (announcementOnly && importance !== "all") {
+        const matchesImportance =
+          (importance === "major" && Number(item.importanceScore || 0) >= 75) ||
+          (importance === "risk" && (Number(item.riskSeverity || 0) >= 1 || item.direction === "negative")) ||
+          (importance === "corrected" && item.status === "corrected");
+        if (!matchesImportance) return false;
+      }
+      if (!trimmedQuery) return true;
+      const text = [
+        item.title,
+        item.summary,
+        item.source,
+        item.eventType,
+        ...(item.relatedSectors || []),
+        ...(item.relatedStocks || []).flatMap((stock) => [stock.code, stock.name])
+      ].join(" ").toLowerCase();
+      return text.includes(trimmedQuery);
+    });
+  }, [feed.items, contentType, query, direction, announcementOnly, eventType, importance]);
   const sourceStatus = announcementOnly
     ? (feed.sourceStatus || []).filter((source) => ["announcement", "ths"].includes(source.id))
     : contentType === "flash"
@@ -323,16 +330,7 @@ export function NewsView({
       ...(watchlist || []).map(w => w.code),
       ...(favorites || []).map(f => (typeof f === "string" ? f : f?.code || "")).filter(Boolean)
     ]);
-    const planSet = new Set<string>();
-    try {
-      if (typeof window !== "undefined") {
-        for (const plan of readTrendPlans(window.localStorage).plans) {
-          if (!plan.archivedAt && plan.candidate?.security?.code) planSet.add(plan.candidate.security.code);
-        }
-      }
-    } catch {
-      // ignore storage errors
-    }
+    const planSet = cockpit.plannedCodes;
 
     const hits: Array<{ item: NewsFeedItem; badges: string[]; stocks: Security[]; priority: number }> = [];
     for (const item of visibleItems) {
@@ -358,7 +356,7 @@ export function NewsView({
       }
     }
     return hits.sort((a, b) => b.priority - a.priority).slice(0, 6);
-  }, [visibleItems, holdings, watchlist, favorites]);
+  }, [visibleItems, holdings, watchlist, favorites, cockpit.plannedCodes]);
   const directionName: Record<string, string> = {
     positive: "正向",
     negative: "风险",

@@ -38,8 +38,8 @@ const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_KEEP = 30;
 /** 备份的本机数据（userData 下的 JSON）；行情缓存类（可转债名单、行业索引）不备份。 */
 const BACKUP_STORES = Object.freeze(["settings", "watchlist", "holdings", "custom-strategies", "ai-profiles", "ai-framework", "ai-custom-stocks", "ai-selection", "stock-agent",
-  // AI 建议池、指标预警规则与历史、自订资讯源（2026-11-27 起）。
-  "decision-signals", "alert-rules", "rss-feeds"]);
+  // AI 建议池、指标预警规则与历史、自订资讯源、选股计划跟踪日志。
+  "decision-signals", "alert-rules", "rss-feeds", "daily-plan-journal"]);
 const SECRET_SETTING_KEYS = Object.freeze(["refreshToken", "tushareToken", "fuyaoApiKey", "aiApiKey"]);
 /** 浏览器本地存储里属于本软件的键。 */
 const isAppLocalKey = key => typeof key === "string" && (key.startsWith("a-stock-radar") || key === "ai-picks-excluded" || key === "astock:display-density:v1");
@@ -152,10 +152,10 @@ function sanitizeStore(name, value, { stripFeedSecrets = true } = {}) {
   return value;
 }
 
-/** 恢复时保留本机密钥。AI 密钥只随原接口来源保留。 */
+/** 恢复时保留本机密钥。AI 密钥只随原接口来源保留；加密备份已保护的 aiBaseUrl 参数在恢复时原样保留。 */
 function mergeForRestore(name, restored, current) {
   if (name === "settings" && isRecord(restored)) {
-    const merged = { ...(isRecord(current) ? current : {}), ...sanitizeStore("settings", restored) };
+    const merged = { ...(isRecord(current) ? current : {}), ...sanitizeStore("settings", restored, { stripFeedSecrets: false }) };
     for (const key of SECRET_SETTING_KEYS) {
       const sameEndpoint = key !== "aiApiKey" || sameOrigin(current?.aiBaseUrl, merged.aiBaseUrl);
       if (sameEndpoint && isRecord(current) && current[key] !== undefined) merged[key] = current[key];
@@ -270,6 +270,23 @@ const pad = value => String(value).padStart(2, "0");
 function backupFileName(now = Date.now()) {
   const d = new Date(now + 8 * 3600_000);
   return `${FILE_PREFIX}${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}-${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}.json`;
+}
+
+const CLOUD_SYNC_SEGMENT_RE =
+  /\/mobile documents\/|\/icloud|\/onedrive|\/dropbox|\/google drive|\/坚果云|\/nutstore|\/baidunetdisk/i;
+
+function isCloudSyncFolder(folder, suggestions = []) {
+  const trimmed = String(folder || "").trim();
+  if (!trimmed) return false;
+  const normalized = trimmed.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!normalized) return false;
+  const lower = normalized.toLowerCase();
+  for (const item of Array.isArray(suggestions) ? suggestions : []) {
+    const sp = String(item?.path || "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    if (!sp) continue;
+    if (lower === sp || lower.startsWith(`${sp}/`)) return true;
+  }
+  return CLOUD_SYNC_SEGMENT_RE.test(`${normalized}/`);
 }
 
 /** 常见网盘同步文件夹（存在才列出）。 */
@@ -409,10 +426,11 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
   };
   const config = () => {
     const value = readConfig();
-    const merged = { folder: "", auto: true, keep: DEFAULT_KEEP, lastBackupAt: "", lastError: "", password: "", ...(isRecord(value) ? value : {}) };
+    const merged = { folder: "", auto: true, keep: DEFAULT_KEEP, lastBackupAt: "", lastError: "", password: "", allowPlaintextCloud: false, ...(isRecord(value) ? value : {}) };
     // 读路径也钳制：配置文件被手改或损坏成 keep:0 / null / 负数时，防止清理逻辑把备份全部删掉。
     const keep = parseKeep(merged.keep);
     merged.keep = keep !== null ? keep : DEFAULT_KEEP;
+    merged.allowPlaintextCloud = Boolean(merged.allowPlaintextCloud);
     return merged;
   };
   const listFiles = folder => {
@@ -513,6 +531,7 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
       lastBackupAt: current.lastBackupAt,
       lastError: current.lastError,
       hasPassword: Boolean(current.password),
+      allowPlaintextCloud: Boolean(current.allowPlaintextCloud),
       files,
       ...(storageSummary ? { storageSummary } : {})
     };
@@ -586,16 +605,21 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
   }
 
   async function prepareRestore(name, password) {
-    if (runInFlight) throw fail("BACKUP_BUSY", "正在执行备份，请稍后再试");
+    if (runInFlight) throw fail("BACKUP_BUSY", "正在执行备份或恢复，请稍后再试");
     const current = config();
     if (!current.folder) throw fail("BACKUP_FOLDER", "还没有选择备份文件夹");
-    const file = safeFile(current.folder, name);
-    const text = await readBackupFileAsync(file);
-    const backup = await decodeBackup(text, resolveSavedPassword(current, password));
-    planStores(backup);
-    const local = Object.fromEntries(Object.entries(backup.local).filter(([key, value]) => isAppLocalKey(key) && typeof value === "string"));
-    validateLocalMirrorQuota(local);
-    return { ...backup, local };
+    runInFlight = true;
+    try {
+      const file = safeFile(current.folder, name);
+      const text = await readBackupFileAsync(file);
+      const backup = await decodeBackup(text, resolveSavedPassword(current, password));
+      planStores(backup);
+      const local = Object.fromEntries(Object.entries(backup.local).filter(([key, value]) => isAppLocalKey(key) && typeof value === "string"));
+      validateLocalMirrorQuota(local);
+      return { ...backup, local };
+    } finally {
+      runInFlight = false;
+    }
   }
 
   function syncLocalMirror(local) {
@@ -631,28 +655,33 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
   }
 
   async function applyRestore(backup) {
-    if (runInFlight) throw fail("BACKUP_BUSY", "正在执行备份，请稍后再试");
-    const plan = planStores(backup);
-    const written = [];
+    if (runInFlight) throw fail("BACKUP_BUSY", "正在执行备份或恢复，请稍后再试");
+    runInFlight = true;
     try {
-      for (const item of plan) {
-        if (item.remove) removeStore(item.store);
-        else writeStore(item.store, item.merged);
-        written.push(item);
+      const plan = planStores(backup);
+      const written = [];
+      try {
+        for (const item of plan) {
+          if (item.remove) removeStore(item.store);
+          else writeStore(item.store, item.merged);
+          written.push(item);
+        }
+        syncLocalMirror(backup.local);
+      } catch (error) {
+        for (let i = written.length - 1; i >= 0; i -= 1) {
+          const item = written[i];
+          try {
+            if (item.prev !== null && item.prev !== undefined) writeStore(item.store, item.prev);
+            else if (typeof removeStore === "function") removeStore(item.store);
+            else writeStore(item.store, item.prev);
+          } catch { /* 回滚尽力而为，保留原始错误 */ }
+        }
+        throw error;
       }
-      syncLocalMirror(backup.local);
-    } catch (error) {
-      for (let i = written.length - 1; i >= 0; i -= 1) {
-        const item = written[i];
-        try {
-          if (item.prev !== null && item.prev !== undefined) writeStore(item.store, item.prev);
-          else if (typeof removeStore === "function") removeStore(item.store);
-          else writeStore(item.store, item.prev);
-        } catch { /* 回滚尽力而为，保留原始错误 */ }
-      }
-      throw error;
+      return { createdAt: backup.createdAt, stores: written.filter(item => !item.remove).map(item => item.store), local: backup.local };
+    } finally {
+      runInFlight = false;
     }
-    return { createdAt: backup.createdAt, stores: written.filter(item => !item.remove).map(item => item.store), local: backup.local };
   }
 
   return {
@@ -665,9 +694,11 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
       if (typeof patch?.folder === "string") {
         const folder = patch.folder.trim();
         if (folder && !path.isAbsolute(folder)) throw fail("BACKUP_FOLDER", "请选择一个完整的文件夹路径");
+        if (folder !== current.folder) next.allowPlaintextCloud = false;
         next.folder = folder;
       }
       if (typeof patch?.auto === "boolean") next.auto = patch.auto;
+      if (typeof patch?.allowPlaintextCloud === "boolean") next.allowPlaintextCloud = patch.allowPlaintextCloud;
       const parsedKeep = parseKeep(patch?.keep);
       if (parsedKeep !== null) next.keep = parsedKeep;
       if (typeof patch?.password === "string") {
@@ -679,6 +710,7 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
         }
         if (patch.password.length > 200) throw fail("BACKUP_PASSWORD_TOO_LONG", "备份密码最多 200 个字符，请缩短后再试");
         next.password = patch.password ? encryptSecret(patch.password) : "";
+        if (patch.password) next.allowPlaintextCloud = false;
       }
       writeConfig(next);
       return status();
@@ -689,17 +721,20 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
       const current = config();
       if (!current.folder) throw fail("BACKUP_FOLDER", "还没有选择备份文件夹");
       if (current.password && secretLocked()) throw lockedError();
+      if (!current.password && !current.allowPlaintextCloud && isCloudSyncFolder(current.folder, suggestFolders())) {
+        throw fail("BACKUP_CLOUD_PLAINTEXT_BLOCKED", "网盘同步目录未设置备份密码：请先设置加密密码，或在备份设置中确认明文风险");
+      }
       runInFlight = true;
       try {
-        if (fsApi === fs && fsApi?.promises?.mkdir) await fsApi.promises.mkdir(current.folder, { recursive: true });
-        else fsApi.mkdirSync(current.folder, { recursive: true });
+        if (fsApi === fs && fsApi?.promises?.mkdir) await fsApi.promises.mkdir(current.folder, { recursive: true, mode: 0o700 });
+        else fsApi.mkdirSync(current.folder, { recursive: true, mode: 0o700 });
         const stores = {};
         for (const name of BACKUP_STORES) stores[name] = readStore(name);
         const mergedLocal = {};
         if (localMirror) {
           try {
             if (typeof localMirror.entries === "function") {
-              for (const [key, value] of localMirror.entries("astock:")) {
+              for (const [key, value] of localMirror.entries("")) {
                 if (isAppLocalKey(key) && typeof value === "string") mergedLocal[key] = value;
               }
             } else {
@@ -782,4 +817,4 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
   };
 }
 
-module.exports = { BACKUP_STORES, FILE_PATTERN, buildBackup, decryptPayload, encodeBackup, decodeBackup, sanitizeStore, mergeForRestore, suggestFolders, createBackupService, isAppLocalKey };
+module.exports = { BACKUP_STORES, FILE_PATTERN, buildBackup, decryptPayload, encodeBackup, decodeBackup, sanitizeStore, mergeForRestore, suggestFolders, isCloudSyncFolder, createBackupService, isAppLocalKey };

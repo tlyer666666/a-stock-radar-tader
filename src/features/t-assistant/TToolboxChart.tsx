@@ -25,6 +25,7 @@ function paneCurvesFor(pane: TPane, indicators: TIndicators): PaneCurve[] {
 type StaticToolboxLayersProps = {
   clip: string;
   all: TChartData['rows'];
+  indexByDate: ReadonlyMap<string, number>;
   rows: TChartData['rows'];
   start: number;
   end: number;
@@ -32,6 +33,7 @@ type StaticToolboxLayersProps = {
   min: number;
   max: number;
   height: number;
+  priceDigits: number;
   series: OverlaySeriesItem[];
   drawings: TDrawing[];
   selectedDrawing: string;
@@ -45,6 +47,7 @@ type StaticToolboxLayersProps = {
 const StaticToolboxLayers = memo(function StaticToolboxLayers({
   clip,
   all,
+  indexByDate,
   rows,
   start,
   end,
@@ -52,6 +55,7 @@ const StaticToolboxLayers = memo(function StaticToolboxLayers({
   min,
   max,
   height,
+  priceDigits,
   series,
   drawings,
   selectedDrawing,
@@ -66,8 +70,8 @@ const StaticToolboxLayers = memo(function StaticToolboxLayers({
   const linePath = (values: (number | null)[], scale: (v: number) => number) =>
     values.slice(start, end).map((v, i, list) => v === null ? '' : `${i > 0 && list[i - 1] !== null ? 'L' : 'M'}${x(i)},${scale(v)}`).join(' ');
   const anchorX = (point: TAnchor) => {
-    const index = all.findIndex(r => r.date === point.date);
-    return index < 0 ? null : x(index - start);
+    const index = indexByDate.get(point.date);
+    return index === undefined ? null : x(index - start);
   };
 
   return (
@@ -76,7 +80,7 @@ const StaticToolboxLayers = memo(function StaticToolboxLayers({
       {[0, .25, .5, .75, 1].map(f => (
         <g key={f}>
           <line className="toolbox-grid" x1={CHART_LEFT} x2={CHART_WIDTH - CHART_RIGHT} y1={y(min + f * (max - min))} y2={y(min + f * (max - min))} />
-          <text x={CHART_LEFT - 7} y={y(min + f * (max - min)) + 4} textAnchor="end">{chartNumber(min + f * (max - min))}</text>
+          <text x={CHART_LEFT - 7} y={y(min + f * (max - min)) + 4} textAnchor="end">{chartNumber(min + f * (max - min), priceDigits)}</text>
         </g>
       ))}
       <g clipPath={`url(#${clip})`}>
@@ -109,9 +113,9 @@ const StaticToolboxLayers = memo(function StaticToolboxLayers({
               {drawing.kind === 'measure' && <rect x={Math.min(x1, x2)} y={Math.min(y1, y2)} width={Math.max(1, Math.abs(x2 - x1))} height={Math.max(1, Math.abs(y2 - y1))} />}
               <text x={Math.max(CHART_LEFT + 4, Math.min(CHART_WIDTH - 180, x1 + 4))} y={Math.max(CHART_TOP + 14, y1 - 6)}>
                 {horizontal
-                  ? chartNumber(drawing.a.price)
+                  ? chartNumber(drawing.a.price, priceDigits)
                   : drawing.kind === 'measure'
-                    ? `${((drawing.b!.price / drawing.a.price - 1) * 100).toFixed(2)}% · ${Math.abs(all.findIndex(r => r.date === drawing.b!.date) - all.findIndex(r => r.date === drawing.a.date))} 根`
+                    ? `${((drawing.b!.price / drawing.a.price - 1) * 100).toFixed(2)}% · ${Math.abs((indexByDate.get(drawing.b!.date) ?? 0) - (indexByDate.get(drawing.a.date) ?? 0))} 根`
                     : '趋势线'}
               </text>
             </g>
@@ -165,9 +169,10 @@ type Props = {
   selectedDrawing: string;
   onSelect: (id: string) => void;
   onDraw: (value: Omit<TDrawing, 'id'>) => void;
+  priceDigits?: number;
 };
 
-export default function TToolboxChart({ data, indicators, overlays, panes, tool, drawings, selectedDrawing, onSelect, onDraw }: Props) {
+export default function TToolboxChart({ data, indicators, overlays, panes, tool, drawings, selectedDrawing, onSelect, onDraw, priceDigits = 2 }: Props) {
   const [range, setRange] = useState(60), [offset, setOffset] = useState(0);
   const [hover, setHover] = useState<TAnchor | null>(null), [pending, setPending] = useState<TAnchor | null>(null);
   const clip = useId();
@@ -220,6 +225,7 @@ export default function TToolboxChart({ data, indicators, overlays, panes, tool,
   }, []);
 
   const all = data.rows;
+  const indexByDate = useMemo(() => new Map(all.map((r, idx) => [r.date, idx])), [all]);
   const count = range === 0 ? all.length : Math.min(range, all.length);
   const safeOffset = Math.min(offset, all.length - count);
   const end = all.length - safeOffset;
@@ -252,13 +258,18 @@ export default function TToolboxChart({ data, indicators, overlays, panes, tool,
   }, [rows, series, start, end]);
 
   const y = (price: number) => CHART_TOP + (max - price) / (max - min) * (CHART_BOTTOM - CHART_TOP);
-  const hovered = rows.findIndex(row => row.date === hover?.date);
+  const hoveredAbsolute = hover?.date ? indexByDate.get(hover.date) : undefined;
+  const hovered = hoveredAbsolute !== undefined && hoveredAbsolute >= start && hoveredAbsolute < end ? hoveredAbsolute - start : -1;
   const selected = hovered < 0 ? rows.length - 1 : hovered;
   const row = rows[selected]!, absolute = start + selected;
-  const anchorX = (point: TAnchor) => {
-    const index = all.findIndex(r => r.date === point.date);
-    return index < 0 ? null : x(index - start);
-  };
+  const anchorX = useCallback((point: TAnchor) => {
+    const index = indexByDate.get(point.date);
+    return index === undefined ? null : CHART_LEFT + ((index - start) + .5) * step;
+  }, [indexByDate, start, step]);
+  const hasOffscreenDrawings = useMemo(
+    () => drawings.some(d => d.kind !== 'horizontal' && (!indexByDate.has(d.a.date) || !d.b || !indexByDate.has(d.b.date))),
+    [drawings, indexByDate]
+  );
   const pointer = (event: React.PointerEvent<SVGSVGElement> | React.MouseEvent<SVGSVGElement>, fresh = false) => {
     const rect = fresh ? event.currentTarget.getBoundingClientRect() : (readSvgRect() ?? event.currentTarget.getBoundingClientRect());
     if (fresh) rectCacheRef.current = rect;
@@ -344,8 +355,8 @@ export default function TToolboxChart({ data, indicators, overlays, panes, tool,
       <button type="button" disabled={!safeOffset} onClick={() => setOffset(0)}>回到最新</button>
       <span>{rows[0]!.date} — {rows.at(-1)!.date} · {rows.length}/{all.length} 根</span>
     </div>
-    <div className="toolbox-quote"><b>{row.date}</b><span>开 {chartNumber(row.open)}</span><span>高 {chartNumber(row.high)}</span><span>低 {chartNumber(row.low)}</span><span>收 {chartNumber(row.close)}</span><span>量 {quantity(row.volume)} {row.volumeUnit}</span></div>
-    <div className="toolbox-legend">{series.map(s => <span key={s.label} className={s.className}>{s.label} {chartNumber(s.values[absolute])}</span>)}</div>
+    <div className="toolbox-quote"><b>{row.date}</b><span>开 {chartNumber(row.open, priceDigits)}</span><span>高 {chartNumber(row.high, priceDigits)}</span><span>低 {chartNumber(row.low, priceDigits)}</span><span>收 {chartNumber(row.close, priceDigits)}</span><span>量 {quantity(row.volume)} {row.volumeUnit}</span></div>
+    <div className="toolbox-legend">{series.map(s => <span key={s.label} className={s.className}>{s.label} {chartNumber(s.values[absolute], priceDigits)}</span>)}</div>
     <svg ref={svgRef} className={`t-toolbox-chart ${tool === 'cursor' ? 'can-pan' : ''} ${dragging ? 'is-dragging' : ''}`} viewBox={`0 0 ${CHART_WIDTH} ${height}`} role="img" aria-label="个股K线工具图，滚轮缩放，拖动平移，双击复位，左右键读数，加减键缩放；选择画线工具后点击，Escape取消" tabIndex={0}
       onPointerDown={event => {
         suppressClick.current = false;
@@ -389,6 +400,7 @@ export default function TToolboxChart({ data, indicators, overlays, panes, tool,
       <StaticToolboxLayers
         clip={clip}
         all={all}
+        indexByDate={indexByDate}
         rows={rows}
         start={start}
         end={end}
@@ -396,6 +408,7 @@ export default function TToolboxChart({ data, indicators, overlays, panes, tool,
         min={min}
         max={max}
         height={height}
+        priceDigits={priceDigits}
         series={series}
         drawings={drawings}
         selectedDrawing={selectedDrawing}
@@ -416,13 +429,13 @@ export default function TToolboxChart({ data, indicators, overlays, panes, tool,
           const curves = paneCurvesFor(pane, indicators);
           return (
             <text key={pane} x={CHART_LEFT} y={ptop + 10}>
-              {pane}{pane === 'VOL' ? `（${row.volumeUnit}） ${quantity(row.volume)}` : ''} {curves.map(c => `${c.name} ${chartNumber(c.values[absolute])}`).join('  ')}{pane === 'MACD' ? `  柱 ${chartNumber(indicators.macd[absolute])}` : ''}
+              {pane}{pane === 'VOL' ? `（${row.volumeUnit}） ${quantity(row.volume)}` : ''} {curves.map(c => `${c.name} ${chartNumber(c.values[absolute], pane === 'MACD' ? priceDigits : 2)}`).join('  ')}{pane === 'MACD' ? `  柱 ${chartNumber(indicators.macd[absolute], priceDigits)}` : ''}
             </text>
           );
         })}
         <line className="toolbox-crosshair" x1={x(selected)} x2={x(selected)} y1={CHART_TOP} y2={height - 20} />
       </g>
     </svg>
-    <p className="toolbox-help" role="status">{pending ? '已选起点，再点击终点完成；Esc 取消。' : tool === 'cursor' ? '滚轮缩放 · 拖动平移 · 双击复位；← → 读数，＋/− 缩放，PageUp/PageDown 翻页。' : tool === 'horizontal' ? '在价格区点击放置水平线，也可输入精确价格。' : '在价格区依次点击起点和终点。'}{drawings.some(d => d.kind !== 'horizontal' && (anchorX(d.a) === null || !d.b || anchorX(d.b) === null)) ? ' 部分画线锚点不在已加载历史中，暂不绘制。' : ''}</p>
+    <p className="toolbox-help" role="status">{pending ? '已选起点，再点击终点完成；Esc 取消。' : tool === 'cursor' ? '滚轮缩放 · 拖动平移 · 双击复位；← → 读数，＋/− 缩放，PageUp/PageDown 翻页。' : tool === 'horizontal' ? '在价格区点击放置水平线，也可输入精确价格。' : '在价格区依次点击起点和终点。'}{hasOffscreenDrawings ? ' 部分画线锚点不在已加载历史中，暂不绘制。' : ''}</p>
   </div>;
 }

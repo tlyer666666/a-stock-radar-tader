@@ -26,13 +26,28 @@ function registerNewsReviewIpc({
   serviceRequestRuntime = () => ({}),
   trackAbortableRequest = null
 }) {
-  handleTrustedIpc("review:get-market", async (_, options = {}) => {
-    const review = await getProfessionalReview({
-      ...options,
-      settings: settingsForService()
-    });
-    if (typeof recordExternalFactorSnapshot === "function") recordExternalFactorSnapshot({ review });
-    return review;
+  handleTrustedIpc("review:get-market", async (event, options = {}) => {
+    const canTrackSender = Boolean(
+      event?.sender && Number.isInteger(event.sender.id) && event.sender.id >= 0 && typeof event.sender.once === "function"
+    );
+    const baseRuntime = canTrackSender && typeof serviceRequestRuntime === "function"
+      ? (serviceRequestRuntime(event, options) || {})
+      : {};
+    const tracked = canTrackSender && !baseRuntime.signal && typeof trackAbortableRequest === "function"
+      ? trackAbortableRequest(baseRuntime)
+      : null;
+    try {
+      const signal = baseRuntime.signal || tracked?.signal;
+      const review = await getProfessionalReview({
+        ...options,
+        settings: settingsForService(),
+        ...(signal ? { signal } : {})
+      });
+      if (typeof recordExternalFactorSnapshot === "function") recordExternalFactorSnapshot({ review });
+      return review;
+    } finally {
+      tracked?.cleanup?.();
+    }
   });
   handleTrustedIpc("review:open-window", () => reviewWindows.open());
   for (const [channel, handler] of Object.entries({
@@ -99,6 +114,13 @@ function registerNewsReviewIpc({
     }
     return fn(baseRuntime);
   };
+  const withOptionalRuntimeSignal = async (event, payload, fn) => {
+    const canTrackSender = Boolean(
+      event?.sender && Number.isInteger(event.sender.id) && event.sender.id >= 0 && typeof event.sender.once === "function"
+    );
+    if (!canTrackSender) return fn(undefined);
+    return withAbortableRuntime(event, payload, runtime => fn(runtime?.signal));
+  };
   const enrichNewsFeedContext = async input => {
     const base = enrichNewsInput(input);
     const sectorStrength = Array.isArray(base.sectorStrength) && base.sectorStrength.length
@@ -107,13 +129,25 @@ function registerNewsReviewIpc({
     return { ...base, sectorStrength };
   };
 
-  handleTrustedIpc("news:get-feed", async (_, input) =>
-    getNewsFeed(await enrichNewsFeedContext(input), settingsForService())
+  handleTrustedIpc("news:get-feed", (event, input) =>
+    withOptionalRuntimeSignal(event, input, async signal =>
+      getNewsFeed(
+        await enrichNewsFeedContext(input),
+        settingsForService(),
+        ...(signal ? [{ signal }] : [])
+      )
+    )
   );
-  handleTrustedIpc("news:refresh", async (_, input) => {
-    resetNewsCache();
-    return getNewsFeed(await enrichNewsFeedContext(input), settingsForService());
-  });
+  handleTrustedIpc("news:refresh", (event, input) =>
+    withOptionalRuntimeSignal(event, input, async signal => {
+      resetNewsCache();
+      return getNewsFeed(
+        await enrichNewsFeedContext(input),
+        settingsForService(),
+        ...(signal ? [{ signal }] : [])
+      );
+    })
+  );
   handleTrustedIpc("news:analyze-impact", (event, input) => {
     const payload = aiPayload(input);
     if (!payload.item || typeof payload.item !== "object") {
