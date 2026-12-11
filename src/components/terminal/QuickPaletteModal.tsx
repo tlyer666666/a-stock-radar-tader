@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Command, Compass, Search, TrendingUp, X, Zap } from "lucide-react";
 import { buildPaletteEntries, type PaletteActionItem, type PaletteEntry } from "./quickPaletteModel";
-import { inferSecid } from "../../domain/securityIdentifiers";
+import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
 import { canOpenAgent, openAgentFor } from "../../features/ai-agent/agentModel";
 
 type QuickPaletteProps = {
@@ -110,6 +110,14 @@ export default function QuickPaletteModal({
     setActiveIndex(0);
   }, [query, entries.length]);
 
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    const node = document.getElementById(`quick-palette-opt-${activeIndex}`);
+    if (node && typeof node.scrollIntoView === "function") {
+      node.scrollIntoView({ block: "nearest" });
+    }
+  }, [open, activeIndex]);
+
   const executeEntry = (entry: PaletteEntry | undefined) => {
     if (!entry) return;
     onClose();
@@ -133,7 +141,7 @@ export default function QuickPaletteModal({
       }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (event.key === "Escape") {
+        if (event.key === "Escape" || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k")) {
           event.preventDefault();
           event.stopPropagation();
           onClose();
@@ -159,7 +167,7 @@ export default function QuickPaletteModal({
             onChange={event => setQuery(event.target.value)}
             onKeyDown={event => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-              if (event.key === "Escape") {
+              if (event.key === "Escape" || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k")) {
                 event.preventDefault();
                 event.stopPropagation();
                 onClose();
@@ -181,7 +189,7 @@ export default function QuickPaletteModal({
                   if (/^\d{6}$/.test(query.trim())) {
                     const code = query.trim();
                     onClose();
-                    openAgentFor({ code, name: code }, "full");
+                    openAgentFor({ code, name: code, assetType: inferAssetType(code) }, "full");
                     return;
                   }
                 }
@@ -189,7 +197,7 @@ export default function QuickPaletteModal({
                 else if (/^\d{6}$/.test(query.trim())) {
                   const code = query.trim();
                   onClose();
-                  onOpenStock({ code, name: code, secid: inferSecid(code) });
+                  onOpenStock({ code, name: code, secid: inferSecid(code), assetType: inferAssetType(code) });
                 }
               }
             }}

@@ -50,8 +50,8 @@ function overheatAssessment(input) {
 }
 
 function isLowPositionBoard(input) {
-  return finiteNumber(input.ma20ExtensionPercent) && Number(input.ma20ExtensionPercent) <= LOW_FIRST_BOARD.maxMa20ExtensionPercent &&
-    finiteNumber(input.return60Percent) && Number(input.return60Percent) <= LOW_FIRST_BOARD.maxReturn60Percent;
+  return finiteNumber(input.ma20ExtensionPercent) && Number(input.ma20ExtensionPercent) <= LOW_FIRST_BOARD.maxMa20ExtensionPercent + 1e-9 &&
+    finiteNumber(input.return60Percent) && Number(input.return60Percent) <= LOW_FIRST_BOARD.maxReturn60Percent + 1e-9;
 }
 
 /**

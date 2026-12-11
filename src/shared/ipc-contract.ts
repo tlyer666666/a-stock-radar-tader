@@ -20,7 +20,8 @@ import type {
   TrendScanCursor,
   TrendScanRequest,
   TrendScanSnapshot,
-  TrendScanStatus
+  TrendScanStatus,
+  TrendStrategyId
 } from "../trendScreenerTypes";
 import type { BackupApi } from "../features/backup/backupClient";
 
@@ -741,13 +742,29 @@ export type StockApi = SectorExplorerApi & {
   startTrendScan(options?: TrendScanRequest): Promise<TrendScanStatus>;
   evaluateTrendResearch(options: {
     requestId?: string;
-    dataset: unknown;
+    dataset: Record<string, unknown>;
     from: string;
     to: string;
     splitDate: string;
-    advancedStrategyId?: string;
-    advancedConfig?: unknown;
-  }): Promise<StrategySignalScanResult>;
+    advancedStrategyId?: TrendStrategyId;
+    advancedConfig?: Record<string, number>;
+    execution?: Record<string, unknown>;
+    account?: Record<string, unknown>;
+  }): Promise<{
+    schemaVersion: number;
+    scope: string;
+    range: { from: string; to: string; splitDate: string; developmentTo: string | null };
+    qualification: { status: string; returnSuperiorityVerified: boolean; limitations: string[] };
+    baseline: Record<string, unknown>;
+    advanced: Record<string, unknown>;
+    comparison: Record<string, unknown>;
+    provenance: Record<string, unknown>;
+    methodology: Record<string, unknown>;
+    execution: Record<string, unknown>;
+    dataErrors: unknown[];
+    performance: Record<string, unknown>;
+    [key: string]: unknown;
+  }>;
   checkTrendExecution(options: { security: Security; signalDate: string }): Promise<TrendExecutionCheck>;
   getTrendScan(): Promise<TrendScanStatus>;
   getTrendScan(cursor: TrendScanCursor): Promise<TrendScanSnapshot>;

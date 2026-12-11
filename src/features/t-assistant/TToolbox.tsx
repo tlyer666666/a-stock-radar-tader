@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { priceDecimalsOf, priceTickOf } from '../../domain/etfTradingRule';
 import { loadSafeLocalJson, saveSafeLocalJson } from '../../safeStorage';
 import { DRAWINGS_KEY, T_FRAMES, T_OVERLAYS, T_PANES, drawingKey, drawingReferences, drawingReferenceStatus, normalizeDrawings, summarizeToolbox, toolboxIndicators, toolboxHistoryNote, type TChartData, type TChartPreferences, type TDrawing, type TDrawingReference, type TOverlay, type TPane } from './tToolboxModel';
 import TToolboxChart, { chartNumber, type TTool } from './TToolboxChart';
@@ -14,7 +15,7 @@ function persistDrawingEntry(contextKey: string, next: DrawingEntry) {
 }
 const toolLabels: { id: TTool; label: string }[] = [{ id: 'cursor', label: '十字光标' }, { id: 'horizontal', label: '水平线' }, { id: 'trend', label: '趋势线' }, { id: 'measure', label: '区间测量' }];
 
-function DrawingWorkspace({ data, contextKey, overlays, panes }: { data: TChartData; contextKey: string; overlays: TOverlay[]; panes: TPane[] }) {
+function DrawingWorkspace({ data, contextKey, overlays, panes, priceDigits, priceStep }: { data: TChartData; contextKey: string; overlays: TOverlay[]; panes: TPane[]; priceDigits: number; priceStep: number }) {
   const [entry, setEntry] = useState<DrawingEntry>(() => {
     const saved = storedEntries()[contextKey];
     const basis = saved?.basis && typeof saved.basis.date === 'string' && Number.isFinite(saved.basis.close) ? saved.basis : null;
@@ -51,7 +52,7 @@ function DrawingWorkspace({ data, contextKey, overlays, panes }: { data: TChartD
   return <>
     <div className="toolbox-draw-toolbar" role="group" aria-label="画线工具箱">
       {toolLabels.map(t => <button key={t.id} type="button" aria-pressed={tool === t.id} onClick={() => setTool(t.id)}>{t.label}</button>)}
-      <label>价格 <input aria-label="水平线价格" type="number" min="0.001" step="0.01" value={price} onChange={e => setPrice(e.target.value)} /></label>
+      <label>价格 <input aria-label="水平线价格" type="number" min={priceStep} step={priceStep} value={price} onChange={e => setPrice(e.target.value)} /></label>
       <button type="button" onClick={() => {
         const value = Number(price);
         if (!Number.isFinite(value) || value <= 0 || value > 1e7) { setMessage('请输入有效的正数价格'); return; }
@@ -62,8 +63,8 @@ function DrawingWorkspace({ data, contextKey, overlays, panes }: { data: TChartD
       <button type="button" disabled={!entry.lines.length} onClick={() => { save([]); setSelected(''); }}>清空本周期</button>
     </div>
     {(message || rebased) && <p role="alert" className="toolbox-warning">{message || '历史价格已修订或基准K线已不在加载范围，旧画线已暂停显示；清空本周期后重新标记。'}{message.includes('未能保存') && <button type="button" onClick={() => save(entry.lines)}>重试保存</button>}</p>}
-    <TToolboxChart data={data} indicators={indicators} overlays={overlays} panes={panes} tool={tool} drawings={rebased ? [] : entry.lines} selectedDrawing={selected} onSelect={setSelected} onDraw={add} />
-    {!!entry.lines.length && <div className="toolbox-drawing-list" aria-label="已保存画线">{entry.lines.map((line, index) => <button key={line.id} type="button" aria-pressed={selected === line.id} onClick={() => setSelected(line.id)}>{index + 1}. {toolLabels.find(t => t.id === line.kind)?.label} {chartNumber(line.a.price)}{line.b ? ` → ${chartNumber(line.b.price)}` : ''}</button>)}<span>按股票、周期与复权口径在本机保存</span></div>}
+    <TToolboxChart data={data} indicators={indicators} overlays={overlays} panes={panes} tool={tool} drawings={rebased ? [] : entry.lines} selectedDrawing={selected} onSelect={setSelected} onDraw={add} priceDigits={priceDigits} />
+    {!!entry.lines.length && <div className="toolbox-drawing-list" aria-label="已保存画线">{entry.lines.map((line, index) => <button key={line.id} type="button" aria-pressed={selected === line.id} onClick={() => setSelected(line.id)}>{index + 1}. {toolLabels.find(t => t.id === line.kind)?.label} {chartNumber(line.a.price, priceDigits)}{line.b ? ` → ${chartNumber(line.b.price, priceDigits)}` : ''}</button>)}<span>按股票、周期与复权口径在本机保存</span></div>}
   </>;
 }
 
@@ -75,6 +76,8 @@ export type TToolboxDisplay = {
 export default function TToolbox({ security, live, analysis, display }: {
   security: Security; live: boolean; analysis: TAnalysis | null; display: TToolboxDisplay;
 }) {
+  const digits = priceDecimalsOf(security.code);
+  const priceStep = priceTickOf(security.code);
   const { preferences, setPreferences } = display;
   const { frame, dailyAdjustment, overlays, panes } = preferences;
   const toggleOverlay = (id: TOverlay) => setPreferences(current => ({
@@ -106,10 +109,10 @@ export default function TToolbox({ security, live, analysis, display }: {
     </div>
     <div className="toolbox-summary">
       <div><span>日线背景</span><b>{daily.error || historyAdjustmentWarning ? '数据待核对' : history?.trend || '读取中'}</b><small>{historyDate || '历史日线'} · {daily.data?.adjustment || '待确认口径'}</small></div>
-      <div><span>历史支撑 / 压力</span><b>{chartNumber(history?.support)} / {chartNumber(history?.resistance)}</b><small>前20根日K低点 / 高点，排除最新根</small></div>
+      <div><span>历史支撑 / 压力</span><b>{chartNumber(history?.support, digits)} / {chartNumber(history?.resistance, digits)}</b><small>前20根日K低点 / 高点，排除最新根</small></div>
       <div><span>{label}量能对比</span><b>{current?.volumeRatio == null ? '—' : `${current.volumeRatio.toFixed(2)} 倍`}</b><small>本根成交量 ÷ 前20根均量，非实时量比</small></div>
-      <div><span>{label}动能 RSI14</span><b>{chartNumber(current?.rsi)}</b><small>{momentum}</small></div>
-      <div><span>{label}波动 ATR14</span><b>{chartNumber(current?.atr)}</b><small>{current?.atr != null && last ? `约为现价的 ${(current.atr / last.close * 100).toFixed(2)}%` : '样本不足时不推算'}</small></div>
+      <div><span>{label}动能 RSI14</span><b>{chartNumber(current?.rsi, 2)}</b><small>{momentum}</small></div>
+      <div><span>{label}波动 ATR14</span><b>{chartNumber(current?.atr, digits)}</b><small>{current?.atr != null && last ? `约为现价的 ${(current.atr / last.close * 100).toFixed(2)}%` : '样本不足时不推算'}</small></div>
     </div>
     <div className="toolbox-reading"><b>多周期观察</b><p>{warnings.length ? '行情时效或口径待核对，暂停当前多周期判断；图表保留供历史参考。' : plan}</p>{analysis && <small>分时模块：{analysis.signal.title} · {analysis.time}。历史关键位与分钟动能用于核对该触发的背景，指标不代表成交或胜率。</small>}</div>
     <div className="toolbox-indicators" role="group" aria-label="技术指标">
@@ -117,7 +120,7 @@ export default function TToolbox({ security, live, analysis, display }: {
       {T_PANES.map(id => <button key={id} type="button" aria-pressed={panes.includes(id)} onClick={() => togglePane(id)}>{id === 'VOL' ? '成交量' : id}</button>)}
     </div>
     {warnings.map(w => <p className="toolbox-warning" role="alert" key={w}>{w}</p>)}
-    {selected.data ? <DrawingWorkspace key={drawingKey(security.code, frame, selected.data.adjustment)} contextKey={drawingKey(security.code, frame, selected.data.adjustment)} data={selected.data} overlays={overlays} panes={panes} />
+    {selected.data ? <DrawingWorkspace key={drawingKey(security.code, frame, selected.data.adjustment)} contextKey={drawingKey(security.code, frame, selected.data.adjustment)} data={selected.data} overlays={overlays} panes={panes} priceDigits={digits} priceStep={priceStep} />
       : <p className="toolbox-empty" role="status">{selected.loading ? '正在读取历史K线…' : '暂无可用K线，可点击刷新重试。分时失败不影响工具箱独立读取历史。'}</p>}
     <div className="toolbox-meta">{selected.data && <span>{selected.data.source} · {selected.data.adjustment} · 行情截至 {last?.date} · {selected.data.rows.length} 根{selected.loading ? ' · 正在更新' : ''}</span>}<span>最后一根K线可能尚未收盘，量能与指标会随行情变化；窗口可见且实时开启时，交易时段每30秒检查更新。</span>{selected.data?.note && <span>{selected.data.note}</span>}</div>
     <details className="toolbox-formulas"><summary>指标口径与画线说明</summary><p>MA5/10/20/60为收盘均线；BOLL为20周期均值±2倍总体标准差；MACD采用EMA12−EMA26、DEA9，柱为2×(DIF−DEA)；KDJ为9周期RSV，K、D按1/3平滑、初值50；RSI14与ATR14采用Wilder平滑。计算使用全部已加载历史，缩放不重置指标，预热不足显示“—”。</p><p>画线以K线时间和价格为锚点，独立保存不同股票、周期及复权口径。历史价格修订时暂停显示旧线。支撑压力是历史区间极值参考，不保证有效；当前量柱未走完时不能直接与整根历史量柱比较。</p></details>

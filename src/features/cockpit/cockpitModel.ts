@@ -239,7 +239,7 @@ export function buildUnifiedSentinels(input: {
   }
 
   for (const [code, cfg] of Object.entries(input.monitorConfigs)) {
-    if (!cfg || !/^\d{6}$/.test(code)) continue;
+    if (!cfg || !cfg.enabled || !/^\d{6}$/.test(code)) continue;
     const row = map.get(code);
     if (!row) continue;
     if (!row.roles.includes("盯盘")) row.roles.push("盯盘");

@@ -41,7 +41,7 @@ const PROBE_POLICY = Object.freeze({ timeoutMs: 4000, retries: 0, minimumGapMs: 
 function bondMarket(code) {
   const value = String(code || "");
   if (/^11[0138]\d{3}$/.test(value)) return 19;
-  if (/^12[378]\d{3}$/.test(value)) return 35;
+  if (/^12[35678]\d{3}$/.test(value)) return 35;
   return null;
 }
 

@@ -1501,6 +1501,8 @@ async function loadSectorStrength(industryOrSector, context = {}) {
   // 因此涨幅、广度、成交额、以及 1/3/5 日超额都能用官方数据算出，不再有「缺失显示 --」。
   if (!providerCircuitOpen("ths-official-sector")) {
     let thsOfficialOk = false;
+    let thsNetworkErrors = 0;
+    let thsNetworkSuccesses = 0;
     try {
       // ── 概念板块优先（必须在行业榜抓取之前判断）──
       // 名称带「概念」后缀，或代码落在概念指数区间（885xxx/886xxx）时，
@@ -1551,7 +1553,13 @@ async function loadSectorStrength(industryOrSector, context = {}) {
       // Known THS codes from the ranking can load stocks directly; a separate
       // ranking-page failure must not block their member endpoint.
       const directCode = /^881\d{3}$/.test(String(baseSector.code)) ? String(baseSector.code) : "";
-      const table = directCode ? [] : await loadThsPublicSectorTable(serviceSignal(options.signal)).catch(() => []);
+      const activeSignal = serviceSignal(options.signal);
+      const table = directCode
+        ? []
+        : await loadThsPublicSectorTable(activeSignal).then(
+            rows => { thsNetworkSuccesses += 1; return rows; },
+            () => { if (!activeSignal?.aborted) thsNetworkErrors += 1; return []; }
+          );
       // 同时支持「按板块名」和「按板块代码（881xxx）」两种入参：
       // 前者来自搜索结果/涨停池，后者来自 URL 参数或列表点击。
       // 之前只按名称匹配，导致 sectorStrength('881270') 直接返回 null，
@@ -1562,11 +1570,16 @@ async function loadSectorStrength(industryOrSector, context = {}) {
       // 资金流接口是更稳的板块目录（90 个、顺序固定），优先用它确认板块是否存在；
       // 榜单页盘前排序不稳定、分页会重叠，靠它匹配容易漏（例如「元件」）。
       let fundHit = directCode ? { ...baseSector, code: directCode } : null;
-      try {
-        const flows = directCode ? [] : await thsOfficial.fetchThsFundFlow(fetchWithPolicy, "industry", { maxPages: 3, timeoutMs: 7000, signal: serviceSignal() });
-        fundHit = fundHit || flows.find((r) => r.name === needle)
-          || (codeNeedle ? flows.find((r) => r.code === codeNeedle) : null);
-      } catch { /* 资金流不可用则回退榜单页 */ }
+      if (!directCode) {
+        try {
+          const flows = await thsOfficial.fetchThsFundFlow(fetchWithPolicy, "industry", { maxPages: 3, timeoutMs: 7000, signal: serviceSignal() });
+          thsNetworkSuccesses += 1;
+          fundHit = fundHit || flows.find((r) => r.name === needle)
+            || (codeNeedle ? flows.find((r) => r.code === codeNeedle) : null);
+        } catch {
+          if (!activeSignal?.aborted) thsNetworkErrors += 1;
+        }
+      }
       const matched = (codeNeedle ? table.find((r) => r.code === codeNeedle) : null)
         || fundHit
         || table.find((r) => r.name === needle)
@@ -1584,11 +1597,18 @@ async function loadSectorStrength(industryOrSector, context = {}) {
       const matchedCode = matched?.code || table.find((r) => r.name === matched?.name)?.code || "";
       if (matched && matchedCode) {
         const signal = serviceSignal(options.signal);
+        let membersFetchFailed = false;
         const [members, history, snapshot] = await Promise.all([
-          thsOfficial.fetchThsSectorMembers(fetchWithPolicy, matchedCode, { signal: serviceSignal() }).catch(() => []),
+          thsOfficial.fetchThsSectorMembers(fetchWithPolicy, matchedCode, { signal: serviceSignal() }).then(
+            rows => { thsNetworkSuccesses += 1; return rows; },
+            () => { if (!signal?.aborted) { thsNetworkErrors += 1; membersFetchFailed = true; } return []; }
+          ),
           thsOfficial.fetchThsDailyHistory(fetchWithPolicy, matchedCode, { market: "48", limit: 30, signal: serviceSignal() }).catch(() => []),
           thsOfficial.fetchThsSectorSnapshot(fetchWithPolicy, matchedCode, { signal: serviceSignal() }).catch(() => null)
         ]);
+        if (membersFetchFailed && !members.length) {
+          recordSectorProviderResult("ths-official-sector", false);
+        }
         if (members.length) {
           thsOfficialOk = true;
           recordSectorProviderResult("ths-official-sector", true);
@@ -1619,10 +1639,10 @@ async function loadSectorStrength(industryOrSector, context = {}) {
           }
           const effectiveHistory = history.length ? thsFreeMarket.mergeQuoteIntoDailyRows(history, snapshot) : [];
           // 广度口径：优先用榜单页的官方「上涨/下跌家数」（覆盖全量成分），
-          // 成分页每页 20 只、最多只能取到 100 只，用它算广度会高估。
-          const officialRising = finiteOrNull(matched.rising);
-          const officialFalling = finiteOrNull(matched.falling);
-          const officialMemberCount = finiteOrNull(matched.companyCount) ?? finiteOrNull(industryOrSector?.memberCount);
+          // 881xxx 快路径跳过榜单页时回退读取调用方传入的榜单聚合值，避免用 100 只成分页高估广度。
+          const officialRising = finiteOrNull(matched.rising) ?? finiteOrNull(industryOrSector?.rising);
+          const officialFalling = finiteOrNull(matched.falling) ?? finiteOrNull(industryOrSector?.falling);
+          const officialMemberCount = finiteOrNull(matched.companyCount) ?? finiteOrNull(industryOrSector?.companyCount) ?? finiteOrNull(industryOrSector?.memberCount);
           const built = buildSectorStrengthFromData({
             sector: { ...baseSector, name: matched.name, code: matchedCode },
             members,
@@ -1631,8 +1651,8 @@ async function loadSectorStrength(industryOrSector, context = {}) {
             context,
             source: "同花顺官方行情",
             summary: {
-              changePct: snapshot?.changePctResolved ?? matched.changePct,
-              amount: snapshot?.amount ?? matched.amount,
+              changePct: snapshot?.changePctResolved ?? finiteOrNull(matched.changePct) ?? finiteOrNull(industryOrSector?.changePct),
+              amount: snapshot?.amount ?? finiteOrNull(matched.amount) ?? finiteOrNull(industryOrSector?.amount),
               rising: officialRising,
               falling: officialFalling,
               memberCount: officialMemberCount
@@ -1645,7 +1665,13 @@ async function loadSectorStrength(industryOrSector, context = {}) {
         }
         void signal;
       }
-      if (!thsOfficialOk) recordSectorProviderResult("ths-official-sector", true);
+      if (!thsOfficialOk && !activeSignal?.aborted) {
+        if (thsNetworkErrors > 0 && thsNetworkSuccesses === 0) {
+          recordSectorProviderResult("ths-official-sector", false);
+        } else if (thsNetworkSuccesses > 0 && !(matched && matchedCode)) {
+          recordSectorProviderResult("ths-official-sector", true);
+        }
+      }
     } catch (error) {
       if (!thsOfficialOk) recordSectorProviderResult("ths-official-sector", false);
       void error;
@@ -2185,11 +2211,15 @@ async function getLimitUpSectorBoardUncached(options = {}) {
    * 导致界面上「综合强度」永远是 --、覆盖永远 33%，看起来像数据不全，
    * 实际上涨幅/广度/资金流/成交额都已经拿到了。
    */
-  const scoreBoardRow = ({ changePct, breadth, marketBreadth, netInflow, amount, rising, falling }) => {
+  const scoreBoardRow = ({ changePct, breadth, hasRealBreadth = true, marketBreadth, netInflow, amount, rising, falling }) => {
     if (!Number.isFinite(changePct) || !Number.isFinite(breadth)) return null;
     let raw = 50;
     raw += changePct * 4;                                    // 板块涨幅
-    if (Number.isFinite(marketBreadth)) raw += (breadth - marketBreadth) * 30;  // 相对广度
+    if (hasRealBreadth && Number.isFinite(marketBreadth)) {
+      raw += (breadth - marketBreadth) * 30;                 // 相对广度（仅对真实涨跌家数广度与全市场广度做差，不与资金流代理混减）
+    } else if (!hasRealBreadth) {
+      raw += (breadth - 0.5) * 16;
+    }
     raw += Math.min(12, Math.max(0, (rising + falling) > 0 ? 0 : 0));            // 预留（涨停数需涨停池，见下）
     // 资金流：净额/成交额 > 0 说明资金真流入；用比例而非绝对值，避免大小板块不可比
     if (Number.isFinite(netInflow) && Number.isFinite(amount) && amount > 0) {
@@ -2233,12 +2263,17 @@ async function getLimitUpSectorBoardUncached(options = {}) {
       // 榜单页源有 rising/falling，可算真实广度。两者取各自能给的。
       const rising = Number.isFinite(item.rising) ? Math.max(0, Math.round(item.rising)) : null;
       const falling = Number.isFinite(item.falling) ? Math.max(0, Math.round(item.falling)) : null;
-      const total = rising !== null && falling !== null ? rising + falling : null;
+      const sumChanged = rising !== null && falling !== null ? rising + falling : null;
+      const companyCount = Number.isFinite(item.companyCount) ? Math.max(0, Math.round(item.companyCount)) : null;
+      const total = sumChanged !== null
+        ? (companyCount !== null && companyCount >= sumChanged ? companyCount : sumChanged)
+        : null;
       const poolStocks = groupedByIndustry.get(item.name) || [];
       const flow = fundFlowByName.get(item.name) || null;
       const netInflowValue = flow?.netInflow ?? item.netInflow;
+      const hasRealBreadth = total !== null && total > 0;
       // 广度：有涨跌家数就算真实广度；资金流源没有，用净额方向作弱代理（-1..1 映射到 0..1）
-      const breadthValue = total !== null && total > 0
+      const breadthValue = hasRealBreadth
         ? rising / total
         : (Number.isFinite(item.netInflow) && Number.isFinite(item.inflow) && Number.isFinite(item.outflow)
           ? 0.5 + clamp((item.inflow - item.outflow) / Math.max(1, item.inflow + item.outflow), -1, 1, 0) * 0.5
@@ -2246,6 +2281,7 @@ async function getLimitUpSectorBoardUncached(options = {}) {
       const boardScore = scoreBoardRow({
         changePct: item.changePct,
         breadth: breadthValue,
+        hasRealBreadth,
         marketBreadth: marketSnapshot.breadth,
         netInflow: netInflowValue,
         amount: item.amount,

@@ -37,6 +37,28 @@ function registerMarketIpc({
   getPreviousLimitUpFailedBoardSnapshot,
   thsWebView
 }) {
+  const withAbortableRuntime = async (event, payload, fn) => {
+    const baseRuntime = typeof serviceRequestRuntime === "function" ? (serviceRequestRuntime(event, payload) || {}) : {};
+    if (baseRuntime.signal) return fn(baseRuntime);
+    if (typeof trackAbortableRequest === "function") {
+      const tracked = trackAbortableRequest(baseRuntime);
+      const runtime = { ...baseRuntime, signal: tracked.signal };
+      try {
+        return await fn(runtime);
+      } finally {
+        tracked.cleanup();
+      }
+    }
+    return fn(baseRuntime);
+  };
+  const withRuntimeSignal = (event, options, fn) => {
+    const canTrackSender = Boolean(
+      event?.sender && Number.isInteger(event.sender.id) && event.sender.id >= 0 && typeof event.sender.once === "function"
+    );
+    if (!canTrackSender) return fn(undefined);
+    return withAbortableRuntime(event, options, runtime => fn(runtime?.signal));
+  };
+
   handleTrustedIpc("market:search", (_, query) => searchSecurities(query));
   handleTrustedIpc("market:analyze", (_, security, options = {}) =>
     analyzeSecurity(security, {
@@ -50,9 +72,15 @@ function registerMarketIpc({
   );
   handleTrustedIpc("market:source-health", () => getMarketSourceHealth());
   handleTrustedIpc("market:source-reset", () => resetMarketSourceHealth());
-  handleTrustedIpc("bond:list", (_, options = {}) => getConvertibleBonds(options));
-  handleTrustedIpc("etf:list", (_, options = {}) => getEtfMarket({ forceRefresh: options?.forceRefresh === true }));
-  handleTrustedIpc("market:index-board", (_, options = {}) => getIndexBoard({ forceRefresh: options?.forceRefresh === true, withTrends: options?.withTrends !== false }));
+  handleTrustedIpc("bond:list", (event, options = {}) =>
+    withRuntimeSignal(event, options, signal => getConvertibleBonds(signal ? { ...(options && typeof options === "object" ? options : {}), signal } : options))
+  );
+  handleTrustedIpc("etf:list", (event, options = {}) =>
+    withRuntimeSignal(event, options, signal => getEtfMarket({ forceRefresh: options?.forceRefresh === true, ...(signal ? { signal } : {}) }))
+  );
+  handleTrustedIpc("market:index-board", (event, options = {}) =>
+    withRuntimeSignal(event, options, signal => getIndexBoard({ forceRefresh: options?.forceRefresh === true, withTrends: options?.withTrends !== false, ...(signal ? { signal } : {}) }))
+  );
   handleTrustedIpc("market:stock-tape", (_, options = {}) => getStockTape({
     code: typeof options?.code === "string" ? options.code.slice(0, 6) : "",
     forceRefresh: options?.forceRefresh === true
@@ -79,35 +107,27 @@ function registerMarketIpc({
     forceRefresh: options?.forceRefresh === true
   }));
   handleTrustedIpc("market:breadth", (_, options = {}) => getMarketBreadth({ forceRefresh: options?.forceRefresh === true }));
-  handleTrustedIpc("market:fund-flow", (_, options = {}) => getMarketFundFlow({
-    scope: typeof options?.scope === "string" ? options.scope.slice(0, 16) : "industry",
-    forceRefresh: options?.forceRefresh === true
-  }));
-  handleTrustedIpc("market:anomalies", (_, options = {}) => getMarketAnomalies({
-    category: typeof options?.category === "string" ? options.category : "all",
-    limit: options?.limit,
-    forceRefresh: options?.forceRefresh === true
-  }));
+  handleTrustedIpc("market:fund-flow", (event, options = {}) =>
+    withRuntimeSignal(event, options, signal => getMarketFundFlow({
+      scope: typeof options?.scope === "string" ? options.scope.slice(0, 16) : "industry",
+      forceRefresh: options?.forceRefresh === true,
+      ...(signal ? { signal } : {})
+    }))
+  );
+  handleTrustedIpc("market:anomalies", (event, options = {}) =>
+    withRuntimeSignal(event, options, signal => getMarketAnomalies({
+      category: typeof options?.category === "string" ? options.category : "all",
+      limit: options?.limit,
+      forceRefresh: options?.forceRefresh === true,
+      ...(signal ? { signal } : {})
+    }))
+  );
   handleTrustedIpc("market:seal-stream", (_, input = {}) => subscribeLimitSeals({
     owner: String(input?.owner || "default"),
     codes: Array.isArray(input?.codes) ? input.codes : [],
     active: input?.active !== false,
     withHistory: input?.withHistory === true
   }));
-  const withAbortableRuntime = async (event, payload, fn) => {
-    const baseRuntime = typeof serviceRequestRuntime === "function" ? (serviceRequestRuntime(event, payload) || {}) : {};
-    if (baseRuntime.signal) return fn(baseRuntime);
-    if (typeof trackAbortableRequest === "function") {
-      const tracked = trackAbortableRequest(baseRuntime);
-      const runtime = { ...baseRuntime, signal: tracked.signal };
-      try {
-        return await fn(runtime);
-      } finally {
-        tracked.cleanup();
-      }
-    }
-    return fn(baseRuntime);
-  };
   // 指标预警：一个通道按 op 分发（list / save / remove / run / dry / clear）。
   handleTrustedIpc("alerts:rules", async (event, input = {}) => {
     const hub = alertRules?.();
@@ -152,33 +172,38 @@ function registerMarketIpc({
   handleTrustedIpc("ths-web:hide", () => thsWebView().hide());
   handleTrustedIpc("ths-web:command", (_, options = {}) => thsWebView().command({ action: typeof options?.action === "string" ? options.action : "" }));
   handleTrustedIpc("ths-web:state", () => thsWebView().state());
-  handleTrustedIpc("market:limit-ecology", (_, options = {}) => getFuyaoReviewData({ forceRefresh: options?.forceRefresh === true }));
+  handleTrustedIpc("market:limit-ecology", (event, options = {}) =>
+    withRuntimeSignal(event, options, signal => getFuyaoReviewData({ forceRefresh: options?.forceRefresh === true, ...(signal ? { signal } : {}) }))
+  );
   handleTrustedIpc("market:federation", (_, security) =>
     getDataFederation(security, settingsForService())
   );
   handleTrustedIpc("market:chart", (event, security, interval, options = {}) =>
     getChart(security, interval, options, serviceRequestRuntime(event, options))
   );
-  handleTrustedIpc("market:limit-ups", async (_, options = {}) => {
-    return discoverLimitUps({
+  handleTrustedIpc("market:limit-ups", (event, options = {}) =>
+    withRuntimeSignal(event, options, signal => discoverLimitUps({
       ...settingsForService(),
-      forceRefresh: options?.forceRefresh === true
-    });
-  });
-  handleTrustedIpc("market:recent-limit-ups", (_, days, options = {}) =>
-    discoverRecentLimitUps(days, {
-      ...settingsForService(),
-      forceRefresh: options?.forceRefresh === true
-    })
+      forceRefresh: options?.forceRefresh === true,
+      ...(signal ? { signal } : {})
+    }))
   );
-  handleTrustedIpc("market:previous-limit-up-failed-boards", (_, options = {}) =>
-    getPreviousLimitUpFailedBoardSnapshot({
+  handleTrustedIpc("market:recent-limit-ups", (event, days, options = {}) =>
+    withRuntimeSignal(event, options, signal => discoverRecentLimitUps(days, {
+      ...settingsForService(),
+      forceRefresh: options?.forceRefresh === true,
+      ...(signal ? { signal } : {})
+    }))
+  );
+  handleTrustedIpc("market:previous-limit-up-failed-boards", (event, options = {}) =>
+    withRuntimeSignal(event, options, signal => getPreviousLimitUpFailedBoardSnapshot({
       ...settingsForService(),
       forceRefresh: options?.forceRefresh === true,
       refreshDate: typeof options?.refreshDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(options.refreshDate)
         ? options.refreshDate
-        : undefined
-    })
+        : undefined,
+      ...(signal ? { signal } : {})
+    }))
   );
 }
 

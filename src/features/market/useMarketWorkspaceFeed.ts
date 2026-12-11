@@ -257,17 +257,28 @@ export function useMarketWorkspaceFeed({
       const nextPayload = enrichAnalysisWithExecution(next, settingsRef.current);
       // analyze 管道耗时数秒：完成时它开头的报价可能比轮询到的旧——
       // 现有 payload 的报价更新就保留现价字段，不让界面价格倒退。
-      let effectivePayload = nextPayload;
-      setPayload(previous => {
+      const mergeFreshQuote = (previous: AnalysisPayload | null): AnalysisPayload => {
         if (!previous?.quote?.updatedAt || !nextPayload.quote?.updatedAt) return nextPayload;
         const prevMs = Date.parse(String(previous.quote.updatedAt));
         const nextMs = Date.parse(String(nextPayload.quote.updatedAt));
         if (Number.isFinite(prevMs) && Number.isFinite(nextMs) && prevMs > nextMs && previous.security?.code === nextPayload.security?.code) {
-          effectivePayload = { ...nextPayload, quote: { ...nextPayload.quote, latest: previous.quote.latest, price: previous.quote.price, changePct: previous.quote.changePct, high: previous.quote.high, low: previous.quote.low, updatedAt: previous.quote.updatedAt } };
-          return effectivePayload;
+          return {
+            ...nextPayload,
+            quote: {
+              ...nextPayload.quote,
+              latest: previous.quote.latest,
+              price: previous.quote.price,
+              changePct: previous.quote.changePct,
+              high: previous.quote.high,
+              low: previous.quote.low,
+              updatedAt: previous.quote.updatedAt
+            }
+          };
         }
         return nextPayload;
-      });
+      };
+      const effectivePayload = mergeFreshQuote(latestAnalysis.current);
+      setPayload(previous => mergeFreshQuote(previous));
       setAnalysisTarget(effectivePayload.security);
       paperSyncRef.current(effectivePayload);
       if (!silent && searchEditVersion.current === submittedSearchVersion) setQuery("");
@@ -280,7 +291,7 @@ export function useMarketWorkspaceFeed({
       activeAnalysisLoads.current--;
       if (requestId === analysisRequestId.current) setLoading(false);
     }
-  }, [analysisRequestId, setPayload, settingsRef, showToast]);
+  }, [analysisRequestId, latestAnalysis, setPayload, settingsRef, showToast]);
 
   // Load the original market tools only when opened, keeping their network work
   // and five-day strategy controls out of the dedicated trend workflow.
@@ -404,16 +415,57 @@ export function useMarketWorkspaceFeed({
         const snapshot = await window.stockApi.getQuoteSnapshot(security);
         const current = latestAnalysis.current;
         if (!active || analysisGeneration !== analysisRequestId.current || !current || current.security.code !== security.code) return;
+        const incomingQuote = snapshot?.quote && typeof snapshot.quote === "object" ? snapshot.quote : null;
+        const positiveKeys = new Set(["latest", "price", "preClose", "open", "high", "low", "limitUp", "limitDown"]);
+        const toFiniteNum = (val: unknown): number | null => {
+          if (typeof val === "number" && Number.isFinite(val)) return val;
+          if (typeof val === "string" && val.trim() !== "" && Number.isFinite(Number(val))) return Number(val);
+          return null;
+        };
+        const mergedQuote = { ...current.quote };
+        let quoteChanged = false;
+        let hasValidIncomingLatest = false;
+        if (incomingQuote) {
+          const incomingLatest = toFiniteNum((incomingQuote as Record<string, unknown>).latest ?? (incomingQuote as Record<string, unknown>).price);
+          hasValidIncomingLatest = incomingLatest !== null && incomingLatest > 0;
+          const missing = new Set(
+            Array.isArray((incomingQuote as { missingFields?: unknown[] }).missingFields)
+              ? ((incomingQuote as { missingFields?: unknown[] }).missingFields || []).map(String)
+              : []
+          );
+          for (const [k, v] of Object.entries(incomingQuote)) {
+            if (positiveKeys.has(k)) {
+              const numVal = toFiniteNum(v);
+              if (numVal === null || numVal <= 0 || missing.has(k)) continue;
+              if (!Object.is((mergedQuote as Record<string, unknown>)[k], numVal)) {
+                (mergedQuote as Record<string, unknown>)[k] = numVal;
+                quoteChanged = true;
+              }
+              continue;
+            }
+            if (v === null || v === undefined || missing.has(k)) continue;
+            if (k === "name") {
+              const text = String(v).trim();
+              if (!text) continue;
+            }
+            if (k === "industry") {
+              const text = String(v).trim();
+              if (!text || text === "未分类") continue;
+            }
+            if (!Object.is((mergedQuote as Record<string, unknown>)[k], v)) {
+              (mergedQuote as Record<string, unknown>)[k] = v;
+              quoteChanged = true;
+            }
+          }
+        }
+        const nextProvider = snapshot?.actualProvider || current.actualProvider;
+        const providerChanged = nextProvider !== current.actualProvider;
+        if (!quoteChanged && !providerChanged) return;
         const next = enrichAnalysisWithExecution({
           ...current,
-          quote: {
-            ...current.quote,
-            ...snapshot.quote,
-            name: snapshot.quote?.name || current.quote.name,
-            industry: snapshot.quote?.industry || current.quote.industry
-          },
-          actualProvider: snapshot.actualProvider || current.actualProvider,
-          updatedAt: snapshot.updatedAt || new Date().toISOString()
+          quote: mergedQuote,
+          actualProvider: nextProvider,
+          updatedAt: hasValidIncomingLatest ? (snapshot.updatedAt || new Date().toISOString()) : current.updatedAt
         }, settingsRef.current);
         latestAnalysis.current = next;
         setPayload(next);
@@ -445,12 +497,16 @@ export function useMarketWorkspaceFeed({
     let active = true;
     let busy = false;
     const security = payload.security;
+    let lastFederationJson = "";
     const refreshFederation = async () => {
       if (busy) return;
       busy = true;
       try {
         const federation = await window.stockApi.getDataFederation(security);
         if (!active) return;
+        const nextJson = JSON.stringify(federation ?? null);
+        if (nextJson === lastFederationJson) return;
+        lastFederationJson = nextJson;
         setPayload((current) =>
           current?.security.code === security.code
             ? { ...current, dataFederation: federation }

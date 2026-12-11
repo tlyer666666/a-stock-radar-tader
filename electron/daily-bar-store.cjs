@@ -95,6 +95,7 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
   const memory = new Map();
   const verified = new Map();
   const activeTempFiles = new Set();
+  const historyLocks = new Map();
   let writeSequence = 0;
   let ensuredDir = null;
   let prepared = { asOf: "", quotes: new Map() };
@@ -272,7 +273,8 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
     if (!quote || !lastRow || !snapshotFinal(quote, asOf)) return null;
     const [open, high, low, close, preClose] = [quote.open, quote.high, quote.low, quote.latest, quote.preClose].map(Number);
     if (![open, high, low, close, preClose].every(value => Number.isFinite(value) && value > 0)) return null;
-    if (Math.abs(preClose / Number(lastRow.close) - 1) > 0.002) return null; // 除权或数据不连续
+    const prevClose = Number(lastRow.close);
+    if (!(prevClose > 0) || Math.abs(preClose - prevClose) > 0.011 || Math.abs(preClose / prevClose - 1) > 0.002) return null; // 除权分红或数据不连续
     if (high < Math.max(open, close) || low > Math.min(open, close)) return null;
     const volume = Number(quote.volume), amount = Number(quote.amount);
     if (!(volume > 0) || !(amount > 0)) return null; // 停牌
@@ -299,9 +301,7 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
    * 取一只股票截至 asOf 的不复权日线（形如 fetchFull 的返回值）。
    * fetchFull() 完整下载：返回 { rows, adjustment: "none", source, provenance }。
    */
-  async function history(security, asOf, fetchFull, { bars = 0 } = {}) {
-    const code = safeCode(security?.code);
-    if (!code || !asOf) return fetchFull();
+  async function historyUnlocked(code, asOf, fetchFull, bars) {
     let stored = await read(code);
     // 当初下载的根数少于这次需要的根数，或本次请求的根数超出缓存上限 maxRows：重新完整下载，避免返回被截断的缓存结果。
     if (stored && bars > 0 && ((stored.requested || 0) < bars || bars > maxRows)) stored = null;
@@ -310,7 +310,7 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
     if (stored && prepared.asOf === asOf && lastDate === previousSession(asOf)) {
       const bar = barFromSnapshot(prepared.quotes.get(code), stored.rows.at(-1), asOf);
       if (bar) {
-        const entry = { rows: [...stored.rows, bar].slice(-maxRows), source: stored.source, checkedAsOf: asOf, requested: stored.requested };
+        const entry = { rows: [...stored.rows, bar].slice(-maxRows), source: stored.source, checkedAsOf: asOf, checkedAt: now(), requested: stored.requested };
         await write(code, entry);
         stats.appended += 1;
         return result(entry, "local+snapshot");
@@ -336,10 +336,25 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
       source: String(fresh.source || ""), checkedAsOf: asOf, checkedAt: now(), requested: Math.min(maxRows, Math.max(bars, rows.length)) });
     // 下载与之后命中缓存返回同样的日期范围与字段口径（bars <= maxRows 时统一按 maxRows 截尾，bars > maxRows 时绕过缓存返回完整结果），结果不随缓存状态变化。
     if (fresh?.adjustment === "none" && Array.isArray(fresh?.rows)) {
-      const filtered = fresh.rows.filter(row => String(row?.date || "") <= asOf).map(cleanRow);
-      return { ...fresh, rows: bars > maxRows ? filtered : filtered.slice(-maxRows) };
+      const cleanedRows = bars > maxRows ? rows.map(cleanRow) : cachedRows.map(row => ({ ...row }));
+      return { ...fresh, rows: cleanedRows };
     }
     return fresh;
+  }
+
+  async function history(security, asOf, fetchFull, { bars = 0 } = {}) {
+    const code = safeCode(security?.code);
+    if (!code || !asOf) return fetchFull();
+    const prev = historyLocks.get(code) || Promise.resolve();
+    const run = () => historyUnlocked(code, asOf, fetchFull, bars);
+    const next = prev.then(run, run);
+    const marker = next.catch(() => {});
+    historyLocks.set(code, marker);
+    try {
+      return await next;
+    } finally {
+      if (historyLocks.get(code) === marker) historyLocks.delete(code);
+    }
   }
 
   function result(entry, cacheState) {

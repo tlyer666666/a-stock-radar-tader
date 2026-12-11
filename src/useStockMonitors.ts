@@ -83,7 +83,7 @@ export function createStockMonitorPolling(options: PollingOptions) {
   return { configure, poll, stop: () => configure([], {}, false) };
 }
 
-const sameRuntimeEvaluation = (a: StockMonitorEvaluation | undefined, b: StockMonitorEvaluation | undefined): boolean => {
+export const sameRuntimeEvaluation = (a: StockMonitorEvaluation | undefined, b: StockMonitorEvaluation | undefined): boolean => {
   if (a === b) return true;
   if (!a || !b) return false;
   return a.status === b.status
@@ -92,7 +92,8 @@ const sameRuntimeEvaluation = (a: StockMonitorEvaluation | undefined, b: StockMo
     && a.runtime.configSignature === b.runtime.configSignature
     && a.runtime.initialized === b.runtime.initialized
     && a.runtime.matched === b.runtime.matched
-    && a.runtime.lastAlertAt === b.runtime.lastAlertAt;
+    && a.runtime.lastAlertAt === b.runtime.lastAlertAt
+    && a.runtime.lastSampleAt === b.runtime.lastSampleAt;
 };
 
 const sameMissingFields = (a: unknown, b: unknown): boolean => {
@@ -381,6 +382,34 @@ export default function useStockMonitors({ items, live, refreshSeconds, trackRef
     return true;
   }, []);
 
+  const saveBatch = useCallback((patches: Record<string, StockMonitorConfig>): number => {
+    const entries = Object.entries(patches || {});
+    if (!entries.length) return 0;
+    const disk = reloadDisk();
+    const nextConfigs = { ...disk.configs };
+    let applied = 0;
+    for (const [code, cfg] of entries) {
+      const normalized = normalizeStockMonitorConfig(cfg);
+      if (!/^\d{6}$/.test(code) || !normalized) continue;
+      nextConfigs[code] = normalized;
+      applied += 1;
+    }
+    if (!applied) {
+      setStorageError("监控条件无效，请检查数值后重试。");
+      return 0;
+    }
+    const next = { ...disk, configs: nextConfigs };
+    if (!saveSafeLocalJson(STOCK_MONITOR_STORAGE_KEY, next, isUsableMonitorStorage)) {
+      setStorageError("监控条件保存失败，已保留原配置。请检查本机存储空间。");
+      return 0;
+    }
+    savedRef.current = next;
+    setSaved(next);
+    setStorageError("");
+    emitMonitorsUpdated();
+    return applied;
+  }, []);
+
   const remove = useCallback((code: string): boolean => {
     const disk = reloadDisk();
     const configs = { ...disk.configs };
@@ -423,7 +452,7 @@ export default function useStockMonitors({ items, live, refreshSeconds, trackRef
   }, []);
 
   return useMemo(
-    () => ({ configs: saved.configs, runtimes, latestQuotes, alerts: saved.alerts, save, remove, ackAlert, clearAlerts, refresh, storageError, refreshing }),
-    [saved.configs, runtimes, latestQuotes, saved.alerts, save, remove, ackAlert, clearAlerts, refresh, storageError, refreshing]
+    () => ({ configs: saved.configs, runtimes, latestQuotes, alerts: saved.alerts, save, saveBatch, remove, ackAlert, clearAlerts, refresh, storageError, refreshing }),
+    [saved.configs, runtimes, latestQuotes, saved.alerts, save, saveBatch, remove, ackAlert, clearAlerts, refresh, storageError, refreshing]
   );
 }

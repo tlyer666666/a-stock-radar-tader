@@ -105,6 +105,12 @@ function isExchangeFundCode(code) {
   return /^(?:5\d{5}|15\d{4}|16\d{4}|18[04]\d{3})$/.test(String(code || "").trim());
 }
 
+function isConvertibleBondCode(code) {
+  return /^(?:11[0138]|12[35678])\d{3}$/.test(String(code || "").trim());
+}
+
+const CONVERTIBLE_BOND_LIMIT_EFFECTIVE = "2022-08-01";
+
 function priceLimitRate(code, name = "", date, isST) {
   const normalizedCode = String(code || "").trim();
   const effectiveName = String(name || "").trim();
@@ -113,6 +119,7 @@ function priceLimitRate(code, name = "", date, isST) {
     ? isST
     : /\*?ST/i.test(effectiveName);
 
+  if (isConvertibleBondCode(normalizedCode) && ruleDate >= CONVERTIBLE_BOND_LIMIT_EFFECTIVE) return 0.2;
   if (/^68[89]\d{3}$/.test(normalizedCode)) return 0.2;
   if (/^58[89]\d{3}$/.test(normalizedCode)) return 0.2;
   if (isExchangeFundCode(normalizedCode) && /科创|双创|创业板|创50|创成长|创蓝筹|创大盘/.test(effectiveName)) {
@@ -132,12 +139,16 @@ function roundPrice(value, decimals = 2) {
   return Math.round(value * factor + 1e-7) / factor;
 }
 
+function isThreeDecimalPriceCode(code) {
+  return isExchangeFundCode(code) || isConvertibleBondCode(code);
+}
+
 function tickToleranceForCode(code) {
-  return isExchangeFundCode(code) ? 0.0005 : 0.005;
+  return isThreeDecimalPriceCode(code) ? 0.0005 : 0.005;
 }
 
 function decimalsForCode(code) {
-  return isExchangeFundCode(code) ? 3 : 2;
+  return isThreeDecimalPriceCode(code) ? 3 : 2;
 }
 
 function numericPrice(value) {
@@ -191,7 +202,7 @@ function isOnePriceLimitUpEntry(previousClose, entry, code, name = "") {
   const target = upperLimitPrice(previousClose, entry, code, name);
   const high = numericPrice(entry.high);
   const low = numericPrice(entry.low);
-  const spreadTol = isExchangeFundCode(code) ? 0.0002 : 0.001;
+  const spreadTol = isThreeDecimalPriceCode(code) ? 0.0002 : 0.001;
   return target !== null &&
     high !== null &&
     low !== null &&
@@ -230,6 +241,7 @@ module.exports = {
   CHINEXT_RATE_EFFECTIVE,
   mainBoardStRateEffective,
   isBseAshareCode,
+  isConvertibleBondCode,
   isExchangeFundCode,
   isOpeningLimitUpEntry,
   isClosingLimitDownExit,

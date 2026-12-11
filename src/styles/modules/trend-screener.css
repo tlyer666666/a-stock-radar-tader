@@ -43,7 +43,7 @@
 .trend-notice span { color: var(--trend-muted); font-size: var(--fs-2xs); line-height: 1.65; }
 .trend-error { background: color-mix(in srgb, var(--trend-danger) 7%, var(--trend-surface)); border: 1px solid color-mix(in srgb, var(--trend-danger) 25%, var(--trend-line)); color: var(--trend-danger); overflow-wrap: anywhere; }
 .trend-error button { margin-left: auto; background: transparent; border: 0; padding: 0; color: inherit; white-space: nowrap; text-decoration: underline; }
-.trend-gate, .trend-status-card, .trend-hero { border: 1px solid var(--trend-line); border-radius: var(--radius-sm); background: var(--trend-surface); padding: 16px; }
+.trend-gate, .trend-status-card { border: 1px solid var(--trend-line); border-radius: var(--radius-sm); background: var(--trend-surface); padding: 16px; }
 .trend-gate { position: relative; }
 .trend-gate-icon { position: absolute; right: 15px; top: 15px; color: var(--trend-accent); }
 .trend-gate-icon svg { width: 21px; height: 21px; }
@@ -304,8 +304,6 @@
   .trend-rule-note { padding: 16px; }
   .trend-rule-heading { align-items: flex-start; flex-direction: column; gap: 7px; }
   .trend-rule-grid { grid-template-columns: 1fr; gap: 15px; margin-top: 17px; }
-  .trend-rule-grid article + article { padding-left: 0; padding-top: 15px; border-left: 0; border-top: 1px solid var(--trend-line); }
-  .trend-rule-grid h3 { display: inline; margin-left: 10px; }
 }
 @media (max-width: 560px) {
   .trend-terminal-layout { grid-template-columns: minmax(0,1fr); }

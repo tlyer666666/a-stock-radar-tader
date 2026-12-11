@@ -164,7 +164,8 @@ function evaluateSignal(signal, bars) {
       const fillPrice = price(fillOpen !== null && fillOpen > 0 ? Math.min(entryHigh, fillOpen) : entryHigh);
       if (fillPrice === null) { out[days] = { status: "unable", reason: "没有有效触发价格" }; continue; }
       const postFill = window.slice(fillIndex);
-      const sellablePostFill = signal.assetType === "etf" ? postFill : postFill.slice(1);
+      // 日线 OHLC 无法证明触发当日的 high 出现在低吸成交之后，且 A 股宽基/行业 ETF 同样执行 T+1，目标达成统一从成交次日起核验。
+      const sellablePostFill = postFill.slice(1);
       const end = postFill.at(-1);
       const returnPct = (end.close / fillPrice - 1) * 100;
       const lows = postFill.map(row => finite(row.low)).filter(value => value !== null && value > 0);

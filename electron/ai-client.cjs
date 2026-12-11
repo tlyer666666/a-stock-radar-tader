@@ -303,9 +303,9 @@ function statusMessage(status) {
 }
 
 /** HTTP 200 但正文是报错（流里的 error 事件、非流式的 {"error":…}）：能认出原因就带分类，认不出也把原文报出来。 */
-function bodyFailure(body) {
-  return providerFailure({ body })
-    || aiError(`AI 接口返回错误：${providerDetail({ body }) || "未知错误"}`, "AI_PROVIDER_ERROR");
+function bodyFailure(body, apiKey = "") {
+  return providerFailure({ body, apiKey })
+    || aiError(`AI 接口返回错误：${providerDetail({ body, apiKey }) || "未知错误"}`, "AI_PROVIDER_ERROR");
 }
 
 /** 非流式响应是不是「200 + 报错正文」：没有可用的 choices，且带 error 字段或 success:false + message。 */
@@ -330,9 +330,20 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
     return { baseUrl: String(raw.baseUrl || "").trim(), model: String(raw.model || "").trim(), apiKey: String(raw.apiKey || "").trim() };
   }
 
+  function isLocalLoopbackUrl(url) {
+    if (!url) return false;
+    try {
+      const hostname = new URL(url).hostname.toLowerCase();
+      return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
+    } catch {
+      return false;
+    }
+  }
+
   function configured() {
     const { baseUrl, model, apiKey } = config();
-    return Boolean(chatCompletionsUrl(baseUrl) && model && apiKey);
+    const url = chatCompletionsUrl(baseUrl);
+    return Boolean(url && model && (apiKey || isLocalLoopbackUrl(url)));
   }
 
   // 流式看门狗：90 秒没有任何字节才算停滞；每收到一个 chunk 重置。
@@ -364,7 +375,7 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
     return wrap;
   }
 
-  async function consumeSseResponse(response, signal, onToken) {
+  async function consumeSseResponse(response, signal, onToken, apiKey = "") {
     if (response && response.ok === false) {
       const error = new Error(`HTTP ${response.status}`);
       error.status = response.status;
@@ -404,7 +415,7 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
       // 必须抛出原文，不能静默吞掉后报「AI 没有返回内容，请重试」让用户对着欠费故障反复付费。
       // 能认出原因的（额度、令牌、模型、审核、超长、限流）带上分类，和 HTTP 报错走同一套处理。
       if (parsed?.error && (typeof parsed.error === "object" || (typeof parsed.error === "string" && parsed.error.trim()))) {
-        throw bodyFailure(parsed);
+        throw bodyFailure(parsed, apiKey);
       }
       const delta = parsed?.choices?.[0]?.delta;
       if (!delta || typeof delta !== "object") return;
@@ -465,7 +476,7 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
     if (!sawSseEvent && !content && !reasoning && nonSseFallback.trim()) {
       let parsedFallback = null;
       try { parsedFallback = JSON.parse(nonSseFallback); } catch { parsedFallback = null; }
-      if (parsedFallback && isErrorPayload(parsedFallback)) throw bodyFailure(parsedFallback);
+      if (parsedFallback && isErrorPayload(parsedFallback)) throw bodyFailure(parsedFallback, apiKey);
       if (parsedFallback && Array.isArray(parsedFallback.choices)) return parsedFallback;
     }
     return { choices: [{ message: { content, ...(reasoning ? { reasoning_content: reasoning } : {}) } }] };
@@ -473,32 +484,33 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
 
   async function post(url, apiKey, body, signal, onToken) {
     signal?.throwIfAborted();
+    const authHeader = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
     if (body?.stream && typeof onToken === "function") {
       if (fetchImpl) {
         const response = await track(() => fetchImpl(url, {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}`, Accept: "text/event-stream, application/json" },
+          headers: { "Content-Type": "application/json", ...authHeader, Accept: "text/event-stream, application/json" },
           body: JSON.stringify(body),
           redirect: "error",
           signal
         }));
         signal?.throwIfAborted();
-        return track(() => consumeSseResponse(response, signal, onToken));
+        return track(() => consumeSseResponse(response, signal, onToken, apiKey));
       }
       const response = await track(() => fetchWithPolicy(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}`, Accept: "text/event-stream, application/json" },
+        headers: { "Content-Type": "application/json", ...authHeader, Accept: "text/event-stream, application/json" },
         body: JSON.stringify(body),
         redirect: "error",
         streamResponse: true,
         signal
       }, { timeoutMs: STREAM_WALL_CLOCK_MS, retries: 0, maxResponseBytes: AI_STREAM_MAX_RESPONSE_BYTES, captureErrorBody: true }));
       signal?.throwIfAborted();
-      return track(() => consumeSseResponse(response, signal, onToken));
+      return track(() => consumeSseResponse(response, signal, onToken, apiKey));
     }
     const response = await track(() => (fetchImpl || fetchJsonWithPolicy)(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      headers: { "Content-Type": "application/json", ...authHeader },
       body: JSON.stringify(body),
       // 不跟随重定向：带着 API Key 的请求不能被转到别的地址。
       redirect: "error",
@@ -534,7 +546,7 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
     const url = chatCompletionsUrl(baseUrl);
     if (!url) throw aiError("请先在「设置 → AI 助手」填写 https 开头的接口地址", "AI_NOT_CONFIGURED");
     if (!model) throw aiError("请先在「设置 → AI 助手」填写模型名称", "AI_NOT_CONFIGURED");
-    if (!apiKey) throw aiError("请先在「设置 → AI 助手」填写 API Key", "AI_NOT_CONFIGURED");
+    if (!apiKey && !isLocalLoopbackUrl(url)) throw aiError("请先在「设置 → AI 助手」填写 API Key", "AI_NOT_CONFIGURED");
     const cooldownKey = failureCooldown ? configFingerprint(url, model, apiKey) : "";
     if (failureCooldown && bypassCooldown !== true) {
       const hit = failureCooldown.check(cooldownKey);
@@ -575,7 +587,7 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
         payload = await post(url, apiKey, attempts[index], signal, attempts[index].stream ? onToken : undefined);
         // 个别中转站对非流式请求也用「HTTP 200 + {"error":…}」报错：和流里的 error 事件一样处理，
         // 不能落到后面变成「AI 没有返回内容，请重试」。
-        if (isErrorPayload(payload)) throw bodyFailure(payload);
+        if (isErrorPayload(payload)) throw bodyFailure(payload, apiKey);
         break;
       } catch (error) {
         signal?.throwIfAborted();
@@ -583,7 +595,7 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
         // 流里的 error 事件在抛出时已经分好类；HTTP 报错在这里按状态码 + 报错正文识别。
         const failure = error?.aiFailureKind
           ? error
-          : providerFailure({ status, bodyText: error?.bodyText, retryAfterMs: error?.retryAfterMs });
+          : providerFailure({ status, bodyText: error?.bodyText, retryAfterMs: error?.retryAfterMs, apiKey });
         if (failure) {
           // 上下文超长：中间那次（只是去掉输出格式）必然同样失败，直接跳到最后的最精简请求——
           // 它不带 max_tokens，「正文 + 预留输出」超限的情况能成功；连它也超长才报出来。
@@ -600,7 +612,7 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
         if (error?.name === "SyntaxError") {
           throw aiError("AI 接口返回的内容不是 JSON；如果一直这样，请检查 AI 配置里的接口地址（中转站的地址一般以 /v1 结尾）", "AI_BAD_RESPONSE");
         }
-        const detail = status ? providerDetail({ bodyText: error?.bodyText }) : "";
+        const detail = status ? providerDetail({ bodyText: error?.bodyText, apiKey }) : "";
         const summary = status ? statusMessage(status) : `AI 接口连接失败：${error?.message || error}`;
         throw fail(
           Object.assign(aiError(detail ? `${summary}。接口返回：${detail}` : summary, "AI_HTTP"), status ? { status } : {}),

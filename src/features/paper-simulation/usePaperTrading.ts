@@ -131,7 +131,7 @@ export function usePaperTrading({
   };
   const paperMountedRef = useRef(true);
   const lastPersistedStateRef = useRef<PaperSimulationState>(normalizePaperState(paperState));
-  const pendingQuoteFlushRef = useRef<{ state: PaperSimulationState; signature: string } | null>(null);
+  const pendingQuoteFlushRef = useRef<{ state: PaperSimulationState; signature?: string } | null>(null);
   const pendingPollPayloadsRef = useRef<AnalysisPayload[]>([]);
   const quotePersistTimerRef = useRef<number | null>(null);
   const lastQuotePersistAtRef = useRef<number>(0);
@@ -159,8 +159,7 @@ export function usePaperTrading({
 
   useEffect(() => {
     const next = normalizePaperState(paperState);
-    const signature = JSON.stringify(next);
-    if (signature === signatures.paper) {
+    if (next === lastPersistedStateRef.current) {
       clearQuotePersistTimer();
       pendingQuoteFlushRef.current = null;
       return;
@@ -173,26 +172,37 @@ export function usePaperTrading({
       elapsedSincePersist >= PAPER_QUOTE_PERSIST_THROTTLE_MS ||
       isStructuralPaperMutation(lastPersistedStateRef.current, next);
     if (immediate) {
+      const signature = JSON.stringify(next);
+      if (signature === signatures.paper) {
+        lastPersistedStateRef.current = next;
+        clearQuotePersistTimer();
+        pendingQuoteFlushRef.current = null;
+        return;
+      }
       clearQuotePersistTimer();
       pendingQuoteFlushRef.current = null;
       persistPaperSnapshot(next, signature);
       return;
     }
-    pendingQuoteFlushRef.current = { state: next, signature };
+    pendingQuoteFlushRef.current = { state: next };
     if (quotePersistTimerRef.current !== null) return;
     if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
       const waitMs = Math.max(50, PAPER_QUOTE_PERSIST_THROTTLE_MS - elapsedSincePersist);
       quotePersistTimerRef.current = window.setTimeout(() => {
         quotePersistTimerRef.current = null;
         const pending = pendingQuoteFlushRef.current;
-        if (!pending || pending.signature === signatures.paper) {
+        if (!pending) return;
+        const pendingSig = pending.signature ?? JSON.stringify(pending.state);
+        if (pendingSig === signatures.paper) {
+          lastPersistedStateRef.current = pending.state;
           pendingQuoteFlushRef.current = null;
           return;
         }
-        persistPaperSnapshot(pending.state, pending.signature);
+        persistPaperSnapshot(pending.state, pendingSig);
       }, waitMs);
     } else {
-      persistPaperSnapshot(next, signature);
+      const signature = JSON.stringify(next);
+      if (signature !== signatures.paper) persistPaperSnapshot(next, signature);
     }
   }, [paperState, paperSaveRetry, paperSnapshotSaveError, signatures, clearQuotePersistTimer, persistPaperSnapshot]);
 
@@ -212,8 +222,11 @@ export function usePaperTrading({
         }
       }
       const pending = pendingQuoteFlushRef.current;
-      if (pending && pending.signature !== signatures.paper) {
-        persistPaperSnapshot(pending.state, pending.signature);
+      if (pending) {
+        const pendingSig = pending.signature ?? JSON.stringify(pending.state);
+        if (pendingSig !== signatures.paper) {
+          persistPaperSnapshot(pending.state, pendingSig);
+        }
       }
     };
     const canListen =

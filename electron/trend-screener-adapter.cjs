@@ -533,8 +533,13 @@ function createTrendMarketData({ sinaPageRetryDelays = [1500, 4000, 8000], fetch
     return withFallback(ctx, stage, "push2his.eastmoney.com", signal, () => eastHistory(security, adjustment, { signal }),
       () => adjustment === "none" ? fallbackRaw(security, ctx, signal) : tracked(ctx, "adjusted", "tencent-qfq", signal, async () => {
         const raw = await fetchHistory(security, "none", { signal });
-        const front = new Map((await tencentRows(security, "front", signal)).map(row => [row.date, row]));
-        const rows = raw.rows.map(row => {
+        const frontList = await tencentRows(security, "front", signal);
+        const front = new Map(frontList.map(row => [row.date, row]));
+        const firstFrontDate = frontList[0]?.date || "";
+        const candidateRawRows = firstFrontDate && raw.rows.length > frontList.length
+          ? raw.rows.filter(row => row.date >= firstFrontDate)
+          : raw.rows;
+        const rows = candidateRawRows.map(row => {
           const adjusted = front.get(row.date);
           if (!adjusted) throw unavailable(`腾讯前复权与原始日线日期不齐：${security.code} ${row.date}`);
           return { ...adjusted, volume: row.volume, amount: row.amount };

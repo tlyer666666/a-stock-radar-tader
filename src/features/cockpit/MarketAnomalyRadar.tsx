@@ -155,7 +155,14 @@ export default function MarketAnomalyRadar({
             })
           : [];
         pending.forEach(c => { if (!resolved.has(c)) resolvedCodesRef.current.delete(c); });
-        if (entries.length) setIndustries(prev => ({ ...prev, ...Object.fromEntries(entries) }));
+        if (entries.length) {
+          setIndustries(prev => {
+            const merged = { ...prev, ...Object.fromEntries(entries) };
+            const keys = Object.keys(merged);
+            if (keys.length <= 600) return merged;
+            return Object.fromEntries(keys.slice(keys.length - 600).map(k => [k, merged[k]!]));
+          });
+        }
       })
       .catch(() => {
         pending.forEach(c => resolvedCodesRef.current.delete(c));
@@ -178,7 +185,7 @@ export default function MarketAnomalyRadar({
         limit: 80,
         forceRefresh
       });
-      if (seqRef.current !== seq) return;
+      if (seqRef.current !== seq || (pausedRef.current && !forceRefresh)) return;
       if (data && Array.isArray(data.items)) {
         const nextFresh = new Set<string>();
         const freshItems: MarketAnomalyItem[] = [];
@@ -193,8 +200,21 @@ export default function MarketAnomalyRadar({
         }
         initializedRef.current = true;
         seenIdsRef.current = new Set(data.items.map(item => `${item.timeNum}-${item.code}-${item.typeCode}`));
-        setSnapshot(data);
-        setFreshIds(nextFresh);
+        setSnapshot(prev => {
+          if (
+            prev &&
+            !forceRefresh &&
+            !nextFresh.size &&
+            prev.items.length === data.items.length &&
+            prev.counts?.marketTotal === data.counts?.marketTotal &&
+            prev.items[0]?.id === data.items[0]?.id &&
+            prev.items.at(-1)?.id === data.items.at(-1)?.id
+          ) {
+            return prev;
+          }
+          return data;
+        });
+        if (nextFresh.size) setFreshIds(nextFresh);
         setState("ready");
         resolveIndustries(data.items);
         if (freshItems.length) speakMyAnomalies(freshItems);
@@ -209,6 +229,12 @@ export default function MarketAnomalyRadar({
       if (seqRef.current === seq) setManualLoading(false);
     }
   }, [resolveIndustries, speakMyAnomalies]);
+
+  useEffect(() => () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis?.cancel();
+    }
+  }, []);
 
   useEffect(() => {
     if (!freshIds.size || typeof window === "undefined") return undefined;
@@ -355,7 +381,11 @@ export default function MarketAnomalyRadar({
             type="button"
             className={`table-action${paused ? " active" : ""}`}
             aria-pressed={paused}
-            onClick={() => setPaused(v => !v)}
+            onClick={() => setPaused(v => {
+              const next = !v;
+              if (next && typeof window !== "undefined") window.speechSynthesis?.cancel();
+              return next;
+            })}
             title={paused ? "恢复 5 秒自动滚动刷新" : "暂停自动滚动，方便盯看当前异动"}
           >
             {paused ? <Play size={11} /> : <Pause size={11} />}
@@ -365,7 +395,11 @@ export default function MarketAnomalyRadar({
             type="button"
             className={`table-action${voiceAlert ? " active" : ""}`}
             aria-pressed={voiceAlert}
-            onClick={() => setVoiceAlert(v => !v)}
+            onClick={() => setVoiceAlert(v => {
+              const next = !v;
+              if (!next && typeof window !== "undefined") window.speechSynthesis?.cancel();
+              return next;
+            })}
             title="开启后，持仓/自选/观察股触发新盘口异动时自动语音轻声播报"
           >
             {voiceAlert ? <Volume2 size={12} /> : <VolumeX size={12} />}

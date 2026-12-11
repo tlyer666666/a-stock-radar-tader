@@ -145,8 +145,13 @@ export const computeExecutionProjection = (
     executionModel.executionSlipBps
   );
   const minExecutionRatePercent = clampNumber(safe.minExecutionRatePercent, 40, 100, 90);
-  const isFundAsset = src.assetType === "etf" || isExchangeFundCode(String(quote?.code || ""));
-  const stampTaxBps = isFundAsset ? 0 : 5;
+  const codeStr = String(quote?.code || "");
+  const isStampTaxExempt =
+    src.assetType === "etf" ||
+    src.assetType === "convertibleBond" ||
+    isExchangeFundCode(codeStr) ||
+    /^(?:11[0138]|12[35678])\d{3}$/.test(codeStr);
+  const stampTaxBps = isStampTaxExempt ? 0 : 5;
   const roundTripCostPercent = clampNumber(
     (safe.commissionBps * 2 + estimatedSlippageBps * 2 + stampTaxBps) / 100,
     0,

@@ -46,9 +46,11 @@ import { summarizeStockMonitor } from "../../stockMonitorRules";
 import type { WorkspaceView } from "../../workspaceView";
 import {
   HOLDING_TRADES_STORAGE_KEY,
+  MAX_HOLDINGS_COUNT,
   appendHoldingTradeRecord,
   applyHoldingTrade,
   buildStopLossMonitorConfig,
+  clampHoldingCostPrice,
   clearHoldingTrades,
   computeMonitorStopPrice,
   loadHoldingTradeLedger,
@@ -195,26 +197,29 @@ export function FavoritesView({
     resetKey: sort
   });
   // 自选首先要看到价格：没设监控条件、或监控已暂停的股票也取实时行情（活跃监控快照优先，其余走轻量报价，跟随实时刷新开关）。
-  const quoteTargets = useMemo(() => {
-    const scope = virtual.enabled && sort === "added" ? items.slice(virtual.startIndex, virtual.endIndex) : items;
-    return scope
-      .filter(item => !live || !monitors.configs[item.code]?.enabled || !monitors.latestQuotes[item.code]?.quote)
-      .map(item => ({ code: item.code, name: item.name, secid: item.secid || inferSecid(item.code), assetType: item.assetType || inferAssetType(item.code) }));
-  }, [items, live, monitors.configs, monitors.latestQuotes, sort, virtual.enabled, virtual.startIndex, virtual.endIndex]);
+  const quoteTargets = useMemo(
+    () => items
+      .filter(item => !live || !monitors.configs[item.code]?.enabled)
+      .map(item => ({ code: item.code, name: item.name, secid: item.secid || inferSecid(item.code), assetType: item.assetType || inferAssetType(item.code) })),
+    [items, live, monitors.configs]
+  );
   const lightQuotes = useSelectionQuotes(quoteTargets as Security[], live, quoteRefreshSeconds);
+  const todayTagForFavorites = shanghaiDateTag();
   const quoteOf = (code: string): { latest: number | null; change: number | null; at: string } => {
     const snapshot = monitors.latestQuotes[code];
     const light = lightQuotes.entries[code]?.quote;
     const monitorActivelyPolling = live && Boolean(monitors.configs[code]?.enabled);
     if (snapshot?.quote && (monitorActivelyPolling || !light)) {
+      const priorSession = isQuoteFromPriorSession(snapshot.quote as Record<string, unknown>, todayTagForFavorites);
       const missing = Array.isArray(snapshot.quote.missingFields) ? snapshot.quote.missingFields : [];
       const latest = typeof snapshot.quote.latest === "number" && Number.isFinite(snapshot.quote.latest) && snapshot.quote.latest > 0 ? snapshot.quote.latest : null;
-      const change = !missing.includes("changePct") && typeof snapshot.quote.changePct === "number" && Number.isFinite(snapshot.quote.changePct) ? snapshot.quote.changePct : null;
+      const change = !priorSession && !missing.includes("changePct") && typeof snapshot.quote.changePct === "number" && Number.isFinite(snapshot.quote.changePct) ? snapshot.quote.changePct : null;
       return { latest, change, at: String(snapshot.updatedAt || "") };
     }
+    const priorLight = light ? isQuoteFromPriorSession({ quoteAt: light.quoteAt, quoteAtIsTradeTime: Boolean(light.quoteAt) }, todayTagForFavorites) : false;
     return {
       latest: light && Number.isFinite(light.latest) && light.latest > 0 ? light.latest : null,
-      change: light && typeof light.changePct === "number" && Number.isFinite(light.changePct) ? light.changePct : null,
+      change: !priorLight && light && typeof light.changePct === "number" && Number.isFinite(light.changePct) ? light.changePct : null,
       at: light?.quoteAt || light?.fetchedAt || ""
     };
   };
@@ -235,9 +240,15 @@ export function FavoritesView({
   };
   const applyBatchQuickMonitor = () => {
     if (typeof monitors.save !== "function" || !unconfiguredItems.length) return;
+    const cfg = buildQuickVolatilityMonitorConfig(3);
     let saved = 0;
-    for (const item of unconfiguredItems) {
-      if (monitors.save(item.code, buildQuickVolatilityMonitorConfig(3))) saved += 1;
+    if (typeof (monitors as { saveBatch?: (patches: Record<string, typeof cfg>) => number }).saveBatch === "function") {
+      const patches = Object.fromEntries(unconfiguredItems.map(item => [item.code, cfg]));
+      saved = (monitors as { saveBatch: (p: Record<string, typeof cfg>) => number }).saveBatch(patches);
+    } else {
+      for (const item of unconfiguredItems) {
+        if (monitors.save(item.code, cfg)) saved += 1;
+      }
     }
     if (saved > 0) emitAppToast(`已为 ${saved} 只自选开启 ±3% 盘中异动提醒`);
   };
@@ -259,7 +270,7 @@ export function FavoritesView({
       code: alert.code,
       name: alert.name,
       secid: inferSecid(alert.code),
-      assetType: "stock",
+      assetType: inferAssetType(alert.code),
       createdAt: ""
     });
   };
@@ -287,6 +298,10 @@ export function FavoritesView({
                         setQuickResolvedQuery("");
                         setQuickSearching(false);
                       } else {
+                        if (next.trim() !== quickResolvedQuery) {
+                          setQuickResults([]);
+                          setQuickResolvedQuery("");
+                        }
                         setQuickSearching(true);
                       }
                       setQuickOpen(true);
@@ -301,10 +316,12 @@ export function FavoritesView({
                         setQuickResolvedQuery("");
                         setQuickOpen(false);
                       } else if (event.key === "Enter" && !quickComposing && !event.nativeEvent.isComposing) {
-                        const first = quickResults.find(row => !favoriteCodeSet.has(row.code)) || quickResults[0];
-                        if (first) {
-                          event.preventDefault();
-                          selectQuickFavorite(first);
+                        if (!quickSearching && quickQuery.trim() !== "" && quickResolvedQuery === quickQuery.trim()) {
+                          const first = quickResults.find(row => !favoriteCodeSet.has(row.code)) || quickResults[0];
+                          if (first) {
+                            event.preventDefault();
+                            selectQuickFavorite(first);
+                          }
                         }
                       }
                     }}
@@ -594,7 +611,7 @@ export function HoldingsView({
       if (typeof api?.getBatchQuotes === "function") {
         // 批量优先：一次调用最多 200 只，失败或缺失的股票落到逐只兜底（停牌、北交所边缘代码）。
         try {
-          const securities = currentItems.map(item => ({ code: item.code, secid: item.secid || inferSecid(item.code), assetType: item.assetType || "stock" }));
+          const securities = currentItems.map(item => ({ code: item.code, secid: item.secid || inferSecid(item.code), assetType: item.assetType || inferAssetType(item.code) }));
           const batch = await api.getBatchQuotes(securities);
           const rows = batch?.quotes as unknown;
           const byCode = new Map<string, Record<string, unknown>>();
@@ -810,6 +827,10 @@ export function HoldingsView({
     if (submitting) return;
     const submittedRevision = holdingEditRevision.current;
     const existing = items.find(item => item.code === normalizedCode);
+    if (!existing && items.length >= MAX_HOLDINGS_COUNT) {
+      setFormError(`最多保存 ${MAX_HOLDINGS_COUNT} 只持仓，请先清理部分已清仓标的后再添加`);
+      return;
+    }
     setSubmitting(true);
     setFormError("");
     try {
@@ -828,7 +849,7 @@ export function HoldingsView({
         ...security,
         shares: normalizedShares,
         ...(resolvedSellable !== undefined ? { sellableShares: resolvedSellable, ...(validSaveDay ? { sellableAsOf: validSaveDay } : {}) } : {}),
-        costPrice: normalizedCost,
+        costPrice: clampHoldingCostPrice(normalizedCost),
         note: note.trim().slice(0, 160),
         createdAt: existing?.createdAt || timestamp,
         updatedAt: timestamp
@@ -1083,11 +1104,19 @@ export function HoldingsView({
 
   const applyBatchStopLoss = () => {
     if (!monitors?.save || !unmonitoredRows.length) return;
-    let enabledCount = 0;
+    const patches: Record<string, NonNullable<ReturnType<typeof buildStopLossMonitorConfig>>> = {};
     for (const row of unmonitoredRows) {
       const refPrice = row.quoteAvailable && row.latest > 0 ? row.latest : row.item.costPrice;
       const cfg = buildStopLossMonitorConfig(refPrice, -5, monitors.configs[row.item.code]);
-      if (cfg && monitors.save(row.item.code, cfg)) enabledCount += 1;
+      if (cfg) patches[row.item.code] = cfg;
+    }
+    let enabledCount = 0;
+    if (typeof (monitors as { saveBatch?: (p: typeof patches) => number }).saveBatch === "function") {
+      enabledCount = (monitors as { saveBatch: (p: typeof patches) => number }).saveBatch(patches);
+    } else {
+      for (const [c, cfg] of Object.entries(patches)) {
+        if (monitors.save(c, cfg)) enabledCount += 1;
+      }
     }
     setBatchMessage(`已为 ${enabledCount} 只未设预警持仓统一启用 -5% 止损盯盘`);
   };
@@ -1509,7 +1538,7 @@ export function HoldingsView({
                   code: alert.code,
                   name: alert.name,
                   secid: inferSecid(alert.code),
-                  assetType: "stock",
+                  assetType: inferAssetType(alert.code),
                   shares: 0,
                   costPrice: 0,
                   createdAt: "",
@@ -1564,7 +1593,7 @@ export function HoldingsView({
           <b>实盘成交流水与累计已实现盈亏</b>
           <span>
             共 {tradeSummary.totalCount} 笔成交
-            {tradeSummary.sellCount > 0 ? ` · 卖出结算 ${tradeSummary.sellCount} 笔（胜 ${tradeSummary.winCount}）· 累计已实现盈亏 ${maskSensitiveText(signedMoney(tradeSummary.cumulativeRealizedPnl), privacyMask)}${tradeSummary.cumulativeDilutedPnl ? `（另有 ${maskSensitiveText(signedMoney(tradeSummary.cumulativeDilutedPnl), privacyMask)} 已摊薄进持仓成本）` : ""}` : ""}
+            {tradeSummary.sellCount > 0 ? ` · 卖出结算 ${tradeSummary.sellCount} 笔（胜 ${tradeSummary.winCount}）· 累计已实现盈亏 ${maskSensitiveText(signedMoney(tradeSummary.cumulativeRealizedPnl), privacyMask)}${tradeSummary.cumulativeDilutedPnl ? `（历史减仓累计抵扣成本 ${maskSensitiveText(signedMoney(tradeSummary.cumulativeDilutedPnl), privacyMask)}，随清仓兑现入已实现）` : ""}` : ""}
           </span>
         </summary>
         {tradeRecords.length > 0 ? (
@@ -1598,18 +1627,26 @@ export function HoldingsView({
                 </tr>
               </thead>
               <tbody>
-                {tradeRecords.slice(0, 50).map(rec => (
-                  <tr key={rec.id}>
-                    <td>{formatShanghaiDateTime(rec.tradedAt)}</td>
-                    <td><b>{rec.name}</b> <small>{rec.code}</small></td>
-                    <td className={rec.side === "buy" ? "up" : "down"}>{rec.side === "buy" ? "买入/加仓" : "卖出/减仓"}</td>
-                    <td>{maskSensitiveText(rec.shares.toLocaleString("zh-CN"), privacyMask)} 股</td>
-                    <td>{fmt(rec.price)} 元</td>
-                    <td className={rec.realizedPnl === null ? "" : rec.realizedPnl >= 0 ? "up" : "down"}>
-                      {rec.realizedPnl === null ? "—" : maskSensitiveText(signedMoney(rec.realizedPnl), privacyMask)}
-                    </td>
-                  </tr>
-                ))}
+                {tradeRecords.slice(0, 50).map(rec => {
+                  const hasDiluted = rec.realizedPnl === 0 && typeof rec.dilutedPnl === "number" && Number.isFinite(rec.dilutedPnl) && rec.dilutedPnl !== 0;
+                  const displayPnl = hasDiluted ? (rec.dilutedPnl as number) : rec.realizedPnl;
+                  return (
+                    <tr key={rec.id}>
+                      <td>{formatShanghaiDateTime(rec.tradedAt)}</td>
+                      <td><b>{rec.name}</b> <small>{rec.code}</small></td>
+                      <td className={rec.side === "buy" ? "up" : "down"}>{rec.side === "buy" ? "买入/加仓" : "卖出/减仓"}</td>
+                      <td>{maskSensitiveText(rec.shares.toLocaleString("zh-CN"), privacyMask)} 股</td>
+                      <td>{fmt(rec.price)} 元</td>
+                      <td className={displayPnl === null ? "" : displayPnl > 0 ? "up" : displayPnl < 0 ? "down" : ""}>
+                        {displayPnl === null
+                          ? "—"
+                          : hasDiluted
+                            ? `摊薄 ${maskSensitiveText(signedMoney(displayPnl), privacyMask)}`
+                            : maskSensitiveText(signedMoney(displayPnl), privacyMask)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1740,13 +1777,29 @@ export function WatchlistView({
           code: item.code,
           secid: item.secid || inferSecid(item.code),
           ...(item.thscode ? { thscode: item.thscode } : {}),
-          assetType: item.assetType || "stock"
+          assetType: item.assetType || inferAssetType(item.code)
         });
       }
       try {
         const result = await getBatchQuotes(securities);
         if (!active || batchSeqRef.current !== seq) return;
-        setFetchedQuotes(prev => ({ ...prev, ...toWatchQuotes(result) }));
+        const incoming = toWatchQuotes(result);
+        setFetchedQuotes(prev => {
+          const next: Record<string, WatchQuoteValue> = {};
+          let changed = false;
+          for (const code of seen) {
+            const updated = incoming[code] ?? prev[code];
+            if (updated) {
+              next[code] = updated;
+              const old = prev[code];
+              if (!old || old.latest !== updated.latest || old.changePct !== updated.changePct || old.tradeStatus !== updated.tradeStatus || old.quoteDate !== updated.quoteDate) {
+                changed = true;
+              }
+            }
+          }
+          if (!changed && Object.keys(prev).length === Object.keys(next).length) return prev;
+          return next;
+        });
         setQuoteMeta({ source: result?.source || "腾讯行情", at: Date.now() });
         setBatchFailed(false);
       } catch {
@@ -1787,7 +1840,7 @@ export function WatchlistView({
               code: item.code,
               name: item.name,
               secid: item.secid || inferSecid(item.code),
-              assetType: item.assetType || "stock"
+              assetType: item.assetType || inferAssetType(item.code)
             });
             const q = res && "quote" in res && res.quote ? res.quote : (res as { latest?: number | null; price?: number | null; changePct?: number | null } | undefined);
             const rawLatest = Number(q?.latest ?? q?.price);
@@ -1865,16 +1918,17 @@ export function WatchlistView({
                   {windowedItems.map((item, offset) => {
                     const rowIndex = (virtual.enabled ? virtual.startIndex : 0) + offset;
                     const q = mergedQuotes[item.code];
+                    const priorSession = isQuoteFromPriorSession(q, shanghaiDateTag());
                     const suspended = q?.tradeStatus === "suspended";
                     const latest = !suspended && typeof q?.latest === "number" && Number.isFinite(q.latest) && q.latest > 0 ? q.latest : null;
-                    const chg = !suspended && typeof q?.changePct === "number" && Number.isFinite(q.changePct) ? q.changePct : null;
+                    const chg = !suspended && !priorSession && typeof q?.changePct === "number" && Number.isFinite(q.changePct) ? q.changePct : null;
                     const isFav = Boolean(favoriteCodes?.has(item.code));
                     const sec: Security = {
                       code: item.code,
                       name: item.name,
                       secid: item.secid || inferSecid(item.code),
                       ...(item.thscode ? { thscode: item.thscode } : {}),
-                      assetType: item.assetType || "stock"
+                      assetType: item.assetType || inferAssetType(item.code)
                     };
                     const handleFav = onToggleFavorite
                       ? onToggleFavorite

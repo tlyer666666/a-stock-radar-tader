@@ -160,7 +160,7 @@ function createTradingCalendar(data = bundled, { observedSessions = [] } = {}) {
       return { date, state: date ? 'known' : 'unknown', inferred: false, calendarVersion: data.version,
         reason: date ? `按独立交易日历使用${date}完整收盘数据` : `交易日历未覆盖检查日期或此前交易日（${data.coveredFrom}至${data.coveredTo}），请更新日历` };
     }
-    if (clock.date > data.coveredTo && observedTo) {
+    if (clock.date > data.coveredTo && (observedTo || observedSorted.length)) {
       const candidates = observedSorted.filter(date => date < clock.date || (date === clock.date && afterClose));
       const date = candidates.at(-1) || previousSession(data.coveredTo, true);
       if (date && dayDiff(date, clock.date) <= MAX_INFERRED_STALENESS_DAYS) {
@@ -184,8 +184,11 @@ function createTradingCalendar(data = bundled, { observedSessions = [] } = {}) {
     const clock = shanghaiClock(now), expectedSignalDate = previousSession(clock.date);
     const executionDate = isSession(signalDate) === true ? nextSession(signalDate) : null;
     let state = 'unknown', reason = '信号日期或执行日期未获交易日历确认';
-    if (executionDate && covered(clock.date)) {
-      if (clock.date > executionDate || (clock.date === executionDate && clock.minute >= 9 * 60 + 35)) { state = 'expired'; reason = '已超过信号次一交易日09:25–09:35开盘复核窗口'; }
+    if (executionDate && validDate(clock.date) && clock.date > executionDate) {
+      state = 'expired';
+      reason = '已超过信号次一交易日09:25–09:35开盘复核窗口';
+    } else if (executionDate && covered(clock.date)) {
+      if (clock.date === executionDate && clock.minute >= 9 * 60 + 35) { state = 'expired'; reason = '已超过信号次一交易日09:25–09:35开盘复核窗口'; }
       else if (clock.date < executionDate || clock.minute < 9 * 60 + 25) { state = 'blocked'; reason = `仅限${executionDate} 09:25–09:35开盘窗口复核`; }
       else { state = 'ready'; reason = '处于信号次一交易日开盘复核窗口'; }
     }

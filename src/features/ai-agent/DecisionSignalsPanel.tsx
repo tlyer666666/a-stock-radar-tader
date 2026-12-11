@@ -1,3 +1,4 @@
+import "../../styles/theme/ai-agent.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessagesSquare, RefreshCw, Target, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
 import { inferSecid } from "../../domain/securityIdentifiers";
@@ -6,7 +7,7 @@ import type { QuickPlanTarget } from "../../components/QuickPlanModal";
 import { userErrorText } from "../../userErrorText";
 import { canOpenAgent, openAgentWithPrompt } from "./agentModel";
 import {
-  HORIZON_LABEL, STATUS_LABEL, attributionBucketText, displayActionLabel, displayActionTone, outcomeText, planRrText, planText, shortDate, signalMetaText, summaryText,
+  HORIZON_LABEL, STATUS_LABEL, attributionBucketText, displayActionLabel, displayActionTone, isLimitWatchSignal, outcomeText, planRrText, planText, shortDate, signalMetaText, summaryText,
   type DecisionSignal, type DecisionSignalList, type MessageDecision, type SignalAction, type SignalStatus
 } from "./decisionSignalModel";
 
@@ -25,9 +26,7 @@ export function quickPlanFromDecision(input: {
   referencePrice?: number | null | undefined;
   source?: string | undefined;
 }): QuickPlanTarget {
-  const secid = input.assetType === "etf"
-    ? `${/^[59]/.test(input.code) ? 1 : 0}.${input.code}`
-    : inferSecid(input.code);
+  const secid = inferSecid(input.code);
   const noteParts = [
     input.decision.invalidation ? `失效：${input.decision.invalidation}` : "",
     input.decision.reason || ""
@@ -58,7 +57,7 @@ export function DecisionCard({ decision, onOpen, onAddToCockpit, planned }: {
   const plan = planText(decision);
   const rr = planRrText(decision);
   return <div className={`agent-decision tone-${displayActionTone(decision)}`} aria-label="已记入 AI 建议">
-    <b>{decision.actionLabel || displayActionLabel(decision)}</b>
+    <b>{isLimitWatchSignal(decision) ? "等低吸" : (decision.actionLabel || displayActionLabel(decision))}</b>
     <span>管 {decision.horizonLabel}</span>
     {plan && <span>{plan}</span>}
     {rr && <span>{rr}</span>}

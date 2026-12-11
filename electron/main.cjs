@@ -915,11 +915,15 @@ function showSystemNotification(input) {
         const alreadyWaiting = pendingNotificationClick !== null;
         pendingNotificationClick = payload;
         if (!alreadyWaiting) {
-          contents.once("did-finish-load", () => {
+          const clearPending = () => { pendingNotificationClick = null; };
+          const deliverPending = () => {
+            contents.removeListener("destroyed", clearPending);
             const latest = pendingNotificationClick;
             pendingNotificationClick = null;
             if (latest && !contents.isDestroyed()) contents.send("app:notification-clicked", latest);
-          });
+          };
+          contents.once("did-finish-load", deliverPending);
+          contents.once("destroyed", clearPending);
         }
       } else {
         contents.send("app:notification-clicked", payload);
@@ -1399,6 +1403,7 @@ function createWindow() {
     debugLog("window closed");
     cancelRendererRecovery();
     if (mainWindow === createdWindow) {
+      pendingNotificationClick = null;
       thsWebViewManager?.destroy();
       mainWindow = undefined;
     }
@@ -1466,6 +1471,7 @@ function createWindow() {
     if (!isAllowedRendererNavigation(nextUrl, rendererEntryUrl)) event?.preventDefault?.();
   });
   createdWindow.webContents.on("will-frame-navigate", (event, url) => {
+    if (event?.isMainFrame === true) return;
     const nextUrl = typeof url === "string" ? url : String(event?.url || "");
     if (nextUrl === "about:blank" || isAllowedRendererNavigation(nextUrl, rendererEntryUrl)) return;
     event?.preventDefault?.();
@@ -2006,7 +2012,7 @@ function rssFeeds() {
 function buildChartSecurity(code, name = "", preferredAssetType = "") {
   const normalized = String(code || "");
   const bond = isConvertibleBondCode(normalized);
-  const etf = !bond && (preferredAssetType === "etf" || /^(?:5\d{5}|159\d{3})$/.test(normalized));
+  const etf = !bond && (preferredAssetType === "etf" || /^(?:5\d{5}|15\d{4}|16\d{4}|18[04]\d{3})$/.test(normalized));
   const assetType = bond ? "convertibleBond" : etf ? "etf" : "stock";
   const sh = bond ? /^(?:110|111|113|118)/.test(normalized) : etf ? /^5\d{5}$/.test(normalized) : /^(?:6\d{5}|900\d{3})$/.test(normalized);
   return { code: normalized, name: name || normalized, secid: `${sh ? 1 : 0}.${normalized}`, assetType };
@@ -2150,6 +2156,7 @@ async function getEtfRotation(rawConfig = {}, options = {}) {
 let alertRulesInstance = null;
 let alertRulesTimer = null;
 let alertRulesStartTimer = null;
+let lastDecisionEvalClose = 0;
 const alertRulesAbortController = new AbortController();
 function alertRules() {
   if (!alertRulesInstance) {
@@ -2158,12 +2165,12 @@ function alertRules() {
       store: { read: () => readJson("alert-rules", null, isAlertStore), write: value => writeJson("alert-rules", value, isAlertStore) },
       loadBars: async (target, options = {}) => {
         const limit = Math.min(400, Math.max(80, Math.trunc(Number(options?.limit)) || 400));
-        const chart = await getChart(buildChartSecurity(target.code, target.name), "101", { limit }, { signal: options.signal }); // 年线（250 日）规则需要 251 根
+        const chart = await getChart(buildChartSecurity(target.code, target.name, target.assetType), "101", { limit }, { signal: options.signal }); // 年线（250 日）规则需要 251 根
         return chart?.rows || [];
       },
       loadTargets: async () => ({
-        watchlist: loadStoredWatchlist().filter(item => item.favorite || !item.autoAdded).map(item => ({ code: item.code, name: item.name })),
-        holdings: loadStoredHoldings().map(item => ({ code: item.code, name: item.name }))
+        watchlist: loadStoredWatchlist().filter(item => item.favorite || !item.autoAdded).map(item => ({ code: item.code, name: item.name, ...(item.assetType ? { assetType: item.assetType } : {}) })),
+        holdings: loadStoredHoldings().map(item => ({ code: item.code, name: item.name, ...(item.assetType ? { assetType: item.assetType } : {}) }))
       }),
       loadBoard: ({ signal } = {}) => getIndexBoard({ withTrends: false, signal }),
       notify: showSystemNotification
@@ -2181,7 +2188,7 @@ function startAlertRulesSchedule() {
     try {
       const hub = alertRules();
       const state = hub.list();
-      if (!state.rules.some(rule => rule.enabled)) return;
+      const hasEnabledRules = state.rules.some(rule => rule.enabled);
       const now = Date.now();
       // 找到最近一个已经收盘的交易日的 15:10：上次完整评估早于它就立即补跑（即使当前正好处于次日盘中，也不把昨天的日线交叉和建议验证拖到午休）。
       let lastClose = 0;
@@ -2190,11 +2197,15 @@ function startAlertRulesSchedule() {
         const closeAt = Date.parse(`${day}T15:10:00+08:00`);
         if (isTradingDate(day) && closeAt <= now) lastClose = closeAt;
       }
+      if (lastClose && lastDecisionEvalClose < lastClose) {
+        lastDecisionEvalClose = lastClose;
+        void decisionSignals().evaluatePending({ signal: alertRulesAbortController.signal }).catch(() => { lastDecisionEvalClose = 0; });
+      }
+      if (!hasEnabledRules) return;
       const lastRun = state.lastRunAt ? Date.parse(state.lastRunAt) : 0;
       const missedClose = Boolean(lastClose && !(lastRun >= lastClose));
       if (missedClose) {
         void hub.run({ signal: alertRulesAbortController.signal }).catch(() => undefined);
-        void decisionSignals().evaluatePending({ signal: alertRulesAbortController.signal }).catch(() => undefined);
         return;
       }
       if (inTradingSession(now, isTradingDate)) {
@@ -2529,6 +2540,7 @@ if (!hasSingleInstanceLock) {
     },
     localKvMirror: {
       keys: () => localKvStore().keys(),
+      entries: prefix => localKvStore().entries(prefix),
       get: key => localKvStore().get(key),
       set: (key, value) => localKvStore().set(key, value),
       remove: key => localKvStore().remove(key),
@@ -2537,14 +2549,18 @@ if (!hasSingleInstanceLock) {
     isSecretLocked: () => secretStorage().isLocked(),
     getMasterPasswordStatus: () => secretStorage().status(),
     setMasterPassword: async input => {
-      const status = await secretStorage().setMasterPassword(String(input?.newPassword || ""), String(input?.currentPassword || ""));
+      if (!input || typeof input !== "object" || typeof input.newPassword !== "string" || (input.currentPassword !== undefined && typeof input.currentPassword !== "string")) {
+        throw Object.assign(new TypeError("主密码设置参数无效"), { code: "INVALID_IPC_PAYLOAD" });
+      }
+      const status = await secretStorage().setMasterPassword(input.newPassword, input.currentPassword || "");
       loadStoredSettings.cached = undefined;
       settingsForService.cached = undefined;
       readAiProfileStore.cached = undefined;
       return status;
     },
     unlockMasterPassword: async input => {
-      const password = typeof input === "string" ? input : String(input?.password || "");
+      const password = typeof input === "string" ? input : (input && typeof input === "object" && typeof input.password === "string" ? input.password : null);
+      if (password === null) throw Object.assign(new TypeError("主密码解锁参数无效"), { code: "INVALID_IPC_PAYLOAD" });
       const status = await secretStorage().unlockMasterPassword(password);
       loadStoredSettings.cached = undefined;
       settingsForService.cached = undefined;
@@ -2555,7 +2571,8 @@ if (!hasSingleInstanceLock) {
       return status;
     },
     clearMasterPassword: async input => {
-      const currentPassword = typeof input === "string" ? input : String(input?.currentPassword || "");
+      const currentPassword = typeof input === "string" ? input : (input && typeof input === "object" && typeof input.currentPassword === "string" ? input.currentPassword : null);
+      if (currentPassword === null) throw Object.assign(new TypeError("主密码清除参数无效"), { code: "INVALID_IPC_PAYLOAD" });
       const status = await secretStorage().clearMasterPassword(currentPassword);
       loadStoredSettings.cached = undefined;
       settingsForService.cached = undefined;

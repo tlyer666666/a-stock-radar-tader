@@ -71,7 +71,7 @@ test('the view runs in its own sandboxed session, denies permissions and opens t
   assert.equal(children.size, 0);
 });
 
-test('off-site will-navigate is denied silently; off-site popups go to the system browser; THS popups stay in the view; logout clears only this session', async () => {
+test('off-site will-navigate and popups are denied silently; THS popups stay in the view; logout clears only this session', async () => {
   const { manager, log, listeners } = harness();
   manager.show({ bounds: { x: 0, y: 0, width: 900, height: 600 } });
   let prevented = false;
@@ -81,7 +81,7 @@ test('off-site will-navigate is denied silently; off-site popups go to the syste
   assert.deepEqual(log.external, [], 'will-navigate must deny off-site URLs silently without auto-launching openExternal');
   assert.deepEqual(listeners.open({ url: 'https://example.com/popup', disposition: 'foreground-tab', userGesture: true }), { action: 'deny' });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(log.external, ['https://example.com/popup']);
+  assert.deepEqual(log.external, [], 'setWindowOpenHandler must deny off-site popups silently because Electron 44 HandlerDetails lacks userGesture');
   assert.deepEqual(listeners.open({ url: 'https://stockpage.10jqka.com.cn/600519/' }), { action: 'deny' });
   assert.equal(log.loads.at(-1), 'https://stockpage.10jqka.com.cn/600519/');
   await manager.command({ action: 'logout' });
@@ -290,33 +290,37 @@ test('H-3: will-redirect never launches openExternal; will-navigate & setWindowO
   listeners['will-navigate']({ preventDefault() {} }, 'https://evil.example/while-loading');
   loading = false;
 
-  // 3) Background/non-user setWindowOpenHandler dispositions must NOT open external
+  // 3) All off-site setWindowOpenHandler popups (regardless of disposition) are denied silently
   listeners.open({ url: 'https://evil.example/bg', disposition: 'background-tab' });
   listeners.open({ url: 'https://evil.example/other', disposition: 'other' });
   listeners.open({ url: 'https://evil.example/pop-no-gesture', userGesture: false });
+  listeners.open({ url: 'https://example.com/first', disposition: 'foreground-tab' });
+  listeners.open({ url: 'https://example.com/burst-2', disposition: 'new-window' });
+  listeners['will-navigate']({ preventDefault() {} }, 'https://example.com/burst-3');
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(log.external, []);
 
-  // 4) Rate limit: 1 external open per 2000ms window
-  listeners.open({ url: 'https://example.com/first', disposition: 'foreground-tab' });
-  listeners.open({ url: 'https://example.com/burst-2', disposition: 'foreground-tab' });
-  listeners['will-navigate']({ preventDefault() {} }, 'https://example.com/burst-3');
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(log.external, ['https://example.com/first']);
-
-  // After cooldown, will-navigate still denies silently while legitimate popup opens
+  // 4) After cooldown, off-site will-navigate and setWindowOpenHandler still deny silently
   clock += 2000;
   listeners['will-navigate']({ preventDefault() {} }, 'https://example.com/after-cooldown-nav');
+  listeners.open({ url: 'https://example.com/after-cooldown', disposition: 'foreground-tab' });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(log.external, ['https://example.com/first']);
+  assert.deepEqual(log.external, []);
 
-  listeners.open({ url: 'https://example.com/after-cooldown', disposition: 'foreground-tab', userGesture: true });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(log.external, ['https://example.com/first', 'https://example.com/after-cooldown']);
-
-  // Explicit UI button action bypasses rate limit
+  // 5) Explicit UI button action opens the current THS URL externally
   await manager.command({ action: 'external' });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(log.external.at(-1), PAGES.hsgt);
   manager.destroy();
+});
+
+test('logout clears persistent partition even when view has not been created or was destroyed, and invalid commands always reject', async () => {
+  const { manager, log } = harness();
+  await assert.rejects(manager.command({ action: 'eval' }), { code: 'INVALID_IPC_PAYLOAD' });
+  await manager.command({ action: 'logout' });
+  assert.equal(log.cleared, 1, 'logout before show() must still clear persist:ths-web storage');
+  manager.show({ bounds: { x: 0, y: 0, width: 900, height: 600 } });
+  manager.destroy();
+  await manager.command({ action: 'logout' });
+  assert.equal(log.cleared, 2, 'logout after destroy() must still clear persist:ths-web storage');
 });

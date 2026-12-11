@@ -1,3 +1,5 @@
+import { shanghaiDateTag } from "../../dateUtils";
+import { isQuoteFromPriorSession } from "../cockpit/cockpitModel";
 import type { BatchQuote, BatchQuoteResult } from "../../domain/batchQuoteTypes";
 
 export type WatchQuote = {
@@ -5,6 +7,9 @@ export type WatchQuote = {
   changePct?: number | null | undefined;
   limitUp?: number | null | undefined;
   tradeStatus?: string | undefined;
+  quoteDate?: string | undefined;
+  quoteAt?: string | undefined;
+  quoteAtIsTradeTime?: boolean | undefined;
 };
 
 export type WatchSort = { key: "latest" | "changePct"; dir: "desc" | "asc" } | null;
@@ -34,7 +39,11 @@ export function sortWatchItems<T extends { code: string }>(items: readonly T[], 
   });
 }
 
-export function watchQuoteStats<T extends { code: string }>(items: readonly T[], quotes: Record<string, WatchQuote>) {
+export function watchQuoteStats<T extends { code: string }>(
+  items: readonly T[],
+  quotes: Record<string, WatchQuote>,
+  today = shanghaiDateTag()
+) {
   let quoted = 0;
   let up = 0;
   let down = 0;
@@ -47,14 +56,15 @@ export function watchQuoteStats<T extends { code: string }>(items: readonly T[],
     const latest = typeof quote.latest === "number" && Number.isFinite(quote.latest) && quote.latest > 0 ? quote.latest : null;
     if (!suspended && latest === null) continue;
     quoted += 1;
-    if (!suspended && typeof quote.changePct === "number" && Number.isFinite(quote.changePct)) {
+    const priorSession = isQuoteFromPriorSession(quote, today);
+    if (!suspended && !priorSession && typeof quote.changePct === "number" && Number.isFinite(quote.changePct)) {
       if (quote.changePct > 0) up += 1;
       else if (quote.changePct < 0) down += 1;
       else flat += 1;
     } else {
       flat += 1;
     }
-    if (!suspended && latest !== null && typeof quote.limitUp === "number" && Number.isFinite(quote.limitUp) && quote.limitUp > 0 && latest >= quote.limitUp - 1e-6) limitUp += 1;
+    if (!suspended && !priorSession && latest !== null && typeof quote.limitUp === "number" && Number.isFinite(quote.limitUp) && quote.limitUp > 0 && latest >= quote.limitUp - 1e-6) limitUp += 1;
   }
   return { quoted, up, down, flat, limitUp };
 }
@@ -65,11 +75,15 @@ export function toWatchQuotes(result: BatchQuoteResult | null | undefined): Reco
   const entries: Array<[string, Partial<BatchQuote>]> = raw instanceof Map ? [...raw.entries()] : Object.entries(raw || {});
   for (const [code, quote] of entries) {
     if (!quote || typeof quote !== "object") continue;
+    const ext = quote as Partial<BatchQuote> & { quoteDate?: string; quoteAt?: string; quoteAtIsTradeTime?: boolean };
     out[String(code)] = {
       latest: quote.latest ?? null,
       changePct: quote.changePct ?? null,
       limitUp: quote.limitUp ?? null,
-      tradeStatus: quote.tradeStatus || undefined
+      tradeStatus: quote.tradeStatus || undefined,
+      ...(typeof ext.quoteDate === "string" && ext.quoteDate ? { quoteDate: ext.quoteDate } : {}),
+      ...(typeof ext.quoteAt === "string" && ext.quoteAt ? { quoteAt: ext.quoteAt } : {}),
+      ...(typeof ext.quoteAtIsTradeTime === "boolean" ? { quoteAtIsTradeTime: ext.quoteAtIsTradeTime } : {})
     };
   }
   return out;

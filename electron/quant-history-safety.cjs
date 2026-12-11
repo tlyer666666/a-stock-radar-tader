@@ -27,6 +27,15 @@ function priceBasisIssueAt(rows, index, code = "", name = "") {
       verifiedReference = true;
     }
   }
+  if (finite(row.change)) {
+    const impliedRefClose = Number(row.close) - Number(row.change);
+    if (impliedRefClose > 0 && Number(previous.close) > 0) {
+      if (Math.abs(impliedRefClose - Number(previous.close)) > 0.015 && Math.abs(impliedRefClose / Number(previous.close) - 1) > .002) {
+        return { date: row.date, source: "change", referenceClose: impliedRefClose, priorRawClose: previous.close };
+      }
+      verifiedReference = true;
+    }
+  }
   for (const key of ["adjustmentFactor", "adjFactor"]) {
     if (finite(row[key]) && finite(previous[key]) && Number(previous[key]) > 0) {
       if (Math.abs(Number(row[key]) / Number(previous[key]) - 1) > .002) {

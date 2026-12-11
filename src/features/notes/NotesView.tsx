@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { AlarmClock, ArrowDownUp, BellRing, Bot, CandlestickChart, Check, CircleAlert, Clock3, Crosshair, Loader2, NotebookPen, Pencil, Repeat2, RotateCcw, Search, Sparkles, Star, Trash2, Volume2, VolumeX, X } from "lucide-react";
 import {
-  MAX_INTERVAL_MINUTES, REPEAT_LABELS, cnParts, isIntradayText, cnTime, describeCondition, formatRemind, inspectReminder, isAwaiting, mentionedStockCodes, nextTradingDay, normalizeCondition, normalizeIntervalMinutes, parseConditions, parseNoteClock, presetTimes, repeatLabel, sortNotes,
+  MAX_INTERVAL_MINUTES, REPEAT_LABELS, cnParts, inTradingSession, isIntradayText, cnTime, describeCondition, formatRemind, inspectReminder, isAwaiting, mentionedStockCodes, nextTradingDay, normalizeCondition, normalizeIntervalMinutes, parseConditions, parseNoteClock, presetTimes, repeatLabel, sortNotes,
   tradingDayOnOrAfter, type Note, type NoteCondition, type NoteRepeat, type NoteStock
 } from "./notesModel";
 import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
@@ -229,7 +229,7 @@ function Composer({ api, now, knownStocks }: {
   const autoAt = detectedInterval ? now + (intervalMinutes ?? detectedInterval) * 60_000 : parsed?.at ?? null;
   const remindAt = mode === "auto" ? autoAt : mode === "custom" ? fromLocalInput(custom) : preset?.at ?? null;
   const past = remindAt !== null && remindAt <= Date.now();
-  const autoSession = isIntradayText(text);
+  const autoSession = isIntradayText(text) && !(repeat !== "interval" && remindAt !== null && !inTradingSession(remindAt));
   const sessionOnly = sessionOverride?.value ?? autoSession;
   const plan = [
     remindAt === null ? "" : `${formatRemind(new Date(remindAt).toISOString(), now)}${repeat !== "none" ? `（${repeatLabel(repeat, intervalMinutes)}）` : ""} 提醒${sessionOnly ? "（只在盘中）" : ""}`,
@@ -369,8 +369,10 @@ function Composer({ api, now, knownStocks }: {
 function WatchStatus({ api }: { api: NotesApi }) {
   const count = api.store.notes.filter(note => !note.done && note.condition && note.stock && !note.conditionHit).length;
   if (!count) return null;
+  const activeCount = Math.min(30, count);
+  const capHint = count > 30 ? `（共 ${count} 个，主进程优先盯前 30 个）` : "";
   return <p className="notes-watch-status" role="status"><Crosshair size={13} />
-    {api.watch.session ? `盘中盯着 ${count} 个价格条件，每 15 秒看一次报价` : `${count} 个价格条件：现在不是交易时段，开盘后（9:30–11:30、13:00–15:00）自动盯`}
+    {api.watch.session ? `盘中盯着 ${activeCount} 个价格条件${capHint}，每 15 秒看一次报价` : `${activeCount} 个价格条件${capHint}：现在不是交易时段，开盘后（9:30–11:30、13:00–15:00）自动盯`}
     {api.watch.error && <span className="notes-warn">报价暂时取不到：{userErrorText(api.watch.error, "行情连接异常")}</span>}</p>;
 }
 
@@ -405,13 +407,31 @@ function NoteCard({
 }) {
   const state = stateOf(note);
   const [later, setLater] = useState(false);
+  const laterRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!later || typeof document === "undefined" || typeof document.addEventListener !== "function") return undefined;
+    const onPointerDown = (event: MouseEvent | PointerEvent) => {
+      if (laterRef.current && event.target instanceof Node && !laterRef.current.contains(event.target)) {
+        setLater(false);
+      }
+    };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setLater(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [later]);
   const timeFired = Boolean(note.remindAt && note.firedFor === note.remindAt);
   const mentionedCode = !note.stock ? mentionedStockCodes(note.text, knownStocks)[0] : undefined;
   const known = mentionedCode ? knownStocks.find(item => item.code === mentionedCode) : undefined;
   const actionStock: Security | null = note.stock
     ? securityOf(note.stock)
     : mentionedCode
-      ? { code: mentionedCode, name: known?.name || mentionedCode, secid: secidOf(mentionedCode), assetType: "stock" }
+      ? { code: mentionedCode, name: known?.name || mentionedCode, secid: secidOf(mentionedCode), assetType: /^(?:5\d{5}|15\d{4}|16\d{4}|18[04]\d{3})$/.test(mentionedCode) ? "etf" : /^(?:11[0138]|12[35678])\d{3}$/.test(mentionedCode) ? "convertibleBond" : "stock" }
       : null;
   const isFav = actionStock ? Boolean(favoriteCodes?.has(actionStock.code)) : false;
   return <article className={`notes-card ${state}`}>
@@ -461,7 +481,7 @@ function NoteCard({
           </>
         )}
         {!note.done && note.conditionHit && <button type="button" className="link-btn" title="价格条件重新开始盯" onClick={() => api.rearm(note.id)}><Crosshair size={13} />重新盯</button>}
-        {!note.done && (note.remindAt || note.conditionHit) && note.repeat === "none" && <span className="notes-later">
+        {!note.done && (note.remindAt || note.conditionHit) && note.repeat === "none" && <span ref={laterRef} className="notes-later">
           <button type="button" className="link-btn" aria-expanded={later} onClick={() => setLater(value => !value)}><AlarmClock size={13} />稍后提醒</button>
           {later && <span className="notes-later-menu">{laterOptions().map(option => <button key={option.label} type="button" onClick={() => { api.later(note.id, option.at); setLater(false); }}>{option.label}</button>)}</span>}
         </span>}

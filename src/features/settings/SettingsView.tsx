@@ -716,13 +716,35 @@ export function SettingsView({
           </label>
           <label className="field">
             <span>止损 ATR 倍数 <b>{draft.stopLossATRMultiple}</b></span>
-            <input type="range" min="0.8" max="5" step="0.1" value={draft.stopLossATRMultiple} onChange={(e) => setDraft({ ...draft, stopLossATRMultiple: Number(e.target.value) })} />
+            <input
+              type="range"
+              min="0.8"
+              max="5"
+              step="0.1"
+              value={draft.stopLossATRMultiple}
+              onChange={(e) => {
+                const nextStop = Number(e.target.value);
+                const minTake = Math.max(2, Math.round((nextStop + 0.4) * 10) / 10);
+                setDraft({
+                  ...draft,
+                  stopLossATRMultiple: nextStop,
+                  takeProfitATRMultiple: Math.max(draft.takeProfitATRMultiple, minTake)
+                });
+              }}
+            />
             <small>越大越保守，建议 1.8 ~ 3.2。</small>
           </label>
           <label className="field">
             <span>止盈 ATR 倍数 <b>{draft.takeProfitATRMultiple}</b></span>
-            <input type="range" min="1.0" max="10" step="0.1" value={draft.takeProfitATRMultiple} onChange={(e) => setDraft({ ...draft, takeProfitATRMultiple: Number(e.target.value) })} />
-            <small>建议保持高于止损 0.2 倍及以上，且不低于 2.5。</small>
+            <input
+              type="range"
+              min={Math.max(2, Math.round((draft.stopLossATRMultiple + 0.4) * 10) / 10)}
+              max="10"
+              step="0.1"
+              value={draft.takeProfitATRMultiple}
+              onChange={(e) => setDraft({ ...draft, takeProfitATRMultiple: Number(e.target.value) })}
+            />
+            <small>须高于止损至少 0.4 倍，且不低于 2.0。</small>
           </label>
           <label className="field">
             <span>最大持仓窗口 <b>{draft.maxHoldingBars}</b></span>
@@ -815,9 +837,14 @@ export function SettingsView({
             <small>低于阈值可直接过滤，0 表示不限制。</small>
           </label>
           <label className="field">
-            <span>最低成交额 <b>{draft.minQuoteAmount ?? 1200000}</b></span>
+            <span>最低成交额 <b>{(() => {
+              const amt = draft.minQuoteAmount ?? 1200000;
+              if (amt <= 0) return "0（不限）";
+              if (amt >= 1e8) return `${(amt / 1e8).toFixed(2)} 亿`;
+              return `${Math.round(amt / 1e4)} 万`;
+            })()}</b></span>
             <input type="range" min="0" max={Math.max(50_000_000, draft.minQuoteAmount ?? 0)} step="100000" value={draft.minQuoteAmount ?? 1200000} onChange={(e) => setDraft({ ...draft, minQuoteAmount: Number(e.target.value) })} />
-            <small>成交额低于阈值视为流动性不足，默认按「元」计。</small>
+            <small>成交额低于阈值视为流动性不足，0 表示不限制。</small>
           </label>
           <label className="field">
             <span>最低换手率 <b>{draft.minTurnoverPercent ?? 0.4}%</b></span>
@@ -840,7 +867,7 @@ export function SettingsView({
             <i />
           </label>
           <div className="settings-actions">
-            <button className="secondary-btn" onClick={() => void saveDraft()} disabled={saving || loadState !== "ready"}><ShieldCheck size={17} />{saving ? "正在保存" : "保存执行参数"}</button>
+            <button className="primary-btn" onClick={() => void saveDraft()} disabled={saving || loadState !== "ready"}><ShieldCheck size={17} />{saving ? "正在保存" : "保存执行参数"}</button>
           </div>
           {saveError && <div className="test-result fail" role="alert"><span />{saveError}</div>}
         </div>

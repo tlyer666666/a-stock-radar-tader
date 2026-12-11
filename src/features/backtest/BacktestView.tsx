@@ -118,9 +118,11 @@ export function BacktestView({
   const isVerifiedStrategyBacktest =
     result?.strategyEngine === "verified-signal-v2" ||
     resultDraft.strategyContext?.strategyEngine === "verified-signal-v2";
+  const walkForwardRejected = metrics?.walkForwardAccepted === false;
   const canApplyCurrent =
     Boolean(result) &&
     executionReadiness.level !== "block" &&
+    !walkForwardRejected &&
     !isVerifiedStrategyBacktest;
   const comparisonRunning = Boolean(profileComparisons?.items.some((item) => item.loading));
   const readinessPriority = (level?: BacktestExecutionReadiness["level"]) =>
@@ -566,6 +568,8 @@ export function BacktestView({
               title={
                 isVerifiedStrategyBacktest
                   ? "策略信号规则与设置页执行因子属于不同口径，不会写入全局执行设置"
+                  : walkForwardRejected
+                  ? "滚动样本外验证未通过，不能应用到执行设置"
                   : executionReadiness.level === "block"
                   ? executionReadiness.recommendation
                   : executionReadiness.level === "wait"
@@ -1379,12 +1383,14 @@ export function BacktestView({
                             </div>
                             <button
                               className="secondary-btn"
-                              disabled={readiness.level === "block" || isVerifiedStrategyBacktest}
+                              disabled={readiness.level === "block" || rowMetrics?.walkForwardAccepted === false || isVerifiedStrategyBacktest}
                               title={isVerifiedStrategyBacktest
                                 ? "已验证策略规则仅用于本次回放，不写入设置页"
-                                : readiness.level === "block"
-                                  ? readiness.recommendation
-                                  : "通过执行治理后应用该档位参数"}
+                                : rowMetrics?.walkForwardAccepted === false
+                                  ? "滚动样本外验证未通过，不能应用该档位参数"
+                                  : readiness.level === "block"
+                                    ? readiness.recommendation
+                                    : "通过执行治理后应用该档位参数"}
                               onClick={() => onApplyProfileComparison(record)}
                             >
                               <Target size={15} />

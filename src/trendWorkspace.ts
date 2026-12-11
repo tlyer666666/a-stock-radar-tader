@@ -1,6 +1,7 @@
 import type { TrendCandidate, TrendScanStatus, TrendScanRequest } from "./trendScreenerTypes";
 import { validStrategySnapshot, libraryDefinition, strategyName, sameTrendStrategy } from "./trendStrategyConfig";
-import { inferSecid } from "./domain/securityIdentifiers";
+import { inferAssetType, inferSecid } from "./domain/securityIdentifiers";
+import { priceDecimalsOf, priceTickOf } from "./domain/etfTradingRule";
 import { isCalendarCovered, isTradingDay } from "./features/notes/notesModel";
 import { areSafeLocalWritesPaused } from "./safeStorage";
 
@@ -96,6 +97,7 @@ function validCandidate(value: unknown): value is TrendCandidate {
   const hasLimit = value.limitDate !== null;
   if (hasLimit && !(typeof value.limitDate === "string" && value.limitDate.length > 0)) return false;
   if (security.industry !== undefined && typeof security.industry !== "string") return false;
+  if (security.assetType !== undefined && !["stock", "etf", "convertibleBond"].includes(String(security.assetType))) return false;
   if (!["main", "growth", "star", "beijing"].includes(String(value.board)) || !["signal", "watch"].includes(String(value.stage))) return false;
   if (hasLimit ? !["official", "calculated"].includes(String(value.limitEvidence)) || !finite(value.daysSinceLimit) : value.daysSinceLimit !== null) return false;
   if (!strings(value.patterns) || !value.patterns.every((pattern) => pattern === "A" || pattern === "B") || !strings(value.warnings)) return false;
@@ -314,11 +316,16 @@ function boardForCode(code: string): TrendCandidate["board"] {
 }
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
+const roundDigits = (value: number, digits = 2): number => {
+  const factor = digits === 3 ? 1000 : 100;
+  return Math.round(value * factor) / factor;
+};
 
 type QuickObservationPlanInput = {
   code: string;
   name: string;
   secid?: string | undefined;
+  assetType?: "stock" | "etf" | "convertibleBond" | undefined;
   referencePrice?: number | null | undefined;
   asOf?: string | undefined;
   reason?: string | undefined;
@@ -333,18 +340,24 @@ function buildQuickObservationPlan(input: QuickObservationPlanInput): { ok: true
   if (!Number.isFinite(ref) || ref <= 0) {
     return { ok: false, error: "当前标的缺少有效参考价格，请先刷新行情后重试", missingPrice: true };
   }
+  const digits = priceDecimalsOf(code);
+  const tick = priceTickOf(code);
+  const factor = digits === 3 ? 1000 : 100;
   const basePrice = ref;
   const stopPct = Number.isFinite(input.stopPercent) && Number(input.stopPercent) > 1 && Number(input.stopPercent) <= 20
     ? Math.min(7.5, Number(input.stopPercent))
     : 6;
-  const stop = round2(Math.max(0.01, basePrice * (1 - stopPct / 100)));
-  const maxAllowedByStop = Math.floor((stop / 0.92 + 1e-9) * 100) / 100;
-  const minEntry = round2(Math.min(maxAllowedByStop, Math.max(stop + 0.01, basePrice * 0.99)));
-  const maxEntry = round2(Math.max(minEntry, Math.min(maxAllowedByStop, basePrice * 1.02)));
+  const stop = roundDigits(Math.max(tick, basePrice * (1 - stopPct / 100)), digits);
+  const maxAllowedByStop = Math.floor((stop / 0.92 + 1e-9) * factor) / factor;
+  const minEntry = roundDigits(Math.min(maxAllowedByStop, Math.max(stop + tick, basePrice * 0.99)), digits);
+  const maxEntry = roundDigits(Math.max(minEntry, Math.min(maxAllowedByStop, basePrice * 1.02)), digits);
   const maxRiskPercent = Math.max(0.5, round2(((maxEntry - stop) / maxEntry) * 100));
   const secid = typeof input.secid === "string" && /^[01]\.\d{6}$/.test(input.secid)
     ? input.secid
     : inferSecid(code);
+  const resolvedAssetType = input.assetType === "etf" || input.assetType === "convertibleBond" || input.assetType === "stock"
+    ? input.assetType
+    : inferAssetType(code);
   const asOf = input.asOf && /^\d{4}-\d{2}-\d{2}$/.test(input.asOf)
     ? input.asOf
     : new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
@@ -354,7 +367,7 @@ function buildQuickObservationPlan(input: QuickObservationPlanInput): { ok: true
       code,
       name: String(input.name || code).slice(0, 24) || code,
       secid,
-      assetType: "stock"
+      assetType: resolvedAssetType
     },
     board: boardForCode(code),
     asOf,
@@ -366,18 +379,18 @@ function buildQuickObservationPlan(input: QuickObservationPlanInput): { ok: true
       {
         label: "快速观察入池",
         passed: true,
-        value: input.reason ? String(input.reason).slice(0, 60) : `参考价 ${basePrice.toFixed(2)}`,
+        value: input.reason ? String(input.reason).slice(0, 60) : `参考价 ${basePrice.toFixed(digits)}`,
         rule: "AI 选股/看盘一键转入趋势观察"
       }
     ],
     metrics: {
-      close: round2(basePrice),
-      ma20: round2(basePrice),
-      ma60: round2(basePrice),
+      close: roundDigits(basePrice, digits),
+      ma20: roundDigits(basePrice, digits),
+      ma60: roundDigits(basePrice, digits),
       avgAmount20: 0,
       deviationPercent: 0,
       relativeStrength20: null,
-      atr14: round2(Math.max(0.01, basePrice * 0.03))
+      atr14: roundDigits(Math.max(tick, basePrice * 0.03), digits)
     },
     plan: {
       entryType: "close-confirmation",

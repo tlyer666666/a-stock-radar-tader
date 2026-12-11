@@ -54,12 +54,31 @@ export function CustomStrategyEditor({ initial, initialAiText = "", patterns, ot
           alternatives: result.alternatives || []
         });
       }
-      if (result.strategy) {
-        const next = result.strategy as CustomStrategy;
-        setDraft(current => ({ ...current, name: next.name, description: next.description, universe: next.universe, conditions: next.conditions,
-          requiredAnyGroups: next.requiredAnyGroups || [], minMatchPercent: next.minMatchPercent, filters: next.filters || {} }));
+      if (result.strategy && typeof result.strategy === "object") {
+        const next = result.strategy as Partial<CustomStrategy>;
+        const safeConditions = Array.isArray(next.conditions)
+          ? next.conditions
+              .filter(c => c && typeof c.ref === "string" && c.ref.trim())
+              .map(c => ({ ref: c.ref.trim(), required: Boolean(c.required) }))
+          : [];
+        const safeGroups = Array.isArray(next.requiredAnyGroups)
+          ? next.requiredAnyGroups
+              .filter(Array.isArray)
+              .map(g => g.filter((r): r is string => typeof r === "string" && r.trim().length > 0))
+              .filter(g => g.length > 0)
+          : [];
+        setDraft(current => ({
+          ...current,
+          name: typeof next.name === "string" ? next.name : current.name,
+          description: typeof next.description === "string" ? next.description : "",
+          universe: next.universe === "watchlist" ? "watchlist" : CUSTOM_CATALOG.defaults.universe,
+          conditions: safeConditions,
+          requiredAnyGroups: safeGroups,
+          minMatchPercent: Number.isFinite(Number(next.minMatchPercent)) ? Number(next.minMatchPercent) : current.minMatchPercent,
+          filters: next.filters && typeof next.filters === "object" && !Array.isArray(next.filters) ? next.filters : {}
+        }));
         setAttempted(false);
-        setAiNote({ ok: true, text: `AI 已按你的描述配好 ${next.conditions.length} 个条件，请检查后再保存。${result.notes ? `说明：${result.notes}` : ""}` });
+        setAiNote({ ok: true, text: `AI 已按你的描述配好 ${safeConditions.length} 个条件，请检查后再保存。${result.notes ? `说明：${result.notes}` : ""}` });
       } else {
         setAiNote({ ok: false, text: result.clarification || "描述中的条件暂无法直接映射，请结合下方替代方案调整描述后再试。" });
       }

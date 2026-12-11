@@ -50,9 +50,18 @@ type RowWorkspace = {
   draft: TrendReviewDraft; executionCheck: TrendExecutionCheck | null;
 };
 type RowWorkspaceChange = (patch: Partial<RowWorkspace>) => void;
+const DEFAULT_CALC_FIELDS: Record<string, string> = {
+  commission: "0.03",
+  minimumCommission: "5",
+  tax: "0.05",
+  slippage: "0.1",
+  gap: "3",
+  portfolioRiskCap: "3",
+  participation: "1"
+};
 const initialRowWorkspace = (saved?: SavedTrendPlan): RowWorkspace => ({
   expanded: false, evidenceExpanded: false, calculatorOpen: false, calculatorTab: "entry", entryRequested: false, exitRequested: false, executionCheck: null,
-  draft: { fields: saved ? saved.reviewDraft?.fields || {} : { commission: "0.03", minimumCommission: "5", tax: "0.05", slippage: "0.1", gap: "3", portfolioRiskCap: "3", participation: "1" }, checks: { held: Boolean(saved?.reviewDraft?.checks.held) } }
+  draft: { fields: { ...DEFAULT_CALC_FIELDS, ...(saved?.reviewDraft?.fields || {}) }, checks: { held: Boolean(saved?.reviewDraft?.checks.held) } }
 });
 const boardNames: Record<string, string> = { main: "沪深主板", growth: "创业板", star: "科创板", beijing: "北交所" };
 const running = (phase?: TrendScanStatus["phase"]) => phase === "loading-universe" || phase === "scanning";

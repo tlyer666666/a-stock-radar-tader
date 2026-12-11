@@ -111,12 +111,14 @@ export function shortTime(iso: string, now = new Date()): string {
   return text.slice(0, 10);
 }
 
-/** 只认 6 位代码的 A 股。 */
+/** 识别 6 位代码 A 股、场内基金（ETF/LOF/REITs）与可转债。 */
 export function focusFromSecurity(security: { code?: string; name?: string; assetType?: string | undefined } | null | undefined): AgentFocus | null {
   const code = String(security?.code || "");
-  if (!/^\d{6}$/.test(code) || (security?.assetType && security.assetType !== "stock" && security.assetType !== "etf")) return null;
+  if (!/^\d{6}$/.test(code)) return null;
+  if (security?.assetType && security.assetType !== "stock" && security.assetType !== "etf" && security.assetType !== "convertibleBond") return null;
+  const isEtf = security?.assetType === "etf" || (!security?.assetType && /^(?:5\d{5}|15\d{4}|16\d{4}|18[04]\d{3})$/.test(code));
   const name = String(security?.name || code).replace(/\s+/g, "").slice(0, 12) || code;
-  return security?.assetType === "etf" ? { kind: "etf", code, name } : { code, name };
+  return isEtf ? { kind: "etf", code, name } : { code, name };
 }
 
 /** 失败那条回答对应的提问（「重试」用）。 */

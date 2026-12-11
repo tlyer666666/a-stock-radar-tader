@@ -4,6 +4,7 @@ import { ClipboardPlus, X } from "lucide-react";
 import { addToCockpit, emitAppToast, COCKPIT_TOAST_ACTION } from "../features/cockpit/cockpitAdd";
 import { useReportHsgtOverlay } from "../features/hsgt/overlayContext";
 import { inferAssetType, inferSecid } from "../domain/securityIdentifiers";
+import { priceDecimalsOf, priceTickOf } from "../domain/etfTradingRule";
 import {
   TREND_PLAN_STORAGE_KEY,
   readTrendPlans,
@@ -89,36 +90,41 @@ export type QuickPlanModalProps = {
   onError?: ((message: string) => void) | undefined;
 };
 
-const round2 = (value: number): number => Math.round(value * 100) / 100;
+const roundDigits = (value: number, digits = 2): number => {
+  const factor = digits === 3 ? 1000 : 100;
+  return Math.round(value * factor) / factor;
+};
 
 /** 无 ATR 时的默认止损比例，与一键加入驾驶舱（AGENTS.md：止损 -6%）保持一致。 */
 const DEFAULT_STOP_RATIO = 0.94;
 
-export function computeDefaults(refPrice: number | null | undefined, atr: number | null | undefined) {
+export function computeDefaults(refPrice: number | null | undefined, atr: number | null | undefined, code = "") {
   const ref = Number(refPrice);
   if (!Number.isFinite(ref) || ref <= 0) {
     return { buyLow: "", buyHigh: "", stopPrice: "", targetPrice: "" };
   }
+  const digits = code ? priceDecimalsOf(code) : 2;
+  const tick = code ? priceTickOf(code) : 0.01;
   const hasAtr = typeof atr === "number" && Number.isFinite(atr) && atr > 0 && atr < ref * 0.4;
   const stop = hasAtr
-    ? round2(Math.max(0.01, ref - atr * 1.5))
-    : round2(Math.max(0.01, ref * DEFAULT_STOP_RATIO));
-  const buyLow = round2(Math.max(stop + 0.01, ref * 0.99));
-  const buyHigh = round2(Math.max(buyLow, ref * 1.02));
+    ? roundDigits(Math.max(tick, ref - atr * 1.5), digits)
+    : roundDigits(Math.max(tick, ref * DEFAULT_STOP_RATIO), digits);
+  const buyLow = roundDigits(Math.max(stop + tick, ref * 0.99), digits);
+  const buyHigh = roundDigits(Math.max(buyLow, ref * 1.02), digits);
   const target = hasAtr
-    ? round2(ref + atr * 3)
-    : round2(ref * 1.1);
+    ? roundDigits(ref + atr * 3, digits)
+    : roundDigits(ref * 1.1, digits);
   return {
-    buyLow: buyLow.toFixed(2),
-    buyHigh: buyHigh.toFixed(2),
-    stopPrice: stop.toFixed(2),
-    targetPrice: target.toFixed(2)
+    buyLow: buyLow.toFixed(digits),
+    buyHigh: buyHigh.toFixed(digits),
+    stopPrice: stop.toFixed(digits),
+    targetPrice: target.toFixed(digits)
   };
 }
 
-const positivePrice = (value: unknown): number | null => {
+const positivePrice = (value: unknown, digits = 3): number | null => {
   const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? round2(n) : null;
+  return Number.isFinite(n) && n > 0 ? roundDigits(n, digits) : null;
 };
 
 /** 从「14.50~15.00」「回踩 14.5-15.0 元」或单个价位文本中解析买入参考区间。 */
@@ -153,18 +159,20 @@ export function computeInitialPlanValues(target: QuickPlanTarget): {
   targetPrice: string;
   hasPrefill: boolean;
 } {
-  const defaults = computeDefaults(target.referencePrice, target.atr);
-  const rawLow = positivePrice(target.initialBuyLow ?? target.entryLow);
-  const rawHigh = positivePrice(target.initialBuyHigh ?? target.entryHigh);
-  const rawStop = positivePrice(target.initialStopPrice ?? target.stopPrice);
-  const rawTarget = positivePrice(target.initialTargetPrice ?? target.targetPrice);
+  const digits = priceDecimalsOf(target.code);
+  const tick = priceTickOf(target.code);
+  const defaults = computeDefaults(target.referencePrice, target.atr, target.code);
+  const rawLow = positivePrice(target.initialBuyLow ?? target.entryLow, digits);
+  const rawHigh = positivePrice(target.initialBuyHigh ?? target.entryHigh, digits);
+  const rawStop = positivePrice(target.initialStopPrice ?? target.stopPrice, digits);
+  const rawTarget = positivePrice(target.initialTargetPrice ?? target.targetPrice, digits);
 
   let low: number | null = rawLow !== null && rawHigh !== null ? Math.min(rawLow, rawHigh) : (rawLow ?? rawHigh);
   let high: number | null = rawLow !== null && rawHigh !== null ? Math.max(rawLow, rawHigh) : (rawHigh ?? rawLow);
   const hasExplicitEntry = low !== null && high !== null;
   if (!hasExplicitEntry) {
-    low = positivePrice(defaults.buyLow);
-    high = positivePrice(defaults.buyHigh);
+    low = positivePrice(defaults.buyLow, digits);
+    high = positivePrice(defaults.buyHigh, digits);
   }
 
   let stop: number | null = rawStop;
@@ -172,10 +180,10 @@ export function computeInitialPlanValues(target: QuickPlanTarget): {
   if (stop !== null && low !== null && stop >= low) {
     if (!hasExplicitEntry) {
       // 仅提供显式止损时，若自动算出的低吸价不高于止损，则上移低吸价保持 stop < low <= high。
-      const ref = positivePrice(target.referencePrice);
+      const ref = positivePrice(target.referencePrice, digits);
       if (ref !== null && ref > stop) {
-        low = round2(Math.max(stop + 0.01, ref * 0.99));
-        high = round2(Math.max(low, ref * 1.02));
+        low = roundDigits(Math.max(stop + tick, ref * 0.99), digits);
+        high = roundDigits(Math.max(low, ref * 1.02), digits);
       } else {
         stop = null;
       }
@@ -184,22 +192,22 @@ export function computeInitialPlanValues(target: QuickPlanTarget): {
     }
   }
   if (stop === null) {
-    const defStop = positivePrice(defaults.stopPrice);
-    stop = defStop !== null && (low === null || defStop < low) ? defStop : (low !== null ? round2(Math.max(0.01, low * DEFAULT_STOP_RATIO)) : null);
+    const defStop = positivePrice(defaults.stopPrice, digits);
+    stop = defStop !== null && (low === null || defStop < low) ? defStop : (low !== null ? roundDigits(Math.max(tick, low * DEFAULT_STOP_RATIO), digits) : null);
   }
 
   let take: number | null = rawTarget;
   const hasExplicitTarget = take !== null && (high === null || take > high);
   if (!hasExplicitTarget) {
-    const defTake = positivePrice(defaults.targetPrice);
+    const defTake = positivePrice(defaults.targetPrice, digits);
     take = defTake !== null && (high === null || defTake > high) ? defTake : null;
   }
 
   return {
-    buyLow: low !== null ? low.toFixed(2) : "",
-    buyHigh: high !== null ? high.toFixed(2) : "",
-    stopPrice: stop !== null ? stop.toFixed(2) : "",
-    targetPrice: take !== null ? take.toFixed(2) : "",
+    buyLow: low !== null ? low.toFixed(digits) : "",
+    buyHigh: high !== null ? high.toFixed(digits) : "",
+    stopPrice: stop !== null ? stop.toFixed(digits) : "",
+    targetPrice: take !== null ? take.toFixed(digits) : "",
     hasPrefill: Boolean(hasExplicitEntry || (hasExplicitStop && stop === rawStop) || hasExplicitTarget)
   };
 }
@@ -217,14 +225,15 @@ export function QuickPlanDialogContent({
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const digits = priceDecimalsOf(target.code);
   const [existingPlan] = useState(() => readActivePlan(target.code));
   const initialDefaults = (() => {
     const saved = existingPlan?.candidate.plan;
     if (!saved) return computeInitialPlanValues(target);
     return {
-      buyLow: (saved.minEntry ?? saved.maxEntry).toFixed(2),
-      buyHigh: saved.maxEntry.toFixed(2),
-      stopPrice: saved.stop.toFixed(2),
+      buyLow: (saved.minEntry ?? saved.maxEntry).toFixed(digits),
+      buyHigh: saved.maxEntry.toFixed(digits),
+      stopPrice: saved.stop.toFixed(digits),
       targetPrice: existingPlan?.reviewDraft?.fields.targetPrice || "",
       hasPrefill: false
     };
@@ -273,7 +282,7 @@ export function QuickPlanDialogContent({
       const latest = Number(snap?.quote?.latest ?? snap?.quote?.price ?? snap?.quote?.preClose);
       if (!Number.isFinite(latest) || latest <= 0) return;
       setFetchedRef(latest);
-      const next = computeDefaults(latest, target.atr);
+      const next = computeDefaults(latest, target.atr, target.code);
       setBuyLow(prev => prev || next.buyLow);
       setBuyHigh(prev => prev || next.buyHigh);
       setStopPrice(prev => prev || next.stopPrice);
@@ -314,21 +323,21 @@ export function QuickPlanDialogContent({
       return;
     }
 
-    const riskPct = Math.max(0.5, round2(((high - stop) / high) * 100));
+    const riskPct = Math.max(0.5, roundDigits(((high - stop) / high) * 100, 2));
     if (riskPct > 35) {
       const msg = "止损距离超过买入上限的 35%，请上移止损价或下调买入上限";
       setFormError(msg);
       onError?.(msg);
       return;
     }
-    const refPrice = fetchedRef ?? round2((low + high) / 2);
+    const refPrice = fetchedRef ?? roundDigits((low + high) / 2, digits);
     const stopPctRaw = refPrice > 0 ? ((refPrice - stop) / refPrice) * 100 : 5;
     const stopPercent = Number.isFinite(stopPctRaw) && stopPctRaw > 1 && stopPctRaw <= 20 ? stopPctRaw : 5;
     const trimmedNote = note.trim().slice(0, 120);
     const reasonParts = [
-      `区间 ${low.toFixed(2)}~${high.toFixed(2)}`,
-      `止损 ${stop.toFixed(2)}`,
-      ...(Number.isFinite(take) ? [`目标 ${take.toFixed(2)}`] : []),
+      `区间 ${low.toFixed(digits)}~${high.toFixed(digits)}`,
+      `止损 ${stop.toFixed(digits)}`,
+      ...(Number.isFinite(take) ? [`目标 ${take.toFixed(digits)}`] : []),
       ...(trimmedNote ? [trimmedNote] : [])
     ];
     const reason = reasonParts.join(" · ");
@@ -337,6 +346,7 @@ export function QuickPlanDialogContent({
       code: target.code,
       name: target.name,
       secid: target.secid || inferSecid(target.code),
+      assetType: target.assetType || inferAssetType(target.code),
       referencePrice: refPrice,
       asOf: target.asOf,
       reason,
@@ -356,7 +366,7 @@ export function QuickPlanDialogContent({
       const updatedPlans: SavedTrendPlan[] = read.plans.map(plan => {
         if (plan.id !== res.plan.id) return plan;
         const mergedFields: Record<string, string> = { ...(plan.reviewDraft?.fields || {}) };
-        if (Number.isFinite(take)) mergedFields.targetPrice = take.toFixed(2);
+        if (Number.isFinite(take)) mergedFields.targetPrice = take.toFixed(digits);
         else delete mergedFields.targetPrice;
         if (trimmedNote) mergedFields.note = trimmedNote;
         else delete mergedFields.note;
@@ -378,9 +388,9 @@ export function QuickPlanDialogContent({
             ],
             plan: {
               entryType: plan.candidate.plan?.entryType || "close-confirmation",
-              stop: round2(stop),
-              minEntry: round2(low),
-              maxEntry: round2(high),
+              stop: roundDigits(stop, digits),
+              minEntry: roundDigits(low, digits),
+              maxEntry: roundDigits(high, digits),
               maxRiskPercent: riskPct,
               holdingDays: plan.candidate.plan?.holdingDays || "3~10 个交易日",
               manualOverride: true
@@ -469,9 +479,9 @@ export function QuickPlanDialogContent({
                 {existingPlan
                   ? `已在今日驾驶舱 · 加入于 ${existingPlan.savedAt.slice(0, 10)}，改完点保存`
                   : initialDefaults.hasPrefill
-                  ? `${fetchedRef !== null ? `参考价 ${fetchedRef.toFixed(2)} 元 · ` : ""}已按 ${target.planSourceLabel || "AI 计划"} 预填价位`
+                  ? `${fetchedRef !== null ? `参考价 ${fetchedRef.toFixed(digits)} 元 · ` : ""}已按 ${target.planSourceLabel || "AI 计划"} 预填价位`
                   : fetchedRef !== null
-                  ? `参考价 ${fetchedRef.toFixed(2)} 元${target.atr && target.atr > 0 ? ` · ATR 预填止损` : " · 默认 -6% 止损"}`
+                  ? `参考价 ${fetchedRef.toFixed(digits)} 元${target.atr && target.atr > 0 ? ` · ATR 预填止损` : " · 默认 -6% 止损"}`
                   : "请填写参考买入区间与止损位"}
               </small>
             </div>

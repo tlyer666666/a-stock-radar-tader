@@ -187,17 +187,33 @@ function summarize(plans) {
   };
 }
 
+function isDailyPlanJournalStore(value) {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value) && value.v === 1 && Array.isArray(value.plans));
+}
+
 function createDailyPlanJournal({ file, readRows, now = () => Date.now() }) {
   if (typeof file !== "function") throw new TypeError("file is required");
   if (typeof readRows !== "function") throw new TypeError("readRows is required");
   let chain = Promise.resolve();
 
+  async function readRawStore(target) {
+    for (const candidate of [target, `${target}.last-good`]) {
+      try {
+        const parsed = JSON.parse(await fs.promises.readFile(candidate, "utf8"));
+        if (isDailyPlanJournalStore(parsed)) return parsed;
+      } catch {
+        // Primary missing or corrupt -> fall back to .last-good copy.
+      }
+    }
+    return null;
+  }
+
   async function read() {
     const target = file();
     if (!target) return { v: 1, plans: [] };
     try {
-      const data = JSON.parse(await fs.promises.readFile(target, "utf8"));
-      if (!(data?.v === 1 && Array.isArray(data.plans))) return { v: 1, plans: [] };
+      const data = await readRawStore(target);
+      if (!data) return { v: 1, plans: [] };
       // 文件被手改或半截损坏时可能混进 null / 非对象 / 字符串数值 / 重复键：逐层清洗，杜绝坏条目卡死核对或触发前端 toFixed 异常。
       const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
       const finiteOr = (value, fallback) => {
@@ -262,14 +278,22 @@ function createDailyPlanJournal({ file, readRows, now = () => Date.now() }) {
   async function write(data) {
     const target = file();
     if (!target) return;
-    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+    const serialized = JSON.stringify(data);
     const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+    const backupTmp = `${target}.last-good.${process.pid}.${Date.now()}.tmp`;
     try {
-      await fs.promises.writeFile(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
+      await fs.promises.writeFile(tmp, serialized, { encoding: "utf8", mode: 0o600 });
       await fs.promises.rename(tmp, target);
     } catch (error) {
       await fs.promises.rm(tmp, { force: true }).catch(() => { /* ignore cleanup error */ });
       throw error;
+    }
+    try {
+      await fs.promises.writeFile(backupTmp, serialized, { encoding: "utf8", mode: 0o600 });
+      await fs.promises.rename(backupTmp, `${target}.last-good`);
+    } catch {
+      await fs.promises.rm(backupTmp, { force: true }).catch(() => { /* ignore backup cleanup error */ });
     }
   }
 
@@ -354,4 +378,4 @@ function createDailyPlanJournal({ file, readRows, now = () => Date.now() }) {
   return { record, list };
 }
 
-module.exports = { createDailyPlanJournal, settlePick, summarize };
+module.exports = { createDailyPlanJournal, isDailyPlanJournalStore, settlePick, summarize };

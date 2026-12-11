@@ -7,7 +7,7 @@ export type TrendStrategySelection = { strategyId?: TrendStrategyId; config?: Re
 export type TrendScanRequest = (TrendStrategySelection & { strategies?: never; forceRefresh?: boolean }) | { strategies: TrendStrategySelection[]; strategyId?: never; config?: never; forceRefresh?: boolean };
 type TrendStrategyStats = { strategy: TrendStrategySnapshot; processed: number; candidateCount: number; excluded: number; unavailable: number; failed: number; coverageComplete: boolean };
 export type TrendCandidate = {
-  security: { code: string; name: string; secid: string; industry?: string; assetType?: "stock" };
+  security: { code: string; name: string; secid: string; industry?: string; assetType?: "stock" | "etf" | "convertibleBond" };
   board: TrendBoardId;
   asOf: string;
   /** 经典技术策略库不要求近期涨停：没有有效近期涨停时为 null。 */

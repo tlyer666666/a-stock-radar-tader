@@ -1,5 +1,4 @@
 /* The dedicated trend workspace has its own responsive application shell. */
-body:has([data-workspace="trend-screener"]) { min-width: 700px; }
 [data-workspace="trend-screener"] .topbar { flex: 0 0 66px; gap: 18px; }
 [data-workspace="trend-screener"] .search-box { width: min(390px, 34vw); }
 [data-workspace="trend-screener"] .search-box input { width: 100%; min-width: 0; }

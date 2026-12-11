@@ -64,7 +64,10 @@ async function getFuyaoReviewSnapshot(options = {}) {
   if (!fuyao.configured()) return { review: { available: false, reason: "未配置同花顺扶摇 API Key（数据源设置里填写后即可显示）" }, industryPool: null };
   // 交易时段 60 秒刷新；收盘后、午休和休市日数据不再变化，改为 20 分钟，避免页面定时刷新反复调用按次计费的扶摇接口。
   // 两种时段各用一个固定键：开盘时不沿用休市缓存或订阅尚未完成的休市请求。
-  const cacheKey = fuyaoDataMayChange() ? "review:live" : "review:closed";
+  const nowClock = fuyaoClock();
+  const isLiveWindow = fuyaoDataMayChange();
+  const isPreOpenWindow = isLiveWindow && nowClock.minute < 9 * 60 + 30;
+  const cacheKey = !isLiveWindow ? "review:closed" : isPreOpenWindow ? "review:preopen" : "review:live";
   const resolveTtl = (result) => {
     if (fuyaoDataMayChange()) return 60 * 1000;
     const clock = fuyaoClock();
@@ -157,8 +160,8 @@ async function getFuyaoReviewSnapshot(options = {}) {
         byCode: Object.fromEntries(limitUpRows.slice(0, 300).map((row) => [row.code, { name: row.name, reason: row.reason, boards: row.boards, boardsText: row.boardsText, sealMoney: row.sealMoney, limitUpTime: row.limitUpTime }]))
       } : null,
       // byCode：AI 问股按代码查一只股票是否在炸板池、跌停池、龙虎榜里（只留几个字段）。
-      limitBreak: value.limitBreak ? { count: value.limitBreak.total, top: value.limitBreak.rows.slice(0, 10),
-        byCode: Object.fromEntries(value.limitBreak.rows.slice(0, 400).map((row) => [row.code, { name: row.name, changePct: row.changePct, openTimes: row.openTimes, turnoverRate: row.turnoverRate }])) } : null,
+      limitBreak: value.limitBreak ? { count: breakCountForRate, top: limitBreakNonStRows.slice(0, 10),
+        byCode: Object.fromEntries(limitBreakNonStRows.slice(0, 400).map((row) => [row.code, { name: row.name, changePct: row.changePct, openTimes: row.openTimes, turnoverRate: row.turnoverRate }])) } : null,
       limitDown: value.limitDown ? { count: value.limitDown.total, top: value.limitDown.rows.slice(0, 10),
         byCode: Object.fromEntries(value.limitDown.rows.slice(0, 300).map((row) => [row.code, { name: row.name, changePct: row.changePct, firstLimitTime: row.firstLimitTime, lastLimitTime: row.lastLimitTime }])) } : null,
       sealRate: value.limitUp && value.limitBreak && limitUpRows.length + breakCountForRate > 0

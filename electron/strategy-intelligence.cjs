@@ -412,8 +412,9 @@ function featureSnapshot(history, event, evaluationIndex, events) {
   const latest = history[evaluationIndex];
   const previousDay = history[evaluationIndex - 1];
   const since = history.slice(event.index, evaluationIndex + 1);
-  const minLow = Math.min(...since.map((item) => Number(item.low)));
-  const heldSupport = minLow >= Number(event.low) - 0.001;
+  const postEventBars = history.slice(event.index + 1, evaluationIndex + 1);
+  const postMinLow = postEventBars.length ? Math.min(...postEventBars.map((item) => Number(item.low))) : null;
+  const heldSupport = postMinLow === null || postMinLow >= Number(event.low) - 0.001;
   const avwap = anchoredVwap(since);
   const ma5 = movingAverage(history, 5, evaluationIndex);
   const ma10 = movingAverage(history, 10, evaluationIndex);
@@ -438,8 +439,8 @@ function featureSnapshot(history, event, evaluationIndex, events) {
     Number(latest.high) === Number(latest.low)
       ? 1
       : (Number(latest.close) - Number(latest.low)) / (Number(latest.high) - Number(latest.low));
-  const maxDrawdown = Number(event.close)
-    ? ((Number(event.close) - minLow) / Number(event.close)) * 100
+  const maxDrawdown = postMinLow !== null && Number(event.close) > 0
+    ? Math.max(0, ((Number(event.close) - postMinLow) / Number(event.close)) * 100)
     : 0;
   const consolidation = history.slice(event.index + 1, evaluationIndex);
   const platformHigh = consolidation.length

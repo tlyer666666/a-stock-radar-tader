@@ -474,7 +474,10 @@ async function fetchThsFundFlow(fetchImpl, kind = "industry", { maxPages = 3, ti
     }
     const controller = new AbortController();
     const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(
+      () => controller.abort(Object.assign(new Error("同花顺资金流请求超时"), { name: "AbortError", code: "THS_TIMEOUT" })),
+      timeoutMs
+    );
     let html;
     try {
       html = await trackThsRequest((async () => {

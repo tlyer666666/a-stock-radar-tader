@@ -899,6 +899,16 @@ export default function StrategySignalsView({
   useEffect(() => {
     let cancelled = false;
     const cached = getSelectionReport<StrategySignalReport>();
+    if (
+      cached &&
+      typeof cached.cacheValidUntil === "number" &&
+      cached.cacheValidUntil > Date.now() &&
+      selectionSummaryDataState(cached, true).state === "ready"
+    ) {
+      setReport(cached);
+      setLoading(false);
+      return () => { cancelled = true; revision.current += 1; void jobs.current.cancelAll(); };
+    }
     const hasCoverageProbe =
       typeof window !== "undefined" &&
       (typeof window.stockApi?.backup?.status === "function" || typeof window.stockApi?.getRuntimeInfo === "function");
@@ -1024,7 +1034,11 @@ export default function StrategySignalsView({
     setAiRanking(null);
     if (!api || !report?.asOfDate || !summaryRows.length) return;
     let active = true;
-    void api.cached({ asOfDate: report.asOfDate, picks: buildAiPicks(summaryRows), strategyCounts: [] })
+    void api.cached({
+      asOfDate: report.asOfDate,
+      picks: buildAiPicks(summaryRows),
+      strategyCounts: []
+    })
       .then(value => { if (active) setAiRanking(value.rank); }).catch(() => undefined /* optional cached AI score */);
     return () => { active = false; };
   }, [report?.asOfDate, summaryRows]);

@@ -194,7 +194,8 @@ function registerWorkspaceIpc({
   const backupValidators = {
     settings: isSettingsRecord, watchlist: usableWatchlist, holdings: usableHoldings, "custom-strategies": isCustomStrategyStore,
     "ai-profiles": isAiProfileStore, "ai-framework": isAiFrameworkState, "ai-custom-stocks": isAiCustomList, "ai-selection": isAiStore, "stock-agent": isAgentStore,
-    "decision-signals": require("../decision-signals.cjs").isSignalStore, "alert-rules": require("../alert-rules.cjs").isAlertStore, "rss-feeds": require("../rss-feeds.cjs").isFeedStore
+    "decision-signals": require("../decision-signals.cjs").isSignalStore, "alert-rules": require("../alert-rules.cjs").isAlertStore, "rss-feeds": require("../rss-feeds.cjs").isFeedStore,
+    "daily-plan-journal": require("../daily-plan-journal.cjs").isDailyPlanJournalStore
   };
   const backup = createBackupService({
     readStore: name => readJson(name, null, backupValidators[name]),
@@ -265,6 +266,7 @@ function registerWorkspaceIpc({
       next.folder = hit.path;
     }
     if (typeof patch.auto === "boolean") next.auto = patch.auto;
+    if (typeof patch.allowPlaintextCloud === "boolean") next.allowPlaintextCloud = patch.allowPlaintextCloud;
     if (typeof patch.keep === "number" || (typeof patch.keep === "string" && patch.keep.trim() !== "")) next.keep = patch.keep;
     if (typeof patch.password === "string") next.password = patch.password;
     backup.configure(next);
@@ -324,9 +326,33 @@ function registerWorkspaceIpc({
     if (backupRunning || restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
     restorePreparing = true;
     setRestoreInProgress(true);
+    let senderLostDuringPrepare = false;
+    const sender = event?.sender;
+    const onPreparingSenderLost = () => { senderLostDuringPrepare = true; };
+    const onPreparingNavigation = (details, _url, legacySameDocument, legacyMainFrame) => {
+      const isMainFrame = typeof details?.isMainFrame === "boolean" ? details.isMainFrame : legacyMainFrame;
+      const isSameDocument = typeof details?.isSameDocument === "boolean" ? details.isSameDocument : legacySameDocument;
+      if (isMainFrame !== false && isSameDocument !== true) senderLostDuringPrepare = true;
+    };
+    if (sender && typeof sender.once === "function" && typeof sender.removeListener === "function") {
+      sender.once("destroyed", onPreparingSenderLost);
+      sender.once("render-process-gone", onPreparingSenderLost);
+      if (typeof sender.on === "function") sender.on("did-start-navigation", onPreparingNavigation);
+    }
+    const detachPreparingListeners = () => {
+      if (!sender || typeof sender.removeListener !== "function") return;
+      sender.removeListener("destroyed", onPreparingSenderLost);
+      sender.removeListener("render-process-gone", onPreparingSenderLost);
+      sender.removeListener("did-start-navigation", onPreparingNavigation);
+    };
     try {
       closeReviewWindow?.();
       const snapshot = await backup.prepareRestore(String(name || ""), typeof password === "string" ? password : "");
+      detachPreparingListeners();
+      if (senderLostDuringPrepare || (typeof sender?.isDestroyed === "function" && sender.isDestroyed())) {
+        setRestoreInProgress(false);
+        throw Object.assign(new Error("窗口已刷新或关闭，恢复准备已取消"), { code: "BACKUP_EXPIRED" });
+      }
       const token = require("node:crypto").randomUUID();
       clearTimeout(restoreExpiry);
       if (typeof clearStagedSenderListeners === "function") {
@@ -339,6 +365,7 @@ function registerWorkspaceIpc({
       restoreExpiry.unref?.();
       return { token, local: snapshot.local };
     } catch (error) {
+      detachPreparingListeners();
       if (!stagedRestore) setRestoreInProgress(false);
       throw error;
     } finally {

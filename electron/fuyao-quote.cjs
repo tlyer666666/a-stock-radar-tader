@@ -57,17 +57,34 @@ function fuyaoQuoteSupports(security) {
   return String(security?.assetType || "stock") === "stock" && /^(?:000|001|002|003|300|301|302|600|601|603|605|688|689)\d{3}$/.test(code);
 }
 
-function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.now(), batchWindowMs = 30, staleSeconds = STALE_SECONDS } = {}) {
+function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.now(), batchWindowMs = 30, staleSeconds = STALE_SECONDS, maxConcurrentProfiles = 2 } = {}) {
   let pending = new Map();
   let timer = null;
   const profiles = new Map();
+  let activeProfiles = 0;
+  const profileQueue = [];
+
+  function runProfileLimited(task) {
+    return new Promise((resolve, reject) => {
+      const execute = () => {
+        activeProfiles += 1;
+        Promise.resolve().then(task).then(resolve, reject).finally(() => {
+          activeProfiles -= 1;
+          const next = profileQueue.shift();
+          if (next) next();
+        });
+      };
+      if (activeProfiles < maxConcurrentProfiles) execute();
+      else profileQueue.push(execute);
+    });
+  }
 
   async function profileFor(security) {
     if (typeof loadProfile !== "function") return null;
     const code = String(security.code);
     const hit = profiles.get(code);
     if (hit && now() - hit.at < PROFILE_TTL_MS) return hit.promise;
-    const promise = Promise.resolve().then(() => loadProfile(security)).then(quote => {
+    const promise = runProfileLimited(() => loadProfile(security)).then(quote => {
       const latest = Number(quote?.latest);
       if (!(latest > 0)) return null;
       const floatCap = Number(quote?.floatMarketCap), totalCap = Number(quote?.totalMarketCap);

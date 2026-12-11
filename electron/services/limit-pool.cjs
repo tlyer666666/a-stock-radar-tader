@@ -238,6 +238,20 @@ function mergeThsAndEastmoneyLimitPool(thsPool, eastmoneyPool) {
     const amount = hasFiniteValue(eastItem.amount) && Number(eastItem.amount) > 0
       ? Number(eastItem.amount)
       : thsItem.amount;
+    const realIndustry = (val) => {
+      const text = String(val || "").trim();
+      return text && text !== "未分类" ? text : "";
+    };
+    const mergedFirstSealTime = eastItem.firstSealTime || thsItem.firstSealTime || "";
+    const mergedFirstSealRaw = eastItem.firstSealRaw || thsItem.firstSealRaw || null;
+    let mergedLastSealTime = thsItem.lastSealTime || eastItem.lastSealTime || "";
+    let mergedLastSealRaw = thsItem.lastSealRaw || eastItem.lastSealRaw || null;
+    if (mergedFirstSealTime && mergedLastSealTime && mergedLastSealTime < mergedFirstSealTime) {
+      mergedLastSealTime = eastItem.lastSealTime && eastItem.lastSealTime >= mergedFirstSealTime
+        ? eastItem.lastSealTime
+        : mergedFirstSealTime;
+      mergedLastSealRaw = eastItem.lastSealRaw || mergedFirstSealRaw;
+    }
     return {
       ...thsItem,
       latest: hasFiniteValue(thsItem.latest) && Number(thsItem.latest) > 0
@@ -249,7 +263,7 @@ function mergeThsAndEastmoneyLimitPool(thsPool, eastmoneyPool) {
       turnover: hasFiniteValue(thsItem.turnover) && Number(thsItem.turnover) > 0
         ? Number(thsItem.turnover)
         : (hasFiniteValue(eastItem.turnover) && Number(eastItem.turnover) > 0 ? Number(eastItem.turnover) : thsItem.turnover),
-      industry: String(eastItem.industry || thsItem.industry || "未分类"),
+      industry: realIndustry(eastItem.industry) || realIndustry(thsItem.industry) || "未分类",
       amount,
       floatMarketCap,
       totalMarketCap: hasFiniteValue(eastItem.totalMarketCap) && Number(eastItem.totalMarketCap) > 0
@@ -258,10 +272,10 @@ function mergeThsAndEastmoneyLimitPool(thsPool, eastmoneyPool) {
       consecutiveBoards: hasFiniteValue(eastItem.consecutiveBoards)
         ? Number(eastItem.consecutiveBoards)
         : thsItem.consecutiveBoards,
-      firstSealTime: eastItem.firstSealTime || thsItem.firstSealTime || "",
-      firstSealRaw: eastItem.firstSealRaw || thsItem.firstSealRaw || null,
-      lastSealTime: thsItem.lastSealTime || eastItem.lastSealTime || "",
-      lastSealRaw: thsItem.lastSealRaw || eastItem.lastSealRaw || null,
+      firstSealTime: mergedFirstSealTime,
+      firstSealRaw: mergedFirstSealRaw,
+      lastSealTime: mergedLastSealTime,
+      lastSealRaw: mergedLastSealRaw,
       openBoardCount: hasFiniteValue(eastItem.openBoardCount)
         ? Number(eastItem.openBoardCount)
         : thsItem.openBoardCount,
@@ -537,13 +551,22 @@ async function recentLimitUpPools(count = 1, options = {}) {
   return Promise.all(pools.map(async (pool) => {
     if (pool?.provider !== "ths_public_limit_up") return pool;
     try {
-      const eastmoneyPool = currentEastmoneyPool && displayDate(currentEastmoneyPool.date) === displayDate(pool.date)
+      const targetPoolDate = displayDate(pool.date);
+      const eastmoneyPool = currentEastmoneyPool
+        && displayDate(currentEastmoneyPool.date) === targetPoolDate
+        && (!currentEastmoneyPool.serverTradingDate || displayDate(currentEastmoneyPool.serverTradingDate) === targetPoolDate)
         ? currentEastmoneyPool
         : await topicPoolForDate(pool.date, "limit", {
             provider: "eastmoney",
             fallbackEnabled: false,
-            forceRefresh: options?.forceRefresh === true && displayDate(pool.date) === displayDate(today)
+            forceRefresh: options?.forceRefresh === true && targetPoolDate === displayDate(today)
           });
+      if (eastmoneyPool?.serverTradingDate && displayDate(eastmoneyPool.serverTradingDate) !== targetPoolDate) {
+        return {
+          ...pool,
+          providers: ["ths_public_limit_up"]
+        };
+      }
       return mergeThsAndEastmoneyLimitPool(pool, eastmoneyPool);
     } catch {
       return {

@@ -342,7 +342,15 @@ export function useAgentConversation(
         const value = await api.poll(runId);
         if (!ownsRun()) return;
         consecutiveErrors = 0;
-        if (value.status === "running") { setRun(value); return; }
+        if (value.status === "running") {
+          const liveText = pendingTokenText ?? currentRun.current?.streamText ?? "";
+          const polledText = value.streamText ?? "";
+          const mergedStreamText = liveText.length > polledText.length && liveText.startsWith(polledText)
+            ? liveText
+            : polledText;
+          setRun({ ...value, streamText: mergedStreamText });
+          return;
+        }
         terminal = value; finished = true;
         // Keep the effect alive until its final IPC read is delivered. Updating
         // run.status first would clean up this very request on the next render.

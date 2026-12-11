@@ -6,11 +6,19 @@ function jsonSchemaError() {
   return Object.assign(new TypeError("JSON数据结构不符合存储约定"), { code: "INVALID_JSON_SCHEMA" });
 }
 
-function readJsonFile(filePath, validator) {
+function parseJsonText(raw, validator) {
   try {
-    const value = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const value = JSON.parse(raw);
     if (typeof validator === "function" && !validator(value)) throw jsonSchemaError();
     return { ok: true, value };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
+function readJsonFile(filePath, validator) {
+  try {
+    return parseJsonText(fs.readFileSync(filePath, "utf8"), validator);
   } catch (error) {
     return { ok: false, error };
   }
@@ -234,13 +242,17 @@ function writeJsonAtomic(filePath, backupPath, value, validator, onBackupError, 
   };
   try {
     const serialized = JSON.stringify(value, null, 2);
+    let primaryRaw = null;
     try {
-      if (fs.existsSync(filePath) && fs.existsSync(backupPath)
-        && fs.readFileSync(filePath, "utf8") === serialized
-        && fs.readFileSync(backupPath, "utf8") === serialized) {
-        return value;
-      }
-    } catch { /* Unreadable files fall through to the normal atomic write. */ }
+      if (fs.existsSync(filePath)) primaryRaw = fs.readFileSync(filePath, "utf8");
+    } catch { primaryRaw = null; }
+    if (primaryRaw === serialized) {
+      try {
+        if (fs.existsSync(backupPath) && fs.readFileSync(backupPath, "utf8") === serialized) {
+          return value;
+        }
+      } catch { /* Unreadable backup falls through to refresh recovery copy. */ }
+    }
     fs.writeFileSync(temporaryPath, serialized, { encoding: "utf8", mode: 0o600 });
     safeChmod(temporaryPath, 0o600);
     const handle = fs.openSync(temporaryPath, "r+");
@@ -249,8 +261,7 @@ function writeJsonAtomic(filePath, backupPath, value, validator, onBackupError, 
     } finally {
       fs.closeSync(handle);
     }
-    const primaryWasValid = readJsonFile(filePath, validator).ok;
-    const backupWasValid = readJsonFile(backupPath, validator).ok;
+    const primaryWasValid = primaryRaw !== null && parseJsonText(primaryRaw, validator).ok;
     // Sensitive settings need a recovery copy of the new state (including
     // cleared secrets). Prepare it before the single primary commit so a
     // backup failure cannot falsely reject an already committed save.
@@ -294,7 +305,7 @@ function writeJsonAtomic(filePath, backupPath, value, validator, onBackupError, 
     // Primary rename is the commit point. A first backup failure degrades
     // recovery, but cannot truthfully turn this committed save into a failure.
     // Keep an existing valid backup when the old primary was corrupt or missing.
-    if (options.synchronizeBackup !== true && !primaryWasValid && !backupWasValid) {
+    if (options.synchronizeBackup !== true && !primaryWasValid && !readJsonFile(backupPath, validator).ok) {
       try { replaceBackup(); }
       catch (error) {
         try { if (typeof onBackupError === "function") onBackupError(error); }
@@ -404,18 +415,21 @@ async function performWriteJsonAtomicAsync(filePath, backupPath, value, serializ
     }
   };
   try {
+    let primaryRaw = null;
     try {
-      if ((await existsAsync(filePath)) && (await existsAsync(backupPath))
-        && (await fs.promises.readFile(filePath, "utf8")) === serialized
-        && (await fs.promises.readFile(backupPath, "utf8")) === serialized) {
-        return value;
-      }
-    } catch { /* Unreadable files fall through to the normal atomic write. */ }
+      if (await existsAsync(filePath)) primaryRaw = await fs.promises.readFile(filePath, "utf8");
+    } catch { primaryRaw = null; }
+    if (primaryRaw === serialized) {
+      try {
+        if ((await existsAsync(backupPath)) && (await fs.promises.readFile(backupPath, "utf8")) === serialized) {
+          return value;
+        }
+      } catch { /* Unreadable backup falls through to refresh recovery copy. */ }
+    }
     await fs.promises.writeFile(temporaryPath, serialized, { encoding: "utf8", mode: 0o600 });
     await safeChmodAsync(temporaryPath, 0o600);
     await fsyncFileAsync(temporaryPath);
-    const primaryWasValid = (await readJsonFileAsync(filePath, validator)).ok;
-    const backupWasValid = (await readJsonFileAsync(backupPath, validator)).ok;
+    const primaryWasValid = primaryRaw !== null && parseJsonText(primaryRaw, validator).ok;
     if (options.synchronizeBackup === true) {
       backupPreviouslyExisted = await existsAsync(backupPath);
       if (backupPreviouslyExisted) {
@@ -449,7 +463,7 @@ async function performWriteJsonAtomicAsync(filePath, backupPath, value, serializ
       }
       throw error;
     }
-    if (options.synchronizeBackup !== true && !primaryWasValid && !backupWasValid) {
+    if (options.synchronizeBackup !== true && !primaryWasValid && !(await readJsonFileAsync(backupPath, validator)).ok) {
       try {
         await replaceBackupAsync();
       } catch (error) {

@@ -270,7 +270,7 @@ function normalizeShareholders(shRaw, nowMs = Date.now()) {
 
   const todayShanghai = new Date(nowMs + 8 * 3600_000).toISOString().slice(0, 10);
   const todayUtcMs = Date.parse(`${todayShanghai}T00:00:00Z`);
-  const unlockSchedule = take(shRaw.xsjj, 4).map(item => {
+  const allUnlocks = (Array.isArray(shRaw.xsjj) ? shRaw.xsjj : []).map(item => {
     const date = String(item?.LIFT_DATE || "").slice(0, 10);
     const daysAway = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Math.round((Date.parse(`${date}T00:00:00Z`) - todayUtcMs) / 86400_000) : null;
     return {
@@ -281,7 +281,14 @@ function normalizeShareholders(shRaw, nowMs = Date.now()) {
       freeShareRatioPct: round(item?.UNLIMITED_A_SHARES_RATIO, 2)
     };
   }).filter(item => item.date);
-  const nearTermUnlockRisk = unlockSchedule.some(item => item.daysAway !== null && item.daysAway >= -7 && item.daysAway <= 180 && (item.totalShareRatioPct || 0) >= 3);
+  const nearFutureUnlocks = allUnlocks
+    .filter(item => item.daysAway !== null && item.daysAway >= -7)
+    .sort((a, b) => a.daysAway - b.daysAway);
+  const pastUnlocks = allUnlocks
+    .filter(item => item.daysAway === null || item.daysAway < -7)
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const unlockSchedule = [...nearFutureUnlocks, ...pastUnlocks].slice(0, 4);
+  const nearTermUnlockRisk = allUnlocks.some(item => item.daysAway !== null && item.daysAway >= -7 && item.daysAway <= 180 && (item.totalShareRatioPct || 0) >= 3);
 
   if (!controller && !holderCountTrend.length && !topHolders.length && !unlockSchedule.length) return null;
   return {

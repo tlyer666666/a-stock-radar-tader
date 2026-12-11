@@ -6,6 +6,7 @@ import { userErrorText } from "../../userErrorText";
 export type BackupFile = { name: string; size: number };
 export type BackupStatus = {
   folder: string; auto: boolean; keep: number; lastBackupAt: string; lastError: string; hasPassword: boolean;
+  allowPlaintextCloud?: boolean | undefined;
   files: BackupFile[]; suggestions: Array<{ label: string; path: string }>;
   storageSummary?: {
     userDataBytes: number;
@@ -17,13 +18,30 @@ export type BackupStatus = {
 export type BackupApi = {
   status(): Promise<BackupStatus>;
   chooseFolder(): Promise<BackupStatus>;
-  configure(patch: { suggestedFolder?: string; auto?: boolean; keep?: number; password?: string }): Promise<BackupStatus>;
+  configure(patch: { suggestedFolder?: string; auto?: boolean; keep?: number; password?: string; allowPlaintextCloud?: boolean }): Promise<BackupStatus>;
   run(local: Record<string, string>, options?: { reason?: "auto" | "manual" }): Promise<{ name: string; size: number; status: BackupStatus }>;
   inspect(name: string, password?: string): Promise<{ createdAt: string; appVersion: string; stores: string[]; localKeys: number }>;
   prepareRestore(name: string, password?: string): Promise<{ token: string; local: Record<string, string> }>;
   cancelRestore(token: string): Promise<void>;
   restore(token: string): Promise<{ ok: boolean }>;
 };
+
+const CLOUD_SYNC_SEGMENT_RE =
+  /\/mobile documents\/|\/icloud|\/onedrive|\/dropbox|\/google drive|\/坚果云|\/nutstore|\/baidunetdisk/i;
+
+export function isCloudSyncFolder(folder: string, suggestions: Array<{ path: string }> = []): boolean {
+  const trimmed = String(folder || "").trim();
+  if (!trimmed) return false;
+  const normalized = trimmed.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!normalized) return false;
+  const lower = normalized.toLowerCase();
+  for (const item of suggestions) {
+    const sp = String(item?.path || "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    if (!sp) continue;
+    if (lower === sp || lower.startsWith(`${sp}/`)) return true;
+  }
+  return CLOUD_SYNC_SEGMENT_RE.test(`${normalized}/`);
+}
 
 export const isAppLocalKey = (key: string) =>
   key.startsWith("a-stock-radar") || key === "ai-picks-excluded" || key === "astock:display-density:v1";
@@ -140,8 +158,16 @@ export async function restoreBackup(api: BackupApi, name: string, password: stri
 }
 
 const AUTO_INTERVAL_MS = 20 * 3600_000;
-export const autoBackupDue = (status: Pick<BackupStatus, "auto" | "folder" | "lastBackupAt">, now = Date.now()) =>
-  Boolean(status.auto && status.folder) && (!status.lastBackupAt || now - Date.parse(status.lastBackupAt) >= AUTO_INTERVAL_MS);
+export const autoBackupDue = (
+  status: Pick<BackupStatus, "auto" | "folder" | "lastBackupAt"> & Partial<Pick<BackupStatus, "hasPassword" | "allowPlaintextCloud" | "suggestions">>,
+  now = Date.now()
+) => {
+  if (!status.auto || !status.folder) return false;
+  if (status.hasPassword === false && !status.allowPlaintextCloud && isCloudSyncFolder(status.folder, status.suggestions || [])) {
+    return false;
+  }
+  return !status.lastBackupAt || now - Date.parse(status.lastBackupAt) >= AUTO_INTERVAL_MS;
+};
 
 /** 每天自动备份一次：打开软件 1 分钟后看一次，之后每小时看一次。只写本机文件夹，不发网络请求。 */
 export function useAutoBackup(onError: (message: string) => void) {

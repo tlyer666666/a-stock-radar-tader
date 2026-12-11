@@ -12,16 +12,17 @@ import { ETF_CATEGORY_FILTERS, countByFilter, etfSecurity, isT0Etf, premiumWarni
 import type { EtfItem, EtfMarketSnapshot } from "./etfTypes";
 
 const PAGE = 60;
-const price = (value: number | null) => value === null ? "--" : value.toFixed(3);
-const signed = (value: number | null, digits = 2) => value === null ? "--" : `${value > 0 ? "+" : ""}${value.toFixed(digits)}%`;
-const tone = (value: number | null) => value === null || value === 0 ? "" : value > 0 ? "rise" : "fall";
-const money = (value: number | null) => value === null ? "--" : value >= 1e8 ? `${(value / 1e8).toFixed(2)} 亿` : `${(value / 1e4).toFixed(0)} 万`;
+const isFiniteNum = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const price = (value: number | null | undefined) => !isFiniteNum(value) ? "--" : value.toFixed(3);
+const signed = (value: number | null | undefined, digits = 2) => !isFiniteNum(value) ? "--" : `${value > 0 ? "+" : ""}${value.toFixed(digits)}%`;
+const tone = (value: number | null | undefined) => !isFiniteNum(value) || value === 0 ? "" : value > 0 ? "rise" : "fall";
+const money = (value: number | null | undefined) => !isFiniteNum(value) ? "--" : value >= 1e8 ? `${(value / 1e8).toFixed(2)} 亿` : `${(value / 1e4).toFixed(0)} 万`;
 const timeText = (value: string | undefined) => {
   const parsed = Date.parse(String(value || ""));
   return Number.isFinite(parsed) ? new Date(parsed).toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }) : "--";
 };
-const percent = (value: number | null | undefined) => value === null || value === undefined ? "--" : `${value.toFixed(2)}%`;
-const signature = (snapshot: EtfMarketSnapshot | null) => snapshot ? snapshot.items.map(item => `${item.code}:${item.latest}:${item.amount}`).join("|") : "";
+const percent = (value: number | null | undefined) => !isFiniteNum(value) ? "--" : `${value.toFixed(2)}%`;
+const signature = (snapshot: EtfMarketSnapshot | null) => snapshot ? snapshot.items.map(item => `${item.code}:${item.latest}:${item.amount}:${item.premiumPct ?? ""}`).join("|") : "";
 
 function EtfTable({ items, sort, onSort, resetKey, threshold, onOpen, favoriteCodes, plannedCodes, onToggleFavorite, onOpenMonitor, onAddPlan }: {
   items: EtfItem[]; sort: EtfSort; onSort: (column: EtfSortColumn) => void; resetKey?: string | undefined; threshold: number; onOpen: (security: Security) => void;
@@ -59,10 +60,10 @@ function EtfTable({ items, sort, onSort, resetKey, threshold, onOpen, favoriteCo
             <td className={tone(item.changePct)}>{signed(item.changePct)}</td>
             <td>{percent(item.amplitude)}</td>
             <td>{money(item.amount)}</td>
-            <td>{item.turnover === null ? "--" : `${item.turnover.toFixed(2)}%`}</td>
-            <td>{item.volumeRatio === null ? "--" : item.volumeRatio.toFixed(2)}</td>
+            <td>{!isFiniteNum(item.turnover) ? "--" : `${item.turnover.toFixed(2)}%`}</td>
+            <td>{!isFiniteNum(item.volumeRatio) ? "--" : item.volumeRatio.toFixed(2)}</td>
             <td>{money(item.scale)}</td>
-            <td className={warning ? "etf-premium-alert" : ""} title={warning || (item.iopv === null ? "没有实时净值估算，无法计算溢价" : `实时净值估算 ${item.iopv.toFixed(4)}`)}>
+            <td className={warning ? "etf-premium-alert" : ""} title={warning || (!isFiniteNum(item.iopv) ? "没有实时净值估算，无法计算溢价" : `实时净值估算 ${item.iopv.toFixed(4)}`)}>
               {warning && <CircleAlert size={12} />}{signed(item.premiumPct)}
             </td>
             <td><div className="ai-picks-quick-actions"><StockRowActions security={security} isFavorite={Boolean(favoriteCodes?.has(item.code))} isPlanned={plannedCodes.has(item.code)}
@@ -160,7 +161,7 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
       <div><span>在市 ETF</span><b>{summary ? summary.count : "--"}</b><small>{snapshot ? `更新 ${timeText(snapshot.fetchedAt)}` : "读取中"}</small></div>
       <div><span>上涨 / 下跌 / 平</span><b>{preOpenUnquoted ? "待开盘" : <><em className="rise">{summary?.rising ?? "--"}</em> / <em className="fall">{summary?.falling ?? "--"}</em> / {summary?.flat ?? "--"}</>}</b><small>不含货币 ETF</small></div>
       <div><span>合计成交额</span><b>{preOpenUnquoted ? "--" : money(summary?.totalAmount ?? null)}</b><small>全部 ETF 合计</small></div>
-      <div><span>高溢价</span><b className={summary?.highPremium ? "etf-premium-alert" : ""}>{summary ? `${summary.highPremium} 只` : "--"}</b><small>溢价超过 {threshold}%</small></div>
+      <div><span>高溢价</span><b className={!preOpenUnquoted && summary?.highPremium ? "etf-premium-alert" : ""}>{preOpenUnquoted || !summary ? "--" : `${summary.highPremium} 只`}</b><small>溢价超过 {threshold}%</small></div>
     </section>
     {!!snapshot?.topThemes.length && <section className="panel etf-themes" aria-label="今日最强主题 ETF">
       <b>今日最强主题</b>

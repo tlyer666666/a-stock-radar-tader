@@ -245,13 +245,16 @@ export function Dashboard({
   const [plannedCodes] = usePlannedCodes(mode === "analysis");
   const agentTriggerRef = useRef<HTMLButtonElement>(null);
   const agentDrawerRef = useRef<HTMLElement>(null);
+  const analysisTargetKey = typeof analysisTarget === "string"
+    ? analysisTarget.trim()
+    : String(analysisTarget?.code || analysisTarget?.secid || "").trim();
   useEffect(() => {
     setQuickTradeOpen(false);
     setMonitorEditorOpen(false);
     setQuickTradePrice("");
     setQuickPlanTarget(null);
     setAgentDrawerOpen(false);
-    if (mode !== "analysis" || !analysisTarget) return undefined;
+    if (mode !== "analysis" || !analysisTargetKey) return undefined;
     let active = true;
     const fetcher = typeof window !== "undefined" ? window.stockApi?.getExternalFactorArchive : undefined;
     if (!fetcher) return undefined;
@@ -259,7 +262,7 @@ export function Dashboard({
       if (active && res) setExternalArchive(res);
     }).catch(() => undefined /* optional external archive summary */);
     return () => { active = false; };
-  }, [mode, analysisTarget]);
+  }, [mode, analysisTargetKey]);
   useEffect(() => {
     if (!agentDrawerOpen || typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
     const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -2475,7 +2478,9 @@ function PriceChart({
     const rect = chartRectRef.current || event.currentTarget.getBoundingClientRect();
     if (!chartRectRef.current) chartRectRef.current = { left: rect.left, width: rect.width };
     if (rect.width <= 0) return;
-    const ratio = Math.max(0, Math.min(0.9999, (event.clientX - rect.left) / rect.width));
+    const svgX = ((event.clientX - rect.left) / rect.width) * PRICE_CHART_WIDTH;
+    const plotWidth = Math.max(1, PRICE_CHART_WIDTH - PRICE_CHART_PAD * 2);
+    const ratio = Math.max(0, Math.min(0.999999, (svgX - PRICE_CHART_PAD) / plotWidth));
     const idx = Math.min(data.length - 1, Math.floor(ratio * data.length));
     pendingHoverRef.current = idx;
     if (typeof window?.requestAnimationFrame !== "function") {

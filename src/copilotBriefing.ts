@@ -1,6 +1,7 @@
 import type { WorkspaceView } from "./workspaceView";
 import { isTradingDay } from "./features/notes/notesModel";
 import { isActionable, type TAnalysis } from "./features/t-assistant/tEngine";
+import { priceDecimalsOf } from "./domain/etfTradingRule";
 
 export type MarketSessionPhase = {
   id: "preopen" | "intraday" | "midday" | "afterclose" | "closed";
@@ -10,6 +11,7 @@ export type MarketSessionPhase = {
 
 export type CopilotAlertItem = {
   id: string;
+  ackToken?: string | undefined;
   kind: "risk" | "source" | "note" | "t-signal" | "monitor";
   tag: string;
   title: string;
@@ -17,6 +19,10 @@ export type CopilotAlertItem = {
   targetView: WorkspaceView;
   stock?: { code: string; name: string; secid?: string | undefined } | undefined;
 };
+
+export function copilotAlertAckKey(item: Pick<CopilotAlertItem, "id" | "ackToken">): string {
+  return item.ackToken ? `${item.id}@${item.ackToken}` : item.id;
+}
 
 export function resolveMarketSessionPhase(now = Date.now()): MarketSessionPhase {
   const cn = new Date(now + 8 * 3600_000);
@@ -73,6 +79,7 @@ export function buildCopilotAlerts(input: {
   if (input.sourceNotice?.tone === "down" && input.sourceNotice.message) {
     push({
       id: `source:${input.sourceNotice.key || "down"}`,
+      ackToken: input.sourceNotice.message,
       kind: "source",
       tag: "数据源",
       title: "行情连接受限",
@@ -93,6 +100,12 @@ export function buildCopilotAlerts(input: {
     }
     push({
       id: "risk:paper",
+      ackToken: [
+        Boolean(paper.dailyStopped),
+        Boolean(paper.portfolioKill),
+        Boolean(paper.portfolioKillWarning),
+        Boolean(paper.lossStreakBlocked)
+      ].map(Number).join(""),
       kind: "risk",
       tag: "风控",
       title: "模拟风控提示",
@@ -108,6 +121,7 @@ export function buildCopilotAlerts(input: {
     const stock = note.stock && /^\d{6}$/.test(note.stock.code) ? note.stock : undefined;
     push({
       id: `note:${note.id}`,
+      ackToken: note.conditionHit?.at || note.firedFor || note.remindAt || note.conditionHit?.detail || "",
       kind: "note",
       tag: note.conditionHit ? "价格条件" : "随心记",
       title: stock ? `${stock.name}（${stock.code}）` : "随心记提醒",
@@ -123,10 +137,11 @@ export function buildCopilotAlerts(input: {
     if (!sig || runtime?.signalNote || !isActionable(sig)) continue;
     push({
       id: `t:${tItem.code}:${sig.action}`,
+      ackToken: sig.strength,
       kind: "t-signal",
       tag: "做T信号",
       title: `${tItem.name}（${tItem.code}）· ${sig.title}`,
-      detail: sig.reasons[0] || `参考价 ${sig.price.toFixed(2)}`,
+      detail: sig.reasons[0] || `参考价 ${sig.price.toFixed(priceDecimalsOf(tItem.code))}`,
       targetView: "dashboard",
       stock: { code: tItem.code, name: tItem.name, ...(tItem.secid ? { secid: tItem.secid } : {}) }
     });

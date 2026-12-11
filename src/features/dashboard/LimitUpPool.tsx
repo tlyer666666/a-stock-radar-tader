@@ -93,7 +93,7 @@ const COMPACT_LIMIT_COLUMNS = new Set(['latest', 'turnover', 'amount', 'firstSea
 
 export type LimitPoolSlice = 'all' | 'multi' | 'first' | 'elastic' | 'diverged';
 
-const ELASTIC_BOARD_CODE = /^(?:30[01]|68[89]|920|8\d|43)/;
+const ELASTIC_BOARD_CODE = /^(?:30[012]\d{3}|68[89]\d{3}|(?:43|83|87|88)\d{4}|920\d{3})$/;
 
 /** 盘中盯涨停池最常用的五种切片：全部 / 连板晋级 / 首板发酵 / 20·30cm 弹性 / 分歧炸板。 */
 export function filterLimitPoolSlice(items: LimitUpStock[], slice: LimitPoolSlice): LimitUpStock[] {
@@ -144,6 +144,7 @@ export default memo(function LimitUpPool({
   const isTodayPool = !poolDataDate || poolDataDate === shanghaiDateTag();
   const poolCodes = useMemo(() => snapshotItems.map(item => item.code), [snapshotItems]);
   const { records: liveSeals, lastTickAt: sealTickAt } = useLimitSeals(poolCodes, { owner: 'pool', enabled: live && isTodayPool });
+  const hasLiveSeal = sealTickAt > 0;
   const items = useMemo(() => snapshotItems.map(item => withLiveSeal(item, liveSeals[item.code], poolDataDate)), [snapshotItems, liveSeals, poolDataDate]);
   const brokenCount = useMemo(() => {
     const active = new Set(poolCodes);
@@ -186,12 +187,23 @@ export default memo(function LimitUpPool({
   const resize = useRef<{ key: string; start: number; width: number } | null>(null);
   const latestPreferences = useRef(preferences);
   const rowPrefix = useId();
-  const sliceCounts = useMemo(() => ({
-    multi: filterLimitPoolSlice(items, 'multi').length,
-    first: filterLimitPoolSlice(items, 'first').length,
-    elastic: filterLimitPoolSlice(items, 'elastic').length,
-    diverged: filterLimitPoolSlice(items, 'diverged').length
-  }), [items]);
+  const sliceCounts = useMemo(() => {
+    let multi = 0;
+    let first = 0;
+    let elastic = 0;
+    let diverged = 0;
+    for (const item of items) {
+      const boards = nullableNumber(item.consecutiveBoards);
+      if (boards !== null && boards >= 2) multi += 1;
+      else if (boards === 1) first += 1;
+      if (ELASTIC_BOARD_CODE.test(String(item.code || ''))) elastic += 1;
+      const opens = nullableNumber(item.openBoardCount);
+      if (item.liveSealStatus === 'broken' || item.liveSealStatus === 'contested' || (opens !== null && opens > 0)) {
+        diverged += 1;
+      }
+    }
+    return { multi, first, elastic, diverged };
+  }, [items]);
   const slicedItems = useMemo(() => filterLimitPoolSlice(items, slice), [items, slice]);
   const insights = useMemo(() => new Map(items.map(item => [item.code, cachedLimitAnalysis(item)])), [items]);
   const { filtered, visible } = useMemo(() => selectLimitUpRows(slicedItems, { query, sort, insights }), [slicedItems, query, sort, insights]);
@@ -267,7 +279,7 @@ export default memo(function LimitUpPool({
   };
   if (!items.length) return null;
   return <section className="panel discover-panel discover-panel-top compact-limit-pool">
-    <PanelTitle title="涨停池" subtitle={`${meta?.dataDate ? `完整涨停名单 · 数据日 ${meta.dataDate}` : '最近交易日完整涨停名单'}${sealTickAt ? ' · 封单：同花顺涨停池实时' : ''}`} icon={Sparkles} badge={`${items.length} 只${brokenCount > 0 ? ` · 炸板 ${brokenCount}` : ''}`} />
+    <PanelTitle title="涨停池" subtitle={`${meta?.dataDate ? `完整涨停名单 · 数据日 ${meta.dataDate}` : '最近交易日完整涨停名单'}${hasLiveSeal ? ' · 封单：同花顺涨停池实时' : ''}`} icon={Sparkles} badge={`${items.length} 只${brokenCount > 0 ? ` · 炸板 ${brokenCount}` : ''}`} />
     <div className="limit-pool-tools">
       <label className="limit-pool-search"><Search size={14} /><input aria-label="筛选涨停池" value={query} onChange={event => {setQuery(event.target.value); if (scroll.current) scroll.current.scrollTop = 0;}} placeholder="筛选股票、代码、板块或原因" />{query && <button aria-label="清除涨停池筛选" onClick={() => { setQuery(''); if (scroll.current) { scroll.current.scrollTop = 0; measureViewport(); } }}>×</button>}</label>
       <div className="limit-pool-slices" role="group" aria-label="涨停池快捷筛选">

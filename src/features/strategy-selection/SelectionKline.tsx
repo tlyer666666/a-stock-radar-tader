@@ -1,18 +1,20 @@
+import '../../styles/theme/selection-kline.css';
 import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { RefreshCw, X } from 'lucide-react';
 import TimeShareChart from '../market/TimeShareChart';
 import { calculatePriceMovingAverages } from '../../priceChartSeries';
+import { shanghaiDateTag } from '../../dateUtils';
 import { startVisibleInterval } from '../../visiblePolling';
 import { subscribeSelectionChart, type SelectionChart, type SelectionCandle } from './selectionChartData';
 import { userErrorText } from "../../userErrorText";
 
 const number = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? '—' : value.toFixed(2);
 const volume = (value: number | null) => value === null ? '未提供' : value >= 1e8 ? `${(value / 1e8).toFixed(2)}亿` : value >= 1e4 ? `${(value / 1e4).toFixed(2)}万` : String(value);
-const todayCN = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const SHANGHAI_HM_FMT = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 function sessionNote(date: string) {
-  const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
-  return date === todayCN() && time < '15:00' ? '今日K线未收盘' : '以行情源最后更新为准';
+  const time = SHANGHAI_HM_FMT.format(new Date());
+  return date === shanghaiDateTag() && time < '15:00' ? '今日K线未收盘' : '以行情源最后更新为准';
 }
 function readCvdPalette(): boolean {
   if (typeof document === 'undefined' || !document.documentElement) return false;
