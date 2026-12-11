@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { Filter, MessagesSquare, Play } from "lucide-react";
+import { Bookmark, BookmarkCheck, Filter, MessagesSquare, Play } from "lucide-react";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
 import type { QuickPlanTarget } from "../../components/QuickPlanModal";
 import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
+import { mutateWatchlist } from "../collections/watchlistIO";
 import { inferSecid } from "../../domain/securityIdentifiers";
 import { userErrorText } from "../../userErrorText";
+import { CopyCodesButton } from "./StrategySignalsView";
 import { FACTOR_STRATEGY_OPTIONS, funnelText, weightsText, type FactorPick, type FactorScreenResult } from "./factorScreenModel";
 
 const QUALITY_LABEL = { observed: "观测", inferred: "推断", unknown: "缺数据" } as const;
@@ -13,17 +15,21 @@ const QUALITY_LABEL = { observed: "观测", inferred: "推断", unknown: "缺数
 export function FactorScreenView({
   result,
   onOpen,
+  favoriteCodes,
+  onToggleFavorite,
   plannedCodes,
   onOpenPlan,
   onAskAi
 }: {
   result: FactorScreenResult;
   onOpen?: ((security: Security) => void) | undefined;
+  favoriteCodes?: ReadonlySet<string> | undefined;
+  onToggleFavorite?: ((security: Security) => void) | undefined;
   plannedCodes?: ReadonlySet<string> | undefined;
   onOpenPlan?: ((target: QuickPlanTarget) => void) | undefined;
   onAskAi?: ((pick: FactorPick) => void) | undefined;
 }) {
-  const showActions = Boolean(onOpenPlan || onAskAi);
+  const showActions = Boolean(onToggleFavorite || onOpenPlan || onAskAi);
   return <div className="factor-screen-body">
     {result.warnings.length > 0 && <ul className="etf-rotation-warnings" role="status">{result.warnings.map((text, index) => <li key={`${text}-${index}`}>{text}</li>)}</ul>}
     <p className="factor-screen-meta">
@@ -34,7 +40,7 @@ export function FactorScreenView({
       : <div className="bond-table-wrap" role="region" aria-label="多因子选股结果" tabIndex={0}>
         <table className="bond-table factor-screen-table">
           <thead><tr><th scope="col">#</th><th scope="col">股票</th><th scope="col">综合分</th><th scope="col">现价</th><th scope="col">因子</th><th scope="col">为什么选它</th><th scope="col">为什么是现在</th>{showActions && <th scope="col">操作</th>}</tr></thead>
-          <tbody>{result.picks.map(pick => <PickRow key={pick.code} pick={pick} strategyName={result.strategy.name} onOpen={onOpen} plannedCodes={plannedCodes} onOpenPlan={onOpenPlan} onAskAi={onAskAi} />)}</tbody>
+          <tbody>{result.picks.map(pick => <PickRow key={pick.code} pick={pick} strategyName={result.strategy.name} onOpen={onOpen} favoriteCodes={favoriteCodes} onToggleFavorite={onToggleFavorite} plannedCodes={plannedCodes} onOpenPlan={onOpenPlan} onAskAi={onAskAi} />)}</tbody>
         </table>
       </div>}
     <small className="etf-rotation-note">{result.note} 综合分是各因子在可比股票里的百分位按权重加权（0–100）。「观测」是报表、行情或日线里的实际数字。</small>
@@ -45,6 +51,8 @@ function PickRow({
   pick,
   strategyName,
   onOpen,
+  favoriteCodes,
+  onToggleFavorite,
   plannedCodes,
   onOpenPlan,
   onAskAi
@@ -52,16 +60,20 @@ function PickRow({
   pick: FactorPick;
   strategyName: string;
   onOpen?: ((security: Security) => void) | undefined;
+  favoriteCodes?: ReadonlySet<string> | undefined;
+  onToggleFavorite?: ((security: Security) => void) | undefined;
   plannedCodes?: ReadonlySet<string> | undefined;
   onOpenPlan?: ((target: QuickPlanTarget) => void) | undefined;
   onAskAi?: ((pick: FactorPick) => void) | undefined;
 }) {
   const secid = inferSecid(pick.code);
-  const showActions = Boolean(onOpenPlan || onAskAi);
+  const sec: Security = { code: pick.code, name: pick.name, secid, assetType: "stock" };
+  const isFav = Boolean(favoriteCodes?.has(pick.code));
+  const showActions = Boolean(onToggleFavorite || onOpenPlan || onAskAi);
   const noteReason = pick.whySelected[0]?.text || "";
   return <tr>
     <td>{pick.rank}</td>
-    <td>{onOpen ? <button type="button" className="bond-identity" onClick={() => onOpen({ code: pick.code, name: pick.name, secid, assetType: "stock" })}><b>{pick.name}</b><code>{pick.code}</code></button>
+    <td>{onOpen ? <button type="button" className="bond-identity" onClick={() => onOpen(sec)}><b>{pick.name}</b><code>{pick.code}</code></button>
       : <span className="bond-identity"><b>{pick.name}</b><code>{pick.code}</code></span>}<small>{pick.industry}{pick.marketCapYi !== null ? ` · ${pick.marketCapYi} 亿` : ""}</small></td>
     <td><b>{pick.score ?? "--"}</b>{pick.coveragePct !== null && pick.coveragePct < 100 && <small title="有因子缺数据，按其余因子计分">因子覆盖 {pick.coveragePct}%</small>}</td>
     <td>{pick.latest ?? "--"}{pick.changePct !== null && <small className={pick.changePct > 0 ? "rise" : pick.changePct < 0 ? "fall" : ""}>{pick.changePct > 0 ? "+" : ""}{pick.changePct}%</small>}</td>
@@ -71,6 +83,17 @@ function PickRow({
     {showActions && (
       <td>
         <div className="ai-picks-quick-actions">
+          {onToggleFavorite && (
+            <button
+              type="button"
+              className={`table-action${isFav ? " active" : ""}`}
+              onClick={() => onToggleFavorite(sec)}
+              title={isFav ? "移出自选监控" : "加入自选监控"}
+            >
+              {isFav ? <BookmarkCheck size={12} /> : <Bookmark size={12} />}
+              {isFav ? "已自选" : "+自选"}
+            </button>
+          )}
           {onOpenPlan && (
             <CockpitAddTrigger
               security={{ code: pick.code, name: pick.name, secid }}
@@ -109,6 +132,38 @@ const notifyFactorListeners = () => { factorListeners.forEach(fn => fn()); };
 export default function FactorScreenPanel({ onOpen }: { onOpen?: ((security: Security) => void) | undefined }) {
   const api = typeof window === "undefined" ? undefined : window.stockApi?.screenFactors;
   const cockpit = useCockpitAdd();
+  const [favoriteCodes, setFavoriteCodes] = useState<Set<string>>(() => new Set());
+  const canToggleFavorite = typeof window !== "undefined" && typeof window.stockApi?.getWatchlist === "function" && typeof window.stockApi?.saveWatchlist === "function";
+  useEffect(() => {
+    if (!canToggleFavorite) return undefined;
+    let active = true;
+    void window.stockApi.getWatchlist().then(list => {
+      if (active && Array.isArray(list)) {
+        setFavoriteCodes(new Set(list.filter(item => item.favorite || !item.autoAdded).map(item => item.code)));
+      }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [canToggleFavorite]);
+  const toggleFavorite = useCallback((sec: Security) => {
+    if (!canToggleFavorite) return;
+    void mutateWatchlist(list => {
+      const existing = list.find(item => item.code === sec.code);
+      const isFav = Boolean(existing && (existing.favorite || !existing.autoAdded));
+      const now = new Date().toISOString();
+      return isFav
+        ? existing?.autoAdded
+          ? list.map(item => {
+              if (item.code !== sec.code) return item;
+              const copy = { ...item, favorite: false };
+              delete copy.favoriteAddedAt;
+              return copy;
+            })
+          : list.filter(item => item.code !== sec.code)
+        : existing
+          ? list.map(item => item.code === sec.code ? { ...item, favorite: true, favoriteAddedAt: now } : item)
+          : [...list, { ...sec, createdAt: now, favoriteAddedAt: now, favorite: true, autoAdded: false, note: "" }];
+    }, { accept: saved => setFavoriteCodes(new Set(saved.filter(item => item.favorite || !item.autoAdded).map(item => item.code))) }).catch(() => undefined);
+  }, [canToggleFavorite]);
   const [, bump] = useState(0);
   useEffect(() => {
     const sync = () => bump(v => v + 1);
@@ -146,6 +201,7 @@ export default function FactorScreenPanel({ onOpen }: { onOpen?: ((security: Sec
       <small>用最新一期业绩、估值和近 60 日量价给全市场打分，和按形态选的「策略选股」互补。</small>
       <label>策略<select value={strategyId} disabled={busy} onChange={event => setStrategyId(event.target.value)}>{FACTOR_STRATEGY_OPTIONS.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <span className="factor-screen-hint">{option?.summary}</span>
+      {result && result.picks.length > 0 && <CopyCodesButton codes={result.picks.map(item => item.code)} />}
       <button type="button" className="primary-btn" disabled={busy} onClick={run}><Play size={14} />{busy ? "选股中…（首次约半分钟）" : result && !showingStaleStrategy ? "重新选股" : "开始选股"}</button>
     </header>
     {showingStaleStrategy && !busy && (
@@ -165,6 +221,8 @@ export default function FactorScreenPanel({ onOpen }: { onOpen?: ((security: Sec
       <FactorScreenView
         result={result}
         onOpen={onOpen}
+        favoriteCodes={favoriteCodes}
+        onToggleFavorite={canToggleFavorite ? toggleFavorite : undefined}
         plannedCodes={cockpit.plannedCodes}
         onOpenPlan={cockpit.open}
         onAskAi={canOpenAgent() ? (pick) => {

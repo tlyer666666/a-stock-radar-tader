@@ -26,6 +26,9 @@ import {
 } from "lucide-react";
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { loadSafeLocalJson, saveSafeLocalJson } from "../../safeStorage";
+import { inferSecid } from "../../domain/securityIdentifiers";
+import { readTrendPlans } from "../../trendWorkspace";
+import { NAVIGATE_WORKSPACE_EVENT, takePendingBacktestIntent } from "../strategy-selection/selectionReportStore";
 import { userErrorText } from "../../userErrorText";
 
 type PortfolioBacktestStrategyContext = {
@@ -57,6 +60,8 @@ type StrategyDefinition = {
   name: string;
   detail: string;
   type: "base" | "composite" | string;
+  featured?: boolean;
+  retired?: boolean;
   publicationAccepted?: boolean;
   validationStatus?: string;
 };
@@ -361,6 +366,8 @@ const normalizeDefinitions = (input: unknown): StrategyDefinition[] => {
       name: `${String(item.name || item.label || id)}${item.retired === true ? "（已下线）" : ""}`,
       detail: String(item.detail || item.description || "使用历史事件与样本外窗口复核"),
       type: String(item.type || (Array.isArray(item.components) && item.components.length ? "composite" : "base")),
+      ...(item.featured === true ? { featured: true } : {}),
+      ...(item.retired === true ? { retired: true } : {}),
       ...(publicationAccepted !== undefined ? { publicationAccepted } : {}),
       validationStatus: String(validation.status || item.status || "")
     }];
@@ -839,6 +846,7 @@ export default function PortfolioBacktestView({
   const searchGeneration = useRef(0);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [searchError, setSearchError] = useState("");
+  const [basketImportNotice, setBasketImportNotice] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<PortfolioBacktestResult | null>(null);
@@ -986,6 +994,45 @@ export default function PortfolioBacktestView({
   }, []);
 
   useEffect(() => {
+    if (!active) return;
+    const consumePending = () => {
+      const pending = takePendingBacktestIntent("portfolio");
+      if (!pending) return;
+      requestId.current += 1; void backtestJobs.current.cancelAll();
+      setRunning(false);
+      strategyUniverseRequestId.current += 1; void universeJobs.current.cancelAll();
+      setStrategyUniverseLoading(false);
+      if (pending.strategyIds?.length) {
+        setSelectedStrategyIds(pending.strategyIds);
+        setMinimumVotes(1);
+      }
+      if (pending.securities?.length) {
+        const nextBasket = uniqueSecurities(pending.securities);
+        setBasket(nextBasket);
+        setBasketSource(pending.universeSource || "manual");
+        setBasketImportNotice(`已带入 ${nextBasket.length} 只候选股票`);
+      } else if (pending.strategyIds?.length) {
+        setBasketSource("manual");
+        setStrategyUniverseMeta(null);
+      }
+    };
+    consumePending();
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const onNavigate = (event: Event) => {
+      const detail = (event as CustomEvent<{ view?: string; backtestMode?: string }>).detail;
+      if (detail?.view === "backtest" && (!detail.backtestMode || detail.backtestMode === "portfolio")) {
+        consumePending();
+      }
+    };
+    window.addEventListener(NAVIGATE_WORKSPACE_EVENT, onNavigate);
+    return () => {
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener(NAVIGATE_WORKSPACE_EVENT, onNavigate);
+      }
+    };
+  }, [active]);
+
+  useEffect(() => {
     if (active) return;
     strategyUniverseRequestId.current += 1;
     void universeJobs.current.cancelAll();
@@ -1032,6 +1079,79 @@ export default function PortfolioBacktestView({
     setRawSuggestions([]);
     setSuggestionsOpen(false);
     setSearchError("");
+  };
+
+  const activeStrategyIds = useMemo(
+    () => effectiveDefinitions.filter(item => !item.retired && !item.name.includes("（已下线）")).map(item => item.id),
+    [effectiveDefinitions]
+  );
+  const featuredStrategyIds = useMemo(() => {
+    const explicit = effectiveDefinitions.filter(item => item.featured && !item.retired).map(item => item.id);
+    if (explicit.length) return explicit;
+    const accepted = effectiveDefinitions.filter(item => item.publicationAccepted === true && !item.retired).map(item => item.id);
+    return accepted.length ? accepted : activeStrategyIds.slice(0, 6);
+  }, [effectiveDefinitions, activeStrategyIds]);
+
+  const applyQuickStrategies = (ids: string[]) => {
+    strategyUniverseRequestId.current += 1; void universeJobs.current.cancelAll();
+    setStrategyUniverseLoading(false);
+    setSelectedStrategyIds(ids);
+    setMinimumVotes(1);
+    setBasketSource("manual");
+    setStrategyUniverseMeta(null);
+    setStrategyUniverseError("");
+  };
+
+  const importBasketFrom = async (kind: "holdings" | "favorites" | "plans") => {
+    setSearchError("");
+    setBasketImportNotice("");
+    try {
+      let rawItems: unknown[] = [];
+      let label = "";
+      if (kind === "holdings") {
+        label = "持仓";
+        rawItems = typeof window !== "undefined" && typeof window.stockApi?.getHoldings === "function"
+          ? await window.stockApi.getHoldings()
+          : [];
+      } else if (kind === "favorites") {
+        label = "自选监控";
+        const watch = typeof window !== "undefined" && typeof window.stockApi?.getWatchlist === "function"
+          ? await window.stockApi.getWatchlist()
+          : [];
+        rawItems = (Array.isArray(watch) ? watch : []).filter(item => item?.favorite || !item?.autoAdded);
+      } else {
+        label = "驾驶舱计划";
+        rawItems = typeof window !== "undefined" && window.localStorage
+          ? readTrendPlans(window.localStorage).plans.filter(p => !p.archivedAt).map(p => ({
+              code: p.candidate.security.code,
+              name: p.candidate.security.name,
+              secid: p.candidate.security.secid || inferSecid(p.candidate.security.code),
+              assetType: p.candidate.security.assetType || "stock"
+            }))
+          : [];
+      }
+      const incoming = uniqueSecurities(rawItems, MAX_BASKET_SIZE);
+      if (!incoming.length) {
+        setBasketImportNotice(`${label}暂无可回测的 A 股标的`);
+        return;
+      }
+      strategyUniverseRequestId.current += 1; void universeJobs.current.cancelAll();
+      setStrategyUniverseLoading(false);
+      setBasket(current => {
+        const merged = uniqueSecurities([...current, ...incoming], MAX_BASKET_SIZE);
+        const added = merged.length - current.length;
+        setBasketImportNotice(
+          added > 0
+            ? `已从${label}导入 ${added} 只股票（共 ${merged.length} 只）`
+            : `${label}中的 ${incoming.length} 只股票均已在篮子中`
+        );
+        return merged;
+      });
+      setBasketSource("manual");
+      setStrategyUniverseMeta(null);
+    } catch (reason) {
+      setSearchError(userErrorText(reason, "导入股票篮子失败"));
+    }
   };
 
   const toggleStrategy = (id: string) => {
@@ -1438,6 +1558,38 @@ export default function PortfolioBacktestView({
           )}
           {definitionLoading && <div className="pbt-inline-state"><LoaderCircle className="spin" size={17} />加载策略定义</div>}
           {definitionError && <div className="pbt-inline-state warning"><CircleAlert size={17} />{definitionError}</div>}
+          {effectiveDefinitions.length > 0 && (
+            <div className="pbt-quick-pills" role="group" aria-label="策略快捷选择">
+              {featuredStrategyIds.length > 0 && (
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  disabled={strategyUniverseLoading || (featuredStrategyIds.length === selectedStrategyIds.length && featuredStrategyIds.every(id => selectedStrategyIds.includes(id)))}
+                  onClick={() => applyQuickStrategies(featuredStrategyIds)}
+                >
+                  精选 {featuredStrategyIds.length} 套
+                </button>
+              )}
+              {activeStrategyIds.length > 0 && (
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  disabled={strategyUniverseLoading || (activeStrategyIds.length === selectedStrategyIds.length && activeStrategyIds.every(id => selectedStrategyIds.includes(id)))}
+                  onClick={() => applyQuickStrategies(activeStrategyIds)}
+                >
+                  全选在用 ({activeStrategyIds.length})
+                </button>
+              )}
+              <button
+                type="button"
+                className="secondary-btn"
+                disabled={strategyUniverseLoading || selectedStrategyIds.length === 0}
+                onClick={() => applyQuickStrategies([])}
+              >
+                清空重选
+              </button>
+            </div>
+          )}
           <div className="pbt-strategy-grid">
             {effectiveDefinitions.map((strategy) => {
               const selected = selectedStrategyIds.includes(strategy.id);
@@ -1507,6 +1659,12 @@ export default function PortfolioBacktestView({
               </div>
             </div>
           )}
+          <div className="pbt-quick-pills" role="group" aria-label="一键导入股票篮子">
+            <button type="button" className="secondary-btn" onClick={() => void importBasketFrom("holdings")}>导入持仓</button>
+            <button type="button" className="secondary-btn" onClick={() => void importBasketFrom("favorites")}>导入自选监控</button>
+            <button type="button" className="secondary-btn" onClick={() => void importBasketFrom("plans")}>导入驾驶舱计划</button>
+          </div>
+          {basketImportNotice && <small className="pbt-import-notice" role="status">{basketImportNotice}</small>}
           <div className={`pbt-stock-search ${searchError ? "invalid" : ""}`}>
             <Search size={16} />
             <input
@@ -1563,6 +1721,27 @@ export default function PortfolioBacktestView({
         </summary>
         <div className="pbt-account-fields">
           {renderAccountField("startingCapital", validateAccountField("startingCapital", accountDraft.startingCapital) ? ACCOUNT_FIELDS.startingCapital.hint : formatMoney(startingCapital))}
+          <div className="pbt-capital-presets" role="group" aria-label="起始资金快捷档位">
+            {([
+              ["100000", "10万"],
+              ["300000", "30万"],
+              ["500000", "50万"],
+              ["1000000", "100万"]
+            ] as const).map(([amount, label]) => (
+              <button
+                key={amount}
+                type="button"
+                className={`secondary-btn${accountDraft.startingCapital === amount ? " active" : ""}`}
+                aria-pressed={accountDraft.startingCapital === amount}
+                onClick={() => {
+                  setAccountDraft(current => ({ ...current, startingCapital: amount }));
+                  setAccountErrors(current => ({ ...current, startingCapital: "" }));
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           {renderAccountField("maxPositions", "1 至 20 只；实际不超过篮子股票数")}
           <label><span>历史窗口（日线）</span><input type="number" value={lookbackBars} readOnly aria-label="固定最近半年120个交易日" /><small>固定 120 根，约半年</small></label>
           {renderAccountField("commissionBps", "0 至 60 bps，每边最低佣金 5 元", "佣金（bps/边）")}

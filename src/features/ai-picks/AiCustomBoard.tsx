@@ -8,6 +8,7 @@ import { canOpenAgent, openAgentFor } from "../ai-agent/agentModel";
 import { useSelectionQuotes } from "../strategy-selection/useSelectionQuotes";
 import { SelectionQuoteControls, SelectionQuotePrice } from "../strategy-selection/SelectionQuoteCells";
 import { SelectionKline } from "../strategy-selection/SelectionKline";
+import { CopyCodesButton } from "../strategy-selection/StrategySignalsView";
 import { aiErrorMessage, buildAiBoardRows, ratingTone, secidFor } from "../strategy-selection/aiSelectionModel";
 import { AI_CUSTOM_MAX, applyCustomListMutation, buildAiAgentContext, buildAiQuickPlanTarget, mergeNotice, profileFacts } from "./aiCustomModel";
 import { AiDimChips, AiScoreCell } from "./AiFrameworkParts";
@@ -288,6 +289,7 @@ export function AiCustomBoard({ configured, reload, expectedModels = 1, historyR
       {!isHistory && !!list.length && <AiSelectionBar selection={selection} removeLabel="删除" hint="勾选几只可以只给它们打分；点行首 × 从清单删除"
         onRemoveSelected={() => remove(selection.list, true)} />}
       {!isHistory && selection.list.length > 0 && <button type="button" className="secondary-btn" disabled={busy} onClick={batchAddPlans}><Target size={14} />批量加入驾驶舱（{selection.list.length} 只）</button>}
+      {rows.length > 0 && <CopyCodesButton codes={rows.map(row => row.code)} />}
       {!isHistory && !!pageRows.length && <SelectionQuoteControls total={pageRows.length} loading={quotes.loading} live={live} seconds={quotes.refreshSeconds} failed={Object.values(quotes.entries).filter(entry => entry.error).length} onRefresh={quotes.refresh} />}
       </div>
       {!!pageRows.length && <div className="strategy-stock-table" tabIndex={0} role="region" aria-label="我的股票打分表格，可横向滚动">

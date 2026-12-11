@@ -10,6 +10,9 @@ import { executionStatusLabel, tradeSignalLabel } from "../../domain/executionLa
 import { shanghaiDateTag as todayTag } from "../../dateUtils";
 import { BACKTEST_RANGE_PRESETS, backtestRangeStartDate, describeBacktestOutcome, featuredBacktestStrategyIds, normalizeBacktestDraft, normalizeBacktestStrategyIds, normalizeBacktestStrategyProfile, summarizeBacktestRecord } from "./backtestModel";
 import { overfitRiskLabel } from "./backtestLabels";
+import { inferSecid } from "../../domain/securityIdentifiers";
+import { readTrendPlans, saveQuickObservationPlan } from "../../trendWorkspace";
+import { NAVIGATE_WORKSPACE_EVENT, navigateToBacktestWithStrategy, navigateToStrategySignals, takePendingBacktestIntent } from "../strategy-selection/selectionReportStore";
 import type { BacktestExecutionReadiness } from "../../domain/executionReadiness";
 import type { StrategyDefinitionItem } from "../../shared/ipc-contract";
 import type { BacktestBenchmark, BacktestDraft, BacktestHistoryRecord, BacktestViewProps, StrategyBacktestRequest } from "./backtestTypes";
@@ -210,9 +213,79 @@ export function BacktestView({
   const [verifiedStrategies, setVerifiedStrategies] = useState<StrategyDefinitionItem[]>([]);
   const [strategyDefinitionError, setStrategyDefinitionError] = useState("");
   const [tradeLedgerPage, setTradeLedgerPage] = useState(1);
+  const [quickPickStocks, setQuickPickStocks] = useState<Array<{ security: Security; tag: string }>>([]);
+  const [cockpitNotice, setCockpitNotice] = useState("");
+  const verifiedStrategiesRef = useRef<StrategyDefinitionItem[]>([]);
+  verifiedStrategiesRef.current = verifiedStrategies;
   useEffect(() => {
     setTradeLedgerPage(1);
+    setCockpitNotice("");
   }, [result]);
+
+  useEffect(() => {
+    let active = true;
+    const collectQuickStocks = async () => {
+      const seen = new Set<string>();
+      const collected: Array<{ security: Security; tag: string }> = [];
+      const push = (codeRaw: unknown, nameRaw: unknown, secidRaw: unknown, tag: string) => {
+        const code = String(codeRaw || "").trim();
+        if (!/^\d{6}$/.test(code) || seen.has(code) || collected.length >= 6) return;
+        seen.add(code);
+        collected.push({
+          security: { code, name: String(nameRaw || code), secid: String(secidRaw || inferSecid(code)), assetType: "stock" },
+          tag
+        });
+      };
+      try {
+        if (typeof window !== "undefined" && typeof window.stockApi?.getHoldings === "function") {
+          const holdings = await window.stockApi.getHoldings();
+          for (const h of Array.isArray(holdings) ? holdings : []) {
+            if (Number(h?.shares) > 0) push(h.code, h.name, h.secid, "持仓");
+          }
+        }
+      } catch {
+        // Ignore unavailable holdings in test/preview environments
+      }
+      try {
+        if (typeof window !== "undefined" && window.localStorage) {
+          const plans = readTrendPlans(window.localStorage).plans.filter(p => !p.archivedAt);
+          for (const p of plans) {
+            push(p.candidate.security.code, p.candidate.security.name, p.candidate.security.secid, "驾驶舱");
+          }
+        }
+      } catch {
+        // Ignore localStorage restrictions
+      }
+      if (active) setQuickPickStocks(collected);
+    };
+    void collectQuickStocks();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const applyPendingSingleIntent = () => {
+      const pending = takePendingBacktestIntent("single");
+      if (!pending?.strategyIds?.length) return;
+      const defs = verifiedStrategiesRef.current;
+      const nameById = new Map(defs.map(item => [String(item.id), String(item.name)]));
+      const ctx = buildVerifiedStrategyContext(pending.strategyIds, 1, nameById);
+      if (ctx) onDraftChange(current => ({ ...current, strategyContext: ctx }));
+    };
+    applyPendingSingleIntent();
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const onNavigate = (event: Event) => {
+      const detail = (event as CustomEvent<{ view?: string; backtestMode?: string }>).detail;
+      if (detail?.view === "backtest" && (!detail.backtestMode || detail.backtestMode === "single")) {
+        applyPendingSingleIntent();
+      }
+    };
+    window.addEventListener(NAVIGATE_WORKSPACE_EVENT, onNavigate);
+    return () => {
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener(NAVIGATE_WORKSPACE_EVENT, onNavigate);
+      }
+    };
+  }, [verifiedStrategies.length]);
 
   useEffect(() => {
     let active = true;
@@ -819,6 +892,22 @@ export function BacktestView({
                   }}
                 >重试搜索</button>
               )}
+              {quickPickStocks.length > 0 && (
+                <div className="backtest-quick-stocks" role="group" aria-label="快捷选入持仓或计划标的">
+                  <span>快捷带入：</span>
+                  {quickPickStocks.map(({ security: sec, tag }) => (
+                    <button
+                      key={sec.code}
+                      type="button"
+                      className={`table-action${displayedSecurity?.code === sec.code ? " active" : ""}`}
+                      onClick={() => chooseSecurity(sec, `${tag}快捷带入`)}
+                      title={`一键选入${tag}标的 ${sec.name}（${sec.code}）`}
+                    >
+                      {sec.name} <small>{tag}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
             </label>
             <label className="field backtest-primary-field">
               <span>3. 开始日期 <b>{draft.startDate}</b></span>
@@ -1056,6 +1145,45 @@ export function BacktestView({
                     <button type="button" className="secondary-btn" onClick={onOpenPortfolio}>改用多股组合回测</button>
                   </div>
                 )}
+                {outcome.tone !== "empty" && /^\d{6}$/.test(resultDraft.securityCode) && (
+                  <div className="backtest-verdict-actions">
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={() => {
+                        if (typeof window === "undefined" || !window.localStorage) return;
+                        const targetName = String(result?.security?.name || runRecord?.securityName || displayedSecurity?.name || resultDraft.securityCode);
+                        const res = saveQuickObservationPlan(window.localStorage, {
+                          code: resultDraft.securityCode,
+                          name: targetName,
+                          secid: displayedSecurity?.secid || inferSecid(resultDraft.securityCode),
+                          reason: `回测复核：${outcome.headline.slice(0, 60)}`,
+                          source: "单股回测"
+                        });
+                        setCockpitNotice(res.ok ? (res.created ? `已将 ${targetName} 加入今日驾驶舱` : `${targetName} 已在今日驾驶舱`) : res.error);
+                      }}
+                    >
+                      +加入今日驾驶舱
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={() => {
+                        if (resultStrategyIds.length) {
+                          navigateToBacktestWithStrategy({
+                            backtestMode: "portfolio",
+                            strategyIds: resultStrategyIds,
+                            ...(displayedSecurity ? { securities: [displayedSecurity] } : {})
+                          });
+                        }
+                        onOpenPortfolio();
+                      }}
+                    >
+                      带策略转组合回测
+                    </button>
+                    {cockpitNotice && <small className="backtest-cockpit-notice" role="status">{cockpitNotice}</small>}
+                  </div>
+                )}
               </div>
               <div className={`backtest-profit-overview tone-${outcome.tone}`} data-backtest-profit-overview>
                 <div className="backtest-profit-range">
@@ -1094,17 +1222,47 @@ export function BacktestView({
                     <table className="backtest-trade-table backtest-strategy-table">
                       <thead><tr><th>策略</th><th>完成交易</th><th>盈利 / 亏损</th><th>胜率</th><th>累计净收益</th><th>累计盈亏</th><th>最大回撤</th></tr></thead>
                       <tbody>
-                        {strategyBreakdown.map((item) => (
-                          <tr key={String(item.strategyId)}>
-                            <td>{String(item.strategyName || "")}<small>{String(item.strategyId || "")}</small></td>
-                            <td>{String(item.tradeCount ?? 0)} 笔</td>
-                            <td>{String(item.profitableTrades ?? 0)} / {String(item.losingTrades ?? 0)}</td>
-                            <td>{format(item.winRatePercent)}%</td>
-                            <td className={Number(item.totalNetReturnPercent) >= 0 ? "red" : "green"}>{format(item.totalNetReturnPercent)}%</td>
-                            <td className={Number(item.totalProfitAmount) >= 0 ? "red" : "green"}>{fmt(typeof item.totalProfitAmount === "number" ? item.totalProfitAmount : null)}</td>
-                            <td className="green">{format(item.maxDrawdownPercent)}%</td>
-                          </tr>
-                        ))}
+                        {strategyBreakdown.map((item) => {
+                          const itemId = String(item.strategyId || "");
+                          const itemName = String(item.strategyName || itemId);
+                          return (
+                            <tr key={itemId}>
+                              <td>
+                                <div className="backtest-breakdown-strategy">
+                                  <b>{itemName}</b>
+                                  <div className="backtest-breakdown-actions">
+                                    <button
+                                      type="button"
+                                      className="table-action"
+                                      disabled={loading || comparisonRunning}
+                                      title={`只保留「${itemName}」重新运行单股回测`}
+                                      onClick={() => rerunWith((current) => {
+                                        const context = buildVerifiedStrategyContext([itemId], 1, verifiedStrategyNameById);
+                                        return context ? { ...current, strategyContext: context } : current;
+                                      })}
+                                    >
+                                      仅测此套
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="table-action"
+                                      title={`跳转到策略选股查看「${itemName}」今日选出的股票`}
+                                      onClick={() => navigateToStrategySignals(itemId)}
+                                    >
+                                      看选股
+                                    </button>
+                                  </div>
+                                </div>
+                              </td>
+                              <td>{String(item.tradeCount ?? 0)} 笔</td>
+                              <td>{String(item.profitableTrades ?? 0)} / {String(item.losingTrades ?? 0)}</td>
+                              <td>{format(item.winRatePercent)}%</td>
+                              <td className={Number(item.totalNetReturnPercent) >= 0 ? "red" : "green"}>{format(item.totalNetReturnPercent)}%</td>
+                              <td className={Number(item.totalProfitAmount) >= 0 ? "red" : "green"}>{fmt(typeof item.totalProfitAmount === "number" ? item.totalProfitAmount : null)}</td>
+                              <td className="green">{format(item.maxDrawdownPercent)}%</td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

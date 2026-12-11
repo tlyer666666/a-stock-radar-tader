@@ -36,10 +36,13 @@ import useStockMonitors from "../../useStockMonitors";
 import { useSelectionQuotes } from "../strategy-selection/useSelectionQuotes";
 import { startVisibleInterval } from "../../visiblePolling";
 import { fmt, fmtMoney, nullableNumber } from "../../domain/formatters";
+import { detectT0 } from "../../domain/etfTradingRule";
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
 import type { BatchQuoteRequest, BatchQuoteResult } from "../../domain/batchQuoteTypes";
 import { nextWatchSort, sortWatchItems, toWatchQuotes, watchQuoteStats, type WatchQuote, type WatchSort } from "./watchlistModel";
-import type { PaperPosition } from "../../domain/paperSimulationTypes";
+import { paperCloseReasonLabel, type PaperClosedPosition, type PaperPosition } from "../../domain/paperSimulationTypes";
+import { loadPaperState } from "../paper-simulation/paperSimulationPersistence";
+import { evaluatePricedStopRisks } from "./holdingsRisk";
 import { formatShanghaiTime, formatShanghaiDateTime, shanghaiDateTag } from "../../dateUtils";
 import { isQuoteFromPriorSession } from "../cockpit/cockpitModel";
 import { summarizeStockMonitor } from "../../stockMonitorRules";
@@ -52,12 +55,14 @@ import {
   buildStopLossMonitorConfig,
   clampHoldingCostPrice,
   clearHoldingTrades,
+  computeHoldingTradeSharePresets,
   computeMonitorStopPrice,
   loadHoldingTradeLedger,
   loadHoldingTrades,
   maskSensitiveText,
   mergeImportedHoldings,
   parseHoldingsPaste,
+  removeHoldingTradeRecord,
   summarizeHoldingTrades,
   type HoldingItemWithSellable,
   type HoldingTradeRecord,
@@ -434,7 +439,7 @@ export function FavoritesView({
                   )}
                   <button onClick={() => onOpen(item)}>个股分析<ChevronRight size={14} /></button>
                 </footer>
-                {editingCode === item.code && <StockMonitorEditor stock={item} config={config} onCancel={() => setEditingCode(null)} onSave={next => { const ok = monitors.save(item.code, next); if (ok) setEditingCode(null); return ok; }} />}
+                {editingCode === item.code && <StockMonitorEditor stock={item} config={config} context={{ referencePrice: latest, changePct: change }} onCancel={() => setEditingCode(null)} onSave={next => { const ok = monitors.save(item.code, next); if (ok) setEditingCode(null); return ok; }} />}
               </article>;
             })}</div>
             {virtual.enabled && virtual.bottomSpacerHeight > 0 && <div aria-hidden="true" style={{ height: virtual.bottomSpacerHeight }} />}
@@ -573,6 +578,10 @@ export function HoldingsView({
   const [editingMonitorCode, setEditingMonitorCode] = useState<string | null>(null);
   const [holdingSort, setHoldingSort] = useState<{ key: "marketValue" | "profit" | "profitPercent" | "changePct" | "dayProfit"; dir: "desc" | "asc" } | null>(null);
   const [tradeRecords, setTradeRecords] = useState<HoldingTradeRecord[]>(() => loadHoldingTrades());
+  const [ledgerCodeFilter, setLedgerCodeFilter] = useState("all");
+  const [ledgerSideFilter, setLedgerSideFilter] = useState<"all" | "buy" | "sell">("all");
+  const [stopAnchorMode, setStopAnchorMode] = useState<"latest" | "cost">("latest");
+  const cockpit = useCockpitAdd(msg => setBatchMessage(msg));
   const [clearTradesConfirm, setClearTradesConfirm] = useState<ConfirmDialogRequest | null>(null);
   const [quotes, setQuotes] = useState<Record<string, { quote: Record<string, unknown> | null; updatedAt: string; failed: boolean }>>({});
   const [refreshing, setRefreshing] = useState(false);
@@ -963,6 +972,76 @@ export function HoldingsView({
     [items, quotes]
   );
 
+  const partialStopRisks = useMemo(() => evaluatePricedStopRisks(items, riskQuotes), [items, riskQuotes]);
+  const selectedTradeHolding = useMemo(() => {
+    const clean = tradeCode.trim();
+    return /^\d{6}$/.test(clean) ? (items.find(i => i.code === clean) as HoldingItemWithSellable | undefined) : undefined;
+  }, [items, tradeCode]);
+  const tradeSharePresets = useMemo(
+    () =>
+      computeHoldingTradeSharePresets({
+        code: tradeCode,
+        side: tradeSide,
+        totalShares: selectedTradeHolding?.shares ?? 0,
+        sellableShares: selectedTradeHolding?.sellableShares
+      }),
+    [selectedTradeHolding?.sellableShares, selectedTradeHolding?.shares, tradeCode, tradeSide]
+  );
+  const singleExistingHolding = useMemo(() => {
+    const clean = code.trim();
+    return /^\d{6}$/.test(clean) ? items.find(i => i.code === clean) : undefined;
+  }, [code, items]);
+  const singleEntryPreview = useMemo(() => {
+    const nShares = Number(shares);
+    const nCost = Number(costPrice);
+    if (!Number.isSafeInteger(nShares) || nShares <= 0 || !Number.isFinite(nCost) || nCost <= 0) return null;
+    const estCostValue = nShares * nCost;
+    const otherCost = items.filter(i => i.code !== code.trim()).reduce((acc, i) => acc + i.shares * i.costPrice, 0);
+    const weightPct = otherCost + estCostValue > 0 ? (estCostValue / (otherCost + estCostValue)) * 100 : 100;
+    return { estCostValue, weightPct };
+  }, [code, costPrice, items, shares]);
+  const filteredTradeRecords = useMemo(
+    () =>
+      tradeRecords.filter(
+        rec =>
+          (ledgerCodeFilter === "all" || rec.code === ledgerCodeFilter) &&
+          (ledgerSideFilter === "all" || rec.side === ledgerSideFilter)
+      ),
+    [ledgerCodeFilter, ledgerSideFilter, tradeRecords]
+  );
+  const ledgerStockOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const rec of tradeRecords) {
+      if (!seen.has(rec.code)) seen.set(rec.code, rec.name || rec.code);
+    }
+    return [...seen.entries()];
+  }, [tradeRecords]);
+  const paperClosedPositions = useMemo<PaperClosedPosition[]>(() => {
+    if (ledgerTab !== "paper") return [];
+    try {
+      return (loadPaperState().closedPositions || []).slice(0, 40);
+    } catch {
+      return [];
+    }
+  }, [ledgerTab, paperPositions, paperMetrics]);
+
+  const prefillQuickTrade = (item: HoldingItemWithSellable, defaultSide: HoldingTradeSide) => {
+    setEntryMode("trade");
+    setFormError("");
+    setTradeSide(defaultSide);
+    setTradeCode(item.code);
+    const livePrice = Number(quotes[item.code]?.quote?.latest);
+    setTradePrice(Number.isFinite(livePrice) && livePrice > 0 ? livePrice.toFixed(2) : String(item.costPrice));
+    const presets = computeHoldingTradeSharePresets({
+      code: item.code,
+      side: defaultSide,
+      totalShares: item.shares,
+      sellableShares: item.sellableShares
+    });
+    const halfPreset = presets.find(p => p.label === "半仓") || presets[0];
+    setTradeShares(String(halfPreset?.shares ?? 100));
+  };
+
   const submitTradeLedger = async (event: FormEvent) => {
     event.preventDefault();
     const cleanCode = tradeCode.trim();
@@ -1102,11 +1181,14 @@ export function HoldingsView({
     }
   };
 
-  const applyBatchStopLoss = () => {
+  const applyBatchStopLoss = (anchorOverride?: "latest" | "cost") => {
     if (!monitors?.save || !unmonitoredRows.length) return;
+    const anchor = anchorOverride ?? stopAnchorMode;
     const patches: Record<string, NonNullable<ReturnType<typeof buildStopLossMonitorConfig>>> = {};
     for (const row of unmonitoredRows) {
-      const refPrice = row.quoteAvailable && row.latest > 0 ? row.latest : row.item.costPrice;
+      const refPrice = anchor === "cost"
+        ? row.item.costPrice
+        : (row.quoteAvailable && row.latest > 0 ? row.latest : row.item.costPrice);
       const cfg = buildStopLossMonitorConfig(refPrice, -5, monitors.configs[row.item.code]);
       if (cfg) patches[row.item.code] = cfg;
     }
@@ -1118,7 +1200,7 @@ export function HoldingsView({
         if (monitors.save(c, cfg)) enabledCount += 1;
       }
     }
-    setBatchMessage(`已为 ${enabledCount} 只未设预警持仓统一启用 -5% 止损盯盘`);
+    setBatchMessage(`已为 ${enabledCount} 只未设预警持仓统一按${anchor === "cost" ? "成本价" : "现价"}启用 -5% 止损盯盘`);
   };
 
   const undoRemoval = async () => {
@@ -1162,6 +1244,12 @@ export function HoldingsView({
             <PanelTitle title="模拟盘总览" subtitle="独立模拟演练账户（已从今日驾驶舱移出），与个股分析纸面交易实时同步" icon={WalletCards} badge={`${paperPositions?.length ?? 0} 只`} />
             <div className="fact-grid holdings-summary-grid">
               <Fact label="模拟账户总权益" value={typeof paperMetrics?.equity === "number" ? maskSensitiveText(fmtMoney(paperMetrics.equity), privacyMask) : "--"} />
+              <Fact
+                label="模拟可用现金"
+                value={typeof paperMetrics?.cash === "number"
+                  ? `${maskSensitiveText(fmtMoney(paperMetrics.cash), privacyMask)}${typeof paperMetrics?.equity === "number" && paperMetrics.equity > 0 && typeof paperMetrics?.openValue === "number" ? `（仓位 ${((paperMetrics.openValue / paperMetrics.equity) * 100).toFixed(1)}%）` : ""}`
+                  : "--"}
+              />
               <Fact label="模拟持仓市值" value={typeof paperMetrics?.openValue === "number" ? maskSensitiveText(fmtMoney(paperMetrics.openValue), privacyMask) : "--"} />
               <Fact
                 label="模拟浮动盈亏"
@@ -1170,15 +1258,17 @@ export function HoldingsView({
               />
               <Fact
                 label="模拟累计已实现盈亏"
-                value={typeof paperMetrics?.cumulativeRealizedPnl === "number" ? maskSensitiveText(signedMoney(paperMetrics.cumulativeRealizedPnl), privacyMask) : "--"}
+                value={typeof paperMetrics?.cumulativeRealizedPnl === "number"
+                  ? `${maskSensitiveText(signedMoney(paperMetrics.cumulativeRealizedPnl), privacyMask)}${typeof paperMetrics?.closedCount === "number" && paperMetrics.closedCount > 0 ? `（${paperMetrics.closedCount} 笔 · 胜率 ${Math.round(((paperMetrics.winCount ?? 0) / paperMetrics.closedCount) * 100)}%）` : ""}`
+                  : "--"}
                 tone={typeof paperMetrics?.cumulativeRealizedPnl === "number" && paperMetrics.cumulativeRealizedPnl !== 0 ? (paperMetrics.cumulativeRealizedPnl > 0 ? "up" : "down") : ""}
               />
             </div>
           </section>
           <section className="panel holdings-table-panel">
-            <PanelTitle title="模拟盘持仓明细" subtitle="支持一键跳转个股深度分析或手动平仓" icon={LineChart} />
+            <PanelTitle title="模拟盘持仓明细" subtitle="支持一键跳转个股深度分析、转入驾驶舱观察计划或手动平仓" icon={LineChart} />
             {paperPositions && paperPositions.length > 0 ? (
-              <div className="table holdings-table" role="table" aria-label="模拟盘持仓明细">
+              <div className="table holdings-table paper-position-table" role="table" aria-label="模拟盘持仓明细">
                 <div className="th tr" role="row">
                   <span role="columnheader">股票</span>
                   <span role="columnheader">股数 / 入场均价</span>
@@ -1193,12 +1283,47 @@ export function HoldingsView({
                   const pnl = validLatest !== null ? (validLatest - pos.entryPrice) * pos.shares - pos.entryFee : NaN;
                   const costBase = pos.entryPrice * pos.shares + pos.entryFee;
                   const pnlPct = Number.isFinite(pnl) && costBase > 0 ? (pnl / costBase) * 100 : NaN;
+                  const stopGap = validLatest !== null && Number.isFinite(pos.stopPrice) && pos.stopPrice > 0
+                    ? ((pos.stopPrice - validLatest) / validLatest) * 100
+                    : null;
+                  const takeGap = validLatest !== null && Number.isFinite(pos.takePrice) && pos.takePrice > 0
+                    ? ((pos.takePrice - validLatest) / validLatest) * 100
+                    : null;
                   const sec: Security = { code: pos.code, name: pos.name, secid: inferSecid(pos.code), assetType: inferAssetType(pos.code) };
+                  const isT0Paper = sec.assetType === "convertibleBond" || detectT0(pos.code, pos.name);
+                  const posEntryDate = pos.openedAt ? shanghaiDateTag(pos.openedAt, new Date(Number.NaN)) : "";
+                  const isT1Locked = !isT0Paper && /^\d{4}-\d{2}-\d{2}$/.test(posEntryDate) && posEntryDate === todayDate;
                   return (
                     <div className="tr" key={pos.id || pos.code} role="row">
-                      <span role="rowheader" className="stock-cell"><b>{pos.name}</b><small>{pos.code}</small></span>
+                      <span role="rowheader" className="stock-cell">
+                        <b>
+                          {pos.name}
+                          {isT1Locked && <em className="holdings-t1-badge" title="A股 T+1：今日新开仓位次一交易日方可平仓">T+1今日锁仓</em>}
+                        </b>
+                        <small>
+                          {pos.code}
+                          {typeof pos.holdingBars === "number" && pos.holdingBars >= 0 ? ` · 持仓 ${pos.holdingBars} 天` : ""}
+                        </small>
+                        <small>
+                          <CockpitAddTrigger
+                            security={sec}
+                            source="模拟盘持仓"
+                            referencePrice={validLatest ?? pos.entryPrice}
+                            stopPrice={pos.stopPrice}
+                            targetPrice={pos.takePrice}
+                            className="link-btn holdings-inline-link"
+                            planned={cockpit.plannedCodes.has(pos.code)}
+                            onOpen={cockpit.open}
+                          />
+                        </small>
+                      </span>
                       <span role="cell">{maskSensitiveText(pos.shares.toLocaleString("zh-CN"), privacyMask)} 股 <small>成本 {fmt(pos.entryPrice)} 元</small></span>
-                      <span role="cell"><b>{fmt(validLatest)} 元</b><small>止损 {fmt(pos.stopPrice)} · 止盈 {fmt(pos.takePrice)}</small></span>
+                      <span role="cell">
+                        <b>{fmt(validLatest)} 元</b>
+                        <small>
+                          止损 {fmt(pos.stopPrice)}{stopGap !== null ? ` (${stopGap >= 0 ? "+" : ""}${stopGap.toFixed(1)}%)` : ""} · 止盈 {fmt(pos.takePrice)}{takeGap !== null ? ` (${takeGap >= 0 ? "+" : ""}${takeGap.toFixed(1)}%)` : ""}
+                        </small>
+                      </span>
                       <span role="cell">{maskSensitiveText(fmtMoney(mktVal), privacyMask)}</span>
                       <span role="cell" className={Number.isFinite(pnl) ? (pnl >= 0 ? "holding-pnl up" : "holding-pnl down") : ""}><b>{maskSensitiveText(signedMoney(pnl), privacyMask)}</b><small>{signedPercent(pnlPct)}</small></span>
                       <span role="cell" className="holdings-row-actions">
@@ -1206,7 +1331,7 @@ export function HoldingsView({
                         {Boolean(pos.settlementBlockedReason) && onConfirmPaperSettlement && (
                           <button type="button" className="table-action" title={pos.settlementBlockedReason} onClick={() => onConfirmPaperSettlement(pos.code)}>确认除权基准</button>
                         )}
-                        {onClosePaperPosition && <button type="button" className="table-action danger" onClick={() => onClosePaperPosition(pos.code)}>平仓</button>}
+                        {onClosePaperPosition && <button type="button" className="table-action danger" title={isT1Locked ? "今日新开仓受 T+1 限制，次一交易日可平" : undefined} onClick={() => onClosePaperPosition(pos.code)}>平仓</button>}
                       </span>
                     </div>
                   );
@@ -1216,6 +1341,43 @@ export function HoldingsView({
               <div className="favorites-empty holdings-empty"><WalletCards size={32} /><b>当前没有模拟盘持仓</b><span>可在个股深度分析页根据信号执行纸面建仓演练。</span></div>
             )}
           </section>
+          {paperClosedPositions.length > 0 && (
+            <details className="panel holdings-trades-ledger-panel">
+              <summary>
+                <History size={16} />
+                <b>模拟盘历史平仓复盘明细</b>
+                <span>最近 {paperClosedPositions.length} 笔已平仓演练（自动止损 / 止盈 / 超期 / 手动）</span>
+              </summary>
+              <div className="holdings-trades-ledger-body">
+                <table className="watch-stock-table" aria-label="模拟盘历史平仓明细">
+                  <thead>
+                    <tr>
+                      <th scope="col">平仓时间</th>
+                      <th scope="col">股票</th>
+                      <th scope="col">原因</th>
+                      <th scope="col">股数</th>
+                      <th scope="col">开仓 / 平仓价</th>
+                      <th scope="col">净盈亏</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {paperClosedPositions.map(closed => (
+                      <tr key={closed.id}>
+                        <td>{formatShanghaiDateTime(closed.closeTime)}</td>
+                        <td><b>{closed.name}</b> <small>{closed.code}</small></td>
+                        <td>{paperCloseReasonLabel(closed.closeReason)}</td>
+                        <td>{maskSensitiveText(closed.shares.toLocaleString("zh-CN"), privacyMask)} 股</td>
+                        <td>{fmt(closed.entryPrice)} → {fmt(closed.closePrice)}</td>
+                        <td className={closed.realizedPnl > 0 ? "up" : closed.realizedPnl < 0 ? "down" : ""}>
+                          {maskSensitiveText(signedMoney(closed.realizedPnl), privacyMask)}（{signedPercent(closed.realizedPnlPercent)}）
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
         </>
       ) : (
       <>
@@ -1255,10 +1417,35 @@ export function HoldingsView({
         {entryMode === "single" && (
           <form className="holdings-entry-form" onSubmit={saveHolding}>
             <input aria-label="证券代码" value={code} onChange={(event) => { holdingEditRevision.current += 1; setCode(event.target.value.replace(/\D/g, "").slice(0, 6)); }} placeholder="证券代码，如 600519" inputMode="numeric" />
+            {singleExistingHolding && (
+              <div className="holdings-entry-hint">
+                已持仓 <b>{singleExistingHolding.name}</b>（{maskSensitiveText(`${singleExistingHolding.shares.toLocaleString("zh-CN")} 股`, privacyMask)} @ ¥{fmt(singleExistingHolding.costPrice)}，保存将直接覆盖）
+                {" · "}
+                <button type="button" className="link-btn" onClick={() => prefillQuickTrade(singleExistingHolding as HoldingItemWithSellable, "buy")}>改用加减仓记账</button>
+              </div>
+            )}
             <input aria-label="持仓数量" value={shares} onChange={(event) => { holdingEditRevision.current += 1; setShares(event.target.value); }} placeholder="持仓数量（股）" inputMode="numeric" />
+            <div className="holdings-lot-pills" role="group" aria-label="快捷股数">
+              <span className="holdings-lot-pills-label">整手速填：</span>
+              {[100, 200, 500, 1000, 2000].map(qty => (
+                <button
+                  key={qty}
+                  type="button"
+                  className={`holdings-lot-pill${shares.trim() === String(qty) ? " active" : ""}`}
+                  onClick={() => { holdingEditRevision.current += 1; setShares(String(qty)); }}
+                >
+                  {qty}股
+                </button>
+              ))}
+            </div>
             <input aria-label="可用股数" value={availableSharesInput} onChange={(event) => { holdingEditRevision.current += 1; availableSharesTouched.current = true; setAvailableSharesInput(event.target.value); }} placeholder="可用股数（选填，T+1 自动解锁）" inputMode="numeric" />
             <input aria-label="成本价" value={costPrice} onChange={(event) => { holdingEditRevision.current += 1; setCostPrice(event.target.value); }} placeholder="成本价" inputMode="decimal" />
             <input aria-label="持仓备注" value={note} onChange={(event) => { holdingEditRevision.current += 1; setNote(event.target.value); }} placeholder="备注（可选）" maxLength={160} />
+            {singleEntryPreview && (
+              <div className="holdings-entry-hint">
+                本笔总成本 <b>{maskSensitiveText(`¥${fmtMoney(singleEntryPreview.estCostValue)}`, privacyMask)}</b> · 预计占总持仓成本 <b>{singleEntryPreview.weightPct.toFixed(1)}%</b>
+              </div>
+            )}
             <button className="primary-btn" type="submit" disabled={submitting}>{submitting ? <LoaderCircle className="spin" size={16} /> : <BookmarkCheck size={16} />}保存持仓</button>
           </form>
         )}
@@ -1286,8 +1473,49 @@ export function HoldingsView({
               </select>
             )}
             <input aria-label="交易证券代码" value={tradeCode} onChange={e => setTradeCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6 位股票代码" inputMode="numeric" />
+            {selectedTradeHolding && (
+              <div className="holdings-entry-hint">
+                当前持有 <b>{selectedTradeHolding.name}</b> {maskSensitiveText(`${selectedTradeHolding.shares.toLocaleString("zh-CN")} 股`, privacyMask)}
+                {typeof selectedTradeHolding.sellableShares === "number" && (
+                  <> · 今日可卖 <b>{maskSensitiveText(`${selectedTradeHolding.sellableShares.toLocaleString("zh-CN")} 股`, privacyMask)}</b></>
+                )}
+                {" · "}成本 <b>¥{fmt(selectedTradeHolding.costPrice)}</b>
+              </div>
+            )}
             <input aria-label="交易股数" value={tradeShares} onChange={e => setTradeShares(e.target.value)} placeholder="成交股数，如 100" inputMode="numeric" />
+            {tradeSharePresets.length > 0 && (
+              <div className="holdings-lot-pills" role="group" aria-label="交易股数快捷档位">
+                <span className="holdings-lot-pills-label">{tradeSide === "sell" ? "快捷减仓：" : "快捷加仓："}</span>
+                {tradeSharePresets.map(preset => (
+                  <button
+                    key={`${preset.label}-${preset.shares}`}
+                    type="button"
+                    className={`holdings-lot-pill${tradeShares.trim() === String(preset.shares) ? " active" : ""}`}
+                    onClick={() => setTradeShares(String(preset.shares))}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <input aria-label="成交均价" value={tradePrice} onChange={e => setTradePrice(e.target.value)} placeholder="成交均价" inputMode="decimal" />
+            {selectedTradeHolding && (() => {
+              const livePrice = Number(quotes[selectedTradeHolding.code]?.quote?.latest);
+              const hasLive = Number.isFinite(livePrice) && livePrice > 0;
+              return (
+                <div className="holdings-lot-pills">
+                  <span className="holdings-lot-pills-label">快捷填价：</span>
+                  {hasLive && (
+                    <button type="button" className="holdings-lot-pill" onClick={() => setTradePrice(livePrice.toFixed(2))}>
+                      现价 ¥{livePrice.toFixed(2)}
+                    </button>
+                  )}
+                  <button type="button" className="holdings-lot-pill" onClick={() => setTradePrice(String(selectedTradeHolding.costPrice))}>
+                    成本价 ¥{fmt(selectedTradeHolding.costPrice)}
+                  </button>
+                </div>
+              );
+            })()}
             <input aria-label="交易备注" value={tradeNote} onChange={e => setTradeNote(e.target.value)} placeholder="交易原因/计划备注（可选）" maxLength={160} />
             {tradeSide === "sell" && (
               <label className="holdings-dilute-check">
@@ -1299,6 +1527,9 @@ export function HoldingsView({
               <div className={`holdings-trade-preview ${tradePreview.ok ? "ok" : "warn"}`} role="status">
                 {tradePreview.ok ? tradePreview.summary : tradePreview.error}
               </div>
+            )}
+            {tradePreview && tradePreview.ok && tradePreview.t1Warning && (
+              <div className="holdings-t1-warning">{tradePreview.t1Warning}</div>
             )}
             <button className="primary-btn" type="submit" disabled={submitting}>
               {submitting ? <LoaderCircle className="spin" size={16} /> : <PlusCircle size={16} />}
@@ -1386,9 +1617,52 @@ export function HoldingsView({
         {rows.length > 0 && monitors && unmonitoredRows.length > 0 && (
           <div className="holdings-quick-bar">
             <span>还有 <b>{unmonitoredRows.length}</b> 只持仓未启用条件盯盘，建议至少设定 -5% 止损防守线。</span>
-            <button type="button" className="secondary-btn" onClick={applyBatchStopLoss}>
-              <ShieldAlert size={14} />为未设盯盘持仓一键加 -5% 止损
-            </button>
+            <div className="holdings-quick-bar-actions">
+              <button
+                type="button"
+                className={`holdings-lot-pill${stopAnchorMode === "latest" ? " active" : ""}`}
+                onClick={() => setStopAnchorMode("latest")}
+                title="按当前最新报价下移 5% 作为动态回撤防守线"
+              >
+                基准：按现价
+              </button>
+              <button
+                type="button"
+                className={`holdings-lot-pill${stopAnchorMode === "cost" ? " active" : ""}`}
+                onClick={() => setStopAnchorMode("cost")}
+                title="按你的持仓成本价下移 5% 作为本金硬止损线"
+              >
+                基准：按成本价
+              </button>
+              <button type="button" className="secondary-btn" onClick={() => applyBatchStopLoss()}>
+                <ShieldAlert size={14} />为未设盯盘持仓一键加 -5% 止损
+              </button>
+            </div>
+          </div>
+        )}
+        {partialStopRisks.missingCount > 0 && (partialStopRisks.breach.length > 0 || partialStopRisks.near.length > 0) && (
+          <div className="holdings-partial-stop-banner">
+            <span>
+              <ShieldAlert size={14} />{" "}
+              虽有 {partialStopRisks.missingCount} 只持仓暂无报价，但已报价持仓中发现风控警报：
+              {[
+                ...partialStopRisks.breach.map(b => `${b.name} (${b.pnlPct.toFixed(1)}%，已破 -8% 止损线)`),
+                ...partialStopRisks.near.map(n => `${n.name} (${n.pnlPct.toFixed(1)}%，临近 -5% 止损线)`)
+              ].slice(0, 3).join("；")}
+            </span>
+            {(() => {
+              const topHit = partialStopRisks.breach[0] || partialStopRisks.near[0];
+              const hitHolding = topHit ? items.find(i => i.code === topHit.code) : undefined;
+              return hitHolding ? (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => prefillQuickTrade(hitHolding as HoldingItemWithSellable, "sell")}
+                >
+                  快捷减仓 {hitHolding.name}
+                </button>
+              ) : null;
+            })()}
           </div>
         )}
         {removedHolding && <div className="warning-banner" role="status">已移除 {removedHolding.name}（{removedHolding.code}）<button type="button" className="table-action" aria-label="撤销移除" disabled={restoring || Boolean(removingCode)} onClick={() => void undoRemoval()}>{restoring ? "正在恢复" : "撤销"}</button></div>}
@@ -1439,12 +1713,40 @@ export function HoldingsView({
               <div className="tr" key={row.item.code} role="row">
                 <span role="rowheader" className="stock-cell" title={row.item.note || row.item.name}>
                   <b>{row.item.name}</b>
+                  <small>{row.item.code}</small>
                   <small>
-                    {row.item.code}
+                    <button
+                      type="button"
+                      className="link-btn holdings-inline-link"
+                      onClick={() => prefillQuickTrade(holdingWithSellable, "sell")}
+                      title="一键带入该持仓到左侧加减仓记账"
+                    >
+                      加减仓
+                    </button>
+                    {"·"}
+                    <CockpitAddTrigger
+                      security={{
+                        code: row.item.code,
+                        name: row.item.name,
+                        secid: row.item.secid || inferSecid(row.item.code),
+                        assetType: row.item.assetType || inferAssetType(row.item.code)
+                      }}
+                      source="实盘持仓"
+                      referencePrice={row.quoteAvailable ? row.latest : row.item.costPrice}
+                      stopPrice={stopPrice ?? undefined}
+                      defaultNote={row.item.note ? `持仓成本 ${fmt(row.item.costPrice)} · ${row.item.note}` : `持仓成本 ${fmt(row.item.costPrice)}`}
+                      className="link-btn holdings-inline-link"
+                      planned={cockpit.plannedCodes.has(row.item.code)}
+                      onOpen={cockpit.open}
+                    />
                     {onTransferToT && (
-                      <> · <button type="button" className="link-btn holdings-inline-link" onClick={() => onTransferToT(holdingWithSellable)}><ArrowLeftRight size={11} />转做T</button></>
+                      <>
+                        {"·"}
+                        <button type="button" className="link-btn holdings-inline-link" onClick={() => onTransferToT(holdingWithSellable)}><ArrowLeftRight size={11} />转做T</button>
+                      </>
                     )}
                   </small>
+                  {row.item.note && <small className="holdings-note-snippet">{row.item.note}</small>}
                 </span>
                 <span role="cell">
                   {maskSensitiveText(row.item.shares.toLocaleString("zh-CN"), privacyMask)} 股
@@ -1495,11 +1797,24 @@ export function HoldingsView({
           {monitors && editingMonitorCode && (() => {
             const target = items.find(entry => entry.code === editingMonitorCode);
             if (!target) return null;
-            return <StockMonitorEditor key={target.code} stock={target} config={monitors.configs[target.code]} onCancel={() => setEditingMonitorCode(null)} onSave={next => {
-              const ok = monitors.save(target.code, next);
-              if (ok) setEditingMonitorCode(null);
-              return ok;
-            }} />;
+            const targetRow = rows.find(r => r.item.code === target.code);
+            return <StockMonitorEditor
+              key={target.code}
+              stock={target}
+              config={monitors.configs[target.code]}
+              context={{
+                referencePrice: targetRow?.quoteAvailable ? targetRow.latest : null,
+                changePct: targetRow && Number.isFinite(targetRow.changePct) ? targetRow.changePct : null,
+                costPrice: target.costPrice,
+                shares: target.shares
+              }}
+              onCancel={() => setEditingMonitorCode(null)}
+              onSave={next => {
+                const ok = monitors.save(target.code, next);
+                if (ok) setEditingMonitorCode(null);
+                return ok;
+              }}
+            />;
           })()}
           </>
         ) : (
@@ -1599,6 +1914,27 @@ export function HoldingsView({
         {tradeRecords.length > 0 ? (
           <div className="holdings-trades-ledger-body">
             <div className="holdings-trades-ledger-actions">
+              <div className="holdings-ledger-filters">
+                <select
+                  aria-label="按股票筛选成交流水"
+                  value={ledgerCodeFilter}
+                  onChange={event => setLedgerCodeFilter(event.target.value)}
+                >
+                  <option value="all">全部股票（{tradeRecords.length}）</option>
+                  {ledgerStockOptions.map(([optCode, optName]) => (
+                    <option key={optCode} value={optCode}>{optName} ({optCode})</option>
+                  ))}
+                </select>
+                <select
+                  aria-label="按方向筛选成交流水"
+                  value={ledgerSideFilter}
+                  onChange={event => setLedgerSideFilter(event.target.value as "all" | "buy" | "sell")}
+                >
+                  <option value="all">全部方向</option>
+                  <option value="buy">仅看买入/加仓</option>
+                  <option value="sell">仅看卖出/减仓</option>
+                </select>
+              </div>
               <button
                 type="button"
                 className="secondary-btn"
@@ -1624,10 +1960,12 @@ export function HoldingsView({
                   <th scope="col">股数</th>
                   <th scope="col">成交均价</th>
                   <th scope="col">实现盈亏</th>
+                  <th scope="col">备注</th>
+                  <th scope="col">操作</th>
                 </tr>
               </thead>
               <tbody>
-                {tradeRecords.slice(0, 50).map(rec => {
+                {filteredTradeRecords.slice(0, 50).map(rec => {
                   const hasDiluted = rec.realizedPnl === 0 && typeof rec.dilutedPnl === "number" && Number.isFinite(rec.dilutedPnl) && rec.dilutedPnl !== 0;
                   const displayPnl = hasDiluted ? (rec.dilutedPnl as number) : rec.realizedPnl;
                   return (
@@ -1644,6 +1982,25 @@ export function HoldingsView({
                             ? `摊薄 ${maskSensitiveText(signedMoney(displayPnl), privacyMask)}`
                             : maskSensitiveText(signedMoney(displayPnl), privacyMask)}
                       </td>
+                      <td title={rec.note || ""}>{rec.note || "—"}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="link-btn danger"
+                          aria-label={`删除流水 ${rec.name} ${rec.code}`}
+                          onClick={() => {
+                            const res = removeHoldingTradeRecord(rec.id);
+                            if (res.ok) {
+                              setTradeRecords(res.records);
+                              emitAppToast(`已移除 ${rec.name} 的单笔成交流水`);
+                            } else {
+                              emitAppToast("移除单笔流水失败，本机存储写入受限");
+                            }
+                          }}
+                        >
+                          删除
+                        </button>
+                      </td>
                     </tr>
                   );
                 })}
@@ -1656,6 +2013,7 @@ export function HoldingsView({
       </details>
       </>
       )}
+      {cockpit.modal}
       <ConfirmDialog
         request={clearTradesConfirm}
         onResolve={(confirmed) => {

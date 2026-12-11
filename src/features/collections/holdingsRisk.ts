@@ -41,6 +41,52 @@ export type RiskReport = {
   ratio: number | null;
 };
 
+export type PricedStopWarningItem = {
+  code: string;
+  name: string;
+  pnlPct: number;
+  severity: "breach" | "near";
+};
+
+/**
+ * 即使部分停牌或刷新失败持仓缺少实时报价，也单独筛出「已取到有效报价且成本有效」的破位（≤ -8%）与临近止损（≤ -5%）标的，
+ * 避免单只缺价掩盖其余持仓的真实止损警报。
+ */
+export function evaluatePricedStopRisks(
+  holdings: RiskHolding[],
+  quotes: Record<string, RiskQuote | undefined>
+): {
+  breach: PricedStopWarningItem[];
+  near: PricedStopWarningItem[];
+  pricedCount: number;
+  missingCount: number;
+} {
+  const active = holdings.filter(item => finite(item.shares) && item.shares > 0);
+  const breach: PricedStopWarningItem[] = [];
+  const near: PricedStopWarningItem[] = [];
+  let pricedCount = 0;
+  let missingCount = 0;
+  for (const item of active) {
+    const quote = quotes[item.code];
+    const latest = quote && !quote.failed && finite(quote.latest) && quote.latest > 0 ? quote.latest : null;
+    if (latest === null) {
+      missingCount += 1;
+      continue;
+    }
+    pricedCount += 1;
+    if (!finite(item.costPrice) || item.costPrice <= 0) continue;
+    const pnlPct = (latest / item.costPrice - 1) * 100;
+    if (pnlPct <= RISK_LIMITS.stopBreachPct) {
+      breach.push({ code: item.code, name: item.name, pnlPct, severity: "breach" });
+    } else if (pnlPct <= RISK_LIMITS.stopNearPct) {
+      near.push({ code: item.code, name: item.name, pnlPct, severity: "near" });
+    }
+  }
+  breach.sort((a, b) => a.pnlPct - b.pnlPct);
+  near.sort((a, b) => a.pnlPct - b.pnlPct);
+  return { breach, near, pricedCount, missingCount };
+}
+
 /**
  * @param holdings 持仓
  * @param quotes 代码 → 行情（latest 为 null 或 failed 表示这只没有有效价格）
@@ -95,9 +141,18 @@ export function buildRiskReport(holdings: RiskHolding[], quotes: Record<string, 
     }
   }
 
-  // 止损：按成本算浮亏；缺价或成本价无效时不算，避免把占位价当成触发或掩盖浮亏。
-  if (!positions.length) flags.push(unavailable("stop", "止损", noPrice));
-  else if (!hasValidCost) {
+  // 止损：按成本算浮亏；缺价或成本价无效时全仓状态仍标不可用，但若已报价持仓中已有破位/接近止损，在说明中明确列出不掩盖。
+  if (!positions.length) {
+    const partialStops = evaluatePricedStopRisks(active, quotes);
+    const partialNotes = [
+      ...partialStops.breach.map(item => `${item.name} ${pct(item.pnlPct)}（已亏超 ${Math.abs(RISK_LIMITS.stopBreachPct)}%）`),
+      ...partialStops.near.map(item => `${item.name} ${pct(item.pnlPct)}`)
+    ].slice(0, 3);
+    const stopUnavailableDetail = partialNotes.length > 0
+      ? `${noPrice}（已取到报价的持仓中：${partialNotes.join("；")}）`
+      : noPrice;
+    flags.push(unavailable("stop", "止损", stopUnavailableDetail));
+  } else if (!hasValidCost) {
     flags.push(unavailable("stop", "止损", `${badCost.length} 只持仓成本价无效（${badCost.slice(0, 3).map(item => item.name).join("、")}），暂不计算`));
   } else {
     const breach = positions.filter(item => item.pnlPct !== null && item.pnlPct <= RISK_LIMITS.stopBreachPct);

@@ -16,6 +16,7 @@ import { cockpitBatchMessage, emitAppToast, COCKPIT_TOAST_ACTION } from "../cock
 import { useSelectionQuotes } from "../strategy-selection/useSelectionQuotes";
 import { SelectionQuoteControls, SelectionQuotePrice } from "../strategy-selection/SelectionQuoteCells";
 import { SelectionKline } from "../strategy-selection/SelectionKline";
+import { CopyCodesButton } from "../strategy-selection/StrategySignalsView";
 import { AI_MAX_PICKS, aiErrorMessage, buildAiBoardRows, buildAiPicks, ratingTone, secidFor } from "../strategy-selection/aiSelectionModel";
 import { getSelectionReport, setPendingStrategyText, setSelectionReport, subscribeSelectionReport } from "../strategy-selection/selectionReportStore";
 
@@ -572,6 +573,7 @@ export default function AiPicksView({
       {selectable && (!!candidates.length || removedCount > 0) && <AiSelectionBar selection={selection} removeLabel="移除" removeDisabled={Boolean(busy)} hint="勾选几只可以只给它们打分；点行首 × 把股票从候选里移除（不影响策略选股结果）"
         onRemoveSelected={() => { if (busy) return; updateExcluded([...excluded, ...selection.list]); selection.clear(); }} removedCount={removedCount} onRestore={() => { if (!busy) updateExcluded([]); }} />}
       {selectable && selection.list.length > 0 && <button type="button" className="secondary-btn" disabled={Boolean(busy)} onClick={batchAddPlans}><Target size={14} />批量加入驾驶舱（{selection.list.length} 只）</button>}
+      {boardRows.length > 0 && <CopyCodesButton codes={boardRows.map(row => row.code)} />}
       {!isHistory && !!pageRows.length && <SelectionQuoteControls total={pageRows.length} loading={quotes.loading} live={live} seconds={quotes.refreshSeconds} failed={Object.values(quotes.entries).filter(entry => entry.error).length} onRefresh={quotes.refresh} />}
       </div>
       <div className="strategy-stock-table" tabIndex={0} role="region" aria-label="AI 打分榜表格，可横向滚动">

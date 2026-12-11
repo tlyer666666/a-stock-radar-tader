@@ -221,6 +221,8 @@ type AppWorkspaceRoutesProps = {
   onOpenMonitor?: ((security: Security) => void) | undefined;
   onSaveMonitor?: ((config: StockMonitorConfig, security: Security) => boolean | Promise<boolean> | void) | undefined;
   onBatchCompare?: ((securities: Security[]) => void) | undefined;
+  onAddToCompare?: ((security: Security, openNow?: boolean) => void) | undefined;
+  compareCodes?: ReadonlySet<string> | undefined;
   handleQuickHoldingTrade: ReturnType<typeof useWorkspaceCollections>["handleQuickHoldingTrade"];
   showToast: (message: string) => void;
   notes: NotesApi;
@@ -346,6 +348,8 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
     onOpenMonitor,
     onSaveMonitor,
     onBatchCompare,
+    onAddToCompare,
+    compareCodes,
     handleQuickHoldingTrade,
     showToast,
     notes,
@@ -426,6 +430,14 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
   const seqIndex = currentAnalysisCode ? activeNavQueue.findIndex(item => item.code === currentAnalysisCode) : -1;
   const prevStock = seqIndex > 0 ? activeNavQueue[seqIndex - 1] : undefined;
   const nextStock = seqIndex >= 0 && seqIndex + 1 < activeNavQueue.length ? activeNavQueue[seqIndex + 1] : undefined;
+  const seqPosition = seqIndex >= 0 && activeNavQueue.length > 1
+    ? {
+        index: seqIndex + 1,
+        total: activeNavQueue.length,
+        prevName: prevStock?.name,
+        nextName: nextStock?.name
+      }
+    : undefined;
   const limitUpQueue: Security[] = limitUps.map(row => ({
     code: String(row.code || ""),
     name: String(row.name || row.code || ""),
@@ -464,7 +476,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               onShowToast={showToast}
               onToggleDefaultView={toggleDefaultCockpit}
               onOpenSettings={openSettings}
-              onOpenStock={(stock: Security, label = "返回今日驾驶舱") => openAnalysis(stock, { view: "cockpit", label })}
+              onOpenStock={(stock: Security, label = "返回今日驾驶舱", queue?: Security[]) => openAnalysis(stock, { view: "cockpit", label }, queue)}
               onNavigate={(next: View) => next === "backtest" ? openBacktest() : navigateTo(next)}
             />
           </Suspense>
@@ -488,13 +500,19 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               onShowToast={showToast}
               onOpenSettings={openSettings}
               onOpenMonitor={onOpenMonitor}
+              onToggleFavorite={handleToggleFavoriteSecurity}
+              onAddToCompare={onAddToCompare}
+              onBatchCompare={onBatchCompare}
+              compareCodes={compareCodes}
+              onNavigateView={(next) => navigateTo(next)}
+              seqPosition={seqPosition}
               onPrevStock={prevStock ? () => openAnalysis(prevStock, analysisOrigin, activeNavQueue) : undefined}
               onNextStock={nextStock ? () => openAnalysis(nextStock, analysisOrigin, activeNavQueue) : undefined}
               onDiscover={discover}
               discovering={discovering}
               limitUps={limitUps}
               limitPoolMeta={limitPoolMeta}
-              onOpen={(security: Security) => openAnalysis(security, { view: "dashboard", label: "返回涨停池" }, limitUpQueue)}
+              onOpen={(security: Security, queue?: Security[]) => openAnalysis(security, { view: "dashboard", label: "返回涨停池" }, queue && queue.length ? queue : limitUpQueue)}
               onAdd={(stock: Security) => {
                 // 涨停池里的「监控」只加入自选，已在自选的不会被取消。
                 void addFavoriteSecurity(stock);
@@ -533,10 +551,10 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               onSnapshot={rememberFailedBoardCache}
               viewState={failedBoardViewState.current}
               onViewStateChange={rememberFailedBoardViewState}
-              onOpen={(stock) => openAnalysis(stock, {
+              onOpen={(stock, queue) => openAnalysis(stock, {
                 view: "previous-limit-up-failed",
                 label: "返回炸板观察"
-              })}
+              }, queue)}
               onAdd={(stock) => {
                 void addFavoriteSecurity(stock);
               }}
@@ -638,7 +656,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               onOpenMonitor={onOpenMonitor}
               onShowToast={showToast}
               onRefresh={() => true}
-              onOpenStock={(stock: Security) => openAnalysis(stock, { view: "beijing", label: "返回北交所" })}
+              onOpenStock={(stock: Security, queue?: Security[]) => openAnalysis(stock, { view: "beijing", label: "返回北交所" }, queue)}
             />
           </Suspense>
         </WorkspaceErrorBoundary>
@@ -654,7 +672,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
         <WorkspaceErrorBoundary key={view} label="可转债" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
             <ConvertibleBondView
-              onOpenSecurity={(security: Security) => openAnalysis(security, { view: "bonds", label: "返回可转债" })}
+              onOpenSecurity={(security: Security, queue?: Security[]) => openAnalysis(security, { view: "bonds", label: "返回可转债" }, queue)}
               favoriteCodes={favoriteCodes}
               onToggleFavorite={handleToggleFavoriteSecurity}
               onOpenMonitor={onOpenMonitor}
@@ -668,7 +686,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
         <WorkspaceErrorBoundary key={view} label="ETF" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
             <EtfView
-              onOpenSecurity={(security: Security) => openAnalysis(security, { view: "etf", label: "返回 ETF" })}
+              onOpenSecurity={(security: Security, queue?: Security[]) => openAnalysis(security, { view: "etf", label: "返回 ETF" }, queue)}
               favoriteCodes={favoriteCodes}
               onToggleFavorite={handleToggleFavoriteSecurity}
               onOpenMonitor={onOpenMonitor}
@@ -696,7 +714,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               onShowToast={showToast}
               aiPanel={<AiInterpretPanel kind="sectors" disabled={!sectorBoard.length && !sectorExtra?.concepts.length} getData={() => sectorsForAi(sectorBoard, sectorExtra)} />}
               onRefresh={() => loadSectorBoard(true)}
-              onOpenStock={(stock: Security) => openAnalysis(stock, { view: "sectors", label: "返回板块强度" })}
+              onOpenStock={(stock: Security, queue?: Security[]) => openAnalysis(stock, { view: "sectors", label: "返回板块强度" }, queue)}
             />
           </Suspense>
         </WorkspaceErrorBoundary>
@@ -887,9 +905,11 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           <Suspense fallback={<LoadingState />}>
             <MultiStockCompareView
               candidates={compareCandidates}
+              holdings={holdings}
+              favorites={favoriteItems}
               live={live}
-              onOpen={(stock: Security) =>
-                openAnalysis(stock, { view: "compare", label: "返回多股对比" })
+              onOpen={(stock: Security, queue?: Security[]) =>
+                openAnalysis(stock, { view: "compare", label: "返回多股对比" }, queue)
               }
             />
           </Suspense>

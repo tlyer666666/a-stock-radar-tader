@@ -1,7 +1,7 @@
 import { useSelectionQuotes } from "./useSelectionQuotes";
 import { SelectionQuotePrice, SelectionQuoteLiquidity, SelectionQuoteControls } from "./SelectionQuoteCells";
 import { SelectionKline } from "./SelectionKline";
-import { Activity, Bot, Check, ChevronRight, CircleAlert, Clock3, Copy, Database, Layers, LoaderCircle, Pencil, Plus, RefreshCw, Target, Trash2 } from "lucide-react";
+import { Activity, Bot, Check, ChevronRight, CircleAlert, Clock3, Copy, Database, Layers, Layers3, LineChart, LoaderCircle, Pencil, Plus, RefreshCw, Target, Trash2 } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog, type ConfirmDialogRequest } from "../../components/terminal/ConfirmDialog";
 import QuickPlanModal, { parseEntryZone, type QuickPlanTarget } from "../../components/QuickPlanModal";
@@ -18,7 +18,14 @@ import { selectionDataState, selectionSummaryDataState, type SelectionDataState 
 import { startVisibleInterval } from "../../visiblePolling";
 import { formatShanghaiDateTime } from "../../dateUtils";
 import { aiScoreMap, buildAiPicks, ratingTone, sortByAiScore } from "./aiSelectionModel";
-import { getSelectionReport, setSelectionReport, takePendingStrategyText } from "./selectionReportStore";
+import {
+  getSelectionReport,
+  NAVIGATE_WORKSPACE_EVENT,
+  navigateToBacktestWithStrategy,
+  setSelectionReport,
+  takePendingFocusStrategyId,
+  takePendingStrategyText
+} from "./selectionReportStore";
 import { inferSecid } from "../../domain/securityIdentifiers";
 import { TREND_PLAN_STORAGE_KEY, readTrendPlans, saveQuickObservationPlansBatch } from "../../trendWorkspace";
 import {
@@ -1061,6 +1068,45 @@ export default function StrategySignalsView({
     const text = takePendingStrategyText();
     if (text && customApi) { setEditorSession(current => current + 1); setEditorAiText(text); setEditor(emptyCustomStrategy()); }
   }, [customApi]);
+  // 从「策略实测榜 / 回测分项」带过来的目标策略 ID：进入策略选股后直接聚焦该策略。
+  const applyExternalStrategyFocus = useCallback((requestedId?: string) => {
+    const targetId = String(requestedId || takePendingFocusStrategyId() || "").trim();
+    if (!targetId) return;
+    if (TREND_STRATEGY_CHOICES.some(item => item.id === targetId)) {
+      choose({ kind: "trend", id: targetId });
+      return;
+    }
+    if (customStrategies.some(item => item.id === targetId)) {
+      choose({ kind: "custom", id: targetId });
+      return;
+    }
+    rememberedStrategyId = targetId;
+    setActiveId(targetId);
+    rememberedFocus = { kind: "pattern", id: targetId };
+    setFocus({ kind: "pattern", id: targetId });
+    rememberedMode = "strategy";
+    setMode("strategy");
+    setEditor(null);
+    setQuery("");
+    setFamily("all");
+    setHideEmpty(false);
+  }, [customStrategies]);
+  useEffect(() => {
+    applyExternalStrategyFocus();
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    const onNavigate = (event: Event) => {
+      const detail = (event as CustomEvent<{ view?: string; strategyIds?: string[] }>).detail;
+      if (detail?.view === "signals") {
+        applyExternalStrategyFocus(detail.strategyIds?.[0]);
+      }
+    };
+    window.addEventListener(NAVIGATE_WORKSPACE_EVENT, onNavigate);
+    return () => {
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener(NAVIGATE_WORKSPACE_EVENT, onNavigate);
+      }
+    };
+  }, [applyExternalStrategyFocus]);
   const saveStrategy = async (strategy: CustomStrategy) => {
     if (!window.stockApi.saveCustomStrategy) return;
     setSaving(true); setEditorError("");
@@ -1175,7 +1221,33 @@ export default function StrategySignalsView({
     }
     if (!active) return null;
     return <><section className="panel strategy-signal-group-head"><div className="strategy-signal-group-copy"><div className="strategy-signal-title-line"><h2>{active.name}</h2><i className={`strategy-type-badge ${composite(active) ? "composite" : "base"}`}>{composite(active) ? "组合共振" : "基础策略"}</i>{active.featured && <i className="strategy-type-badge featured" title="按 2021–2026 全A日线回放挑出的较强策略">精选</i>}</div><p>{active.detail}</p></div>
-      {customApi && <div className="custom-strategy-actions"><button type="button" className="secondary-btn" onClick={() => openEditor({ ...emptyCustomStrategy(), name: `${active.name.slice(0, 24)}·我的版本`, conditions: [{ ref: `pattern:${active.id}`, required: true }] })}><Plus size={15} />以此为基础新建</button></div>}</section>
+      <div className="custom-strategy-actions">
+        <button
+          type="button"
+          className="secondary-btn"
+          title={`带着「${active.name}」跳转试算单只股票的历史买卖表现`}
+          onClick={() => navigateToBacktestWithStrategy({
+            backtestMode: "single",
+            strategyIds: [active.id],
+            ...(active.stocks[0] ? { securities: [toSecurity(active.stocks[0])] } : {})
+          })}
+        >
+          <LineChart size={15} />单股历史试算
+        </button>
+        <button
+          type="button"
+          className="secondary-btn"
+          title={active.stocks.length ? `将「${active.name}」及本轮选出的前 ${Math.min(30, active.stocks.length)} 只股票一键带入组合试算` : `带着「${active.name}」跳转到组合试算`}
+          onClick={() => navigateToBacktestWithStrategy({
+            backtestMode: "portfolio",
+            strategyIds: [active.id],
+            ...(active.stocks.length ? { securities: active.stocks.slice(0, 30).map(toSecurity), universeSource: "strategy_current_matches" } : {})
+          })}
+        >
+          <Layers3 size={15} />{active.stocks.length ? `组合试算(${Math.min(30, active.stocks.length)}只)` : "组合试算"}
+        </button>
+        {customApi && <button type="button" className="secondary-btn" onClick={() => openEditor({ ...emptyCustomStrategy(), name: `${active.name.slice(0, 24)}·我的版本`, conditions: [{ ref: `pattern:${active.id}`, required: true }] })}><Plus size={15} />以此为基础新建</button>}
+      </div></section>
       {report ? <StrategyStockPanel live={live} quoteRefreshSeconds={quoteRefreshSeconds} key={active.id} group={active} onOpen={onOpen} aiScores={aiScores} dataState={poolDataState} {...quickActionProps} /> : <div className="panel strategy-stock-empty"><Target size={28} /><b>{loading ? "正在选股…" : "尚无选股结果"}</b></div>}
       <StrategySelectionRules key={`${active.id}:rules`} group={active} /></>;
   };

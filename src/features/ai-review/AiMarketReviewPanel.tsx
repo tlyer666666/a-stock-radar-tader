@@ -4,6 +4,17 @@ import { AgentMarkdown } from "../ai-agent/AnswerMarkdown";
 import { markdownToPlainText } from "../ai-agent/agentMarkdown";
 import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
 import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
+import { useCockpitAdd } from "../../components/CockpitAddButton";
+import { inferSecid } from "../../domain/securityIdentifiers";
+import { readTrendPlans, saveQuickObservationPlan, TREND_PLAN_STORAGE_KEY, writeTrendPlans } from "../../trendWorkspace";
+
+function parseWatchTarget(rawName: string): { code: string; cleanName: string } {
+  const text = String(rawName || "").trim();
+  const codeMatch = text.match(/(?:^|\D)(\d{6})(?:\D|$)/);
+  const code = codeMatch?.[1] || "";
+  const cleanName = text.replace(/[（(\s]*\d{6}[)）\s]*/g, "").trim() || text;
+  return { code, cleanName };
+}
 
 const stamp = (value: AiStamp) => `${value.model} · ${new Date(value.generatedAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}${value.cached ? " · 本机已保存" : ""}`;
 const VERDICT_TONE: Record<string, string> = { 兑现: "strong", 部分兑现: "good", 未兑现: "weak", 无法判断: "" };
@@ -32,12 +43,16 @@ export function AiMarketReviewPanel({
   asOfDate,
   onReview,
   archivedAiReview,
-  readOnly = false
+  readOnly = false,
+  onOpenStockReview,
+  onPlanSaved
 }: {
   asOfDate: string;
   onReview?: ((review: AiMarketReview | null) => void) | undefined;
   archivedAiReview?: AiMarketReview | null | undefined;
   readOnly?: boolean | undefined;
+  onOpenStockReview?: ((target: { code?: string | undefined; name: string }) => void) | undefined;
+  onPlanSaved?: ((message: string) => void) | undefined;
 }) {
   const api = typeof window === "undefined" ? undefined : window.stockApi?.ai;
   const [review, setReview] = useState<AiMarketReview | null>(null);
@@ -50,6 +65,19 @@ export function AiMarketReviewPanel({
   const [liveText, setLiveText] = useState("");
   const [copiedDeep, setCopiedDeep] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+  const [plannedCodes, setPlannedCodes] = useState<Set<string>>(() => {
+    try {
+      if (typeof window === "undefined" || !window.localStorage) return new Set();
+      return new Set(readTrendPlans(window.localStorage).plans.filter(p => !p.archivedAt).map(p => p.candidate.security.code));
+    } catch {
+      return new Set();
+    }
+  });
+  const [targetNotice, setTargetNotice] = useState("");
+  const cockpit = useCockpitAdd(msg => {
+    setTargetNotice(msg);
+    onPlanSaved?.(msg);
+  });
   const generation = useRef(0);
   const cacheRevision = useRef({ review: 0, lookback: 0 });
   const report = useRef(onReview);
@@ -58,12 +86,29 @@ export function AiMarketReviewPanel({
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
     const onReload = () => setReloadTick(value => value + 1);
+    const onPlansSync = (event?: Event) => {
+      if (event && "key" in event) {
+        const se = event as StorageEvent;
+        if (se.key !== null && se.key !== TREND_PLAN_STORAGE_KEY) return;
+      }
+      try {
+        if (window.localStorage) {
+          setPlannedCodes(new Set(readTrendPlans(window.localStorage).plans.filter(p => !p.archivedAt).map(p => p.candidate.security.code)));
+        }
+      } catch {
+        // ignore storage restrictions
+      }
+    };
     window.addEventListener("a-stock-radar:master-unlocked", onReload);
     window.addEventListener("a-stock-radar:ai-config-changed", onReload);
+    window.addEventListener("storage", onPlansSync);
+    window.addEventListener("a-stock-radar:trend-plans-updated", onPlansSync);
     return () => {
       if (typeof window.removeEventListener === "function") {
         window.removeEventListener("a-stock-radar:master-unlocked", onReload);
         window.removeEventListener("a-stock-radar:ai-config-changed", onReload);
+        window.removeEventListener("storage", onPlansSync);
+        window.removeEventListener("a-stock-radar:trend-plans-updated", onPlansSync);
       }
     };
   }, []);
@@ -136,6 +181,84 @@ export function AiMarketReviewPanel({
     ].filter(Boolean).join("\n");
     openAgentWithPrompt({ kind: "market", name: "大盘" }, lines, { title: `${review.asOfDate} 复盘深挖`, analysisMode: "roundtable" });
   };
+  const addWatchTargetToCockpit = async (target: { name: string; role?: string | undefined; note?: string | undefined }) => {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    const parsed = parseWatchTarget(target.name);
+    let resolvedCode = parsed.code;
+    let resolvedName = parsed.cleanName;
+    if (!resolvedCode && typeof window.stockApi?.search === "function") {
+      try {
+        const matches = await window.stockApi.search(parsed.cleanName);
+        const stockMatch = (Array.isArray(matches) ? matches : []).find(item => /^\d{6}$/.test(String(item?.code || "")) && (!item.assetType || item.assetType === "stock"));
+        if (stockMatch) {
+          resolvedCode = stockMatch.code;
+          resolvedName = stockMatch.name || parsed.cleanName;
+        }
+      } catch {
+        // search unavailable
+      }
+    }
+    if (!/^\d{6}$/.test(resolvedCode)) {
+      const msg = `未能自动匹配「${parsed.cleanName}」的 6 位代码，请点“个股复盘”搜索确认`;
+      setTargetNotice(msg);
+      onPlanSaved?.(msg);
+      return;
+    }
+    const secid = inferSecid(resolvedCode);
+    const reason = `${target.role ? `[${target.role}] ` : ""}${target.note || "AI盘后复盘核心观察"}`.slice(0, 120);
+    let referencePrice: number | null = null;
+    if (typeof window.stockApi?.getQuoteSnapshot === "function") {
+      try {
+        const snap = await window.stockApi.getQuoteSnapshot({
+          code: resolvedCode,
+          name: resolvedName,
+          secid,
+          assetType: "stock"
+        });
+        const latest = Number(snap?.quote?.latest ?? snap?.quote?.preClose);
+        if (Number.isFinite(latest) && latest > 0) referencePrice = latest;
+      } catch {
+        // fallback to modal when quote snapshot is unavailable
+      }
+    }
+    if (referencePrice === null) {
+      cockpit.open({
+        code: resolvedCode,
+        name: resolvedName,
+        secid,
+        asOf: review?.asOfDate || asOfDate,
+        defaultNote: reason,
+        source: "AI市场复盘"
+      });
+      return;
+    }
+    const res = saveQuickObservationPlan(window.localStorage, {
+      code: resolvedCode,
+      name: resolvedName,
+      secid,
+      referencePrice,
+      asOf: review?.asOfDate || asOfDate,
+      reason,
+      source: "AI市场复盘"
+    });
+    if (!res.ok) {
+      setTargetNotice(res.error);
+      onPlanSaved?.(res.error);
+      return;
+    }
+    if (res.created) {
+      const currentPlans = readTrendPlans(window.localStorage).plans;
+      writeTrendPlans(
+        window.localStorage,
+        currentPlans.map(item => (item.id === res.plan.id ? { ...item, note: reason } : item))
+      );
+    }
+    setPlannedCodes(prev => new Set(prev).add(resolvedCode));
+    const msg = res.created ? `已将 ${resolvedName} 加入今日驾驶舱（带次日竞价锚点）` : `${resolvedName} 已在今日驾驶舱`;
+    setTargetNotice(msg);
+    onPlanSaved?.(msg);
+  };
+
   return <section className="panel ai-market-review" aria-label="AI 市场复盘">
     <header className="ai-stock-review-head">
       <div><Bot size={18} /><span><b>AI 复盘</b><small>{configured ? `CIO 高确定性深度复盘：AI 自主调用板块强度、涨停原因、连板梯队、炸板跌停、热股、龙虎榜、外围联动、政策要闻与历次复盘技能，拒绝骑墙平铺，直接给出明日最高确定性主裁决、唯一主攻口、最确定亏钱坑与深度复盘长文${previousDate ? `；可回看 ${previousDate} 的判断` : "；次日可回看兑现情况"}` : "未配置模型：到「设置 → AI 助手」添加模型配置"}</small></span></div>
@@ -202,13 +325,73 @@ export function AiMarketReviewPanel({
       {!!review.watchTargets?.length && (
         <div className="ai-summary-row">
           <b>核心标的分层观察</b>
+          {targetNotice && <small className="review-target-notice" role="status">{targetNotice}</small>}
           <div className="ai-review-table-wrap">
             <table className="ai-review-table">
-              <thead><tr><th>标的</th><th>生态位角色</th><th>次日竞价与盘中锚点</th></tr></thead>
+              <thead><tr><th>标的</th><th>生态位角色</th><th>次日竞价与盘中锚点</th>{(!readOnly || Boolean(onOpenStockReview)) && <th>快捷流转</th>}</tr></thead>
               <tbody>
-                {review.watchTargets.map((target, index) => (
-                  <tr key={`${target.name}:${index}`}><td><strong>{target.name}</strong></td><td><span className="ai-stage-tag">{target.role || "核心观察"}</span></td><td>{target.note}</td></tr>
-                ))}
+                {review.watchTargets.map((target, index) => {
+                  const parsed = parseWatchTarget(target.name);
+                  const isPlanned = Boolean(parsed.code && plannedCodes.has(parsed.code));
+                  return (
+                    <tr key={`${target.name}:${index}`}>
+                      <td>
+                        {onOpenStockReview ? (
+                          <button
+                            type="button"
+                            className="link-btn review-watch-target-link"
+                            onClick={() => onOpenStockReview({ ...(parsed.code ? { code: parsed.code } : {}), name: parsed.cleanName })}
+                            title={`进入 ${target.name} 个股专业复盘`}
+                          >
+                            <strong>{target.name}</strong>
+                          </button>
+                        ) : (
+                          <strong>{target.name}</strong>
+                        )}
+                      </td>
+                      <td><span className="ai-stage-tag">{target.role || "核心观察"}</span></td>
+                      <td>{target.note}</td>
+                      {(!readOnly || Boolean(onOpenStockReview)) && (
+                        <td>
+                          <div className="review-watch-target-actions">
+                            {onOpenStockReview && (
+                              <button
+                                type="button"
+                                className="table-action"
+                                onClick={() => onOpenStockReview({ ...(parsed.code ? { code: parsed.code } : {}), name: parsed.cleanName })}
+                              >
+                                个股复盘
+                              </button>
+                            )}
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                className={`table-action${isPlanned ? " active" : ""}`}
+                                onClick={() => void addWatchTargetToCockpit(target)}
+                                title="连同次日竞价锚点一键加入今日驾驶舱观察计划"
+                              >
+                                {isPlanned ? "已在驾驶舱" : "+驾驶舱"}
+                              </button>
+                            )}
+                            {!readOnly && canOpenAgent() && (
+                              <button
+                                type="button"
+                                className="table-action"
+                                onClick={() => openAgentWithPrompt(
+                                  parsed.code ? { code: parsed.code, name: parsed.cleanName } : { kind: "market", name: "大盘" },
+                                  `盘后 AI 复盘将「${target.name}」列为「${target.role || "核心观察"}」，次日锚点：${target.note || "观察竞价承接"}。请结合该股筹码成本、分时承接与风险收益比给出明日具体应对与止损边界。`,
+                                  { title: `核心观察 · ${parsed.cleanName}` }
+                                )}
+                              >
+                                问AI
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -276,5 +459,6 @@ export function AiMarketReviewPanel({
       {!!lookback.lessons.length && <div className="ai-summary-row"><b>下次注意</b><ul>{lookback.lessons.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
     </article>}
     {(review || lookback) && <p className="ai-selection-note">AI 只依据本页的公开行情统计判断，可能出错，仅供参考，不构成投资建议；保存复盘档案时会一并记下 AI 结论。</p>}
+    {cockpit.modal}
   </section>;
 }

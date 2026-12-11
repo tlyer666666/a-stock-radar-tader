@@ -439,7 +439,7 @@ export function SectorMemberTable({
   limit: number;
   exchangeBoard: boolean;
   emptyText: string;
-  onOpenStock: (stock: Security) => void;
+  onOpenStock: (stock: Security, queue?: Security[]) => void;
   onLoadMore: () => void;
   resetKey?: string | undefined;
   favoriteCodes?: ReadonlySet<string> | undefined;
@@ -452,6 +452,15 @@ export function SectorMemberTable({
   const [sort, setSort] = useState<ColumnSort<MemberSortKey>>(DEFAULT_MEMBER_SORT);
   const tbodyRef = useRef<HTMLTableSectionElement>(null);
   const sorted = useMemo(() => sortRowsBy(members, (item: SectorMemberItem) => item?.[sort.key], sort.direction), [members, sort]);
+  const memberQueue = useMemo<Security[]>(
+    () => sorted.slice(0, 120).map((m: SectorMemberItem) => ({
+      code: m.code,
+      name: m.name,
+      secid: m.secid || inferSecid(m.code),
+      assetType: "stock"
+    })),
+    [sorted]
+  );
   const visible = sorted.slice(0, limit);
   const virtual = useVirtualWindow({
     itemCount: visible.length,
@@ -501,7 +510,7 @@ export function SectorMemberTable({
             return (
               <tr className={`member-row${showFunds ? "" : " no-funds"}`} key={item.code}>
                 <th scope="row" style={MEMBER_CELL}>
-                  <button type="button" style={ROW_OPEN_BUTTON} onClick={() => onOpenStock(sec)}>
+                  <button type="button" style={ROW_OPEN_BUTTON} onClick={() => onOpenStock(sec, memberQueue)}>
                     <span style={STACKED}><b>{item.name}</b><small>{item.code}</small></span>
                   </button>
                 </th>
@@ -583,7 +592,8 @@ export function SectorGainersTable({
   expandedRowRef,
   onToggle,
   renderDetail,
-  onCountVisible
+  onCountVisible,
+  onOpenStock
 }: {
   rows: SectorViewRow[];
   boardSnapshot?: BoardSnapshotRef | undefined;
@@ -595,6 +605,7 @@ export function SectorGainersTable({
   onToggle: (item: SectorViewRow, expanded: boolean) => void;
   renderDetail: () => ReactNode;
   onCountVisible?: ((item: SectorViewRow) => void | Promise<void>) | undefined;
+  onOpenStock?: ((stock: Security, queue?: Security[]) => void) | undefined;
 }) {
   // 排名固定为当日涨幅名次；点表头只改变显示顺序。
   const [sort, setSort] = useState<ColumnSort<GainerSortKey>>({ key: "change", direction: "desc" });
@@ -666,6 +677,11 @@ export function SectorGainersTable({
           const detailId = `sector-gainers-detail-${item.rank}`;
           const limits = limitUpCount(item);
           const names = limitUpNames(item);
+          const leaderLabel = item.leaderName || item.leaders[0]?.name || "";
+          const firstLeader = item.leaders?.[0];
+          const leaderMatch = (item.leaders || []).find(m => m.name === leaderLabel && /^\d{6}$/.test(m.code))
+            || (firstLeader && /^\d{6}$/.test(firstLeader.code) && (!item.leaderName || firstLeader.name === item.leaderName) ? firstLeader : undefined)
+            || (item.rankLimitUpStocks || []).find(s => s.name === leaderLabel && s.code && /^\d{6}$/.test(s.code));
           return (
             <Fragment key={`${item.code || ""}:${item.name}`}>
               <tr
@@ -675,7 +691,14 @@ export function SectorGainersTable({
                 aria-label={`${item.name}，${expanded ? "收起" : "展开"}个股`}
               >
                 <td style={TABLE_CELL}>
-                  <b>#{item.rank} {item.name}</b>
+                  <button
+                    type="button"
+                    className="sector-name-toggle-btn"
+                    title="点击展开或收起板块成分股"
+                    onClick={() => onToggle(item, expanded)}
+                  >
+                    <b>#{item.rank} {item.name}</b>
+                  </button>
                   <small>{item.displayCode || item.code || (item.boardType === "concept" ? "同花顺概念" : "代码待补")}{item.boardType === "exchange" ? ` · ${item.state}` : ""}</small>
                 </td>
                 <td style={TABLE_CELL}><b className={change == null ? "" : change > 0 ? "red" : change < 0 ? "green" : ""}>{change == null ? "--" : `${change > 0 ? "+" : ""}${fmt(change)}%`}</b></td>
@@ -684,7 +707,24 @@ export function SectorGainersTable({
                 </td>
                 <td style={TABLE_CELL} className={item.netInflow == null ? "" : item.netInflow > 0 ? "red" : item.netInflow < 0 ? "green" : ""}>{formatSectorFlow(item.netInflow)}</td>
                 <td style={TABLE_CELL}>{item.memberCoverage && !item.memberCoverage.complete ? `已取 ${item.memberCoverage.loaded} 只` : (item.memberCount == null ? "--" : `${item.memberCount} 只`)}</td>
-                <td style={TABLE_CELL}>{item.leaderName || item.leaders[0]?.name || "--"}</td>
+                <td style={TABLE_CELL}>
+                  {onOpenStock && leaderLabel && leaderMatch?.code ? (
+                    <button
+                      type="button"
+                      className="sector-leader-open-btn"
+                      title={`直接查看领涨股 ${leaderLabel}（${leaderMatch.code}）分时与K线`}
+                      onClick={() => {
+                        const code = leaderMatch.code!;
+                        const secid = "secid" in leaderMatch && typeof leaderMatch.secid === "string" && leaderMatch.secid ? leaderMatch.secid : inferSecid(code);
+                        onOpenStock({ code, name: leaderLabel, secid, assetType: "stock" });
+                      }}
+                    >
+                      {leaderLabel}
+                    </button>
+                  ) : (
+                    leaderLabel || "--"
+                  )}
+                </td>
                 <td style={TABLE_CELL}>
                   <button
                     ref={expanded ? expandedRowRef : null}
@@ -755,7 +795,7 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
   loading: boolean;
   loadError: string;
   onRefresh: () => Promise<boolean | void> | boolean | void;
-  onOpenStock: (stock: Security) => void;
+  onOpenStock: (stock: Security, queue?: Security[]) => void;
   favoriteCodes?: ReadonlySet<string> | undefined;
   onToggleFavorite?: ((stock: Security) => void) | undefined;
   onAddFavorite?: ((stock: Security) => void) | undefined;
@@ -1384,6 +1424,7 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
             onToggle={toggleSectorRow}
             renderDetail={() => detailPanel}
             onCountVisible={countVisible}
+            onOpenStock={onOpenStock}
           />
           {boardKind === "concept" && conceptRows.length > conceptLimit && <button type="button" className="member-load-more" onClick={() => setConceptLimit(value => value + CONCEPT_PAGE)}>
             显示更多概念（还有 {conceptRows.length - conceptLimit} 个，共 {conceptRows.length} 个）</button>}
@@ -1430,18 +1471,23 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
                 />
               </div>
               <div className="ladder-levels">
-                {(sector.ladder.levels || []).map((level: SectorLadderLevel) => (
-                  <div key={level.height}>
-                    <b>{level.label}</b>
-                    <span>
-                      {level.stocks.map((stock: SectorLadderStock) => (
-                        <button key={stock.code} onClick={() => onOpenStock({ code: stock.code, name: stock.name, secid: stock.secid || inferSecid(stock.code), assetType: "stock" })}>
-                          {stock.name}<small>{stock.firstSealTime || "--"} · 开板{stock.openBoardCount ?? 0}</small>
-                        </button>
-                      ))}
-                    </span>
-                  </div>
-                ))}
+                {(sector.ladder.levels || []).map((level: SectorLadderLevel) => {
+                  const ladderQueue: Security[] = (sector.ladder?.levels || [])
+                    .flatMap(l => l.stocks)
+                    .map(s => ({ code: s.code, name: s.name, secid: s.secid || inferSecid(s.code), assetType: "stock" as const }));
+                  return (
+                    <div key={level.height}>
+                      <b>{level.label}</b>
+                      <span>
+                        {level.stocks.map((stock: SectorLadderStock) => (
+                          <button key={stock.code} onClick={() => onOpenStock({ code: stock.code, name: stock.name, secid: stock.secid || inferSecid(stock.code), assetType: "stock" }, ladderQueue)}>
+                            {stock.name}<small>{stock.firstSealTime || "--"} · 开板{stock.openBoardCount ?? 0}</small>
+                          </button>
+                        ))}
+                      </span>
+                    </div>
+                  );
+                })}
                 {!sector.ladder.levels?.length && <EmptyInline text="当前板块暂无涨停梯队" />}
               </div>
               <div className="ladder-explain">

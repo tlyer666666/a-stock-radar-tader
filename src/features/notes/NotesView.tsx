@@ -13,6 +13,7 @@ import { inferSecid } from "../../domain/securityIdentifiers";
 import { ConfirmDialog, type ConfirmDialogRequest } from "../../components/terminal/ConfirmDialog";
 import { userErrorText } from "../../userErrorText";
 import { startVisibleInterval } from "../../visiblePolling";
+import { STOCK_MONITOR_STORAGE_KEY, STOCK_MONITORS_UPDATED_EVENT, loadMonitors } from "../../useStockMonitors";
 
 export { NoteReminderStack };
 
@@ -59,9 +60,35 @@ export default function NotesView({
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [tick, setTick] = useState(Date.now());
+  const [monitoredCodes, setMonitoredCodes] = useState<Set<string>>(() => {
+    try {
+      const configs = loadMonitors().configs || {};
+      return new Set(Object.entries(configs).filter(([, cfg]) => cfg?.enabled).map(([c]) => c));
+    } catch {
+      return new Set();
+    }
+  });
   const [confirm, setConfirm] = useState<{ request: ConfirmDialogRequest; run: () => void } | null>(null);
   const ask = (request: ConfirmDialogRequest, run: () => void) => setConfirm({ request, run });
   useEffect(() => startVisibleInterval(() => setTick(Date.now()), 30_000, { resumeOnVisible: true }), []);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    const syncMonitors = (event?: Event) => {
+      if (event && "key" in event && (event as StorageEvent).key !== null && (event as StorageEvent).key !== STOCK_MONITOR_STORAGE_KEY) return;
+      try {
+        const configs = loadMonitors().configs || {};
+        setMonitoredCodes(new Set(Object.entries(configs).filter(([, cfg]) => cfg?.enabled).map(([c]) => c)));
+      } catch {
+        /* ignore */
+      }
+    };
+    window.addEventListener("storage", syncMonitors);
+    window.addEventListener(STOCK_MONITORS_UPDATED_EVENT, syncMonitors);
+    return () => {
+      window.removeEventListener("storage", syncMonitors);
+      window.removeEventListener(STOCK_MONITORS_UPDATED_EVENT, syncMonitors);
+    };
+  }, []);
 
   const counts = useMemo(() => {
     const result: Record<Filter, number> = { active: 0, awaiting: 0, scheduled: 0, plain: 0, done: 0, all: store.notes.length };
@@ -93,7 +120,13 @@ export default function NotesView({
       {api.saveError && <p className="notes-warn" role="alert"><CircleAlert size={14} />本地保存失败，刚才的修改可能没存上</p>}
     </header>
 
-    <Composer api={api} now={tick} knownStocks={[...holdings, ...watchlist, ...store.notes.flatMap(note => note.stock ? [note.stock] : [])]} />
+    <Composer
+      api={api}
+      now={tick}
+      holdings={holdings}
+      onAddMonitor={onAddMonitor}
+      knownStocks={[...holdings, ...watchlist, ...store.notes.flatMap(note => note.stock ? [note.stock] : [])]}
+    />
 
     <section className="panel notes-list-panel" aria-label="随心记列表">
       <div className="notes-toolbar">
@@ -114,6 +147,7 @@ export default function NotesView({
           ? <li key={note.id}><NoteEditor note={note} now={tick} knownStocks={[...holdings, ...watchlist]} onCancel={() => setEditing(null)} onSave={patch => { api.update(note.id, patch); setEditing(null); }} /></li>
           : <li key={note.id}><NoteCard note={note} now={tick} api={api} knownStocks={[...holdings, ...watchlist]} onEdit={() => setEditing(note.id)} onOpenStock={onOpenStock}
             onAddMonitor={onAddMonitor} onAddToT={onAddToT} onAddFavorite={onAddFavorite} favoriteCodes={favoriteCodes}
+            monitoredCodes={monitoredCodes}
             plannedCodes={cockpit.plannedCodes} onOpenPlan={cockpit.open}
             onDelete={() => ask({ title: "删除这条记录？", message: note.text.slice(0, 80), confirmLabel: "删除", tone: "danger" }, () => api.remove(note.id))} /></li>)}
       </ul>}
@@ -184,9 +218,11 @@ function SessionOnlyToggle({ checked, auto, onChange }: { checked: boolean; auto
 }
 
 /** 确认当前草稿推导出的提醒，手选时间和重复规则优先。 */
-function Composer({ api, now, knownStocks }: {
+function Composer({ api, now, holdings = [], onAddMonitor, knownStocks }: {
   api: NotesApi;
   now: number;
+  holdings?: readonly Pick<NoteStock, "code" | "name">[];
+  onAddMonitor?: ((stock: Security, condition?: NoteCondition | null) => void) | undefined;
   knownStocks: readonly Pick<NoteStock, "code" | "name">[];
 }) {
   const [text, setText] = useState("");
@@ -198,6 +234,7 @@ function Composer({ api, now, knownStocks }: {
   const [stockChoice, setStockChoice] = useState<string | null>(null);
   const [conditionChoice, setConditionChoice] = useState<number | null>(null);
   const [sessionOverride, setSessionOverride] = useState<{ value: boolean; source: "user" | "ai" } | null>(null);
+  const [alsoSyncMonitor, setAlsoSyncMonitor] = useState(false);
   const [message, setMessage] = useState("");
   const [ai, setAi] = useState<{
     code: string | null; condition: NoteCondition | null; note: string; undo: () => void;
@@ -251,9 +288,12 @@ function Composer({ api, now, knownStocks }: {
       : remindAt;
     const error = api.add({ text, remindAt: firstAt, repeat: firstAt ? repeat : "none", intervalMinutes, stock: linkedStock, condition, sessionOnly });
     if (error) { setMessage(error); return; }
+    if (alsoSyncMonitor && onAddMonitor && linkedStock && condition) {
+      onAddMonitor(securityOf(linkedStock), condition);
+    }
     changeDraft();
     setText(""); setMode("auto"); setCustom(""); setPreset(null); setRepeatOverride(null); setIntervalOverride(null);
-    setStockChoice(null); setConditionChoice(null); setAi(null); setSessionOverride(null);
+    setStockChoice(null); setConditionChoice(null); setAi(null); setSessionOverride(null); setAlsoSyncMonitor(false);
     const savedPlan = firstAt === null ? plan : [
       `${formatRemind(new Date(firstAt).toISOString(), now)}${repeat !== "none" ? `（${repeatLabel(repeat, intervalMinutes)}）` : ""} 提醒${sessionOnly ? "（只在盘中）" : ""}`,
       ...plan.slice(1)
@@ -304,7 +344,40 @@ function Composer({ api, now, knownStocks }: {
   };
   useEffect(() => { if (!message) return; const timer = window.setTimeout(() => setMessage(""), 6000); return () => window.clearTimeout(timer); }, [message]);
 
+  const insertQuickSnippet = (snippet: string) => {
+    changeDraft();
+    if (ai) setAi(null);
+    setText(prev => {
+      const trimmed = prev.trim();
+      if (!trimmed) return snippet;
+      if (trimmed.includes(snippet.trim())) return prev;
+      return `${trimmed} ${snippet}`.trim();
+    });
+    inputRef.current?.focus();
+  };
+
   return <section className="panel notes-composer" aria-label="记一条">
+    <div className="notes-quick-picks" aria-label="随心记快捷点选">
+      {holdings.length > 0 && (
+        <>
+          <span className="notes-quick-picks-label">持仓速关联：</span>
+          {holdings.slice(0, 8).map(h => (
+            <button
+              key={h.code}
+              type="button"
+              className={`notes-quick-pill${code === h.code ? " active" : ""}`}
+              onClick={() => insertQuickSnippet(`${h.name && h.name !== h.code ? `${h.name} ` : ""}${h.code} `)}
+            >
+              {h.name || h.code}
+            </button>
+          ))}
+        </>
+      )}
+      <span className="notes-quick-picks-label">常用模板：</span>
+      <button type="button" className="notes-quick-pill" onClick={() => insertQuickSnippet("下个交易日集合竞价核对承接与量比")}>明日竞价核对</button>
+      <button type="button" className="notes-quick-pill" onClick={() => insertQuickSnippet("今天 14:45 尾盘核对去留与仓位")}>尾盘 14:45 决断</button>
+      <button type="button" className="notes-quick-pill" onClick={() => insertQuickSnippet("今天收盘后复盘交易得失与次日计划")}>盘后复盘总结</button>
+    </div>
     <textarea ref={inputRef} value={text} rows={3} maxLength={2000} aria-label="随心记内容"
       placeholder="例如：每个交易日开盘前半小时看 600519，或 002594 跌破 280 时提醒我（回车保存，Shift+回车换行）"
       onChange={event => {
@@ -348,8 +421,16 @@ function Composer({ api, now, knownStocks }: {
           {conditions.map((item, index) => <option key={describeCondition(item)} value={index}>{describeCondition(item)}</option>)}
           <option value={-2}>不盯盘</option>
         </select>
-      </label> : condition && <span className="notes-stock-chip notes-condition-chip"><Crosshair size={12} />盯盘：{describeCondition(condition)}
-        <button type="button" aria-label="不盯这个价格条件" onClick={() => { changeDraft(); setConditionChoice(-2); }}><X size={12} /></button></span>}
+      </label> : condition && <>
+        <span className="notes-stock-chip notes-condition-chip"><Crosshair size={12} />盯盘：{describeCondition(condition)}
+          <button type="button" aria-label="不盯这个价格条件" onClick={() => { changeDraft(); setConditionChoice(-2); }}><X size={12} /></button></span>
+        {onAddMonitor && linkedStock && (
+          <label className="notes-repeat" title="除随心记一次性价格提醒外，同时写入个股条件盯盘持续巡检">
+            <input type="checkbox" checked={alsoSyncMonitor} onChange={e => setAlsoSyncMonitor(e.target.checked)} />
+            同步到个股盯盘
+          </label>
+        )}
+      </>}
       {!linkedStock && conditions.length > 0 && stockChoice === null && !stockUnclear && <span className="notes-hint">关联股票后才能盯价格</span>}
       {Boolean(timeProblem || past || stockUnclear || conditionUnclear || (mode === "custom" && remindAt === null)) && <span className="notes-warn"><CircleAlert size={13} />
         {timeProblem || (past ? "这个时间已经过了" : stockUnclear ? "识别到多只股票，请选择一只" : conditionUnclear ? "识别到多个价格条件，请选择一项" : "请填写有效的自选提醒时间")}</span>}
@@ -388,6 +469,7 @@ function NoteCard({
   onAddToT,
   onAddFavorite,
   favoriteCodes,
+  monitoredCodes,
   plannedCodes,
   onOpenPlan
 }: {
@@ -402,6 +484,7 @@ function NoteCard({
   onAddToT?: ((stock: Security) => void) | undefined;
   onAddFavorite?: ((stock: Security) => void) | undefined;
   favoriteCodes?: ReadonlySet<string> | undefined;
+  monitoredCodes?: ReadonlySet<string> | undefined;
   plannedCodes?: ReadonlySet<string> | undefined;
   onOpenPlan?: ((target: QuickPlanTarget) => void) | undefined;
 }) {
@@ -434,6 +517,7 @@ function NoteCard({
       ? { code: mentionedCode, name: known?.name || mentionedCode, secid: secidOf(mentionedCode), assetType: /^(?:5\d{5}|15\d{4}|16\d{4}|18[04]\d{3})$/.test(mentionedCode) ? "etf" : /^(?:11[0138]|12[35678])\d{3}$/.test(mentionedCode) ? "convertibleBond" : "stock" }
       : null;
   const isFav = actionStock ? Boolean(favoriteCodes?.has(actionStock.code)) : false;
+  const isMonitored = actionStock ? Boolean(monitoredCodes?.has(actionStock.code)) : false;
   return <article className={`notes-card ${state}`}>
     <p className="notes-text">{note.text}</p>
     <div className="notes-meta">
@@ -444,6 +528,7 @@ function NoteCard({
       {note.repeat === "interval" && note.lastFiredAt && <small>上次提醒 {formatRemind(note.lastFiredAt, now)}</small>}
       {note.condition && note.stock && <span className={`notes-badge ${note.conditionHit ? "awaiting" : state === "done" ? "done" : "scheduled"}`}><Crosshair size={12} />
         {note.conditionHit ? `条件已触发：${note.conditionHit.detail}` : `盯盘：${describeCondition(note.condition)}`}</span>}
+      {isMonitored && <span className="notes-badge synced">实时盯盘中</span>}
       {note.stock && <button type="button" className="notes-stock-link" onClick={() => onOpenStock(securityOf(note.stock!))}>{note.stock.name} {note.stock.code}</button>}
       <small>记于 {formatRemind(note.createdAt, now)}</small>
       <span className="notes-card-actions">

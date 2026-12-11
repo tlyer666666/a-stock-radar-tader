@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Flame, MessagesSquare, Plus, RefreshCw, Thermometer } from "lucide-react";
 import type { HotStockList, MarketBreadthSnapshot } from "../../shared/ipc-contract";
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
@@ -89,7 +89,7 @@ export const MarketBreadthCard = memo(function MarketBreadthCard({ live }: { liv
 /** 同花顺 App「热榜」：1 小时 / 24 小时人气榜，带上榜原因与连板标签。 */
 export const HotStocksCard = memo(function HotStocksCard({ live, onOpenStock, onAddToPlan, holdingCodes }: {
   live: boolean;
-  onOpenStock: (security: Security, originLabel?: string) => void;
+  onOpenStock: (security: Security, originLabel?: string, queue?: Security[]) => void;
   onAddToPlan: (target: QuickPlanTarget) => void;
   holdingCodes: Set<string>;
 }) {
@@ -117,8 +117,12 @@ export const HotStocksCard = memo(function HotStocksCard({ live, onOpenStock, on
     return startVisibleInterval(() => { if (inMarketStreamWindow(Date.now())) void load(period, false); }, 60_000, { resumeOnVisible: true });
   }, [live, period, load]);
 
-  if (typeof window !== "undefined" && typeof window.stockApi?.getHotStocks !== "function") return null;
   const items = (data?.period === period ? data.items : []).slice(0, expanded ? 30 : 10);
+  const hotQueue = useMemo<Security[]>(
+    () => items.map(item => ({ code: item.code, name: item.name, secid: inferSecid(item.code), assetType: inferAssetType(item.code) })),
+    [items]
+  );
+  if (typeof window !== "undefined" && typeof window.stockApi?.getHotStocks !== "function") return null;
   return (
     <section className="panel cockpit-hot" aria-label="同花顺热股榜">
       <header className="cockpit-hot-head">
@@ -151,7 +155,7 @@ export const HotStocksCard = memo(function HotStocksCard({ live, onOpenStock, on
                     type="button"
                     className="link-btn"
                     title={item.detail || item.reason || item.code}
-                    onClick={() => onOpenStock({ code: item.code, name: item.name, secid: inferSecid(item.code), assetType: inferAssetType(item.code) }, "返回今日驾驶舱")}
+                    onClick={() => onOpenStock({ code: item.code, name: item.name, secid: inferSecid(item.code), assetType: inferAssetType(item.code) }, "返回今日驾驶舱", hotQueue)}
                   >
                     <b>{item.name}</b> <small>{item.code}</small>
                   </button>

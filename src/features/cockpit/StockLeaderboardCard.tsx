@@ -118,7 +118,7 @@ function StockLeaderboardCard({
   live: boolean;
   syncNonce?: number;
   holdingCodes: ReadonlySet<string>;
-  onOpenStock: (security: Security, originLabel?: string) => void;
+  onOpenStock: (security: Security, originLabel?: string, queue?: Security[]) => void;
   onAddToPlan: (target: QuickPlanTarget) => void;
   onNavigate: (view: WorkspaceView) => void;
 }) {
@@ -202,12 +202,16 @@ function StockLeaderboardCard({
 
   const allItems = snapshot?.items ?? [];
   const visibleItems = allItems.slice(0, expanded ? EXPANDED_ROWS : COLLAPSED_ROWS);
+  const rankQueue: Security[] = visibleItems
+    .filter(item => /^\d{6}$/.test(item.code))
+    .map(item => ({ code: item.code, name: item.name, secid: inferSecid(item.code), assetType: inferAssetType(item.code) }));
 
   const openStock = (item: HotSectorItem) => {
     if (!/^\d{6}$/.test(item.code)) return;
     onOpenStock(
       { code: item.code, name: item.name, secid: inferSecid(item.code), assetType: inferAssetType(item.code) },
-      "返回今日驾驶舱"
+      "返回今日驾驶舱",
+      rankQueue
     );
   };
 

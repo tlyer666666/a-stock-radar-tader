@@ -1,6 +1,6 @@
 import type { StrategyLeaderboardReport, StrategyLeaderboardStrategyRow } from "../../shared/ipc-contract";
 
-export type LeaderboardSortColumn = "rank" | "winRate" | "edge";
+export type LeaderboardSortColumn = "rank" | "winRate" | "edge" | "edge10" | "edge20";
 export type LeaderboardSort = { column: LeaderboardSortColumn; direction: "asc" | "desc" };
 
 const num = (value: unknown) => (
@@ -30,7 +30,13 @@ export function sortLeaderboardRows(rows: StrategyLeaderboardStrategyRow[], sort
     });
   }
   const value = (row: StrategyLeaderboardStrategyRow) =>
-    sort.column === "winRate" ? rowWinRate(row, horizon) : rowEdge(row, horizon);
+    sort.column === "winRate"
+      ? rowWinRate(row, horizon)
+      : sort.column === "edge10"
+        ? rowEdge(row, "10")
+        : sort.column === "edge20"
+          ? rowEdge(row, "20")
+          : rowEdge(row, horizon);
   return [...rows].sort((left, right) => {
     const a = value(left), b = value(right);
     if (a === null && b === null) return (left.rank ?? 0) - (right.rank ?? 0);

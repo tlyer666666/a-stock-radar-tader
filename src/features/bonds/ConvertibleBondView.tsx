@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Coins, Copy, RefreshCw, Search, X } from "lucide-react";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
 import StockRowActions from "../../components/StockRowActions";
+import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
 import { useVirtualWindow } from "../../components/useVirtualWindow";
 import { PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import { whenVisible } from "../../visiblePolling";
@@ -20,6 +21,19 @@ const sortOptions: { id: BondSort; label: string }[] = [
 const priceOptions: { id: BondPriceFilter; label: string }[] = [
   { id: "all", label: "全部价格" }, { id: "low", label: "低于 110 元" }, { id: "mid", label: "110–130 元" }, { id: "high", label: "高于 130 元" }
 ];
+
+export type BondQuickSlice = "all" | "active-t0" | "low-defense" | "expiring";
+
+/** 可转债盘中常用策略切片：全部 / 日内活跃 T+0 / 低价防守(<110元且剩≥1年) / 临期警示(<1年)。 */
+export function matchesBondQuickSlice(bond: ConvertibleBond, slice: BondQuickSlice): boolean {
+  if (slice === "all") return true;
+  if (slice === "active-t0") return (bond.turnover ?? 0) >= 15 || (bond.amount ?? 0) >= 3e8;
+  if (slice === "low-defense") {
+    return (bond.latest ?? 0) > 0 && (bond.latest ?? 0) < 110 && (bond.remainingYears === null || bond.remainingYears >= 1);
+  }
+  if (slice === "expiring") return bond.remainingYears !== null && bond.remainingYears < 1;
+  return true;
+}
 
 const fixed = (value: number | null | undefined, digits = 3) => value === null || value === undefined || !Number.isFinite(value) ? "--" : value.toFixed(digits);
 const signed = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) ? "--" : `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
@@ -43,6 +57,7 @@ export function ConvertibleBondTable({
   bonds,
   onOpenBond,
   onOpenStock,
+  bondQueue,
   sort,
   onSort,
   resetKey,
@@ -54,8 +69,9 @@ export function ConvertibleBondTable({
   onAddPlan
 }: {
   bonds: ConvertibleBond[];
-  onOpenBond: (security: Security) => void;
-  onOpenStock: (security: Security) => void;
+  onOpenBond: (security: Security, queue?: Security[]) => void;
+  onOpenStock: (security: Security, queue?: Security[]) => void;
+  bondQueue?: Security[] | undefined;
   sort?: BondSort;
   onSort?: (column: BondSortColumn) => void;
   resetKey?: string | undefined;
@@ -107,7 +123,7 @@ export function ConvertibleBondTable({
             const bSec = bondSecurity(bond);
             const isFav = Boolean(favoriteCodes?.has(bond.code));
             return <tr key={bond.code}>
-              <th scope="row"><button type="button" className="bond-identity" onClick={() => onOpenBond(bSec)} aria-label={`查看 ${bond.name} ${bond.code}`}><b>{bond.name}</b>{bond.tradeStatus === "suspended" && <em className="bond-status-tag">停牌</em>}<code>{bond.code}</code><ChevronRight size={12} /></button></th>
+              <th scope="row"><button type="button" className="bond-identity" onClick={() => onOpenBond(bSec, bondQueue)} aria-label={`查看 ${bond.name} ${bond.code}`}><b>{bond.name}</b>{bond.tradeStatus === "suspended" && <em className="bond-status-tag">停牌</em>}<code>{bond.code}</code><ChevronRight size={12} /></button></th>
               <td>{fixed(bond.latest)}</td>
               <td className={tone(bond.changePct)}>{signed(bond.changePct)}</td>
               <td>{amountText(bond.amount)}</td>
@@ -123,6 +139,12 @@ export function ConvertibleBondTable({
                     onToggleFavorite={handleFav}
                     onOpenMonitor={onOpenMonitor}
                     onAddPlan={onAddPlan ? () => onAddPlan(bond) : undefined}
+                    onAskAi={canOpenAgent() ? () => openAgentWithPrompt(
+                      bSec,
+                      `${bond.name}（${bond.code}${bond.stockName ? `，正股 ${bond.stockName} ${bond.stockCode}` : ""}）现价 ${fixed(bond.latest)} 元（涨跌幅 ${signed(bond.changePct)}，换手率 ${bond.turnover === null ? "--" : `${bond.turnover.toFixed(2)}%`}，成交额 ${amountText(bond.amount)}，剩余年限 ${bond.remainingYears === null ? "--" : `${bond.remainingYears.toFixed(2)} 年`}）。请结合正股趋势联动、债底保护/强赎与到期风险、日内 T+0 波动率，评估当前转债的性价比与盘中交易要点。`,
+                      { title: `转债诊断 · ${bond.name}` }
+                    ) : undefined}
+                    askAiTitle={`让 AI 结合正股联动与剩余年限诊断 ${bond.name}`}
                     compact
                   />
                 </td>
@@ -147,7 +169,7 @@ export default function ConvertibleBondView({
   onShowToast,
   live = true
 }: {
-  onOpenSecurity: (security: Security) => void;
+  onOpenSecurity: (security: Security, queue?: Security[]) => void;
   favoriteCodes?: ReadonlySet<string> | undefined;
   onToggleFavorite?: ((security: Security) => void) | undefined;
   onAddFavorite?: ((security: Security) => void) | undefined;
@@ -164,6 +186,7 @@ export default function ConvertibleBondView({
   const [sort, setSort] = useState<BondSort>("change-desc");
   const [market, setMarket] = useState<BondMarketFilter>("all");
   const [price, setPrice] = useState<BondPriceFilter>("all");
+  const [slice, setSlice] = useState<BondQuickSlice>("all");
   const [limit, setLimit] = useState(PAGE);
   const [copied, setCopied] = useState(false);
   const [localFavCodes, setLocalFavCodes] = useState<Set<string>>(() => new Set());
@@ -261,7 +284,20 @@ export default function ConvertibleBondView({
     return () => window.clearInterval(timer);
   }, [load, pending, live]);
 
-  const rows = useMemo(() => selectBonds(snapshot?.members || [], { query, market, price, sort }), [snapshot, query, market, price, sort]);
+  const baseRows = useMemo(() => selectBonds(snapshot?.members || [], { query, market, price, sort }), [snapshot, query, market, price, sort]);
+  const sliceCounts = useMemo(() => {
+    let activeT0 = 0;
+    let lowDefense = 0;
+    let expiring = 0;
+    for (const bond of baseRows) {
+      if (matchesBondQuickSlice(bond, "active-t0")) activeT0 += 1;
+      if (matchesBondQuickSlice(bond, "low-defense")) lowDefense += 1;
+      if (matchesBondQuickSlice(bond, "expiring")) expiring += 1;
+    }
+    return { activeT0, lowDefense, expiring };
+  }, [baseRows]);
+  const rows = useMemo(() => (slice === "all" ? baseRows : baseRows.filter(bond => matchesBondQuickSlice(bond, slice))), [baseRows, slice]);
+  const bondQueue = useMemo<Security[]>(() => rows.slice(0, 120).map(bondSecurity), [rows]);
   const coverage = snapshot?.quoteCoverage;
   // 一只行情都还没取到时，涨跌家数和成交额是「未知」而不是 0。
   const quoted = !coverage || coverage.loaded > 0;
@@ -285,6 +321,23 @@ export default function ConvertibleBondView({
       <div className="bond-toolbar">
         <label className="bond-search"><Search size={15} /><input aria-label="搜索可转债" placeholder="转债或正股 名称 / 代码" value={query} onChange={(event) => { setQuery(event.target.value); setLimit(PAGE); }} />{query && <button type="button" aria-label="清空可转债搜索" onClick={() => { setQuery(""); setLimit(PAGE); }}><X size={13} /></button>}</label>
         <div className="bond-segments" role="group" aria-label="交易所">{(["all", "sh", "sz"] as const).map((id) => <button type="button" key={id} aria-pressed={market === id} onClick={() => { setMarket(id); setLimit(PAGE); }}>{id === "all" ? "全部" : id === "sh" ? "沪市" : "深市"}</button>)}</div>
+        <div className="bond-segments" role="group" aria-label="转债交易策略切片">
+          {([
+            ["all", "全部策略", baseRows.length],
+            ["active-t0", "活跃 T+0", sliceCounts.activeT0],
+            ["low-defense", "低价防守", sliceCounts.lowDefense],
+            ["expiring", "临期(<1年)", sliceCounts.expiring]
+          ] as const).map(([id, label, count]) => (
+            <button
+              type="button"
+              key={id}
+              aria-pressed={slice === id}
+              onClick={() => { setSlice(id); setLimit(PAGE); }}
+            >
+              {label}{snapshot && id !== "all" ? ` ${count}` : ""}
+            </button>
+          ))}
+        </div>
         <select aria-label="价格区间" value={price} onChange={(event) => { setPrice(event.target.value as BondPriceFilter); setLimit(PAGE); }}>{priceOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select>
         <select aria-label="可转债排序" value={sort} onChange={(event) => { setSort(event.target.value as BondSort); setLimit(PAGE); }}>{sortOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select>
         {rows.length > 0 && (
@@ -319,9 +372,10 @@ export default function ConvertibleBondView({
         bonds={rows.slice(0, limit)}
         onOpenBond={onOpenSecurity}
         onOpenStock={onOpenSecurity}
+        bondQueue={bondQueue}
         sort={sort}
         onSort={(column) => { setSort((current) => toggleBondSort(current, column)); setLimit(PAGE); }}
-        resetKey={`${query}|${market}|${price}|${sort}`}
+        resetKey={`${query}|${market}|${price}|${slice}|${sort}`}
         favoriteCodes={effectiveFavCodes}
         plannedCodes={plannedCodes}
         onToggleFavorite={canToggleFav ? handleToggleFav : undefined}

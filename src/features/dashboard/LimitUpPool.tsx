@@ -111,6 +111,21 @@ export function filterLimitPoolSlice(items: LimitUpStock[], slice: LimitPoolSlic
   });
 }
 
+/** 聚合当前涨停列表里的风口行业（默认 ≥2 只涨停才算成团风口，按涨停家数降序最多 8 个）。 */
+export function summarizeHotLimitIndustries(items: LimitUpStock[], minCount = 2, maxItems = 8): Array<{ industry: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const industry = String(item.industry || '').trim();
+    if (!industry || industry === '未分类' || industry === '--') continue;
+    counts.set(industry, (counts.get(industry) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .filter(([, count]) => count >= minCount)
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0], 'zh-CN'))
+    .slice(0, maxItems)
+    .map(([industry, count]) => ({ industry, count }));
+}
+
 export default memo(function LimitUpPool({
   items: snapshotItems,
   meta,
@@ -126,7 +141,7 @@ export default memo(function LimitUpPool({
   items: LimitUpStock[];
   meta?: { dataDate?: string } | null;
   live?: boolean | undefined;
-  onOpen: (stock: LimitUpStock) => void;
+  onOpen: (stock: LimitUpStock, queue?: Security[]) => void;
   onAdd: (stock: LimitUpStock) => void;
   /** 已在自选里的股票显示「已自选」，不会再点一次就取消。 */
   isFavorite?: ((code: string) => boolean) | undefined;
@@ -205,8 +220,15 @@ export default memo(function LimitUpPool({
     return { multi, first, elastic, diverged };
   }, [items]);
   const slicedItems = useMemo(() => filterLimitPoolSlice(items, slice), [items, slice]);
+  const hotIndustries = useMemo(() => summarizeHotLimitIndustries(slicedItems), [slicedItems]);
   const insights = useMemo(() => new Map(items.map(item => [item.code, cachedLimitAnalysis(item)])), [items]);
   const { filtered, visible } = useMemo(() => selectLimitUpRows(slicedItems, { query, sort, insights }), [slicedItems, query, sort, insights]);
+  const visibleQueue = useMemo<Security[]>(() => visible.map(row => ({
+    code: row.code,
+    name: row.name,
+    secid: row.secid || inferSecid(row.code),
+    assetType: 'stock'
+  })), [visible]);
   const columns = useMemo(() => LIMIT_COLUMNS.filter(column => preferences.visible.includes(column.key)), [preferences.visible]);
   const windowRows = limitPoolWindow(visible.length, viewport.top, viewport.height, viewport.rowHeight);
   const selected = visible.find(item => item.code === selectedCode) || visible[0];
@@ -252,7 +274,7 @@ export default memo(function LimitUpPool({
     const insight = insights.get(item.code)!;
     const value = nullableNumber(item[key]);
     switch (key) {
-      case 'code': case 'name': return <button className="limit-stock-link" onClick={() => onOpen(item)}>{String(item[key] || '--')}</button>;
+      case 'code': case 'name': return <button className="limit-stock-link" onClick={() => onOpen(item, visibleQueue)}>{String(item[key] || '--')}</button>;
       case 'latest': return fmt(value);
       case 'changePct': return <em className={value === null || value === 0 ? '' : value > 0 ? 'up' : 'down'}>{percent(value, true)}</em>;
       case 'turnover': return percent(value);
@@ -323,6 +345,33 @@ export default memo(function LimitUpPool({
       </div></details>
       {storageError && <small role="status">列设置未能保存，当前会话仍可使用。</small>}
     </div>
+    {hotIndustries.length > 0 && (
+      <div className="limit-pool-hot-sectors" role="group" aria-label="涨停风口板块快捷筛选">
+        <span className="limit-hot-sectors-label">涨停风口</span>
+        {hotIndustries.map(({ industry, count }) => {
+          const active = query.trim() === industry;
+          return (
+            <button
+              key={industry}
+              type="button"
+              aria-pressed={active}
+              className={active ? 'active' : ''}
+              title={active ? `点击取消「${industry}」筛选` : `筛选「${industry}」涨停股（${count}只）`}
+              onClick={() => {
+                setQuery(active ? '' : industry);
+                if (scroll.current) {
+                  scroll.current.scrollTop = 0;
+                  measureViewport();
+                }
+              }}
+            >
+              {industry}
+              <small>{count}</small>
+            </button>
+          );
+        })}
+      </div>
+    )}
     <div className="limit-grid-scroll" ref={scroll} onScroll={handleScroll}>
       <div className="limit-analysis-table compact-limit-grid" ref={grid} tabIndex={0} role="grid" aria-label="涨停池表格：方向键选择，回车打开个股复盘" aria-rowcount={filtered.length + 1} aria-colcount={columns.length + 1} aria-activedescendant={selected && mountedSelection ? `${rowPrefix}-${selected.code}` : undefined} style={{ minWidth }} onKeyDown={event => {
         if (event.target !== event.currentTarget || !visible.length) return;
@@ -335,7 +384,7 @@ export default memo(function LimitUpPool({
           if (event.shiftKey && canOpenAgent()) {
             openAgentWithPrompt({ code: target.code, name: target.name }, buildLimitUpAiPrompt(target, meta?.dataDate), { title: `涨停诊断 · ${target.name}` });
           } else {
-            onOpen(target);
+            onOpen(target, visibleQueue);
           }
         }
       }}>
@@ -357,10 +406,10 @@ export default memo(function LimitUpPool({
           const handleFav = onToggleFavorite ?? (onAddFavorite ? (s: Security) => {
             if (!isFavorite?.(s.code)) onAddFavorite(s);
           } : undefined);
-          return <div key={item.code} id={`${rowPrefix}-${item.code}`} role="row" aria-rowindex={windowRows.start + index + 2} aria-selected={selected?.code === item.code} className="limit-analysis-row" style={{ gridTemplateColumns: template }} onClick={event => { setSelectedCode(item.code); if (!(event.target as HTMLElement).closest('button')) grid.current?.focus({ preventScroll: true }); }} onDoubleClick={event => { if (!(event.target as HTMLElement).closest('button')) onOpen(item); }}>
+          return <div key={item.code} id={`${rowPrefix}-${item.code}`} role="row" aria-rowindex={windowRows.start + index + 2} aria-selected={selected?.code === item.code} className="limit-analysis-row" style={{ gridTemplateColumns: template }} onClick={event => { setSelectedCode(item.code); if (!(event.target as HTMLElement).closest('button')) grid.current?.focus({ preventScroll: true }); }} onDoubleClick={event => { if (!(event.target as HTMLElement).closest('button')) onOpen(item, visibleQueue); }}>
             {columns.map(column => <div role="gridcell" key={column.key} className={('numeric' in column) ? 'num' : undefined} title={TITLE_LIMIT_COLUMNS.has(column.key) ? cellTitle(item, column.key) : undefined}>{cell(item, column.key)}</div>)}
             <div role="gridcell" className="limit-row-actions">
-              <button className="table-action" aria-label={`分析${item.name}`} onClick={() => onOpen(item)}><Activity size={12} />分析</button>
+              <button className="table-action" aria-label={`分析${item.name}`} onClick={() => onOpen(item, visibleQueue)}><Activity size={12} />分析</button>
               {!handleFav && (fav ? <button className="table-action" disabled aria-label={`${item.name}已在自选`} title="已在自选监控"><BookmarkCheck size={12} />已自选</button>
                 : <button className="table-action" aria-label={`加入自选 ${item.name}`} title="加入自选监控" onClick={() => onAdd(item)}><Bookmark size={12} />+自选</button>)}
               <StockRowActions

@@ -65,7 +65,7 @@ import type { StockMonitorConfig } from "./stockMonitorRules";
 import { useReportHsgtOverlay } from "./features/hsgt/overlayContext";
 import { applySavedVisualPreferences, applyUiScale, normalizeSettingsCategory, normalizeUiScale, stepUiScale, UI_SCALE_STORAGE_KEY } from "./domain/visualPreferences";
 import { initialSettings, normalizeSettings } from "./domain/settings";
-import { saveSafeLocalJson } from "./safeStorage";
+import { loadSafeLocalJson, saveSafeLocalJson } from "./safeStorage";
 import { COCKPIT_TOAST_EVENT, type AppToastAction } from "./features/cockpit/cockpitAdd";
 import { expireStaleTrendPlans } from "./trendWorkspace";
 import { formatShanghaiTime } from "./dateUtils";
@@ -125,6 +125,10 @@ export { computeExecutionProjection };
 const DEFAULT_VIEW_STORAGE_KEY = "a-stock-radar:default-view";
 const PRIVACY_MASK_STORAGE_KEY = "a-stock-radar:privacy-mask:v1";
 const SIDEBAR_CORE_ONLY_KEY = "a-stock-radar:sidebar-core-only:v1";
+const RECENT_STOCKS_STORAGE_KEY = "a-stock-radar:recent-stocks:v1";
+const COMPARE_SELECTION_STORAGE_KEY = "a-stock-radar:compare-selection";
+const PENDING_BACKTEST_INTENT_KEY = "a-stock-radar:pending-backtest-intent";
+export const WORKSPACE_NAVIGATE_EVENT = "a-stock-radar:navigate-workspace";
 
 function App() {
   const [defaultCockpit, setDefaultCockpit] = useState<boolean>(() => {
@@ -162,6 +166,14 @@ function App() {
   const sidebarCoreOnlyRef = useRef(sidebarCoreOnly);
   sidebarCoreOnlyRef.current = sidebarCoreOnly;
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [searchActiveIdx, setSearchActiveIdx] = useState(-1);
+  const [recentStocks, setRecentStocks] = useState<Security[]>(() =>
+    uniqueSecurities(loadSafeLocalJson<unknown>(RECENT_STOCKS_STORAGE_KEY, [], isUsableSecurityCollection)).slice(0, 8)
+  );
+  const [compareSelection, setCompareSelection] = useState<Security[]>(() =>
+    uniqueSecurities(loadSafeLocalJson<unknown>(COMPARE_SELECTION_STORAGE_KEY, [], isUsableSecurityCollection)).slice(0, 6)
+  );
   const [masterLocked, setMasterLocked] = useState(false);
   const [quickMonitorTarget, setQuickMonitorTarget] = useState<Security | null>(null);
   const [settingsCategory, setSettingsCategory] = useState("sources");
@@ -869,8 +881,151 @@ function App() {
     : `主线 ${requestedProviderLabel} · 涨停池 ${limitUps.length} 只`;
 
   // 组合回测与侧边导航视图的回调保持引用稳定，配合 memo 避免轮询时整页重渲染。
-  const navigationRef = useRef({ openAnalysis, returnFromAnalysis, navigateTo, openBacktest });
-  navigationRef.current = { openAnalysis, returnFromAnalysis, navigateTo, openBacktest };
+  const navigationRef = useRef({
+    openAnalysis,
+    returnFromAnalysis,
+    navigateTo,
+    openBacktest,
+    openLeaderboard,
+    setBacktestCenterMode,
+    holdings,
+    favoriteItems
+  });
+  navigationRef.current = {
+    openAnalysis,
+    returnFromAnalysis,
+    navigateTo,
+    openBacktest,
+    openLeaderboard,
+    setBacktestCenterMode,
+    holdings,
+    favoriteItems
+  };
+
+  useEffect(() => {
+    const code = String(payload?.security?.code || "").trim();
+    if (!/^\d{6}$/.test(code)) return;
+    const resolvedName = String(payload?.quote?.name || payload?.security?.name || code).trim() || code;
+    const entry: Security = {
+      code,
+      name: resolvedName,
+      secid: payload?.security?.secid || inferSecid(code),
+      ...(payload?.security?.assetType ? { assetType: payload.security.assetType } : { assetType: inferAssetType(code) }),
+      ...(payload?.security?.marketName ? { marketName: payload.security.marketName } : {})
+    };
+    setRecentStocks(prev => {
+      if (prev[0]?.code === entry.code && prev[0]?.name === entry.name) return prev;
+      const next = [entry, ...prev.filter(item => item.code !== entry.code)].slice(0, 8);
+      try {
+        saveSafeLocalJson(RECENT_STOCKS_STORAGE_KEY, next, isUsableSecurityCollection);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, [payload?.security?.code, payload?.security?.name, payload?.security?.secid, payload?.security?.assetType, payload?.security?.marketName, payload?.quote?.name]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    const onCompareSync = (event: Event) => {
+      const detail = (event as CustomEvent<Security[]>).detail;
+      if (Array.isArray(detail)) {
+        setCompareSelection(uniqueSecurities(detail).slice(0, 6));
+      }
+    };
+    const onWorkspaceNavigate = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        view?: string;
+        backtestMode?: "single" | "portfolio" | "leaderboard";
+        strategyIds?: string[];
+        strategyName?: string;
+        securities?: Security[];
+        universeSource?: "strategy_current_matches" | "manual";
+      }>).detail;
+      if (!detail || typeof detail !== "object") return;
+      const isBacktestNav = detail.view === "backtest" || (!detail.view && Boolean(detail.backtestMode));
+      const ids = Array.isArray(detail.strategyIds) ? detail.strategyIds.map(String).filter(Boolean) : [];
+      let mergedSecurities: Security[] | undefined = Array.isArray(detail.securities) && detail.securities.length
+        ? detail.securities
+        : undefined;
+      let mergedUniverseSource = detail.universeSource;
+      if (isBacktestNav && (detail.backtestMode || ids.length > 0)) {
+        try {
+          const existingRaw = window.sessionStorage?.getItem(PENDING_BACKTEST_INTENT_KEY);
+          const existing = existingRaw ? (JSON.parse(existingRaw) as Record<string, unknown>) : null;
+          if (!mergedSecurities && Array.isArray(existing?.securities) && existing.securities.length) {
+            mergedSecurities = existing.securities as Security[];
+          }
+          if (!mergedUniverseSource && (existing?.universeSource === "strategy_current_matches" || existing?.universeSource === "manual")) {
+            mergedUniverseSource = existing.universeSource;
+          }
+          window.sessionStorage?.setItem(
+            PENDING_BACKTEST_INTENT_KEY,
+            JSON.stringify({ ...(existing && typeof existing === "object" ? existing : {}), ...detail })
+          );
+        } catch {
+          // ignore sessionStorage restrictions
+        }
+      }
+      if (isBacktestNav) {
+        if (detail.backtestMode === "leaderboard") {
+          navigationRef.current.openLeaderboard();
+          return;
+        }
+        if (ids.length > 0) {
+          const mode = detail.backtestMode === "portfolio" ? "portfolio" : "single";
+          const basket = mergedSecurities && mergedSecurities.length
+            ? mergedSecurities
+            : mode === "portfolio"
+              ? (navigationRef.current.holdings.length ? navigationRef.current.holdings : navigationRef.current.favoriteItems.slice(0, 6))
+              : undefined;
+          navigationRef.current.openBacktest(null, {
+            source: mode === "portfolio" ? "optimized_portfolio" : "single_strategy",
+            strategyEngine: "verified-signal-v2",
+            strategyId: ids[0]!,
+            strategyName: String(detail.strategyName || ids.join(" + ")),
+            strategyIds: ids,
+            minimumVotes: Math.max(1, Math.min(2, ids.length)),
+            ...(mergedUniverseSource ? { universeSource: mergedUniverseSource } : {}),
+            ...(basket && basket.length ? { securities: basket } : {})
+          });
+          navigationRef.current.setBacktestCenterMode(mode);
+          return;
+        }
+        navigationRef.current.openBacktest();
+        if (detail.backtestMode) navigationRef.current.setBacktestCenterMode(detail.backtestMode);
+        return;
+      }
+      if (detail.view && (WORKSPACE_VIEWS as readonly string[]).includes(String(detail.view))) {
+        navigationRef.current.navigateTo(detail.view as View);
+      }
+    };
+    window.addEventListener("a-stock-radar:compare-selection-updated", onCompareSync);
+    window.addEventListener(WORKSPACE_NAVIGATE_EVENT, onWorkspaceNavigate);
+    return () => {
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener("a-stock-radar:compare-selection-updated", onCompareSync);
+        window.removeEventListener(WORKSPACE_NAVIGATE_EVENT, onWorkspaceNavigate);
+      }
+    };
+  }, []);
+
+  const holdingCodeSet = useMemo(() => new Set(holdings.map(h => h.code)), [holdings]);
+  const compareCodes = useMemo(() => new Set(compareSelection.map(s => s.code)), [compareSelection]);
+  const quickPicks = useMemo(() => {
+    const out: Array<{ security: Security; badge: string }> = [];
+    const seen = new Set<string>();
+    const push = (sec: Security, badge: string) => {
+      if (!sec?.code || !/^\d{6}$/.test(sec.code) || seen.has(sec.code)) return;
+      seen.add(sec.code);
+      out.push({ security: sec, badge });
+    };
+    recentStocks.forEach(sec => push(sec, holdingCodeSet.has(sec.code) ? "最近·持仓" : favoriteCodes.has(sec.code) ? "最近·自选" : "最近"));
+    holdings.forEach(h => push(h, "持仓"));
+    favoriteItems.forEach(f => push(f, "自选"));
+    return out.slice(0, 7);
+  }, [recentStocks, holdings, favoriteItems, holdingCodeSet, favoriteCodes]);
+
   const portfolioBack = useCallback(() => navigationRef.current.returnFromAnalysis(), []);
   const portfolioOpenSingle = useCallback(() => setBacktestCenterMode("single"), []);
   const portfolioOpenSecurity = useCallback((security: Security) =>
@@ -882,13 +1037,55 @@ function App() {
   const handleBatchCompare = useCallback((securities: Security[]) => {
     const next = uniqueSecurities(securities).slice(0, 6);
     if (!next.length) return;
-    saveSafeLocalJson("a-stock-radar:compare-selection", next, isUsableSecurityCollection);
+    setCompareSelection(next);
+    saveSafeLocalJson(COMPARE_SELECTION_STORAGE_KEY, next, isUsableSecurityCollection);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("a-stock-radar:compare-selection-updated", { detail: next }));
     }
     navigateTo("compare");
     showToast(`已将 ${next.length} 只股票送入多股对比`);
   }, [showToast]);
+
+  const handleAddToCompare = useCallback((security: Security, openNow = false) => {
+    if (!security?.code || !/^\d{6}$/.test(security.code)) return;
+    const current = uniqueSecurities(loadSafeLocalJson<unknown>(COMPARE_SELECTION_STORAGE_KEY, compareSelection, isUsableSecurityCollection)).slice(0, 6);
+    const exists = current.some(item => item.code === security.code);
+    if (exists && openNow) {
+      navigateTo("compare");
+      return;
+    }
+    if (exists) {
+      const removed = current.filter(item => item.code !== security.code);
+      setCompareSelection(removed);
+      saveSafeLocalJson(COMPARE_SELECTION_STORAGE_KEY, removed, isUsableSecurityCollection);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("a-stock-radar:compare-selection-updated", { detail: removed }));
+      }
+      showToast(`已将 ${security.name || security.code} 移出多股对比`);
+      return;
+    }
+    const next = uniqueSecurities([security, ...current]).slice(0, 6);
+    setCompareSelection(next);
+    saveSafeLocalJson(COMPARE_SELECTION_STORAGE_KEY, next, isUsableSecurityCollection);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("a-stock-radar:compare-selection-updated", { detail: next }));
+    }
+    if (openNow) {
+      navigateTo("compare");
+    } else {
+      showToast(`已将 ${security.name || security.code} 加入多股对比（共 ${next.length}/6 只）`, { label: "去看对比", view: "compare" });
+    }
+  }, [compareSelection, showToast]);
+
+  const resumeLastAnalysis = useCallback((security: Security) => {
+    if (payload?.security?.code === security.code) {
+      setAnalysisOrigin(originForView(view));
+      setDashboardMode("analysis");
+      setView("dashboard");
+      return;
+    }
+    openAnalysis(security, originForView(view));
+  }, [payload?.security?.code, view]);
 
   const handleSaveMonitor = useCallback(async (config: StockMonitorConfig, security: Security) => {
     const ok = stockMonitors.save(security.code, config);
@@ -961,7 +1158,15 @@ function App() {
           tItemsCount: tAssistant.store.items.length,
           onNavigateView: navigateTo,
           hasMonitorAlerts: copilotAlerts.length > 0,
-          onClearMonitorAlerts: clearAllCopilotAlerts
+          onClearMonitorAlerts: clearAllCopilotAlerts,
+          searchFocused,
+          onSearchFocusChange: setSearchFocused,
+          activeSuggestionIndex: searchActiveIdx,
+          onActiveSuggestionIndexChange: setSearchActiveIdx,
+          quickPicks,
+          holdingCodes: holdingCodeSet,
+          favoriteCodes,
+          onResumeAnalysis: resumeLastAnalysis
         })}
 
         {isOffline && (
@@ -1031,6 +1236,8 @@ function App() {
           onOpenMonitor: setQuickMonitorTarget,
           onSaveMonitor: handleSaveMonitor,
           onBatchCompare: handleBatchCompare,
+          onAddToCompare: handleAddToCompare,
+          compareCodes,
           handleQuickHoldingTrade,
           showToast,
           notes,
@@ -1209,6 +1416,14 @@ function App() {
               { id: "settings", label: "数据源与 AI 设置", group: "系统配置", keywords: "ai token settings" }
             ]}
             commands={[
+              ...(payload?.security && !(view === "dashboard" && dashboardMode === "analysis")
+                ? [{
+                    id: "resume-analysis",
+                    label: `回到刚才查看的个股：${payload.quote?.name || payload.security.name || payload.security.code} (${payload.security.code})`,
+                    group: "快捷导航",
+                    keywords: `resume back 回到个股 ${payload.security.code} ${payload.quote?.name || payload.security.name || ""}`
+                  }]
+                : []),
               { id: "toggle-privacy", label: privacyMask ? "恢复显示持仓金额" : "开启隐私脱敏模式（隐藏金额）", group: "快捷控制", keywords: "privacy mask yinsi" },
               { id: "toggle-live", label: live ? "暂停实时行情轮询" : "开启实时行情轮询", group: "快捷控制", keywords: "live refresh" },
               { id: "toggle-sidebar", label: sidebarCoreOnly ? "侧边栏显示全部模块" : "侧边栏精简为核心高频模块", group: "快捷控制", keywords: "sidebar nav core" }
@@ -1216,11 +1431,13 @@ function App() {
             holdings={holdings}
             favorites={favoriteItems}
             watchlist={observationItems}
+            recentStocks={recentStocks}
             privacyMask={privacyMask}
             onNavigateView={id => (id === "backtest" ? openBacktest() : navigateTo(id as View))}
             onOpenStock={sec => openAnalysis(sec, originForView(view))}
             onRunCommand={cmdId => {
-              if (cmdId === "toggle-privacy") togglePrivacyMask();
+              if (cmdId === "resume-analysis" && payload?.security) resumeLastAnalysis(payload.security);
+              else if (cmdId === "toggle-privacy") togglePrivacyMask();
               else if (cmdId === "toggle-live") setLive(v => !v);
               else if (cmdId === "toggle-sidebar") toggleSidebarCoreOnly();
             }}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Check, LoaderCircle, Pencil, Plus, Scale, ShieldCheck, Trash2, Wifi, X } from "lucide-react";
+import { Bot, Check, Copy, LoaderCircle, Pencil, Plus, Scale, ShieldCheck, Trash2, Wifi, X } from "lucide-react";
 import { PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import { userErrorText } from "../../userErrorText";
 
@@ -81,6 +81,18 @@ export function AiSettingsCard({ hidden, draft, setDraft, onSave, saving, saveEr
     setEditing(profile ? { id: profile.id, name: profile.name, baseUrl: profile.baseUrl, model: profile.model, apiKey: profile.hasKey ? "••••••••••••" : "", hasKey: profile.hasKey }
       : { ...blank(), name: list?.profiles.length ? `配置 ${list.profiles.length + 1}` : "默认" });
   };
+  const cloneProfile = (profile: AiProfile) => {
+    setConfirmDeleteId(null);
+    setMessage({ ok: true, text: `已带入「${profile.name}」的接口地址，请填写新模型名称与 API Key 后点“保存这套配置”。` });
+    setEditing({
+      id: null,
+      name: `${profile.name}·新`.slice(0, 20),
+      baseUrl: profile.baseUrl,
+      model: "",
+      apiKey: "",
+      hasKey: false
+    });
+  };
   const saveProfile = () => act(async () => {
     if (!api || !editing) return;
     const result = await api.saveProfile({ id: editing.id, name: editing.name, baseUrl: editing.baseUrl, model: editing.model, apiKey: editing.apiKey, activate: !list?.profiles.length });
@@ -110,6 +122,14 @@ export function AiSettingsCard({ hidden, draft, setDraft, onSave, saving, saveEr
           <span>
             {!active && <button type="button" className="secondary-btn" disabled={busy} onClick={() => act(async () => { acceptProfiles(await api.activateProfile(profile.id)); setMessage({ ok: true, text: `已切换到「${profile.name}」。` }); })}>设为使用</button>}
             <button type="button" className="secondary-btn" disabled={busy} onClick={() => { setConfirmDeleteId(null); startEdit(profile); }} aria-label={`编辑 ${profile.name}`}><Pencil size={14} />编辑</button>
+            <button
+              type="button"
+              className="secondary-btn"
+              disabled={busy || (list ? list.profiles.length >= list.max : false)}
+              title="复用同一中转站接口地址快速新增另一套模型配置"
+              aria-label={`同接口新增 ${profile.name}`}
+              onClick={() => cloneProfile(profile)}
+            ><Copy size={14} />同接口新增</button>
             {confirmDeleteId === profile.id ? (
               <>
                 <button type="button" className="secondary-btn danger-btn" disabled={busy} onClick={() => { setConfirmDeleteId(null); void act(async () => { acceptProfiles(await api.deleteProfile(profile.id)); if (editing?.id === profile.id) setEditing(null); }); }}>确认删除</button>

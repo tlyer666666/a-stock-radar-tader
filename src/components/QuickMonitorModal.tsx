@@ -1,16 +1,17 @@
 import { useEffect, useRef } from "react";
 import { useReportHsgtOverlay } from "../features/hsgt/overlayContext";
 import type { StockMonitorConfig } from "../stockMonitorRules";
-import StockMonitorEditor from "./StockMonitorEditor";
+import StockMonitorEditor, { type StockMonitorEditorContext } from "./StockMonitorEditor";
 
 type QuickMonitorModalProps = {
   stock: Security | null;
   config?: StockMonitorConfig | undefined;
+  context?: StockMonitorEditorContext | undefined;
   onSave: (security: Security, next: StockMonitorConfig) => boolean | Promise<boolean>;
   onClose: () => void;
 };
 
-export function QuickMonitorModal({ stock, config, onSave, onClose }: QuickMonitorModalProps) {
+export function QuickMonitorModal({ stock, config, context, onSave, onClose }: QuickMonitorModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   useReportHsgtOverlay(Boolean(stock));
@@ -54,11 +55,12 @@ export function QuickMonitorModal({ stock, config, onSave, onClose }: QuickMonit
         if (event.target === dialogRef.current) onClose();
       }}
     >
-      <div className="palette-dialog" style={{ maxWidth: 520, padding: 18 }}>
+      <div className="palette-dialog" data-quick-monitor="true">
         <StockMonitorEditor
           key={stock.code}
-          stock={{ code: stock.code, name: stock.name }}
+          stock={stock}
           config={config}
+          context={context}
           onSave={async (next) => {
             const ok = await onSave(stock, next);
             if (ok) onClose();

@@ -72,7 +72,26 @@ export default function TrendStrategyPanel(p: Props) {
       </details>
     </>}
 
-    {selected.includes("quality-v2") && <details className="trend-quality-parameters"><summary>趋势质量 v2 参数与预设</summary><p>稳健 / 均衡预设已冻结；当前为 {qualityPreset === "custom-research" ? "自定义研究参数（扫描前需填写原因）" : qualityPreset === "robust" ? "稳健预设" : "均衡预设"}。预设不代表收益优化，调整另记日志，不改写旧快照。</p><div className="trend-strategy-controls"><div className="trend-presets"><span>选择质量参数预设</span><div>{(["robust", "balanced"] as const).map(preset => <button className="trend-btn trend-btn-small" disabled={p.disabled} key={preset} onClick={() => p.onQuality(Object.fromEntries(Object.entries(TREND_QUALITY_PRESETS[preset]).map(([key, value]) => [key, String(value)])))}>{preset === "robust" ? "稳健" : "均衡"}</button>)}</div></div>{TREND_CONFIG_FIELDS.map(field => <label className="trend-strategy-select" key={field.key}><span>{field.label}</span><input data-trend-field={field.key} type="number" aria-label={field.label} min={field.min} max={field.max} step={field.step} value={p.qualityDraft[field.key]} disabled={p.disabled} onChange={event => p.onQuality({ ...p.qualityDraft, [field.key]: event.target.value })} /><small>{field.min}—{field.max}</small></label>)}</div></details>}
+    {selected.includes("quality-v2") && <details className="trend-quality-parameters"><summary>趋势质量 v2 参数与预设</summary><p>稳健 / 均衡预设已冻结；当前为 {qualityPreset === "custom-research" ? "自定义研究参数（扫描前需填写原因）" : qualityPreset === "robust" ? "稳健预设" : "均衡预设"}。预设不代表收益优化，调整另记日志，不改写旧快照。</p><div className="trend-strategy-controls"><div className="trend-presets"><span>选择质量参数预设</span><div>{(["robust", "balanced"] as const).map(preset => <button className="trend-btn trend-btn-small" disabled={p.disabled} key={preset} onClick={() => p.onQuality(Object.fromEntries(Object.entries(TREND_QUALITY_PRESETS[preset]).map(([key, value]) => [key, String(value)])))}>{preset === "robust" ? "稳健" : "均衡"}</button>)}</div></div>{TREND_CONFIG_FIELDS.map(field => <label className="trend-strategy-select" key={field.key}><span>{field.label}</span><input data-trend-field={field.key} type="number" aria-label={field.label} min={field.min} max={field.max} step={field.step} value={p.qualityDraft[field.key]} disabled={p.disabled} onChange={event => p.onQuality({ ...p.qualityDraft, [field.key]: event.target.value })} /><small>{field.min}—{field.max}</small></label>)}</div>
+      {qualityPreset === "custom-research" && (
+        <div className="trend-custom-reason-bar" role="region" aria-label="自定义参数原因快捷填入">
+          <span>{p.scanReason.trim() ? `调参备注已就绪：「${p.scanReason.trim()}」` : "已改自定义参数（需填调参备注方可扫描）："}</span>
+          <div className="trend-custom-reason-pills">
+            {["放宽均线偏离观察", "收紧量价承接对比", "盘后参数探索实验"].map(presetReason => (
+              <button
+                key={presetReason}
+                type="button"
+                className={`trend-btn trend-btn-small${p.scanReason.trim() === presetReason ? " trend-btn-accent" : ""}`}
+                disabled={p.disabled}
+                onClick={() => p.onReason(presetReason)}
+              >
+                {presetReason}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </details>}
 
     <details className="trend-library-reference"><summary>查看 {TREND_LIBRARY.length} 套扩展模型的触发规则、固定参数与来源</summary><p>扩展模型是技术指标规则，不是收益预测。信号会受历史长度、交易日历、市场门槛和入场风险约束；规则或来源说明不构成收益验证。</p><div>{TREND_LIBRARY.map(item => <article key={item.id}><strong>{item.name} · v{item.version}</strong><p>{item.summary}</p><code>{Object.entries(item.parameters).map(([key, value]) => `${key}=${value}`).join(" · ")}</code><span>{item.sources.map(source => <a key={source.url} href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>)}</span></article>)}</div></details>
 

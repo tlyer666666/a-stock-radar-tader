@@ -209,3 +209,59 @@
   :root .app-shell.terminal-shell .selection-hub-tabs > button { flex: 1 1 0; justify-content: center; padding: 0 6px; }
   :root .app-shell.terminal-shell .strategy-selection-workspace .strategy-signal-tabs { position: static; max-height: none; }
 }
+
+/* 资讯中心与设置工作流体验增强（置顶卡快捷操作、可点板块标签、跨分类未保存提醒） */
+.news-pinned-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.news-relations .news-sector-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+}
+
+.news-relations .news-sector-chip:hover,
+.news-relations .news-sector-chip.active {
+  border-color: var(--accent);
+  background: var(--selected-bg);
+  color: var(--accent);
+}
+
+.settings-dirty-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--warn-border);
+  background: var(--warn-soft);
+}
+
+.settings-dirty-bar > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-1);
+  font-size: var(--fs-sm);
+}
+
+.settings-dirty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}

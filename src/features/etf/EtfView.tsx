@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, ChevronRight, CircleAlert, Layers, MessagesSquare, RefreshCw, Search, X } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, CircleAlert, Layers, MessagesSquare, RefreshCw, Repeat, Search, X } from "lucide-react";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
 import StockRowActions from "../../components/StockRowActions";
 import { canOpenAgent, openAgentFor, openAgentForMarket } from "../ai-agent/agentModel";
+import EtfRotationPanel from "./EtfRotationPanel";
 import { useVirtualWindow } from "../../components/useVirtualWindow";
 import { PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import { createRefreshGate } from "../../refreshGate";
@@ -24,8 +25,9 @@ const timeText = (value: string | undefined) => {
 const percent = (value: number | null | undefined) => !isFiniteNum(value) ? "--" : `${value.toFixed(2)}%`;
 const signature = (snapshot: EtfMarketSnapshot | null) => snapshot ? snapshot.items.map(item => `${item.code}:${item.latest}:${item.amount}:${item.premiumPct ?? ""}`).join("|") : "";
 
-function EtfTable({ items, sort, onSort, resetKey, threshold, onOpen, favoriteCodes, plannedCodes, onToggleFavorite, onOpenMonitor, onAddPlan }: {
-  items: EtfItem[]; sort: EtfSort; onSort: (column: EtfSortColumn) => void; resetKey?: string | undefined; threshold: number; onOpen: (security: Security) => void;
+function EtfTable({ items, sort, onSort, resetKey, threshold, onOpen, queue, favoriteCodes, plannedCodes, onToggleFavorite, onOpenMonitor, onAddPlan }: {
+  items: EtfItem[]; sort: EtfSort; onSort: (column: EtfSortColumn) => void; resetKey?: string | undefined; threshold: number; onOpen: (security: Security, queue?: Security[]) => void;
+  queue?: Security[] | undefined;
   favoriteCodes?: ReadonlySet<string> | undefined; plannedCodes: ReadonlySet<string>;
   onToggleFavorite?: ((security: Security) => void) | undefined; onOpenMonitor?: ((security: Security) => void) | undefined; onAddPlan: (item: EtfItem) => void;
 }) {
@@ -54,7 +56,7 @@ function EtfTable({ items, sort, onSort, resetKey, threshold, onOpen, favoriteCo
           const security = etfSecurity(item);
           const warning = premiumWarning(item, threshold);
           return <tr key={item.code}>
-            <th scope="row"><button type="button" className="bond-identity" onClick={() => onOpen(security)} aria-label={`查看 ${item.name} ${item.code}`}><b>{item.name}</b><code>{item.code}</code><ChevronRight size={12} /></button></th>
+            <th scope="row"><button type="button" className="bond-identity" onClick={() => onOpen(security, queue)} aria-label={`查看 ${item.name} ${item.code}`}><b>{item.name}</b><code>{item.code}</code><ChevronRight size={12} /></button></th>
             <td><span className="etf-category">{item.category}</span>{isT0Etf(item) && <span className="etf-t0-tag" title="T+0：当日买入当日可卖，可日内回转">T+0</span>}</td>
             <td>{price(item.latest)}</td>
             <td className={tone(item.changePct)}>{signed(item.changePct)}</td>
@@ -81,7 +83,7 @@ function EtfTable({ items, sort, onSort, resetKey, threshold, onOpen, favoriteCo
 }
 
 export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorite, onOpenMonitor, onShowToast, live = true }: {
-  onOpenSecurity: (security: Security) => void;
+  onOpenSecurity: (security: Security, queue?: Security[]) => void;
   favoriteCodes?: ReadonlySet<string> | undefined;
   onToggleFavorite?: ((security: Security) => void) | undefined;
   onOpenMonitor?: ((security: Security) => void) | undefined;
@@ -97,6 +99,7 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<EtfSort>({ column: "amount", direction: "desc" });
   const [limit, setLimit] = useState(PAGE);
+  const [rotationOpen, setRotationOpen] = useState(false);
   const [planTarget, setPlanTarget] = useState<QuickPlanTarget | null>(null);
   const [plannedCodes, setPlannedCodes] = usePlannedCodes();
   const snapshotRef = useRef<EtfMarketSnapshot | null>(null);
@@ -136,11 +139,14 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
   }, [gate, live]);
 
   const rows = useMemo(() => selectEtfs(snapshot?.items || [], { category, query, sort }), [snapshot, category, query, sort]);
+  const etfQueue = useMemo<Security[]>(() => rows.slice(0, 120).map(etfSecurity), [rows]);
   const summary = snapshot?.summary;
   const preOpenUnquoted = Boolean(summary && summary.quotedCount === 0 && summary.totalAmount === 0);
   const threshold = snapshot?.highPremiumPercent ?? 3;
   const t0Count = useMemo(() => countByFilter(snapshot?.items || [], "T+0"), [snapshot]);
   const t0Active = useMemo(() => t0ActiveEtfs(snapshot?.items || []), [snapshot]);
+  const t0Queue = useMemo<Security[]>(() => t0Active.map(etfSecurity), [t0Active]);
+  const themesQueue = useMemo<Security[]>(() => (snapshot?.topThemes || []).map(etfSecurity), [snapshot]);
   const highPremium = useMemo(() => preOpenUnquoted ? [] : (snapshot?.items || []).filter(item => (item.premiumPct ?? 0) > threshold && (item.amount ?? 0) >= 1e7)
     .sort((a, b) => (b.premiumPct ?? 0) - (a.premiumPct ?? 0)).slice(0, 5), [snapshot, threshold, preOpenUnquoted]);
 
@@ -165,7 +171,7 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
     </section>
     {!!snapshot?.topThemes.length && <section className="panel etf-themes" aria-label="今日最强主题 ETF">
       <b>今日最强主题</b>
-      {snapshot.topThemes.map(item => <button type="button" key={item.code} className="table-action" onClick={() => onOpenSecurity(etfSecurity(item))}>
+      {snapshot.topThemes.map(item => <button type="button" key={item.code} className="table-action" onClick={() => onOpenSecurity(etfSecurity(item), themesQueue)}>
         {item.name} <em className={tone(item.changePct)}>{signed(item.changePct)}</em></button>)}
       <small>成交额 1 亿以上的行业主题 ETF</small>
     </section>}
@@ -177,7 +183,7 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
           onClick={() => { setCategory(current => current === "T+0" ? "all" : "T+0"); setLimit(PAGE); }}>{category === "T+0" ? "显示全部 ETF" : "表格只看 T+0"}</button>
       </header>
       {t0Active.length ? <div className="etf-t0-list" aria-label="T+0 ETF 今日成交活跃">
-        {t0Active.map(item => <button type="button" key={item.code} className="etf-t0-card" onClick={() => onOpenSecurity(etfSecurity(item))}
+        {t0Active.map(item => <button type="button" key={item.code} className="etf-t0-card" onClick={() => onOpenSecurity(etfSecurity(item), t0Queue)}
           aria-label={`查看 ${item.name} ${item.code}，涨跌幅 ${signed(item.changePct)}，振幅 ${percent(item.amplitude)}，成交额 ${money(item.amount)}`}>
           <span className="etf-t0-name"><b>{item.name}</b><code>{item.code}</code></span>
           <span className="etf-t0-meta"><em className={tone(item.changePct)}>{signed(item.changePct)}</em><small>振幅 {percent(item.amplitude)}</small></span>
@@ -190,6 +196,19 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
       <p><CircleAlert size={13} /> 高溢价提醒：{highPremium.map(item => `${item.name} 溢价 ${signed(item.premiumPct)}`).join("、")}。这些 ETF 的价格明显高于净值，追高买入要承担溢价回落的风险。</p>
     </div>}
     {!!snapshot?.warnings.length && <div className="bond-notes" role="note">{snapshot.warnings.map((warning, index) => <p key={index}>{warning}</p>)}</div>}
+    {typeof api?.getEtfRotation === "function" && (
+      <details
+        className="panel etf-rotation-disclosure"
+        open={rotationOpen}
+        onToggle={event => setRotationOpen(event.currentTarget.open)}
+      >
+        <summary>
+          <span><Repeat size={14} /> <b>ETF 双动量轮动信号与历史回测</b></span>
+          <small>沪深300 / 中证500 / 创业板 / 红利低波 / 纳指 / 黄金 规则轮动 · 点击展开计算</small>
+        </summary>
+        {rotationOpen && <EtfRotationPanel active={rotationOpen} onOpen={sec => onOpenSecurity(sec)} />}
+      </details>
+    )}
     <section className="panel bond-panel">
       <PanelTitle title="ETF 行情" subtitle="点击名称查看行情与K线；点表头切换排序" icon={Layers} badge={`${rows.length} 只`} />
       <div className="bond-toolbar">
@@ -198,7 +217,7 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
           {id === "all" ? "全部" : id}{snapshot && id !== "all" ? ` ${countByFilter(snapshot.items, id)}` : ""}</button>)}</div>
       </div>
       {rows.length ? <EtfTable items={rows.slice(0, limit)} sort={sort} onSort={column => { setSort(current => toggleEtfSort(current, column)); setLimit(PAGE); }} resetKey={`${query}|${category}|${sort.column}:${sort.direction}`} threshold={threshold}
-        onOpen={onOpenSecurity} favoriteCodes={favoriteCodes} plannedCodes={plannedCodes} onToggleFavorite={onToggleFavorite} onOpenMonitor={onOpenMonitor}
+        onOpen={onOpenSecurity} queue={etfQueue} favoriteCodes={favoriteCodes} plannedCodes={plannedCodes} onToggleFavorite={onToggleFavorite} onOpenMonitor={onOpenMonitor}
         onAddPlan={item => setPlanTarget({ code: item.code, name: item.name, secid: item.secid, assetType: "etf", referencePrice: item.latest, source: "ETF", defaultNote: `${item.category} ETF` })} />
         : <div className="bond-empty" role={snapshot ? undefined : "status"}>{snapshot ? "没有符合条件的 ETF。" : "正在读取全市场 ETF 行情…"}</div>}
       {rows.length > limit && <button type="button" className="secondary-btn bond-more" onClick={() => setLimit(value => value + PAGE)}>再显示 {Math.min(PAGE, rows.length - limit)} 只（共 {rows.length} 只）</button>}

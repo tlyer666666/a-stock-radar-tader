@@ -4,6 +4,7 @@ import {
   Command,
   Eye,
   EyeOff,
+  History,
   LoaderCircle,
   Monitor,
   Moon,
@@ -76,6 +77,14 @@ type AppHeaderBarProps = {
   onNavigateView: (next: View) => void;
   hasMonitorAlerts?: boolean | undefined;
   onClearMonitorAlerts?: (() => void) | undefined;
+  searchFocused?: boolean | undefined;
+  onSearchFocusChange?: ((focused: boolean) => void) | undefined;
+  activeSuggestionIndex?: number | undefined;
+  onActiveSuggestionIndexChange?: ((index: number) => void) | undefined;
+  quickPicks?: Array<{ security: Security; badge: string }> | undefined;
+  holdingCodes?: ReadonlySet<string> | undefined;
+  favoriteCodes?: ReadonlySet<string> | undefined;
+  onResumeAnalysis?: ((security: Security) => void) | undefined;
 };
 
 export function renderAppHeaderBar({
@@ -126,16 +135,42 @@ export function renderAppHeaderBar({
   tItemsCount,
   onNavigateView,
   hasMonitorAlerts,
-  onClearMonitorAlerts
+  onClearMonitorAlerts,
+  searchFocused = false,
+  onSearchFocusChange,
+  activeSuggestionIndex = -1,
+  onActiveSuggestionIndexChange,
+  quickPicks,
+  holdingCodes,
+  favoriteCodes,
+  onResumeAnalysis
 }: AppHeaderBarProps) {
+  const showQuickPicks = Boolean(!query.trim() && !searching && !searchComposing && searchFocused && quickPicks && quickPicks.length > 0);
+  const activePool: Security[] = suggestions.length > 0
+    ? suggestions
+    : showQuickPicks
+      ? quickPicks!.map(entry => entry.security)
+      : [];
+  const safeActiveIdx = activeSuggestionIndex >= 0 && activeSuggestionIndex < activePool.length ? activeSuggestionIndex : -1;
   return (
     <header className="topbar">
       <div className="workspace-location">{workspaceLabel}</div>
-      <form ref={searchBoxRef} className="search-box" onSubmit={onSearchSubmit}>
+      <form
+        ref={searchBoxRef}
+        className="search-box"
+        onBlur={(event) => {
+          const nextTarget = event.relatedTarget as Node | null;
+          if (nextTarget && event.currentTarget.contains(nextTarget)) return;
+          onSearchFocusChange?.(false);
+          onActiveSuggestionIndexChange?.(-1);
+        }}
+        onSubmit={onSearchSubmit}
+      >
         <Search size={18} />
         <input
           id="global-security-search"
           value={query}
+          onFocus={() => onSearchFocusChange?.(true)}
           onCompositionStart={() => {
             searchComposingRef.current = true;
             setSearchComposing(true);
@@ -146,6 +181,7 @@ export function renderAppHeaderBar({
             setSearching(false);
             setSearchError("");
             setSearchComplete(false);
+            onActiveSuggestionIndexChange?.(-1);
           }}
           onCompositionEnd={() => {
             searchComposingRef.current = false;
@@ -157,6 +193,7 @@ export function renderAppHeaderBar({
             setSuggestions([]);
             setSearchError("");
             setSearchComplete(false);
+            onActiveSuggestionIndexChange?.(-1);
             setQuery(e.target.value);
           }}
           onKeyDown={(event) => {
@@ -173,16 +210,32 @@ export function renderAppHeaderBar({
               setSearching(false);
               setSearchError("");
               setSearchComplete(false);
-            } else if (event.key === "ArrowDown" && suggestions.length > 0) {
+              onActiveSuggestionIndexChange?.(-1);
+              onSearchFocusChange?.(false);
+            } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && activePool.length > 0) {
               event.preventDefault();
-              document.querySelector<HTMLButtonElement>("#global-security-suggestions button")?.focus();
+              if (onActiveSuggestionIndexChange) {
+                const nextIdx = event.key === "ArrowDown"
+                  ? (safeActiveIdx + 1) % activePool.length
+                  : (safeActiveIdx <= 0 ? activePool.length - 1 : safeActiveIdx - 1);
+                onActiveSuggestionIndexChange(nextIdx);
+              } else if (event.key === "ArrowDown" && suggestions.length > 0) {
+                document.querySelector<HTMLButtonElement>("#global-security-suggestions button")?.focus();
+              }
+            } else if (event.key === "Enter" && safeActiveIdx >= 0 && activePool[safeActiveIdx]) {
+              event.preventDefault();
+              const chosen = activePool[safeActiveIdx]!;
+              onActiveSuggestionIndexChange?.(-1);
+              onSearchFocusChange?.(false);
+              onSelectSuggestion(chosen);
             }
           }}
           placeholder="搜索 A股、ETF、可转债（代码 / 名称 / 拼音）"
           role="combobox"
           aria-label="证券搜索：A股、ETF、可转债"
-          aria-expanded={suggestions.length > 0}
+          aria-expanded={suggestions.length > 0 || showQuickPicks}
           aria-controls="global-security-suggestions"
+          aria-activedescendant={safeActiveIdx >= 0 ? `global-security-opt-${safeActiveIdx}` : undefined}
         />
         {searching && <LoaderCircle size={16} className="spin" />}
         {!query && !searching && (
@@ -229,39 +282,91 @@ export function renderAppHeaderBar({
             )}
           </div>
         )}
-        {suggestions.length > 0 && (
-          <div className="suggestions" id="global-security-suggestions" role="listbox">
-            {suggestions.map((item) => (
+        {showQuickPicks && (
+          <div className="suggestions security-quick-picks" id="global-security-suggestions" role="listbox" aria-label="最近浏览与持仓速选">
+            <div className="suggestions-caption">最近浏览 · 持仓速选（↑↓ 选择，Enter 直达）</div>
+            {quickPicks!.map(({ security: item, badge }, idx) => (
               <button
-                key={item.secid}
+                id={`global-security-opt-${idx}`}
+                key={`quick-${item.code}`}
                 type="button"
                 role="option"
-                aria-selected="false"
-                onClick={() => onSelectSuggestion(item)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    setQuery("");
-                    document.querySelector<HTMLInputElement>("#global-security-search")?.focus();
-                    return;
-                  }
-                  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-                  event.preventDefault();
-                  const options = [...(event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button") || [])];
-                  const currentIndex = options.indexOf(event.currentTarget);
-                  const nextIndex = event.key === "ArrowDown"
-                    ? (currentIndex + 1) % options.length
-                    : (currentIndex - 1 + options.length) % options.length;
-                  options[nextIndex]?.focus();
+                aria-selected={idx === safeActiveIdx}
+                className={idx === safeActiveIdx ? "active" : undefined}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseEnter={() => onActiveSuggestionIndexChange?.(idx)}
+                onClick={() => {
+                  onActiveSuggestionIndexChange?.(-1);
+                  onSearchFocusChange?.(false);
+                  onSelectSuggestion(item);
                 }}
               >
                 <span><b>{item.name}</b><small>{item.code}</small></span>
-                <em>{item.marketName}</em>
+                <em>{badge}</em>
               </button>
             ))}
           </div>
         )}
+        {suggestions.length > 0 && (
+          <div className="suggestions" id="global-security-suggestions" role="listbox">
+            {suggestions.map((item, idx) => {
+              const roleBadge = holdingCodes?.has(item.code)
+                ? "持仓"
+                : favoriteCodes?.has(item.code)
+                  ? "自选"
+                  : "";
+              return (
+                <button
+                  id={`global-security-opt-${idx}`}
+                  key={item.secid}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === safeActiveIdx}
+                  className={idx === safeActiveIdx ? "active" : undefined}
+                  onMouseEnter={() => onActiveSuggestionIndexChange?.(idx)}
+                  onClick={() => {
+                    onActiveSuggestionIndexChange?.(-1);
+                    onSearchFocusChange?.(false);
+                    onSelectSuggestion(item);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      setQuery("");
+                      onActiveSuggestionIndexChange?.(-1);
+                      document.querySelector<HTMLInputElement>("#global-security-search")?.focus();
+                      return;
+                    }
+                    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                    event.preventDefault();
+                    const options = [...(event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button") || [])];
+                    const currentIndex = options.indexOf(event.currentTarget);
+                    const nextIndex = event.key === "ArrowDown"
+                      ? (currentIndex + 1) % options.length
+                      : (currentIndex - 1 + options.length) % options.length;
+                    options[nextIndex]?.focus();
+                  }}
+                >
+                  <span><b>{item.name}</b><small>{item.code}</small></span>
+                  <em>{roleBadge ? `${roleBadge} · ${item.marketName || "A股"}` : item.marketName}</em>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </form>
       <div className="top-actions">
+        {onResumeAnalysis && payload?.security && !(view === "dashboard" && dashboardMode === "analysis") && (
+          <button
+            type="button"
+            className="secondary-btn recent-stock-resume-btn"
+            onClick={() => onResumeAnalysis(payload.security)}
+            title={`切回刚才查看的个股详情：${payload.quote?.name || payload.security.name || payload.security.code} (${payload.security.code})`}
+            aria-label={`回到个股 ${payload.quote?.name || payload.security.name || payload.security.code}`}
+          >
+            <History size={14} />
+            <span>回到 {payload.quote?.name || payload.security.name || payload.security.code}</span>
+          </button>
+        )}
         {researchView && <span className="trend-header-rule">策略驱动选股</span>}
         <DisplayDensityControl />
         <div className="theme-switch" aria-label="界面主题">

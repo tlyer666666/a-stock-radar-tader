@@ -1164,3 +1164,100 @@ button.pbt-tr:disabled {
 [data-theme="light"] .pbt-chart-grid { stroke: var(--chart-grid); }
 [data-theme="light"] .pbt-equity-tooltip { color: var(--ink-2); background: var(--surface-1); }
 [data-theme="light"] .pbt-equity-tooltip b { color: var(--ink-1); }
+
+/* Wave 2 Trader UX: Leaderboard inline launchpad & Backtest quick presets */
+.lb-verdict-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lb-detail-row > td {
+  padding: 0 !important;
+  background: var(--surface-2);
+}
+
+.lb-detail-row .lb-detail {
+  margin: 0;
+  border-top: 1px dashed var(--line-1, var(--line));
+  border-radius: 0;
+}
+
+.lb-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.lb-detail-head > p {
+  flex: 1 1 300px;
+  margin: 0;
+}
+
+.lb-detail-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pbt-quick-pills,
+.pbt-capital-presets,
+.backtest-quick-stocks,
+.backtest-breakdown-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pbt-quick-pills {
+  margin-bottom: 8px;
+}
+
+.pbt-quick-pills > button,
+.pbt-capital-presets > button {
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: var(--fs-2xs);
+}
+
+.pbt-capital-presets > button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.pbt-import-notice,
+.backtest-cockpit-notice {
+  display: block;
+  margin: 2px 0 6px;
+  color: var(--accent);
+  font-size: var(--fs-2xs);
+}
+
+.backtest-quick-stocks {
+  margin-top: 6px;
+}
+
+.backtest-quick-stocks > span {
+  color: var(--ink-3, var(--muted));
+  font-size: var(--fs-2xs);
+}
+
+.backtest-quick-stocks .table-action small {
+  opacity: 0.75;
+  margin-left: 3px;
+}
+
+.backtest-breakdown-strategy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}

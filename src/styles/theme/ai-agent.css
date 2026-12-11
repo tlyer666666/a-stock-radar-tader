@@ -145,7 +145,11 @@
 .ai-agent-quick { display: flex; flex-wrap: wrap; gap: var(--space-xs); padding: var(--space-sm) var(--space-lg) 0; border-top: 1px solid var(--line-1); }
 .ai-agent-chip { height: 26px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--radius-full); background: var(--surface-1); color: var(--ink-2); font-size: var(--fs-xs); cursor: pointer; white-space: nowrap; }
 .ai-agent-chip:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.ai-agent-chip.active { border-color: var(--accent); background: var(--selected-bg); color: var(--accent); font-weight: 600; }
+.ai-agent-chip.accent { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .ai-agent-chip:disabled { cursor: not-allowed; opacity: .45; }
+.ai-agent-my-stocks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); padding: var(--space-xs) var(--space-sm); border: 1px solid var(--line-1); border-radius: var(--radius-md); background: var(--surface-2); }
+.ai-agent-my-stocks-label { color: var(--ink-3); font-size: var(--fs-2xs); font-weight: 600; }
 
 /* 输入框 */
 .ai-agent-error { margin: var(--space-sm) var(--space-lg) 0; }

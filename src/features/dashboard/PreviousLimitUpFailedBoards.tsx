@@ -13,6 +13,7 @@ import { userErrorText } from "../../userErrorText";
 
 type SortKey = "changePct" | "amount" | "turnover" | "openBoardCount";
 type ViewMode = "today" | "five-days" | "previous-intersection";
+export type FailedBoardSlice = "all" | "strong-hold" | "underwater" | "multi-board";
 type DisplayDay = FailedBoardDaySnapshot & { staleReason?: string };
 type RefreshTarget = { mode: ViewMode; date: string };
 type RefreshNotice = RefreshTarget & { message: string };
@@ -44,7 +45,7 @@ type Props = {
   viewState?: FailedBoardViewState | undefined;
   onSnapshot: (snapshot: FailedBoardCache) => void;
   onViewStateChange?: ((state: FailedBoardViewState) => void) | undefined;
-  onOpen: (security: Security) => void;
+  onOpen: (security: Security, queue?: Security[]) => void;
   onAdd: (security: Security) => void;
   isFavorite: (code: string) => boolean;
   onToggleFavorite?: ((security: Security) => void) | undefined;
@@ -111,6 +112,17 @@ const toSecurity = (row: Pick<PreviousLimitUpFailedBoardRow, "code" | "name">): 
 
 function matchesSearch(row: { name: string; code: string; industry: string }, query: string) {
   return !query || [row.name, row.code, row.industry].some(value => String(value ?? "").toLocaleLowerCase("zh-CN").includes(query));
+}
+
+export function matchesFailedBoardSlice(
+  metrics: { changePct: number | null; consecutiveBoards: number | null },
+  slice: FailedBoardSlice
+): boolean {
+  if (slice === "all") return true;
+  if (slice === "strong-hold") return metrics.changePct !== null && metrics.changePct >= 3;
+  if (slice === "underwater") return metrics.changePct !== null && metrics.changePct < 0;
+  if (slice === "multi-board") return metrics.consecutiveBoards !== null && metrics.consecutiveBoards >= 2;
+  return true;
 }
 
 function compareNullableNumbers(a: number | null, b: number | null, direction: "asc" | "desc") {
@@ -296,6 +308,7 @@ export default function PreviousLimitUpFailedBoards({
   const [refreshing, setRefreshing] = useState(false);
   const [localView, setLocalView] = useState(viewState || defaultViewState);
   const { mode, query, selectedDate, excludeOneWord, sort } = localView;
+  const [slice, setSlice] = useState<FailedBoardSlice>("all");
   const [scopeOverride, setScopeOverride] = useState<"failed" | "all-previous" | null>(null);
   const userSorted = Boolean(localView.userSorted);
   const [refreshNotice, setRefreshNotice] = useState<RefreshNotice | null>(null);
@@ -403,22 +416,65 @@ export default function PreviousLimitUpFailedBoards({
   const candidateRows = useMemo(() => lastGoodSnapshot?.previousLimitUpRows || [], [lastGoodSnapshot]);
   const showingAllPrevious = candidateRows.length > 0 && (sourceRows.length === 0 || scopeOverride === "all-previous");
   const activeIntersectionRows = showingAllPrevious ? candidateRows : sourceRows;
+  const baseIntersectionRows = useMemo(
+    () => activeIntersectionRows.filter((row) => !excludeOneWord || row.previous.isOneWordBoard !== true),
+    [activeIntersectionRows, excludeOneWord]
+  );
+  const intersectionSliceCounts = useMemo(() => {
+    let strongHold = 0;
+    let underwater = 0;
+    let multiBoard = 0;
+    for (const row of baseIntersectionRows) {
+      const isFailedRow = !showingAllPrevious || row.failedToday === true;
+      const changePct = isFailedRow ? row.today.changePct : (row.previous.changePct ?? null);
+      const consecutiveBoards = row.previous.consecutiveBoards;
+      if (changePct !== null && changePct >= 3) strongHold += 1;
+      if (changePct !== null && changePct < 0) underwater += 1;
+      if (consecutiveBoards !== null && consecutiveBoards >= 2) multiBoard += 1;
+    }
+    return { strongHold, underwater, multiBoard };
+  }, [baseIntersectionRows, showingAllPrevious]);
   const filteredRows = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase("zh-CN");
-    return activeIntersectionRows
-      .filter((row) => !excludeOneWord || row.previous.isOneWordBoard !== true)
+    return baseIntersectionRows
+      .filter((row) => {
+        const isFailedRow = !showingAllPrevious || row.failedToday === true;
+        const changePct = isFailedRow ? row.today.changePct : (row.previous.changePct ?? null);
+        return matchesFailedBoardSlice({ changePct, consecutiveBoards: row.previous.consecutiveBoards }, slice);
+      })
       .filter(row => matchesSearch(row, normalizedQuery))
       .sort((left, right) => compareRows(left, right, sort.key, sort.direction, {
         allPrevious: showingAllPrevious,
         defaultBoardOrder: showingAllPrevious && !userSorted
       }));
-  }, [activeIntersectionRows, excludeOneWord, query, showingAllPrevious, sort, userSorted]);
+  }, [baseIntersectionRows, query, showingAllPrevious, slice, sort, userSorted]);
+  const intersectionQueue = useMemo(() => filteredRows.map(toSecurity), [filteredRows]);
+  const dailySliceSummary = useMemo(() => {
+    const rows = selectedDay?.rows || [];
+    let strongHold = 0;
+    let underwater = 0;
+    let multiBoard = 0;
+    let red = 0;
+    let green = 0;
+    for (const row of rows) {
+      if (row.changePct !== null && row.changePct >= 0) red += 1;
+      if (row.changePct !== null && row.changePct < 0) {
+        green += 1;
+        underwater += 1;
+      }
+      if (row.changePct !== null && row.changePct >= 3) strongHold += 1;
+      if (row.consecutiveBoards !== null && row.consecutiveBoards >= 2) multiBoard += 1;
+    }
+    return { strongHold, underwater, multiBoard, red, green };
+  }, [selectedDay]);
   const dailyRows = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase("zh-CN");
     return (selectedDay?.rows || [])
+      .filter(row => matchesFailedBoardSlice({ changePct: row.changePct, consecutiveBoards: row.consecutiveBoards }, slice))
       .filter(row => matchesSearch(row, normalizedQuery))
       .sort((left, right) => compareDailyRows(left, right, sort.key, sort.direction));
-  }, [query, selectedDay, sort]);
+  }, [query, selectedDay, slice, sort]);
+  const dailyQueue = useMemo(() => dailyRows.map(toSecurity), [dailyRows]);
 
   const setSortKey = (key: SortKey) => {
     setLocalView(current => ({
@@ -537,6 +593,25 @@ export default function PreviousLimitUpFailedBoards({
           </div>
           <div className="puf-toolbar">
             <label className="puf-search"><Search size={15} /><input value={query} onChange={(event) => setLocalView(current => ({ ...current, query: event.target.value }))} placeholder="搜索名称、代码或行业" aria-label="搜索名称、代码或行业" /></label>
+            <div className="puf-slice-pills" role="group" aria-label="炸板承接切片">
+              {([
+                ["all", "全部", baseIntersectionRows.length],
+                ["strong-hold", "红盘承接 ≥3%", intersectionSliceCounts.strongHold],
+                ["underwater", "水下大面 <0%", intersectionSliceCounts.underwater],
+                ["multi-board", "连板炸板", intersectionSliceCounts.multiBoard]
+              ] as const).map(([id, label, count]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={slice === id}
+                  className={slice === id ? "active" : ""}
+                  onClick={() => setSlice(id)}
+                >
+                  {label}
+                  {id !== "all" && <small>{count}</small>}
+                </button>
+              ))}
+            </div>
             {candidateRows.length > 0 && sourceRows.length > 0 && (
               <div className="puf-scope-tabs" role="group" aria-label="昨日涨停展示范围">
                 <button type="button" aria-pressed={!showingAllPrevious} onClick={() => setScopeOverride("failed")}>今日已炸板（{sourceRows.length}）</button>
@@ -566,12 +641,12 @@ export default function PreviousLimitUpFailedBoards({
                 ? (isPreview ? "盘中未回封（模拟）" : stale ? "旧快照" : statusLabel)
                 : (isPreOpenSnapshot ? "未开盘 · 昨涨停" : "暂未炸板");
               return <tr key={row.code}>
-                <td className="puf-stock-cell"><strong>{row.name}</strong><code>{row.code}</code><small>{row.industry || "未分类"}</small></td>
+                <td className="puf-stock-cell"><button type="button" className="puf-stock-link" title={`打开 ${row.name}（${row.code}）分时与K线`} onClick={() => onOpen(security, intersectionQueue)}><strong>{row.name}</strong><code>{row.code}</code></button><small>{row.industry || "未分类"}</small></td>
                 <td>{row.previous.consecutiveBoards === null || row.previous.consecutiveBoards <= 0 ? "--" : row.previous.consecutiveBoards === 1 ? "首板" : `${row.previous.consecutiveBoards}板`}</td><td className="puf-seal-times"><span>{row.previous.firstSealTime || "--"}</span><small>{row.previous.lastSealTime || "--"}</small></td><td>{row.previous.openBoardCount === null ? "--" : `${row.previous.openBoardCount}次`}</td><td>{row.previous.isOneWordBoard === null ? "未识别" : row.previous.isOneWordBoard ? "是" : "否"}</td>
                 <td><span className={`puf-status-pill ${rowStatus === "收盘未回封" ? "is-close" : ""}`}>{rowStatus}</span></td><td className="puf-seal-times"><span>{isFailedRow ? (row.today.firstSealTime || "--") : "--"}</span><small>{isFailedRow ? (row.today.lastSealTime || "--") : "--"}</small></td><td>{isFailedRow && row.today.openBoardCount !== null ? `${row.today.openBoardCount}次` : "--"}</td><td>{formatPrice(dispLatest)}</td><td className={changeClass}>{fmtPercent(dispChangePct)}</td><td>{fmtMoney(dispAmount)}</td><td>{dispTurnover === null ? "--" : `${formatNumber(dispTurnover)}%`}</td>
                 <td>
                   <div className="puf-row-actions">
-                    <button type="button" className="puf-action-button" onClick={() => onOpen(security)}>分析</button>
+                    <button type="button" className="puf-action-button" onClick={() => onOpen(security, intersectionQueue)}>分析</button>
                     <StockRowActions
                       security={security}
                       isFavorite={favorite}
@@ -613,7 +688,7 @@ export default function PreviousLimitUpFailedBoards({
         <>
           <section className="puf-summary-grid" aria-label="单日炸板摘要">
             <div><span>展示日期</span><strong>{activeDate}</strong><small>{mode === "five-days" ? "所选交易日" : activeDate === shanghaiDateTag() ? "北京时间今日" : "最新交易日"}</small></div>
-            <div><span>炸板数量</span><strong>{selectedDay?.status === "ready" ? selectedDay.rows.length : "--"}</strong><small>仅当前所选日期</small></div>
+            <div><span>炸板数量</span><strong>{selectedDay?.status === "ready" ? selectedDay.rows.length : "--"}</strong><small>仅当前所选日期{selectedDay?.status === "ready" && selectedDay.rows.length > 0 ? ` · 红盘 ${dailySliceSummary.red} / 翻绿 ${dailySliceSummary.green}` : ""}</small></div>
             <div><span>数据状态</span><strong className={selectedDay?.status === "ready" && !dailyStaleReason ? "" : "puf-muted-value"}>{selectedDayStatus}</strong><small>{selectedDay?.status === "ready" ? "来源快照分类" : selectedDay?.error || "等待交易日与来源确认"}</small></div>
             <div><span>来源抓取</span><strong>{formatShanghaiDateTime(dailySource?.fetchedAt)}</strong><small>本地抓取时间</small></div>
           </section>
@@ -632,6 +707,25 @@ export default function PreviousLimitUpFailedBoards({
           {mode === "five-days" && <FailedBoardDayTabs days={daySnapshots} selectedDate={selectedDay?.date || ""} onSelect={date => setLocalView(current => ({ ...current, selectedDate: date }))} />}
           <div className="puf-toolbar">
             <label className="puf-search"><Search size={15} /><input value={query} onChange={(event) => setLocalView(current => ({ ...current, query: event.target.value }))} placeholder="搜索名称、代码或行业" aria-label="搜索名称、代码或行业" /></label>
+            <div className="puf-slice-pills" role="group" aria-label="炸板承接切片">
+              {([
+                ["all", "全部", selectedDay?.rows.length || 0],
+                ["strong-hold", "红盘承接 ≥3%", dailySliceSummary.strongHold],
+                ["underwater", "水下大面 <0%", dailySliceSummary.underwater],
+                ["multi-board", "连板炸板", dailySliceSummary.multiBoard]
+              ] as const).map(([id, label, count]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={slice === id}
+                  className={slice === id ? "active" : ""}
+                  onClick={() => setSlice(id)}
+                >
+                  {label}
+                  {id !== "all" && <small>{count}</small>}
+                </button>
+              ))}
+            </div>
             <span className="puf-visible-count">{selectedDay?.status === "ready" ? `显示 ${dailyRows.length} / ${selectedDay.rows.length}` : "数量未确认"}</span>
           </div>
           {loading && !selectedDay && <div className="puf-state-card"><LoaderCircle size={18} className="trend-spin" />正在读取来源数据…</div>}
@@ -639,7 +733,7 @@ export default function PreviousLimitUpFailedBoards({
           {selectedDay?.status === "unavailable" && <div className="puf-state-card is-error"><CircleAlert size={18} />{selectedDay.error || "该交易日数据源不可用；其他日期仍可单独查看。"}</div>}
           {selectedDay?.status === "awaiting-confirmation" && <div className="puf-state-card"><Activity size={18} />{selectedDay.error || "该交易日尚未获得来源确认。"}</div>}
           {dailyEmpty && <div className="puf-state-card"><Activity size={18} />{dailyStaleReason ? "该日上次成功的快照无炸板记录。" : "该交易日炸板池无记录。"}</div>}
-          {selectedDay?.status === "ready" && selectedDay.rows.length > 0 && dailyRows.length === 0 && <div className="puf-state-card">当前搜索条件没有符合记录。</div>}
+          {selectedDay?.status === "ready" && selectedDay.rows.length > 0 && dailyRows.length === 0 && <div className="puf-state-card">当前搜索或筛选条件没有符合记录。</div>}
           {dailyRows.length > 0 && <div className="puf-table-scroll" role="region" tabIndex={0} aria-label="炸板股票数据，可横向滚动">
             <table className="puf-table puf-daily-table"><thead><tr>
               <th scope="col">股票 / 行业</th><th scope="col">连板</th><th scope="col">首封</th><th scope="col">末封</th><th scope="col" aria-sort={ariaSort("openBoardCount")}>{sortHeader("openBoardCount", "开板次数")}</th><th scope="col">数据状态</th><th scope="col">最新价</th><th scope="col" aria-sort={ariaSort("changePct")}>{sortHeader("changePct", "涨跌幅")}</th><th scope="col" aria-sort={ariaSort("amount")}>{sortHeader("amount", "成交额")}</th><th scope="col" aria-sort={ariaSort("turnover")}>{sortHeader("turnover", "换手率")}</th><th scope="col">操作</th>
@@ -648,10 +742,10 @@ export default function PreviousLimitUpFailedBoards({
               const security = toSecurity(row);
               const changeClass = row.changePct === null ? "" : row.changePct > 0 ? "is-up" : row.changePct < 0 ? "is-down" : "";
               return <tr key={row.code}>
-                <td className="puf-stock-cell"><strong>{row.name}</strong><code>{row.code}</code><small>{row.industry || "未分类"}</small></td><td>{row.consecutiveBoards === null || row.consecutiveBoards <= 0 ? "--" : row.consecutiveBoards === 1 ? "首板" : `${row.consecutiveBoards}板`}</td><td>{row.firstSealTime || "--"}</td><td>{row.lastSealTime || "--"}</td><td>{row.openBoardCount === null ? "--" : `${row.openBoardCount}次`}</td><td><span className={`puf-status-pill ${selectedDayStatus === "收盘未回封" ? "is-close" : ""}`}>{selectedDayStatus}</span></td><td>{formatPrice(row.latest)}</td><td className={changeClass}>{fmtPercent(row.changePct)}</td><td>{fmtMoney(row.amount)}</td><td>{row.turnover === null ? "--" : `${formatNumber(row.turnover)}%`}</td>
+                <td className="puf-stock-cell"><button type="button" className="puf-stock-link" title={`打开 ${row.name}（${row.code}）分时与K线`} onClick={() => onOpen(security, dailyQueue)}><strong>{row.name}</strong><code>{row.code}</code></button><small>{row.industry || "未分类"}</small></td><td>{row.consecutiveBoards === null || row.consecutiveBoards <= 0 ? "--" : row.consecutiveBoards === 1 ? "首板" : `${row.consecutiveBoards}板`}</td><td>{row.firstSealTime || "--"}</td><td>{row.lastSealTime || "--"}</td><td>{row.openBoardCount === null ? "--" : `${row.openBoardCount}次`}</td><td><span className={`puf-status-pill ${selectedDayStatus === "收盘未回封" ? "is-close" : ""}`}>{selectedDayStatus}</span></td><td>{formatPrice(row.latest)}</td><td className={changeClass}>{fmtPercent(row.changePct)}</td><td>{fmtMoney(row.amount)}</td><td>{row.turnover === null ? "--" : `${formatNumber(row.turnover)}%`}</td>
                 <td>
                   <div className="puf-row-actions">
-                    <button type="button" className="puf-action-button" onClick={() => onOpen(security)}>分析</button>
+                    <button type="button" className="puf-action-button" onClick={() => onOpen(security, dailyQueue)}>分析</button>
                     <StockRowActions
                       security={security}
                       isFavorite={favorite}
