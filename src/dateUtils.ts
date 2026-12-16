@@ -30,6 +30,13 @@ const shanghaiTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
   hourCycle: "h23"
 });
 
+const shanghaiHmFormatter = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: SHANGHAI_TIME_ZONE,
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23"
+});
+
 const shanghaiDateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
   timeZone: SHANGHAI_TIME_ZONE,
   year: "numeric",
@@ -57,6 +64,22 @@ export function shanghaiDateTag(value?: DateTimeInput | Date, fallback = new Dat
 export function formatShanghaiTime(value: DateTimeInput, fallback = "--"): string {
   const date = toShanghaiDate(value);
   return date ? shanghaiTimeFormatter.format(date) : fallback;
+}
+
+/** 仅时分（HH:mm，北京时间）；非法/缺失返回 fallback。 */
+export function formatShanghaiHm(value: DateTimeInput, fallback = "--"): string {
+  const date = toShanghaiDate(value);
+  return date ? shanghaiHmFormatter.format(date) : fallback;
+}
+
+/** 北京时间日期、时分与当日分钟数（0..1439）；非法输入返回 null。 */
+export function shanghaiClockParts(value: DateTimeInput = new Date()): { date: string; hm: string; minutes: number } | null {
+  const date = toShanghaiDate(value);
+  if (!date) return null;
+  const dateTag = shanghaiDateFormatter.format(date);
+  const hm = shanghaiHmFormatter.format(date);
+  const [h = 0, m = 0] = hm.split(":").map(Number);
+  return { date: dateTag, hm, minutes: h * 60 + m };
 }
 
 /** 日期 + 时间（YYYY/MM/DD HH:mm:ss，北京时间）；非法/缺失返回 fallback。 */

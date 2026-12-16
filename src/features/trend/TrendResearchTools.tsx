@@ -1,3 +1,4 @@
+import "../../styles/modules/trend-screener.css";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { createServiceJobScope } from "../../serviceJobClient";
 import { TREND_QUALITY_PRESETS, TREND_STRATEGY_CHOICES, validQualityConfig } from "../../trendStrategyConfig";

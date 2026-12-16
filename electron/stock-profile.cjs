@@ -7,9 +7,9 @@
  */
 const { priceLimitRate } = require("./price-limit-rules.cjs");
 const { macd, rsi } = require("./trend-indicators.cjs");
+const { num: finite, round, clip } = require("./num-utils.cjs");
+const { beijingDate } = require("./market-time-rules.cjs");
 
-const finite = value => typeof value === "number" && Number.isFinite(value) ? value : (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : null);
-const round = (value, digits = 2) => value === null || !Number.isFinite(value) ? null : Number(value.toFixed(digits));
 const pct = (now, before) => now !== null && before !== null && before > 0 ? round((now / before - 1) * 100) : null;
 
 function cleanRows(rows) {
@@ -543,7 +543,7 @@ const DIRECTION_LABEL = { positive: "利好", negative: "利空", mixed: "多空
  * 方向和风险等级沿用公告分类规则（关键词判断，不是 AI 判断）。
  */
 function summarizeAnnouncements(list, asOfDate, days = 30) {
-  const end = Date.parse(`${/^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate || "")) ? asOfDate : new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)}T23:59:59+08:00`);
+  const end = Date.parse(`${/^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate || "")) ? asOfDate : beijingDate()}T23:59:59+08:00`);
   const start = end - days * 86400000;
   const rows = [];
   for (const item of Array.isArray(list) ? list : []) {
@@ -553,7 +553,7 @@ function summarizeAnnouncements(list, asOfDate, days = 30) {
     const title = String(item?.title || "").replace(/\s+/g, " ").trim();
     if (!title || !Number.isFinite(time) || time < start || time > end + 86400000) continue;
     const risk = Number.isInteger(item?.riskSeverity) ? Math.max(0, Math.min(3, item.riskSeverity)) : 0;
-    rows.push({ date: new Date(time + 8 * 3600000).toISOString().slice(0, 10), title: [...title].length > 40 ? `${[...title].slice(0, 39).join("")}…` : title,
+    rows.push({ date: beijingDate(time), title: clip(title, 40),
       direction: DIRECTION_LABEL[item?.direction] || "中性", risk, time });
   }
   return rows.sort((a, b) => b.risk - a.risk || b.time - a.time).slice(0, 5).map(({ time: _time, ...row }) => row);

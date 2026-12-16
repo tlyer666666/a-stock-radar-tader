@@ -1,9 +1,10 @@
+import "../../styles/routes/ai-review-shared.css";
 import { useEffect, useRef, useState } from "react";
 import { Bot, Check, Copy, History, LoaderCircle, MessagesSquare, RefreshCw, Sparkles, Wrench } from "lucide-react";
 import { AgentMarkdown } from "../ai-agent/AnswerMarkdown";
 import { markdownToPlainText } from "../ai-agent/agentMarkdown";
 import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
-import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
+import { aiErrorMessage, formatAiStamp } from "../strategy-selection/aiSelectionModel";
 import { useCockpitAdd } from "../../components/CockpitAddButton";
 import { inferSecid } from "../../domain/securityIdentifiers";
 import { readTrendPlans, saveQuickObservationPlan, TREND_PLAN_STORAGE_KEY, writeTrendPlans } from "../../trendWorkspace";
@@ -16,7 +17,7 @@ function parseWatchTarget(rawName: string): { code: string; cleanName: string } 
   return { code, cleanName };
 }
 
-const stamp = (value: AiStamp) => `${value.model} · ${new Date(value.generatedAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}${value.cached ? " · 本机已保存" : ""}`;
+const stamp = (value: AiStamp) => `${value.model} · ${formatAiStamp(value.generatedAt, "--")}${value.cached ? " · 本机已保存" : ""}`;
 const VERDICT_TONE: Record<string, string> = { 兑现: "strong", 部分兑现: "good", 未兑现: "weak", 无法判断: "" };
 const STANCE_TONE: Record<string, string> = { 偏多: "strong", 均衡: "good", 谨慎: "warn", 防守: "weak", 看空: "weak" };
 const PRIMARY_VERDICT_TONE: Record<string, string> = { 进攻主线: "strong", 只做前排低吸: "good", 控仓观望: "warn", 全面防守: "weak" };

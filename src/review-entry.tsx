@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import AppErrorBoundary from "./components/AppErrorBoundary";
 import ProfessionalReview from "./ProfessionalReview";
 import { applySavedVisualPreferences } from "./domain/visualPreferences";
+import { loadSafeLocalJson } from "./safeStorage";
 import { DataBridgeFailure, initializeStockApi, redactRendererErrorText } from "./runtimeBridge";
 import { allowPreviewRuntime } from "./runtimePreview";
 import "./styles/review-index.css";
@@ -86,12 +87,8 @@ if (standaloneHost) mountProfessionalReview(standaloneHost);
 if (document.body?.hasAttribute('data-standalone-review') && window.stockApi) {
   const media = window.matchMedia('(prefers-color-scheme: dark)');
   let mode = (() => {
-    try {
-      const savedSettings = JSON.parse(window.localStorage.getItem('a-stock-radar:settings:v1') || '{}') as { theme?: string };
-      return ['dark', 'light'].includes(String(savedSettings?.theme)) ? String(savedSettings.theme) : 'system';
-    } catch {
-      return 'system';
-    }
+    const savedSettings = loadSafeLocalJson<{ theme?: string }>('a-stock-radar:settings:v1', {});
+    return ['dark', 'light'].includes(String(savedSettings?.theme)) ? String(savedSettings.theme) : 'system';
   })();
   const apply = () => {
     const theme = mode === 'system' ? media.matches ? 'dark' : 'light' : mode;

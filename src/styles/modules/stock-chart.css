@@ -1,3 +1,5 @@
+@layer mod-base, modules;
+@layer modules {
 /* Stock detail charts: solid quote surfaces and a shared price/volume palette. */
 html .terminal-shell .chart-panel {
   --stock-chart-bg: var(--page);
@@ -236,4 +238,5 @@ html .terminal-shell .chart-panel .chart-loading { opacity: .7; }
   html .terminal-shell .chart-panel .chart-window-slider { grid-template-columns: auto minmax(80px,1fr) auto; }
   html .terminal-shell .chart-panel .chart-window-slider > small { display: none; }
   html .terminal-shell .chart-panel .chart-labels { font-size: var(--fs-2xs); }
+}
 }

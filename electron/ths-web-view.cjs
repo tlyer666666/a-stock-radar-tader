@@ -10,12 +10,7 @@
  * - 视图位置由渲染进程按占位区域上报（CSS 像素），这里按主窗口缩放换算后贴到主窗口上。
  */
 const { normalizeExternalHttpsUrl } = require("./security-policy.cjs");
-const { isBseAshareCode } = require("./price-limit-rules.cjs");
-// price-limit-rules 不导出 isAStockCode；此前从它解构的分支恒为 undefined，实际一直走下面这份判定。
-const isAStockCode = (code = "") => {
-  const value = String(code).trim();
-  return /^(?:00[0-3]|30[012]|60[0135]|68[89])\d{3}$/.test(value) || isBseAshareCode(value);
-};
+const { isAStockCode } = require("./price-limit-rules.cjs");
 const guardedPartitions = new WeakSet();
 const THS_WEB_PARTITION = "persist:ths-web";
 const PAGES = Object.freeze({

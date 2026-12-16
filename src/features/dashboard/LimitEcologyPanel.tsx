@@ -1,16 +1,42 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import FuyaoReviewSection, { type FuyaoReview } from "../review/FuyaoReviewSection";
+import type { LimitEcologyHotRow, LimitEcologySnapshot } from "../../shared/ipc-contract";
+import { formatShanghaiDate, formatShanghaiTime } from "../../dateUtils";
 import { startVisibleInterval } from "../../visiblePolling";
 import { AiInterpretPanel } from "../ai-review/AiInterpretPanel";
 import { createRefreshGate } from "../../refreshGate";
 import { LIMIT_POOL_REFRESH_EVENT } from "./limitUpPoolModel";
 import { userErrorText } from "../../userErrorText";
 
-type LimitEcologyState = FuyaoReview & {
-  hotLists?: { day?: { hot?: unknown[] | null } | null; hour?: unknown } | null;
-  skyrocket?: unknown[] | null;
-};
+type LimitEcologyState = FuyaoReview;
+
+function normalizeLimitEcologySnapshot(snapshot: LimitEcologySnapshot): LimitEcologyState {
+  const raw = snapshot.hotLists;
+  if (!raw) {
+    const { hotLists: _omitted, ...rest } = snapshot;
+    return { ...rest, hotLists: null };
+  }
+  const pickPeriod = (period: unknown) => {
+    if (!period || typeof period !== "object") return null;
+    const rec = period as { hot?: LimitEcologyHotRow[] | null; skyrocket?: LimitEcologyHotRow[] | null };
+    return {
+      hot: Array.isArray(rec.hot) ? rec.hot : null,
+      skyrocket: Array.isArray(rec.skyrocket) ? rec.skyrocket : null
+    };
+  };
+  const quotedAt = typeof (raw as { quotedAt?: unknown }).quotedAt === "string"
+    ? (raw as { quotedAt: string }).quotedAt
+    : null;
+  return {
+    ...snapshot,
+    hotLists: {
+      hour: pickPeriod(raw.hour),
+      day: pickPeriod(raw.day),
+      quotedAt
+    }
+  };
+}
 
 /** 交给 AI 解读的涨停生态：结构、题材、连板龙头、热股、龙虎榜和异动（去掉逐股原始明细）。 */
 function ecologyForAi(data: LimitEcologyState | null) {
@@ -25,14 +51,17 @@ function ecologyForAi(data: LimitEcologyState | null) {
     anomalies: data.anomalies || []
   };
 }
-const shanghaiDate = (value: unknown) => { const time = Date.parse(String(value || "")); return Number.isFinite(time) ? new Date(time + 8 * 3600000).toISOString().slice(0, 10) : undefined; };
+const shanghaiDate = (value: unknown) => {
+  const formatted = formatShanghaiDate(String(value || ""), "");
+  return formatted || undefined;
+};
 
 /**
  * 涨停监控页顶部的「涨停生态」：各块名称一字排开、点开看详情。内容是同花顺扶摇的涨停结构、连板天梯、涨停原因、
  * 热股榜、龙虎榜和异动解读。每分钟刷新一次（页面隐藏时不请求）。
  */
 export function ecologyRefreshNotice(next: LimitEcologyState | null, previous: LimitEcologyState | null, at = new Date()): string {
-  const clock = at.toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" });
+  const clock = formatShanghaiTime(at);
   if (!next?.available) return `${clock} 已刷新：${next?.reason || "涨停生态暂不可用"}`;
   const stale = (next.warnings || []).filter(text => text.includes("沿用"));
   const comparable = (value: LimitEcologyState) => JSON.stringify({ ...value, fetchedAt: "", hotLists: value.hotLists ? { ...value.hotLists, quotedAt: null } : null });
@@ -58,8 +87,9 @@ export default function LimitEcologyPanel({ onOpen, live = true }: { onOpen: (se
     if (!alive.current || typeof api?.getLimitEcology !== "function") return;
     setLoading(true);
     try {
-      const value = (await api.getLimitEcology({ forceRefresh })) as unknown as LimitEcologyState;
+      const rawValue = await api.getLimitEcology({ forceRefresh });
       if (!alive.current) return;
+      const value = normalizeLimitEcologySnapshot(rawValue);
       if (forceRefresh) setNotice(ecologyRefreshNotice(value, dataRef.current));
       dataRef.current = value;
       setData(value);

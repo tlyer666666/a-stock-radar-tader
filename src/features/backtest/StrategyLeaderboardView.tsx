@@ -1,6 +1,11 @@
+import "../../styles/modules/portfolio-backtest.css";
+import "../../styles/routes/leaderboard-theme.css";
+import "../../styles/routes/backtest-route.css";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Layers3, LineChart, RefreshCw, Target, Trophy } from "lucide-react";
 import { PanelTitle } from "../../components/terminal/TerminalPrimitives";
+import { formatShanghaiDateTime } from "../../dateUtils";
+import { fmtSignedPercent, toneClassOf } from "../../domain/formatters";
 import { userErrorText } from "../../userErrorText";
 import { startVisibleInterval } from "../../visiblePolling";
 import type { StrategyLeaderboardReport } from "../../shared/ipc-contract";
@@ -8,9 +13,9 @@ import { primeSelectionHubCache } from "../strategy-selection/SelectionHubHeader
 import { navigateToBacktestWithStrategy, navigateToStrategySignals } from "../strategy-selection/selectionReportStore";
 import { leaderboardHeadline, leaderboardScopeText, rowEdge, rowWinRate, sortLeaderboardRows, verdictLabel, type LeaderboardSort, type LeaderboardSortColumn } from "./leaderboardModel";
 
-const signed = (value: number | null, digits = 1) => value === null || !Number.isFinite(value) ? "--" : `${value > 0 ? "+" : ""}${value.toFixed(digits)}%`;
+const signed = (value: number | null, digits = 1) => fmtSignedPercent(value, digits);
 const pct = (value: number | null) => value === null || !Number.isFinite(value) ? "--" : `${value.toFixed(1)}%`;
-const edgeTone = (value: number | null) => value === null || Math.abs(value) < 0.3 ? "" : value > 0 ? "tone-up" : "tone-down";
+const edgeTone = (value: number | null) => value === null || Math.abs(value) < 0.3 ? "" : toneClassOf(value, "tone-up-down");
 
 /** 策略实测榜：在「回测验证」页签下显示，页头和页签切换由 BacktestCenterHeader 提供。 */
 export default function StrategyLeaderboardView() {
@@ -215,7 +220,7 @@ export default function StrategyLeaderboardView() {
         </div>
         {report.baseline?.["5"] && <p className="lb-baseline">
           基线：同期任意近 15 日涨停股，按同一规则 {report.baseline["5"].sampleCount ?? 0} 笔，胜率 {pct(report.baseline["5"].winRate ?? null)}，平均 {signed(report.baseline["5"].averageReturn ?? null)}。
-          生成于 {report.generatedAt ? new Date(report.generatedAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }) : "--"}{typeof report.elapsedSeconds === "number" ? ` · 回放 ${report.elapsedSeconds} 秒` : ""}。
+          生成于 {formatShanghaiDateTime(report.generatedAt)}{typeof report.elapsedSeconds === "number" ? ` · 回放 ${report.elapsedSeconds} 秒` : ""}。
         </p>}
       </section>
     </>}

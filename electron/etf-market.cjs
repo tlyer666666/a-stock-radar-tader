@@ -33,10 +33,8 @@ const COMMODITY_NAME = /黄金(?!股)|金ETF|上海金|豆粕|有色期货|能�
 const T0_CATEGORIES = new Set(["跨境", "商品", "债券", "货币"]);
 const isT0Category = category => T0_CATEGORIES.has(category);
 
-function num(value) {
-  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() && value !== "-" ? Number(value) : NaN;
-  return Number.isFinite(n) ? n : null;
-}
+const { num } = require("./num-utils.cjs");
+const { attachFlightSubscriber } = require("./shared-flight.cjs");
 
 function premiumPercent(price, iopv) {
   const p = num(price), nav = num(iopv);
@@ -394,45 +392,21 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
 
   let activeFlight = null;
 
-  function attachFlightSignal(flight, signal) {
-    if (!signal) {
-      const token = {};
-      flight.waiters.add(token);
-      return flight.promise.finally(() => flight.waiters.delete(token));
+  const subscribeFlight = (flight, signal) => attachFlightSubscriber(flight, signal, {
+    onEmpty: current => {
+      if (activeFlight === current) activeFlight = null;
     }
-    signal.throwIfAborted?.();
-    return new Promise((resolve, reject) => {
-      const token = {};
-      flight.waiters.add(token);
-      const cleanup = () => {
-        flight.waiters.delete(token);
-        signal.removeEventListener("abort", onAbort);
-      };
-      const onAbort = () => {
-        cleanup();
-        if (flight.waiters.size === 0) {
-          if (activeFlight === flight) activeFlight = null;
-          flight.controller.abort(signal.reason);
-        }
-        reject(signal.reason || new DOMException("Aborted", "AbortError"));
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      flight.promise.then(
-        value => { cleanup(); resolve(value); },
-        error => { cleanup(); reject(error); }
-      );
-    });
-  }
+  });
 
   return {
     async load({ forceRefresh = false, signal } = {}) {
       signal?.throwIfAborted?.();
       if (!forceRefresh && cached && cached.expiresAt > now()) return cached.value;
-      if (!forceRefresh && activeFlight && !activeFlight.controller.signal.aborted) return attachFlightSignal(activeFlight, signal);
+      if (!forceRefresh && activeFlight && !activeFlight.controller.signal.aborted) return subscribeFlight(activeFlight, signal);
       const currentGen = ++generation;
       const skipEastmoney = !forceRefresh && eastmoneyDownUntil > now();
       const controller = new AbortController();
-      const flightObj = { controller, waiters: new Set(), promise: null };
+      const flightObj = { controller, subscribers: new Set(), promise: null };
       const promise = build(controller.signal, { skipEastmoney }).then(value => {
         const keepPrevComplete = cached?.value?.complete
           && !value.complete
@@ -456,7 +430,7 @@ function createEtfMarket({ fetchJson, fetchText = null, now = () => Date.now(), 
       promise.catch(() => {});
       flightObj.promise = promise;
       activeFlight = flightObj;
-      return attachFlightSignal(flightObj, signal);
+      return subscribeFlight(flightObj, signal);
     }
   };
 }

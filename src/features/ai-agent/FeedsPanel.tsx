@@ -1,3 +1,4 @@
+import "../../styles/routes/decision-center-theme.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FlaskConical, Plus, Rss, Trash2 } from "lucide-react";
 import { userErrorText } from "../../userErrorText";

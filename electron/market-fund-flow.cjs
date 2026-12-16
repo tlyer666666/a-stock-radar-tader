@@ -18,9 +18,10 @@
  *   - 所有数值严格经 num-utils 解析，空串 / "--" 保持 null，绝不误转为 0。
  */
 
-const { num } = require("./num-utils.cjs");
+const { num, round2 } = require("./num-utils.cjs");
 const { parseChineseMoney } = require("./sector-hot-boards.cjs");
-const { tradingDateStatus } = require("./market-time-rules.cjs");
+const { tradingDateStatus, beijingParts } = require("./market-time-rules.cjs");
+const { makeAbortError, attachSignal, runDeduplicated } = require("./shared-flight.cjs");
 
 const SCOPES = Object.freeze(["industry", "concept", "stock"]);
 const CACHE_TTL_MS = 30_000;
@@ -50,10 +51,6 @@ function decodeHtmlEntities(text) {
 
 function stripTags(html) {
   return decodeHtmlEntities(String(html || "").replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
-}
-
-function round2(n) {
-  return n === null ? null : Math.round(n * 100) / 100;
 }
 
 function parsePct(raw) {
@@ -320,28 +317,7 @@ function splitInflowOutflow(inflowRows, outflowRows) {
   return { inflows, outflows };
 }
 
-function abortError(reason) {
-  return reason instanceof Error ? reason : new DOMException("Aborted", "AbortError");
-}
-
-function attachSignal(promise, signal, onCancel) {
-  if (!signal) return promise;
-  if (signal.aborted) {
-    onCancel?.();
-    return Promise.reject(abortError(signal.reason));
-  }
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      onCancel?.();
-      reject(abortError(signal.reason));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
-      error => { signal.removeEventListener("abort", onAbort); reject(error); }
-    );
-  });
-}
+const abortError = reason => makeAbortError({ reason });
 
 function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () => Date.now() }) {
   const cache = new Map();
@@ -445,9 +421,8 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
 
     const prevEntry = cache.get(scope);
     const prev = prevEntry && now() - prevEntry.at <= MAX_STALE_MS ? prevEntry.value : null;
-    const cn = new Date(now() + 8 * 3600000);
-    const todayCn = cn.toISOString().slice(0, 10);
-    const isPreOpen = tradingDateStatus(todayCn) !== false && (cn.getUTCHours() * 60 + cn.getUTCMinutes()) < 9 * 60 + 30;
+    const { date: todayCn, minutes: nowMinutes } = beijingParts(now());
+    const isPreOpen = tradingDateStatus(todayCn) !== false && nowMinutes < 9 * 60 + 30;
 
     if (!inRows.length && !outRows.length) {
       if (isPreOpen) {
@@ -486,46 +461,20 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
       return cached.value;
     }
 
-    // 最后一位订阅者走掉时这次请求已被中止，但要等网络层回报才会离开表：这段时间里新来的调用方不能搭上它，否则拿到的是别人的「已取消」。
-    let flight = inflight.get(scope) || null;
-    if (flight?.controller.signal.aborted) flight = null;
-    if (flight && forceRefresh && now() - flight.startedAt >= 5_000) flight = null;
-    if (!flight) {
-      const generation = (generations.get(scope) || 0) + 1;
-      generations.set(scope, generation);
-      const controller = new AbortController();
-      const promise = (async () => {
-        const value = await fetchScope(scope, controller.signal, forceRefresh);
-        if (!controller.signal.aborted && generations.get(scope) === generation && (!value.partial || !cached || now() - cached.at >= CACHE_TTL_MS)) {
+    try {
+      return await runDeduplicated(inflight, scope, signal, async sharedSignal => {
+        const generation = (generations.get(scope) || 0) + 1;
+        generations.set(scope, generation);
+        const value = await fetchScope(scope, sharedSignal, forceRefresh);
+        if (!sharedSignal.aborted && generations.get(scope) === generation && (!value.partial || !cached || now() - cached.at >= CACHE_TTL_MS)) {
           cache.set(scope, { at: now(), value });
         }
         return value;
-      })().finally(() => {
-        if (inflight.get(scope)?.generation === generation) {
-          inflight.delete(scope);
-        }
+      }, {
+        shouldReuse: flight => !forceRefresh || now() - flight.startedAt < 5_000,
+        now
       });
-      flight = { promise, controller, waiters: 0, generation, startedAt: now() };
-      inflight.set(scope, flight);
-    }
-
-    flight.waiters += 1;
-    let released = false;
-    const release = (abortIfEmpty) => {
-      if (released) return;
-      released = true;
-      flight.waiters -= 1;
-      if (abortIfEmpty && flight.waiters <= 0) {
-        flight.controller.abort();
-      }
-    };
-
-    try {
-      const value = await attachSignal(flight.promise, signal, () => release(true));
-      release(false);
-      return value;
     } catch (error) {
-      release(false);
       if (signal?.aborted) throw error;
       if (cached && now() - cached.at <= MAX_STALE_MS) return cached.value;
       throw error;

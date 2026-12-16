@@ -20,6 +20,9 @@ module.exports = defineConfig({
     }
   }, createBuildProvenancePlugin({ root: __dirname, kind: "review" })],
   base: "./",
+  css: {
+    transformer: "lightningcss"
+  },
   define: {
     "process.env.NODE_ENV": JSON.stringify("production"),
     __APP_VERSION__: JSON.stringify(packageJson.version),

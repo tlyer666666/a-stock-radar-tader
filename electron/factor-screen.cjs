@@ -49,8 +49,8 @@ const STRATEGIES = Object.freeze([
   { id: "oversold_reversal", name: "超跌反转", summary: "基本面没坏、跌得多", weights: { oversold: 40, pb: 20, roe: 20, profitGrowth: 20 }, filters: { profitable: true, minProfitGrowth: -20 }, barFilters: { maxOversold: -15 } }
 ]);
 
-const { num } = require("./num-utils.cjs");
-const round = (value, digits = 2) => value === null || !Number.isFinite(value) ? null : Number(value.toFixed(digits));
+const { num, round } = require("./num-utils.cjs");
+const { makeAbortError: sharedAbortError, attachFlightSubscriber } = require("./shared-flight.cjs");
 const isRisky = name => /ST|退|\*/.test(String(name || ""));
 
 /** 距今最近的几个报告期末（新到旧）。 */
@@ -285,53 +285,8 @@ function createFactorScreen({ fetchJson, readQuotes, loadBars, now = () => Date.
   let reportCache = null, reportPending = null;
   let quoteCache = null, quotePending = null;
 
-  const makeAbortError = sig => sig?.reason ?? Object.assign(new Error("多因子选股已取消"), { name: "AbortError" });
+  const makeAbortError = sig => sharedAbortError(sig, "多因子选股已取消");
   const isAbortError = (error, sig) => Boolean(sig?.aborted || error?.name === "AbortError" || error?.code === "JOB_CANCELLED" || error?.code === "ABORT_ERR");
-
-  function attachFlightSubscriber(flight, callerSignal, evict) {
-    if (callerSignal?.aborted) return Promise.reject(makeAbortError(callerSignal));
-    const token = {};
-    flight.subscribers.add(token);
-    if (!callerSignal) {
-      flight.promise.then(
-        () => { flight.subscribers.delete(token); },
-        () => { flight.subscribers.delete(token); }
-      );
-      return flight.promise;
-    }
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const onAbort = () => {
-        if (settled) return;
-        settled = true;
-        flight.subscribers.delete(token);
-        if (flight.subscribers.size === 0) {
-          evict(flight);
-          if (!flight.controller.signal.aborted) {
-            flight.controller.abort(makeAbortError(callerSignal));
-          }
-        }
-        reject(makeAbortError(callerSignal));
-      };
-      callerSignal.addEventListener("abort", onAbort, { once: true });
-      flight.promise.then(
-        value => {
-          if (settled) return;
-          settled = true;
-          callerSignal.removeEventListener("abort", onAbort);
-          flight.subscribers.delete(token);
-          resolve(value);
-        },
-        error => {
-          if (settled) return;
-          settled = true;
-          callerSignal.removeEventListener("abort", onAbort);
-          flight.subscribers.delete(token);
-          reject(error);
-        }
-      );
-    });
-  }
 
   async function fetchPeriod(period, flightSignal) {
     if (flightSignal?.aborted) throw makeAbortError(flightSignal);
@@ -413,7 +368,10 @@ function createFactorScreen({ fetchJson, readQuotes, loadBars, now = () => Date.
       const clearPending = () => { if (reportPending === flight) reportPending = null; };
       promise.then(clearPending, clearPending);
     }
-    return attachFlightSubscriber(reportPending, signal, flight => { if (reportPending === flight) reportPending = null; });
+    return attachFlightSubscriber(reportPending, signal, {
+      onEmpty: flight => { if (reportPending === flight) reportPending = null; },
+      createError: makeAbortError
+    });
   }
 
   async function quotes(codes, signal) {
@@ -467,7 +425,10 @@ function createFactorScreen({ fetchJson, readQuotes, loadBars, now = () => Date.
       const clearQuotePending = () => { if (quotePending === flight) quotePending = null; };
       promise.then(clearQuotePending, clearQuotePending);
     }
-    return attachFlightSubscriber(quotePending, signal, flight => { if (quotePending === flight) quotePending = null; });
+    return attachFlightSubscriber(quotePending, signal, {
+      onEmpty: flight => { if (quotePending === flight) quotePending = null; },
+      createError: makeAbortError
+    });
   }
 
   async function screen({ strategyId = "quality_value", top = 20, signal } = {}) {

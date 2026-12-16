@@ -1,3 +1,5 @@
+import "../../styles/routes/ai-picks-theme.css";
+import "../../styles/routes/ai-review-shared.css";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Award, Bookmark, BookmarkCheck, Bot, ChevronRight, CircleAlert, History, ListChecks, LoaderCircle, MessagesSquare, RefreshCw, Settings, Sparkles, Target, Wand2 } from "lucide-react";
 import { AiCustomBoard } from "./AiCustomBoard";
@@ -17,7 +19,8 @@ import { useSelectionQuotes } from "../strategy-selection/useSelectionQuotes";
 import { SelectionQuoteControls, SelectionQuotePrice } from "../strategy-selection/SelectionQuoteCells";
 import { SelectionKline } from "../strategy-selection/SelectionKline";
 import { CopyCodesButton } from "../strategy-selection/CopyCodesButton";
-import { AI_MAX_PICKS, aiErrorMessage, buildAiBoardRows, buildAiPicks, ratingTone, secidFor } from "../strategy-selection/aiSelectionModel";
+import { loadSafeLocalJson, saveSafeLocalString } from "../../safeStorage";
+import { AI_MAX_PICKS, aiErrorMessage, buildAiBoardRows, buildAiPicks, formatAiStamp, ratingTone, secidFor } from "../strategy-selection/aiSelectionModel";
 import { getSelectionReport, setPendingStrategyText, setSelectionReport, subscribeSelectionReport } from "../strategy-selection/selectionReportStore";
 
 const RATING_FILTERS = ["全部", "重点关注", "关注", "观望", "回避"] as const;
@@ -31,18 +34,18 @@ type Viewing = { kind: "current" } | { kind: "history"; asOfDate: string };
 // 从策略候选里移除的股票：按数据日记在本机（只是不交给 AI，不影响策略选股结果）。
 const EXCLUDED_KEY = "ai-picks-excluded";
 function readExcluded(asOfDate: string): string[] {
-  try {
-    const value = JSON.parse(window.localStorage.getItem(EXCLUDED_KEY) || "null") as { asOfDate?: string; codes?: unknown } | null;
-    return value && value.asOfDate === asOfDate && Array.isArray(value.codes) ? value.codes.filter((code): code is string => typeof code === "string" && /^\d{6}$/.test(code)) : [];
-  } catch { return []; }
+  const value = loadSafeLocalJson<{ asOfDate?: string; codes?: unknown }>(EXCLUDED_KEY, {});
+  return value.asOfDate === asOfDate && Array.isArray(value.codes)
+    ? value.codes.filter((code): code is string => typeof code === "string" && /^\d{6}$/.test(code))
+    : [];
 }
 function writeExcluded(asOfDate: string, codes: string[]) {
-  try { window.localStorage.setItem(EXCLUDED_KEY, JSON.stringify({ asOfDate, codes })); } catch { /* 存不了只影响下次打开 */ }
+  saveSafeLocalString(EXCLUDED_KEY, JSON.stringify({ asOfDate, codes }));
 }
 
 const toSecurity = (row: { code: string; name: string; secid?: string | undefined }): Security => ({ code: row.code, name: row.name, secid: row.secid || secidFor(row.code), assetType: "stock" });
 const stamp = (value: { model: string; generatedAt: string; cached?: boolean | undefined }) =>
-  `${value.model} · ${new Date(value.generatedAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}${value.cached ? " · 本机已保存" : ""}`;
+  `${value.model} · ${formatAiStamp(value.generatedAt, "--")}${value.cached ? " · 本机已保存" : ""}`;
 
 /**
  * AI 选股（独立板块）：读取最新一轮「策略选股」结果，取汇总排名前 40 只交给 AI。

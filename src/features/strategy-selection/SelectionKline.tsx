@@ -4,16 +4,15 @@ import { createPortal } from 'react-dom';
 import { RefreshCw, X } from 'lucide-react';
 import TimeShareChart from '../market/TimeShareChart';
 import { calculatePriceMovingAverages } from '../../priceChartSeries';
-import { shanghaiDateTag } from '../../dateUtils';
+import { formatShanghaiDateTime, formatShanghaiHm, shanghaiDateTag } from '../../dateUtils';
 import { startVisibleInterval } from '../../visiblePolling';
 import { subscribeSelectionChart, type SelectionChart, type SelectionCandle } from './selectionChartData';
 import { userErrorText } from "../../userErrorText";
 
 const number = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? '—' : value.toFixed(2);
 const volume = (value: number | null) => value === null ? '未提供' : value >= 1e8 ? `${(value / 1e8).toFixed(2)}亿` : value >= 1e4 ? `${(value / 1e4).toFixed(2)}万` : String(value);
-const SHANGHAI_HM_FMT = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 function sessionNote(date: string) {
-  const time = SHANGHAI_HM_FMT.format(new Date());
+  const time = formatShanghaiHm(new Date());
   return date === shanghaiDateTag() && time < '15:00' ? '今日K线未收盘' : '以行情源最后更新为准';
 }
 function readCvdPalette(): boolean {
@@ -197,7 +196,7 @@ function Detail({ security, signalDate, data, error, loading, refresh, close }: 
       <>
         {behindSignal && <p className="selection-chart-error" role="status">日K行情早于信号日，请刷新后核对。</p>}
         {error && <p className="selection-chart-error" role="alert">{error}{data ? '；保留上次图表。' : '，请点击刷新K线重试。'}</p>}
-        {data ? <><Chart data={data} signalDate={signalDate} sessions={sessions} /><div className="selection-chart-meta"><p>{data.source} · {data.adjustment}</p><p>行情截至 {data.rows.at(-1)?.date} · {sessionNote(data.rows.at(-1)!.date)}</p><p>获取时间 {Number.isFinite(Date.parse(data.updatedAt)) ? new Date(data.updatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) : '未提供'}（北京时间）</p><p>图表为最新行情，与选股快照分别更新。显示期间每60秒检查更新；隐藏页面暂停。历史不足所选范围时按实际数量展示。{data.note}</p></div></> : !error && <p role="status">正在加载日K线…</p>}
+        {data ? <><Chart data={data} signalDate={signalDate} sessions={sessions} /><div className="selection-chart-meta"><p>{data.source} · {data.adjustment}</p><p>行情截至 {data.rows.at(-1)?.date} · {sessionNote(data.rows.at(-1)!.date)}</p><p>获取时间 {formatShanghaiDateTime(data.updatedAt, '未提供')}（北京时间）</p><p>图表为最新行情，与选股快照分别更新。显示期间每60秒检查更新；隐藏页面暂停。历史不足所选范围时按实际数量展示。{data.note}</p></div></> : !error && <p role="status">正在加载日K线…</p>}
       </>
     ) : (
       <>
@@ -213,7 +212,7 @@ function Detail({ security, signalDate, data, error, loading, refresh, close }: 
             />
             <div className="selection-chart-meta">
               <p>{tsState.source} · 不复权</p>
-              <p>获取时间 {Number.isFinite(Date.parse(tsState.updatedAt)) ? new Date(tsState.updatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) : '未提供'}（北京时间）{tsState.note ? ` · ${tsState.note}` : ''}</p>
+              <p>获取时间 {formatShanghaiDateTime(tsState.updatedAt, '未提供')}（北京时间）{tsState.note ? ` · ${tsState.note}` : ''}</p>
             </div>
           </>
         ) : !tsState.error && <p role="status">正在加载当日分时…</p>}

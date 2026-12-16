@@ -20,8 +20,11 @@ const fs = require("fs");
 const crypto = require("node:crypto");
 const { createRuntimeLogger, DEFAULT_RUNTIME_LOG_DEDUPE_MS } = require("./runtime-diagnostics.cjs");
 const { pathToFileURL } = require("node:url");
-const { createCustomStrategyStore } = require("./custom-strategy-store.cjs");
-const { createLocalKvStore } = require("./local-kv-sqlite.cjs");
+let _customStrategyStoreMod;
+const customStrategyStoreMod = () => (_customStrategyStoreMod ||= require("./custom-strategy-store.cjs"));
+let _localKvSqliteMod;
+const localKvSqliteMod = () => (_localKvSqliteMod ||= require("./local-kv-sqlite.cjs"));
+const createLocalKvStore = (...args) => localKvSqliteMod().createLocalKvStore(...args);
 const { createLocalSecretStorage, createLocalFirstSecretStorage, hasSystemCiphertext } = require("./local-secret-storage.cjs");
 const { migrateLegacyUserData } = require("./user-data-migration.cjs");
 const {
@@ -202,44 +205,148 @@ const {
 } = require("./services.cjs");
 const { createShutdownGate } = require("./shutdown-gate.cjs");
 const { shutdownThsTokenManager } = require("./ths-token-manager.cjs");
-const {
-  getProfessionalReview,
-  resetProfessionalReviewCache
-} = require("./review-service.cjs");
-const { createTrendScreenerService } = require("./trend-screener-service.cjs");
-const { createTrendMarketData } = require("./trend-screener-adapter.cjs");
-const { createReviewWindowManager } = require('./review-window.cjs');
-const { createThsWebViewManager } = require("./ths-web-view.cjs");
-const { createAiService, marketFromEcology, isAiStore, evaluateRowsOutcome } = require("./ai-service.cjs");
-const { buildStockProfile, trendText, summarizeAnnouncements } = require("./stock-profile.cjs");
-const { frameworkCatalog, normalizeCustom, normalizeFrameworkState, situationOf, evaluateFramework, resolveFramework } = require("./ai-frameworks.cjs");
-const { createReviewSkills } = require("./review-skills.cjs");
-const { createAiProfileStore, isAiProfileStore, sameOrigin } = require("./ai-profile-store.cjs");
-const { createAiClient } = require("./ai-client.cjs");
-const { createStockAgentService, isAgentStore } = require("./stock-agent.cjs");
-const { createBackupService } = require("./data-backup.cjs");
-const { createStockAgentTools } = require("./stock-agent-tools.cjs");
-const { createF10Research } = require("./f10-research.cjs");
-const { fetchJsonWithPolicy } = require("./http-client.cjs");
-const { prepareSingleBacktestRequest } = require("./portfolio-backtest.cjs");
-const { validateIpcPayload } = require("./ipc/contract.cjs");
-const { registerAllIpc } = require("./ipc/register-all.cjs");
-const { buildNewsImpactPromptInput } = require("./news-service.cjs");
-const trendScreener = createTrendScreenerService(createTrendMarketData({ ths: trendThsLane, dailyStore: dailyBarStore, asOf: dailyBarAsOf }));
+let _reviewServiceMod;
+const reviewServiceMod = () => (_reviewServiceMod ||= require("./review-service.cjs"));
+const getProfessionalReview = (...args) => reviewServiceMod().getProfessionalReview(...args);
+const resetProfessionalReviewCache = (...args) => (_reviewServiceMod ? _reviewServiceMod.resetProfessionalReviewCache(...args) : undefined);
+
+let _trendScreenerServiceMod;
+const trendScreenerServiceMod = () => (_trendScreenerServiceMod ||= require("./trend-screener-service.cjs"));
+let _trendScreenerAdapterMod;
+const trendScreenerAdapterMod = () => (_trendScreenerAdapterMod ||= require("./trend-screener-adapter.cjs"));
+let trendScreenerInstance = null;
+const getTrendScreener = () => (trendScreenerInstance ||= trendScreenerServiceMod().createTrendScreenerService(
+  trendScreenerAdapterMod().createTrendMarketData({ ths: trendThsLane, dailyStore: dailyBarStore, asOf: dailyBarAsOf })
+));
+const trendScreener = {
+  start: options => getTrendScreener().start(options),
+  getStatus: cursor => getTrendScreener().getStatus(cursor),
+  getStatusVersion: () => getTrendScreener().getStatusVersion(),
+  cancel: () => getTrendScreener().cancel()
+};
+
 let restoreInProgress = false;
 let restoreCommitting = false;
-const reviewWindows = createReviewWindowManager({
-  BrowserWindow,
-  screen,
-  root: path.join(__dirname, ".."),
-  packaged: app.isPackaged,
-  devUrl: process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5173",
-  hidden: process.env.A_STOCK_E2E_HIDDEN === "1",
-  boundsPath: path.join(app.getPath("userData"), "review-window-bounds.json"),
-  canOpen: () => !restoredProfilePendingRestart && !restoreInProgress,
-  openExternal: url => shell.openExternal(url),
-  onError: error => debugLog(`review external ${error.message}`)
-});
+
+let _reviewWindowMod;
+const reviewWindowMod = () => (_reviewWindowMod ||= require("./review-window.cjs"));
+let reviewWindowsInstance = null;
+let pendingReviewZoomFactor = null;
+const getReviewWindows = () => {
+  if (!reviewWindowsInstance) {
+    reviewWindowsInstance = reviewWindowMod().createReviewWindowManager({
+      BrowserWindow,
+      screen,
+      root: path.join(__dirname, ".."),
+      packaged: app.isPackaged,
+      devUrl: process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5173",
+      hidden: process.env.A_STOCK_E2E_HIDDEN === "1",
+      boundsPath: path.join(app.getPath("userData"), "review-window-bounds.json"),
+      canOpen: () => !restoredProfilePendingRestart && !restoreInProgress,
+      openExternal: url => shell.openExternal(url),
+      onError: error => debugLog(`review external ${error.message}`)
+    });
+    if (pendingReviewZoomFactor !== null) {
+      reviewWindowsInstance.setZoomFactor(pendingReviewZoomFactor);
+    }
+  }
+  return reviewWindowsInstance;
+};
+const getReviewWebContents = () => (reviewWindowsInstance ? reviewWindowsInstance.getWebContents() : undefined);
+const reviewWindows = {
+  getWebContents: getReviewWebContents,
+  setZoomFactor: factor => {
+    pendingReviewZoomFactor = factor;
+    return reviewWindowsInstance ? reviewWindowsInstance.setZoomFactor(factor) : true;
+  },
+  closeWindow: () => (reviewWindowsInstance ? reviewWindowsInstance.closeWindow() : false),
+  broadcastTheme: theme => (reviewWindowsInstance ? reviewWindowsInstance.broadcastTheme(theme) : false),
+  open: () => getReviewWindows().open()
+};
+
+let _thsWebViewMod;
+const thsWebViewMod = () => (_thsWebViewMod ||= require("./ths-web-view.cjs"));
+const createThsWebViewManager = (...args) => thsWebViewMod().createThsWebViewManager(...args);
+
+let _aiServiceMod;
+const aiServiceMod = () => (_aiServiceMod ||= require("./ai-service.cjs"));
+const createAiService = (...args) => aiServiceMod().createAiService(...args);
+const marketFromEcology = (...args) => aiServiceMod().marketFromEcology(...args);
+const isAiStore = value => aiServiceMod().isAiStore(value);
+const evaluateRowsOutcome = (...args) => aiServiceMod().evaluateRowsOutcome(...args);
+
+let _stockProfileMod;
+const stockProfileMod = () => (_stockProfileMod ||= require("./stock-profile.cjs"));
+const buildStockProfile = (...args) => stockProfileMod().buildStockProfile(...args);
+const trendText = (...args) => stockProfileMod().trendText(...args);
+const summarizeAnnouncements = (...args) => stockProfileMod().summarizeAnnouncements(...args);
+
+let _aiFrameworksMod;
+const aiFrameworksMod = () => (_aiFrameworksMod ||= require("./ai-frameworks.cjs"));
+const frameworkCatalog = (...args) => aiFrameworksMod().frameworkCatalog(...args);
+const normalizeCustom = (...args) => aiFrameworksMod().normalizeCustom(...args);
+const normalizeFrameworkState = (...args) => aiFrameworksMod().normalizeFrameworkState(...args);
+const situationOf = (...args) => aiFrameworksMod().situationOf(...args);
+const evaluateFramework = (...args) => aiFrameworksMod().evaluateFramework(...args);
+const resolveFramework = (...args) => aiFrameworksMod().resolveFramework(...args);
+
+let _reviewSkillsMod;
+const reviewSkillsMod = () => (_reviewSkillsMod ||= require("./review-skills.cjs"));
+const createReviewSkills = (...args) => reviewSkillsMod().createReviewSkills(...args);
+
+let _aiProfileStoreMod;
+const aiProfileStoreMod = () => (_aiProfileStoreMod ||= require("./ai-profile-store.cjs"));
+const createAiProfileStore = (...args) => aiProfileStoreMod().createAiProfileStore(...args);
+const isAiProfileStore = value => aiProfileStoreMod().isAiProfileStore(value);
+const sameOrigin = (...args) => aiProfileStoreMod().sameOrigin(...args);
+
+let _aiClientMod;
+const aiClientMod = () => (_aiClientMod ||= require("./ai-client.cjs"));
+const createAiClient = (...args) => aiClientMod().createAiClient(...args);
+
+let _stockAgentMod;
+const stockAgentMod = () => (_stockAgentMod ||= require("./stock-agent.cjs"));
+const createStockAgent = (...args) => stockAgentMod().createStockAgentService(...args);
+const createStockAgentService = createStockAgent;
+const isAgentStore = value => stockAgentMod().isAgentStore(value);
+
+let _dataBackupMod;
+const dataBackupMod = () => (_dataBackupMod ||= require("./data-backup.cjs"));
+const createBackupService = (...args) => dataBackupMod().createBackupService(...args);
+
+let _stockAgentToolsMod;
+const stockAgentToolsMod = () => (_stockAgentToolsMod ||= require("./stock-agent-tools.cjs"));
+const createStockAgentTools = (...args) => stockAgentToolsMod().createStockAgentTools(...args);
+
+let _f10ResearchMod;
+const f10ResearchMod = () => (_f10ResearchMod ||= require("./f10-research.cjs"));
+const createF10Research = (...args) => f10ResearchMod().createF10Research(...args);
+
+let _httpClientMod;
+const httpClientMod = () => (_httpClientMod ||= require("./http-client.cjs"));
+const fetchJsonWithPolicy = (...args) => httpClientMod().fetchJsonWithPolicy(...args);
+
+let _portfolioBacktestMod;
+const portfolioBacktestMod = () => (_portfolioBacktestMod ||= require("./portfolio-backtest.cjs"));
+const prepareSingleBacktestRequest = (...args) => portfolioBacktestMod().prepareSingleBacktestRequest(...args);
+
+let _ipcContractMod;
+const ipcContractMod = () => (_ipcContractMod ||= require("./ipc/contract.cjs"));
+const validateIpcPayload = (...args) => ipcContractMod().validateIpcPayload(...args);
+
+let _registerAllIpcMod;
+const registerAllIpcMod = () => (_registerAllIpcMod ||= require("./ipc/register-all.cjs"));
+const registerAllIpc = (...args) => registerAllIpcMod().registerAllIpc(...args);
+
+let _newsServiceMod;
+const newsServiceMod = () => (_newsServiceMod ||= require("./news-service.cjs"));
+const buildNewsImpactPromptInput = (...args) => newsServiceMod().buildNewsImpactPromptInput(...args);
+
+let _decisionSignalsMod;
+const decisionSignalsMod = () => (_decisionSignalsMod ||= require("./decision-signals.cjs"));
+
+let _streamsAndWatchersMod;
+const streamsAndWatchersMod = () => (_streamsAndWatchersMod ||= require("./main/streams-and-watchers.cjs"));
 
 let mainWindow;
 let tray;
@@ -535,13 +642,20 @@ function isStockIndustryIndex(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value) && value.industries !== null && typeof value.industries === "object";
 }
 
-// 用户自定义选股策略：独立文件保存；首次读取时迁移设置页的自主策略组合。
-const customStrategyStore = createCustomStrategyStore({
+// 用户自定义选股策略：独立文件保存；首次读取时迁移设置页的自主策略组合（按需惰性构造）。
+let customStrategyStoreInstance = null;
+const getCustomStrategyStore = () => (customStrategyStoreInstance ||= customStrategyStoreMod().createCustomStrategyStore({
   read: () => readJson("custom-strategies", null, isCustomStrategyStore),
   write: value => writeJson("custom-strategies", value, isCustomStrategyStore),
   loadLegacySelection: () => loadStoredSettings().selectedStrategies,
   patternIds: () => getStrategyPatternIds()
-});
+}));
+const customStrategyStore = {
+  list: () => getCustomStrategyStore().list(),
+  save: input => getCustomStrategyStore().save(input),
+  remove: id => getCustomStrategyStore().remove(id),
+  importLegacy: () => getCustomStrategyStore().importLegacy()
+};
 
 function customStrategiesForScan() {
   try { return customStrategyStore.list(); }
@@ -1035,48 +1149,31 @@ function showSystemNotification(input) {
   return { shown: true };
 }
 
-const { createIntervalReminderScheduler } = require("./note-watch.cjs");
-const intervalReminders = createIntervalReminderScheduler({
-  notify: showSystemNotification,
-  isTradingDate: date => require("./market-time-rules.cjs").tradingDateStatus(date) !== false
-});
+let streamsHubInstance = null;
+const streamsHub = () => (streamsHubInstance ||= streamsAndWatchersMod().createMainStreamsAndWatchers({
+  readJson,
+  writeJson,
+  getChart,
+  isConvertibleBondCode,
+  loadStoredWatchlist,
+  loadStoredHoldings,
+  getIndexBoard,
+  showSystemNotification,
+  pollIndexQuotes,
+  readLimitSeals,
+  getQuoteSnapshot,
+  settingsForService,
+  redactRuntimeText,
+  getMainWindow: () => mainWindow,
+  debugLog
+}));
 
-let noteWatcherInstance = null;
-function noteWatcher() {
-  if (!noteWatcherInstance) {
-    const { createNoteWatcher, inTradingSession } = require("./note-watch.cjs");
-    const { tradingDateStatus } = require("./market-time-rules.cjs");
-    const { readTencentBatchQuotes } = require("./tencent-batch-quote.cjs");
-    const isOpenDate = date => tradingDateStatus(date) !== false;
-    noteWatcherInstance = createNoteWatcher({
-      getQuote: security => getQuoteSnapshot(security, settingsForService()).catch(error => {
-        throw Object.assign(new Error(redactRuntimeText(error?.message || error)), { code: error?.code });
-      }),
-      getQuotes: async list => {
-        const settings = settingsForService();
-        if (settings.fuyaoApiKey) {
-          const out = new Map();
-          await Promise.all(list.map(async entry => {
-            try {
-              const snap = await getQuoteSnapshot(entry, settings);
-              if (snap?.quote) out.set(entry.key, snap.quote);
-            } catch { /* fallback to per-item getQuote for error tracking */ }
-          }));
-          return out;
-        }
-        if (list.length >= 5) {
-          const batch = await readTencentBatchQuotes(list);
-          return batch?.quotes instanceof Map ? batch.quotes : null;
-        }
-        return null;
-      },
-      notify: message => showSystemNotification(message),
-      inSession: ms => inTradingSession(ms, isOpenDate),
-      isTradingDate: isOpenDate
-    });
-  }
-  return noteWatcherInstance;
-}
+const intervalReminders = {
+  sync: input => streamsHub().intervalReminders.sync(input),
+  tick: () => { if (streamsHubInstance) streamsHubInstance.intervalReminders.tick(); },
+  stop: () => { if (streamsHubInstance) streamsHubInstance.intervalReminders.stop(); }
+};
+const noteWatcher = () => streamsHub().noteWatcher();
 
 function focusMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
@@ -1469,7 +1566,7 @@ function createWindow() {
     });
   } else {
     createdWindow.on?.("hide", () => {
-      try { indexStreamInstance?.subscribe({ active: false }); } catch { /* ignore */ }
+      try { streamsHubInstance?.pauseIndexStream(); } catch { /* ignore */ }
       try { createdWindow.webContents?.setBackgroundThrottling?.(true); } catch { /* ignore */ }
     });
     createdWindow.on?.("show", () => {
@@ -2097,28 +2194,11 @@ const latestDate = profiles => profiles.map(item => item.asOfDate).filter(Boolea
 
 // AI 问股（1.6.53）：对话式个股分析。工具只读软件已有的公开行情数据；对话和偏好存在 userData/stock-agent.json。
 let workspaceAgentSnapshot = { tItems: [], plans: [], paperPositions: [], notes: [], updatedAt: "" };
-// 自订资讯源（RSS / Atom），AI 问股的 rss_news 工具用。
-let rssFeedsInstance = null;
-function rssFeeds() {
-  if (!rssFeedsInstance) {
-    const { createRssFeeds, isFeedStore } = require("./rss-feeds.cjs");
-    const { fetchArrayBufferWithPolicy } = require("./http-client.cjs");
-    rssFeedsInstance = createRssFeeds({
-      store: { read: () => readJson("rss-feeds", null, isFeedStore), write: value => writeJson("rss-feeds", value, isFeedStore) },
-      fetchBytes: (url, options, policy) => fetchArrayBufferWithPolicy(url, options, policy)
-    });
-  }
-  return rssFeedsInstance;
-}
-
-function buildChartSecurity(code, name = "", preferredAssetType = "") {
-  const normalized = String(code || "");
-  const bond = isConvertibleBondCode(normalized);
-  const etf = !bond && (preferredAssetType === "etf" || /^(?:5\d{5}|15\d{4}|16\d{4}|18[04]\d{3})$/.test(normalized));
-  const assetType = bond ? "convertibleBond" : etf ? "etf" : "stock";
-  const sh = bond ? /^(?:110|111|113|118)/.test(normalized) : etf ? /^5\d{5}$/.test(normalized) : /^(?:6\d{5}|900\d{3})$/.test(normalized);
-  return { code: normalized, name: name || normalized, secid: `${sh ? 1 : 0}.${normalized}`, assetType };
-}
+// 自订资讯源、多因子选股与实时行情流工厂统一由 electron/main/streams-and-watchers.cjs 按需构造。
+const rssFeeds = () => streamsHub().rssFeeds();
+const screenFactors = (input = {}) => streamsHub().screenFactors(input);
+const indexStream = () => streamsHub().indexStream();
+const limitSealStream = () => streamsHub().limitSealStream();
 
 function raceWithSignal(promise, signal) {
   if (!signal) return promise;
@@ -2131,32 +2211,6 @@ function raceWithSignal(promise, signal) {
       error => { signal.removeEventListener("abort", onAbort); reject(error); }
     );
   });
-}
-
-// 多因子选股：全市场业绩报表 + 腾讯批量行情打分，候选再读日线补量价因子。
-let factorScreenInstance = null;
-function screenFactors(input = {}) {
-  if (!factorScreenInstance) {
-    const { createFactorScreen } = require("./factor-screen.cjs");
-    const { readTencentBatchQuotes } = require("./tencent-batch-quote.cjs");
-    const { fetchJsonWithPolicy } = require("./http-client.cjs");
-    const { tradingDateStatus } = require("./market-time-rules.cjs");
-    factorScreenInstance = createFactorScreen({
-      fetchJson: (url, options, timeoutMs) => fetchJsonWithPolicy(url, options, { timeoutMs, maxResponseBytes: 4 * 1024 * 1024 }),
-      readQuotes: (securities, options) => readTencentBatchQuotes(securities, options),
-      isTradingDate: date => tradingDateStatus(date) !== false,
-      // 只用已收盘的日线：盘中（15:05 前）丢掉当天那根。
-      loadBars: async (item, options = {}) => {
-        const cn = new Date(Date.now() + 8 * 3600_000);
-        const today = cn.toISOString().slice(0, 10);
-        const closed = cn.getUTCHours() * 60 + cn.getUTCMinutes() >= 15 * 60 + 5;
-        const rows = (await getChart(buildChartSecurity(item.code, item.name, "stock"), "101", { limit: 80 }, { signal: options.signal }))?.rows || [];
-        return rows.filter(row => { const date = String(row?.date || "").slice(0, 10); return date < today || (date === today && closed); });
-      },
-      log: message => debugLog(message)
-    });
-  }
-  return factorScreenInstance.screen(input);
 }
 
 // ETF 轮动：读前复权日线（只用已收盘的），纯规则计算；同一配置 10 分钟内复用，并发同参单飞复用。
@@ -2255,31 +2309,11 @@ async function getEtfRotation(rawConfig = {}, options = {}) {
 }
 
 // 指标预警：按已收盘日线评估均线/RSI/MACD/KDJ/CCI 和大盘红绿灯；收盘后自动跑一次，盘中每 10 分钟只看大盘规则。
-let alertRulesInstance = null;
 let alertRulesTimer = null;
 let alertRulesStartTimer = null;
 let lastDecisionEvalClose = 0;
 const alertRulesAbortController = new AbortController();
-function alertRules() {
-  if (!alertRulesInstance) {
-    const { createAlertRules, isAlertStore } = require("./alert-rules.cjs");
-    alertRulesInstance = createAlertRules({
-      store: { read: () => readJson("alert-rules", null, isAlertStore), write: value => writeJson("alert-rules", value, isAlertStore) },
-      loadBars: async (target, options = {}) => {
-        const limit = Math.min(400, Math.max(80, Math.trunc(Number(options?.limit)) || 400));
-        const chart = await getChart(buildChartSecurity(target.code, target.name, target.assetType), "101", { limit }, { signal: options.signal }); // 年线（250 日）规则需要 251 根
-        return chart?.rows || [];
-      },
-      loadTargets: async () => ({
-        watchlist: loadStoredWatchlist().filter(item => item.favorite || !item.autoAdded).map(item => ({ code: item.code, name: item.name, ...(item.assetType ? { assetType: item.assetType } : {}) })),
-        holdings: loadStoredHoldings().map(item => ({ code: item.code, name: item.name, ...(item.assetType ? { assetType: item.assetType } : {}) }))
-      }),
-      loadBoard: ({ signal } = {}) => getIndexBoard({ withTrends: false, signal }),
-      notify: showSystemNotification
-    });
-  }
-  return alertRulesInstance;
-}
+const alertRules = () => streamsHub().alertRules();
 function startAlertRulesSchedule() {
   if (alertRulesTimer) return;
   const { inTradingSession } = require("./note-watch.cjs");
@@ -2322,31 +2356,7 @@ function startAlertRulesSchedule() {
 }
 
 // AI 建议池：问股对个股 / ETF 的结构化建议，本机保存，按日线做事后验证。
-let decisionSignalsInstance = null;
-function decisionSignals() {
-  if (!decisionSignalsInstance) {
-    const { createDecisionSignals, isSignalStore } = require("./decision-signals.cjs");
-    decisionSignalsInstance = createDecisionSignals({
-      store: { read: () => readJson("decision-signals", null, isSignalStore), write: value => writeJson("decision-signals", value, isSignalStore) },
-      loadBars: async (security, options = {}) => {
-        // 不复权：建议里的参考价、止损、目标都是当时的实际价格，和前复权 K 线比会在除权后出错；保留 open / preClose / changePct 供低吸成交价与除权断点识别。
-        const limit = Math.min(400, Math.max(80, Math.trunc(Number(options?.limit)) || 80));
-        const chart = await getChart(buildChartSecurity(security.code, security.code, security.assetType), "101", { limit, adjustment: 0 }, { signal: options.signal });
-        return (chart?.rows || []).map(row => ({
-          date: String(row.date || "").slice(0, 10),
-          open: row.open != null && row.open !== "" ? Number(row.open) : null,
-          close: Number(row.close),
-          high: Number(row.high),
-          low: Number(row.low),
-          ...(row.preClose != null && row.preClose !== "" ? { preClose: Number(row.preClose) } : {}),
-          ...(row.changePct != null && row.changePct !== "" ? { changePct: Number(row.changePct) } : {}),
-          ...(typeof row.noPriceLimit === "boolean" ? { noPriceLimit: row.noPriceLimit } : {})
-        }));
-      }
-    });
-  }
-  return decisionSignalsInstance;
-}
+const decisionSignals = () => streamsHub().decisionSignals();
 
 let stockAgentInstance = null;
 function stockAgent() {
@@ -2460,7 +2470,7 @@ function stockAgent() {
     multiPass: true,
     onEvent: emitAiStream,
     recordDecision: input => {
-      const { normalizePlan, applyRiskReview, ACTION_LABEL, HORIZON_LABEL } = require("./decision-signals.cjs");
+      const { normalizePlan, applyRiskReview, ACTION_LABEL, HORIZON_LABEL } = decisionSignalsMod();
       const normalized = applyRiskReview(normalizePlan(input.rawPlan, { referencePrice: input.referencePrice }), input.riskReview);
       if (!normalized) return null;
       const saved = decisionSignals().record({ ...input, plan: normalized.plan, guardrail: normalized.guardrail, rawAction: normalized.rawAction });
@@ -2481,54 +2491,6 @@ function stockAgent() {
     store: { read: () => readJson("stock-agent", null, isAgentStore), write: value => writeJson("stock-agent", value, isAgentStore, true) }
   });
   return stockAgentInstance;
-}
-
-/** 行情是否在走：交易日 9:15–11:35、12:55–15:05（含集合竞价和收盘前后各留几分钟）。实时推送只在这段时间保持高频。 */
-function marketStreamLive(nowMs = Date.now()) {
-  const cn = new Date(nowMs + 8 * 3600_000);
-  const minutes = cn.getUTCHours() * 60 + cn.getUTCMinutes();
-  if (!((minutes >= 555 && minutes <= 695) || (minutes >= 775 && minutes <= 905))) return false;
-  return require("./market-time-rules.cjs").tradingDateStatus(cn.toISOString().slice(0, 10)) !== false;
-}
-
-// 驾驶舱指数实时推送：页面订阅并每 10 秒续租，行情一变就经 market:index-tick 推给主窗口。
-let indexStreamInstance = null;
-function indexStream() {
-  if (!indexStreamInstance) {
-    const { createIndexStream, createFetchSse } = require("./index-stream.cjs");
-    indexStreamInstance = createIndexStream({
-      openSse: createFetchSse(),
-      pollQuotes: ({ signal }) => pollIndexQuotes({ signal }),
-      inSession: () => marketStreamLive(),
-      emit: payload => {
-        if (!mainWindow || mainWindow.isDestroyed()) return;
-        const contents = mainWindow.webContents;
-        if (contents && !contents.isDestroyed()) contents.send("market:index-tick", payload);
-      },
-      log: message => debugLog(message)
-    });
-  }
-  return indexStreamInstance;
-}
-
-// 涨停封单实时推送：涨停池与个股页按 owner 订阅并续租，封单一变就经 market:seal-tick 推给主窗口。
-let limitSealInstance = null;
-function limitSealStream() {
-  if (!limitSealInstance) {
-    const { createLimitSealStream } = require("./limit-seal-stream.cjs");
-    limitSealInstance = createLimitSealStream({
-      readSeals: (input, options) => readLimitSeals(input, options),
-      inSession: () => marketStreamLive(),
-      isTradingDate: date => require("./market-time-rules.cjs").tradingDateStatus(date) !== false,
-      emit: payload => {
-        if (!mainWindow || mainWindow.isDestroyed()) return;
-        const contents = mainWindow.webContents;
-        if (contents && !contents.isDestroyed()) contents.send("market:seal-tick", payload);
-      },
-      log: message => debugLog(message)
-    });
-  }
-  return limitSealInstance;
 }
 
 function emitAiStream(payload) {
@@ -2841,15 +2803,12 @@ app.on("before-quit", (event) => {
   activeNotifications.clear();
   cancelRendererRecovery();
   trendScanOwner = undefined;
-  trendScreener.cancel();
-  indexStreamInstance?.shutdown();
-  limitSealInstance?.shutdown();
+  trendScreenerInstance?.cancel();
   if (alertRulesTimer) { clearInterval(alertRulesTimer); alertRulesTimer = null; }
   if (alertRulesStartTimer) { clearTimeout(alertRulesStartTimer); alertRulesStartTimer = null; }
   alertRulesAbortController.abort(createCancelError());
   dailyBarStore?.shutdown?.();
-  noteWatcherInstance?.stop();
-  intervalReminders.stop();
+  streamsHubInstance?.shutdown();
   Promise.resolve(finishShutdown(event)).catch(error => runtimeErrorLog("shutdown-complete", error));
 });
 

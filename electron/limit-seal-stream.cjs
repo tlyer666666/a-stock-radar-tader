@@ -20,7 +20,8 @@ const IDLE_POLL_MS = 5000;
 const IDLE_AFTER_MS = 30_000;
 const EPS = 0.0005;
 
-const finite = value => typeof value === "number" && Number.isFinite(value);
+const { finiteNumber: finite } = require("./num-utils.cjs");
+const { beijingDate, beijingParts } = require("./market-time-rules.cjs");
 const STATUS_LABEL = Object.freeze({ sealed: "封死涨停", contested: "涨停有抛压", broken: "炸板", downSealed: "跌停封死", open: "未涨停" });
 
 /** 由一条带五档的行情算封单状态。纯函数。 */
@@ -92,18 +93,18 @@ function createLimitSealStream({
   let dirty = false;
   let stopped = false;
 
-  const cnDate = ms => new Date(ms + 8 * 3600_000).toISOString().slice(0, 10);
+  const cnDate = ms => beijingDate(ms);
   const safeInSession = () => {
     try { return Boolean(inSession()); }
     catch (error) { log(`limit-seal inSession ${error?.message || error}`); return false; }
   };
   const isTradingToday = ms => {
-    const today = cnDate(ms);
+    const { date: today, weekday } = beijingParts(ms);
     if (typeof isTradingDate === "function") {
       try { return isTradingDate(today) !== false; }
       catch (error) { log(`limit-seal isTradingDate ${error?.message || error}`); }
     }
-    return ![0, 6].includes(new Date(ms + 8 * 3600_000).getUTCDay());
+    return ![0, 6].includes(weekday);
   };
   // pollOnce() 与 snapshot() 共用同一套日期策略：
   // 交易日只接受当天记录（拒绝盘前残留的昨日涨停）；休市日（周末/节假日）一致允许最近交易日记录，避免回访个股面板永久空白。

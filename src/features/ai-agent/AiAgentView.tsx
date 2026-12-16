@@ -1,3 +1,5 @@
+import "../../styles/routes/ai-review-shared.css";
+import "../../styles/routes/decision-center-theme.css";
 import "../../styles/theme/ai-agent.css";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import {
@@ -12,19 +14,16 @@ import { useAgentConversation } from "./useAgentConversation";
 import { AgentMarkdown } from "./AnswerMarkdown";
 import { markdownToPlainText } from "./agentMarkdown";
 import { MARKET_FOCUS, focusFromSecurity, focusKind, focusLabel, formatDuration, hasSecurity, questionBefore, shortTime, stanceTone, stepsSummary, tasksFor, type QuickTask } from "./agentModel";
+import { loadSafeLocalJson, loadSafeLocalString, saveSafeLocalString } from "../../safeStorage";
 import { NOTES_KEY, type Note } from "../notes/notesModel";
 
 const PERSONAL_CTX_KEY = "a-stock-radar:agent-personal-ctx:v1";
-const readPersonalCtxPref = () => {
-  try { return window.localStorage.getItem(PERSONAL_CTX_KEY) !== "false"; } catch { return true; }
-};
+const readPersonalCtxPref = () => loadSafeLocalString(PERSONAL_CTX_KEY, "true") !== "false";
 const readLocalNotes = (): Note[] => {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(NOTES_KEY) || "null") as { notes?: unknown } | null;
-    return Array.isArray(parsed?.notes)
-      ? parsed.notes.filter((n): n is Note => Boolean(n && typeof n === "object" && typeof (n as Note).text === "string"))
-      : [];
-  } catch { return []; }
+  const parsed = loadSafeLocalJson<{ notes?: unknown }>(NOTES_KEY, { notes: [] });
+  return Array.isArray(parsed.notes)
+    ? parsed.notes.filter((n): n is Note => Boolean(n && typeof n === "object" && typeof (n as Note).text === "string"))
+    : [];
 };
 
 import { inferSecid } from "../../domain/securityIdentifiers";
@@ -77,7 +76,7 @@ export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals
   const [allowPersonalContext, setAllowPersonalContext] = useState<boolean>(readPersonalCtxPref);
   const togglePersonalContext = (next: boolean) => {
     setAllowPersonalContext(next);
-    try { window.localStorage.setItem(PERSONAL_CTX_KEY, next ? "true" : "false"); } catch { /* ignore storage failure */ }
+    saveSafeLocalString(PERSONAL_CTX_KEY, next ? "true" : "false");
   };
   const { state, setState, loadError, refreshState, activeId, thread, focus, setFocus, draft, setDraft, hasDraft, run, error, setError, sending, saving,
     persistenceError, retryPersistence, confirmDelete, skillIds, setSkillIds, analysisMode, chooseAnalysisMode, openConversation, send, stop, remove, running } = useAgentConversation(api, embeddedFocus, userContext, allowPersonalContext, embeddedMode);

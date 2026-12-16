@@ -1,3 +1,4 @@
+import "../../styles/routes/compare-analysis.css";
 import {
   BarChart3,
   ChevronRight,
@@ -17,6 +18,7 @@ import { nullableNumber } from "../../numericValue";
 import { isUsableSecurityCollection, uniqueSecurities } from "../../securitySelection";
 import { startVisibleInterval } from "../../visiblePolling";
 import { createNumberFormatters, fmtMoney } from "../../domain/formatters";
+import { mergeIncomingQuoteFields } from "../../domain/quoteMerge";
 import { formatShanghaiTime } from "../../dateUtils";
 
 import type { AnalysisPayload } from "./analysisTypes";
@@ -373,11 +375,6 @@ export default function MultiStockCompareView({
       if (busy) return;
       busy = true;
       const positivePriceKeys = new Set(["latest", "price", "preClose", "open", "high", "low"]);
-      const toFinite = (val: unknown): number | null => {
-        if (typeof val === "number" && Number.isFinite(val)) return val;
-        if (typeof val === "string" && val.trim() !== "" && Number.isFinite(Number(val))) return Number(val);
-        return null;
-      };
       try {
         const settled = await Promise.allSettled(
           selected.map(async (security) => ({ code: security.code, snapshot: await window.stockApi.getQuoteSnapshot(security) }))
@@ -392,41 +389,41 @@ export default function MultiStockCompareView({
             const existing = current[code];
             if (!existing?.payload) continue;
             const incomingQuote = snapshot?.quote && typeof snapshot.quote === "object" ? snapshot.quote : null;
-            const mergedQuote = { ...existing.payload.quote };
+            let mergedQuote = existing.payload.quote;
             let rowChanged = false;
             if (incomingQuote) {
-              const incomingLatest = toFinite((incomingQuote as Record<string, unknown>).latest);
+              const incomingLatest = nullableNumber((incomingQuote as Record<string, unknown>).latest);
               const hasValidIncomingPrice = incomingLatest !== null && incomingLatest > 0;
               const missing = new Set(
                 Array.isArray((incomingQuote as { missingFields?: unknown[] }).missingFields)
                   ? ((incomingQuote as { missingFields?: unknown[] }).missingFields || []).map(String)
                   : []
               );
+              const sanitized: Record<string, unknown> = {};
+              const clearedFields: string[] = [];
               for (const [k, v] of Object.entries(incomingQuote)) {
                 if (positivePriceKeys.has(k)) {
-                  const numVal = toFinite(v);
-                  if (numVal === null || numVal <= 0 || missing.has(k)) continue;
-                  if (!Object.is((mergedQuote as Record<string, unknown>)[k], numVal)) {
-                    (mergedQuote as Record<string, unknown>)[k] = numVal;
-                    rowChanged = true;
-                  }
+                  const numVal = nullableNumber(v);
+                  if (numVal !== null && numVal > 0 && !missing.has(k)) sanitized[k] = numVal;
                   continue;
                 }
                 if (v === null || v === undefined || missing.has(k)) {
-                  if (hasValidIncomingPrice && (k === "changePct" || k === "change")) {
-                    if ((mergedQuote as Record<string, unknown>)[k] !== null) {
-                      (mergedQuote as Record<string, unknown>)[k] = null;
-                      rowChanged = true;
-                    }
-                  }
+                  if (hasValidIncomingPrice && (k === "changePct" || k === "change")) clearedFields.push(k);
                   continue;
                 }
                 if (k === "industry") {
                   const text = String(v).trim();
                   if (!text || text === "未分类") continue;
                 }
-                if (!Object.is((mergedQuote as Record<string, unknown>)[k], v)) {
-                  (mergedQuote as Record<string, unknown>)[k] = v;
+                sanitized[k] = v;
+              }
+              const mergedResult = mergeIncomingQuoteFields(existing.payload.quote, sanitized);
+              mergedQuote = mergedResult.merged;
+              rowChanged = mergedResult.changed;
+              for (const clearKey of clearedFields) {
+                if ((mergedQuote as Record<string, unknown>)[clearKey] !== null) {
+                  if (!rowChanged) mergedQuote = { ...mergedQuote };
+                  (mergedQuote as Record<string, unknown>)[clearKey] = null;
                   rowChanged = true;
                 }
               }

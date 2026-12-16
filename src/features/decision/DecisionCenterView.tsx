@@ -1,3 +1,4 @@
+import "../../styles/routes/decision-center-theme.css";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { PageHeading } from "../../components/terminal/TerminalPrimitives";
 import { WorkspaceErrorBoundary } from "../../components/AppErrorBoundary";

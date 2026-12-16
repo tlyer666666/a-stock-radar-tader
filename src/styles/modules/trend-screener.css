@@ -1,3 +1,5 @@
+@layer mod-base, modules;
+@layer modules {
 .trend-screener {
   --trend-bg: var(--terminal-bg, var(--surface-1));
   --trend-ink: var(--terminal-text, var(--ink-1));
@@ -494,4 +496,5 @@
 .trend-row-security-link:hover b {
   color: var(--accent);
   text-decoration: underline;
+}
 }

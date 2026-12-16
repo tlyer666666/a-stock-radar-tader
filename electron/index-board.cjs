@@ -32,6 +32,8 @@ const INDEX_BOARD = Object.freeze([
 ]);
 
 const { num } = require("./num-utils.cjs");
+const { shanghaiDateTime } = require("./market-time-rules.cjs");
+const { attachSignal: waitWithSignal } = require("./shared-flight.cjs");
 const count = value => { const n = num(value); return n !== null && n >= 0 ? Math.round(n) : null; };
 const positive = value => { const n = num(value); return n !== null && n > 0 ? n : null; };
 
@@ -39,8 +41,8 @@ const positive = value => { const n = num(value); return n !== null && n > 0 ? n
 function shanghaiParts(seconds) {
   const s = num(seconds);
   if (s === null || s <= 0) return { date: "", time: "" };
-  const iso = new Date(s * 1000 + 8 * 3600_000).toISOString();
-  return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
+  const dt = shanghaiDateTime(s * 1000);
+  return { date: dt.slice(0, 10), time: dt.slice(11, 16) };
 }
 
 function normalizeIndexQuote(raw, meta) {
@@ -94,18 +96,6 @@ function marketTotals(indices) {
   return { amount, up, down, flat: both("flat"), scope: "沪深两市（不含北交所）" };
 }
 
-function waitWithSignal(promise, signal) {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason || new DOMException("Aborted", "AbortError"));
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason || new DOMException("Aborted", "AbortError"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    Promise.resolve(promise).then(
-      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
-      error => { signal.removeEventListener("abort", onAbort); reject(error); }
-    );
-  });
-}
 
 function parseTencentIndexText(text) {
   const bySymbol = new Map();

@@ -109,6 +109,46 @@ function isConvertibleBondCode(code) {
   return /^(?:11[0138]|12[35678])\d{3}$/.test(String(code || "").trim());
 }
 
+function isAStockCode(code = "") {
+  const value = String(code ?? "").trim();
+  return /^(?:00[0-3]|30[012]|60[0135]|68[89])\d{3}$/.test(value) || isBseAshareCode(value);
+}
+
+function securityExchangeFromCode(code = "", assetType = "stock") {
+  const normalizedCode = String(code ?? "");
+  if (assetType === "stock") {
+    if (!/^(?:00[0-3]|30[012]|60[0135]|68[89]|(?:43|83|87|88)\d|920)\d{3}$/.test(normalizedCode)) return "";
+    if (/^(?:60[0135]|68[89])\d{3}$/.test(normalizedCode)) return "SH";
+    if (/^(?:00[0-3]|30[012])\d{3}$/.test(normalizedCode)) return "SZ";
+    if (isBseAshareCode(normalizedCode)) return "BJ";
+    return "";
+  }
+  if (assetType === "etf") {
+    if (/^5\d{5}$/.test(normalizedCode)) return "SH";
+    if (/^(?:159\d{3}|16\d{4}|18[04]\d{3})$/.test(normalizedCode)) return "SZ";
+    return "";
+  }
+  if (assetType === "convertibleBond" && /^(110|111|113|118|123|125|126|127|128)\d{3}$/.test(normalizedCode)) {
+    return /^(?:110|111|113|118)/.test(normalizedCode) ? "SH" : "SZ";
+  }
+  return "";
+}
+
+function eastSecid(code = "") {
+  const c = String(code ?? "").trim();
+  if (!c) return "";
+  if (isBseAshareCode(c)) return `0.${c}`;
+  return /^(?:6\d{5}|5\d{5}|900\d{3}|11\d{4})$/.test(c) ? `1.${c}` : `0.${c}`;
+}
+
+function tencentSymbol(code = "") {
+  const c = String(code ?? "").trim();
+  if (!c) return "";
+  if (isBseAshareCode(c) || /^(?:[48]\d{5}|92\d{4})$/.test(c)) return `bj${c}`;
+  if (/^(?:6\d{5}|5\d{5}|900\d{3}|11\d{4})$/.test(c)) return `sh${c}`;
+  return `sz${c}`;
+}
+
 const CONVERTIBLE_BOND_LIMIT_EFFECTIVE = "2022-08-01";
 
 function priceLimitRate(code, name = "", date, isST) {
@@ -240,9 +280,13 @@ function isClosingLimitDownExit(previousClose, exit, code, name = "") {
 module.exports = {
   CHINEXT_RATE_EFFECTIVE,
   mainBoardStRateEffective,
+  isAStockCode,
   isBseAshareCode,
   isConvertibleBondCode,
   isExchangeFundCode,
+  securityExchangeFromCode,
+  eastSecid,
+  tencentSymbol,
   isOpeningLimitUpEntry,
   isClosingLimitDownExit,
   lowerLimitPrice,

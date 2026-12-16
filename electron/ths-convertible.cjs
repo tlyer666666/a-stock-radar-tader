@@ -19,6 +19,7 @@
 const { fetchArrayBufferWithPolicy } = require("./http-client.cjs");
 const { thsHeaders, unwrapJsonp, num } = require("./ths-quote.cjs");
 const { getHexinToken } = require("./ths-hexin-v.cjs");
+const { beijingDate } = require("./market-time-rules.cjs");
 
 const FEED_URL = "https://data.10jqka.com.cn/ipo/kzz/";
 const QUOTE_HOST = "https://d.10jqka.com.cn";
@@ -56,9 +57,6 @@ function headers(referer) {
   return value;
 }
 
-function beijingDate(ms) {
-  return new Date(ms + 8 * 3600 * 1000).toISOString().slice(0, 10);
-}
 
 function parseBeijingTime(value) {
   const match = String(value || "").match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);

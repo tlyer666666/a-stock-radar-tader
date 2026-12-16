@@ -1,13 +1,14 @@
+import "../../styles/routes/ai-review-shared.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, ListPlus, LoaderCircle, MessagesSquare, RefreshCw, Sparkles, Target } from "lucide-react";
 import { useCockpitAdd } from "../../components/CockpitAddButton";
 import { inferSecid } from "../../domain/securityIdentifiers";
 import { canOpenAgent, openAgentFor } from "../ai-agent/agentModel";
-import { aiErrorMessage, ratingTone } from "../strategy-selection/aiSelectionModel";
+import { aiErrorMessage, formatAiStamp, ratingTone } from "../strategy-selection/aiSelectionModel";
 import { AI_CUSTOM_MAX, buildAiQuickPlanTarget, mergeCustomStocks, profileFacts } from "./aiCustomModel";
 import { AiDimBreakdown, AiFrameworkPicker, useAiFrameworks } from "./AiFrameworkParts";
 
-const stamp = (value: AiRanking) => `${value.model} · 数据日 ${value.asOfDate || "--"} · ${new Date(value.generatedAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}${value.cached ? " · 本机已保存" : ""}`;
+const stamp = (value: AiRanking) => `${value.model} · 数据日 ${value.asOfDate || "--"} · ${formatAiStamp(value.generatedAt, "--")}${value.cached ? " · 本机已保存" : ""}`;
 
 /**
  * 个股页「AI 点评」：任意一只 A 股都能让 AI 打分点评（勾选的几个模型一起打分）。

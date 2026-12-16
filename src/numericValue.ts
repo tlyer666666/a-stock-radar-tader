@@ -5,3 +5,13 @@ export function nullableNumber(value: unknown): number | null {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
+
+/** Strict non-array plain object record type guard shared across domain models and storage parsers. */
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Coerce an unknown value into a safe plain record (empty object when invalid). */
+export function asPlainRecord(value: unknown): Record<string, unknown> {
+  return isPlainRecord(value) ? value : {};
+}

@@ -1,0 +1,30 @@
+.hsgt-workspace {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hsgt-actions {
+  flex-wrap: wrap;
+}
+
+.hsgt-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.hsgt-error {
+  color: var(--warn);
+  font-weight: var(--fw-medium);
+}
+
+.hsgt-web-frame {
+  display: grid;
+  place-items: center;
+  height: calc(100vh - 190px);
+  min-height: 480px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}

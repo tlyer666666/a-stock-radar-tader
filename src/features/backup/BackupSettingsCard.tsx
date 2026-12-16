@@ -1,3 +1,4 @@
+import "../../styles/routes/settings-theme.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Archive, CircleAlert, Cloud, FolderOpen, KeyRound, LoaderCircle, RotateCcw, Save, Trash2 } from "lucide-react";
 import { PanelTitle } from "../../components/terminal/TerminalPrimitives";

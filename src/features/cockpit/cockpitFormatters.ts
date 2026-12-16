@@ -1,10 +1,11 @@
 /** 驾驶舱同花顺风格卡片（热门板块 / 股票排行 / 资金流向）共用的数值、涨跌色调与时间格式化工具。 */
+import { formatShanghaiHm } from "../../dateUtils";
+import { fmtSignedPercent, toneClassOf } from "../../domain/formatters";
 
 export function formatSignedPct(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "--";
   const normalized = Math.abs(value) < 0.005 ? 0 : value;
-  const sign = normalized > 0 ? "+" : "";
-  return `${sign}${normalized.toFixed(2)}%`;
+  return fmtSignedPercent(normalized, 2);
 }
 
 export function formatRatio(value: number | null | undefined): string {
@@ -33,14 +34,11 @@ export function formatUnsignedMoney(value: number | null | undefined): string {
 }
 
 export function formatClock(iso: string): string {
-  if (!iso) return "";
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
-  return new Date(ms + 8 * 3600_000).toISOString().slice(11, 16);
+  return formatShanghaiHm(iso, "");
 }
 
 export function toneOf(value: number | null | undefined): "up" | "down" | "flat" {
   if (value === null || value === undefined || !Number.isFinite(value)) return "flat";
   const normalized = Math.abs(value) < 0.005 ? 0 : value;
-  return normalized > 0 ? "up" : normalized < 0 ? "down" : "flat";
+  return toneClassOf(normalized, "up-down-flat") as "up" | "down" | "flat";
 }

@@ -1,3 +1,5 @@
+import "../../styles/routes/settings-theme.css";
+import "../../styles/routes/ai-review-shared.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, Database, Gauge, KeyRound, LoaderCircle, Lock, RotateCcw, ShieldAlert, ShieldCheck, SlidersHorizontal, Target, Wifi } from "lucide-react";
 import { PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";
@@ -9,6 +11,7 @@ import { humanizeMarketSourceError, sourceStatusLabel } from "../market/marketSo
 import { startVisibleInterval } from "../../visiblePolling";
 /* B-04 / B-11：行情来源的「最近成功时间」统一按北京时间显示，非法时间戳兜底 “--”。 */
 import { formatShanghaiTime } from "../../dateUtils";
+import { loadSafeLocalString, saveSafeLocalString } from "../../safeStorage";
 import {
   applySavedVisualPreferences,
   applyUiScale,
@@ -55,14 +58,9 @@ export function SettingsView({
 }) {
   const [draft, setDraft] = useState<Settings>({ ...value, provider: "ths" });
   const [category, setCategory] = useState(() => normalizeSettingsCategory(initialCategory));
-  const [uiScale, setUiScale] = useState<UiScale>(() => {
-    try {
-      const n = Number(typeof window !== "undefined" ? window.localStorage?.getItem(UI_SCALE_STORAGE_KEY) : 100);
-      return normalizeUiScale(n);
-    } catch {
-      return 100;
-    }
-  });
+  const [uiScale, setUiScale] = useState<UiScale>(() =>
+    normalizeUiScale(Number(loadSafeLocalString(UI_SCALE_STORAGE_KEY, "100") || "100"))
+  );
   const [masterStatus, setMasterStatus] = useState<{ enabled: boolean; locked: boolean } | null>(null);
   const [masterMode, setMasterMode] = useState<"idle" | "set" | "change" | "clear">("idle");
   const [currentMasterPw, setCurrentMasterPw] = useState("");
@@ -100,7 +98,7 @@ export function SettingsView({
     };
     const onScaleChanged = (event: Event) => {
       const detail = (event as CustomEvent<unknown>).detail;
-      setUiScale(normalizeUiScale(detail ?? window.localStorage?.getItem(UI_SCALE_STORAGE_KEY)));
+      setUiScale(normalizeUiScale(detail ?? (loadSafeLocalString(UI_SCALE_STORAGE_KEY, "100") || "100")));
     };
     window.addEventListener("storage", onStorage);
     window.addEventListener(UI_SCALE_CHANGED_EVENT, onScaleChanged);
@@ -109,13 +107,9 @@ export function SettingsView({
       window.removeEventListener(UI_SCALE_CHANGED_EVENT, onScaleChanged);
     };
   }, []);
-  const [colorVision, setColorVision] = useState<"standard" | "cvd">(() => {
-    try {
-      return typeof window !== "undefined" && window.localStorage?.getItem(COLOR_VISION_STORAGE_KEY) === "cvd" ? "cvd" : "standard";
-    } catch {
-      return "standard";
-    }
-  });
+  const [colorVision, setColorVision] = useState<"standard" | "cvd">(() =>
+    loadSafeLocalString(COLOR_VISION_STORAGE_KEY) === "cvd" ? "cvd" : "standard"
+  );
   useEffect(() => {
     if (initialCategory !== undefined) setCategory(normalizeSettingsCategory(initialCategory));
   }, [initialCategory, categoryRequestSeq]);
@@ -555,7 +549,7 @@ export function SettingsView({
                   aria-pressed={uiScale === scale}
                   onClick={() => {
                     setUiScale(scale);
-                    try { window.localStorage?.setItem(UI_SCALE_STORAGE_KEY, String(scale)); } catch { /* ignore */ }
+                    saveSafeLocalString(UI_SCALE_STORAGE_KEY, String(scale));
                     applyUiScale(scale);
                   }}
                 >
@@ -574,7 +568,7 @@ export function SettingsView({
               onChange={(e) => {
                 const next = e.target.checked ? "cvd" : "standard";
                 setColorVision(next);
-                try { window.localStorage?.setItem(COLOR_VISION_STORAGE_KEY, next); } catch { /* ignore */ }
+                saveSafeLocalString(COLOR_VISION_STORAGE_KEY, next);
                 applySavedVisualPreferences();
               }}
             />

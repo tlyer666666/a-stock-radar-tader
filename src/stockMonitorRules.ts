@@ -1,3 +1,6 @@
+import { formatShanghaiDate, shanghaiClockParts } from "./dateUtils";
+import { isPlainRecord } from "./numericValue";
+
 export type StockMonitorField = "latest" | "changePct" | "turnover" | "amount";
 type StockMonitorCondition = {
   id: string;
@@ -40,7 +43,7 @@ export const stockMonitorFields: { value: StockMonitorField; label: string; unit
 ];
 export const MAX_MONITOR_CONDITIONS = 6;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const isRecord = isPlainRecord;
 const finiteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
 export function normalizeStockMonitorConfig(input: unknown): StockMonitorConfig | null {
@@ -84,21 +87,17 @@ const signature = (config: StockMonitorConfig) => JSON.stringify([config.enabled
 
 function shanghaiDayOf(ms: number | null): string {
   if (ms === null || !Number.isFinite(ms)) return "";
-  return new Date(ms + 8 * 3600_000).toISOString().slice(0, 10);
+  return formatShanghaiDate(ms, "");
 }
 
 function isCallAuctionWindow(ms: number): boolean {
-  if (!Number.isFinite(ms)) return false;
-  const cn = new Date(ms + 8 * 3600_000);
-  const minutes = cn.getUTCHours() * 60 + cn.getUTCMinutes();
-  return minutes >= 9 * 60 + 15 && minutes < 9 * 60 + 25;
+  const parts = Number.isFinite(ms) ? shanghaiClockParts(ms) : null;
+  return parts !== null && parts.minutes >= 9 * 60 + 15 && parts.minutes < 9 * 60 + 25;
 }
 
 function isPreContinuousSession(ms: number): boolean {
-  if (!Number.isFinite(ms)) return false;
-  const cn = new Date(ms + 8 * 3600_000);
-  const minutes = cn.getUTCHours() * 60 + cn.getUTCMinutes();
-  return minutes < 9 * 60 + 30;
+  const parts = Number.isFinite(ms) ? shanghaiClockParts(ms) : null;
+  return parts !== null && parts.minutes < 9 * 60 + 30;
 }
 
 export function evaluateStockMonitor(

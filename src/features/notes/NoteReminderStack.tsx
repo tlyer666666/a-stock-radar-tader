@@ -1,3 +1,4 @@
+import "../../styles/theme/notes.css";
 import { Suspense, lazy, useState } from "react";
 import { ArrowDownUp, BellRing, Bot, Check, Crosshair, Loader2, MessageSquareText, Star, X } from "lucide-react";
 import { cnParts, cnTime, formatRemind, inTradingSession, isTradingDay, mentionedStockCodes, nextOpenPreMarketDay, type Note, type NoteCondition, type NoteStock } from "./notesModel";

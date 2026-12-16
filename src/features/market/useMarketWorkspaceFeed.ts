@@ -1,6 +1,8 @@
 import { FormEvent, type MutableRefObject, useCallback, useEffect, useRef, useState } from "react";
-import { shanghaiDateTag } from "../../dateUtils";
+import { shanghaiClockParts, shanghaiDateTag } from "../../dateUtils";
 import { enrichAnalysisWithExecution } from "../../domain/executionProjection";
+import { mergeIncomingQuoteFields } from "../../domain/quoteMerge";
+import { nullableNumber } from "../../numericValue";
 import type { FailedBoardCache, FailedBoardViewState } from "../dashboard/PreviousLimitUpFailedBoards";
 import type { AnalysisPayload } from "./analysisTypes";
 import { limitPoolProviderLabel } from "./marketLabels";
@@ -417,46 +419,36 @@ export function useMarketWorkspaceFeed({
         if (!active || analysisGeneration !== analysisRequestId.current || !current || current.security.code !== security.code) return;
         const incomingQuote = snapshot?.quote && typeof snapshot.quote === "object" ? snapshot.quote : null;
         const positiveKeys = new Set(["latest", "price", "preClose", "open", "high", "low", "limitUp", "limitDown"]);
-        const toFiniteNum = (val: unknown): number | null => {
-          if (typeof val === "number" && Number.isFinite(val)) return val;
-          if (typeof val === "string" && val.trim() !== "" && Number.isFinite(Number(val))) return Number(val);
-          return null;
-        };
-        const mergedQuote = { ...current.quote };
+        let mergedQuote = current.quote;
         let quoteChanged = false;
         let hasValidIncomingLatest = false;
         if (incomingQuote) {
-          const incomingLatest = toFiniteNum((incomingQuote as Record<string, unknown>).latest ?? (incomingQuote as Record<string, unknown>).price);
+          const incomingLatest = nullableNumber((incomingQuote as Record<string, unknown>).latest ?? (incomingQuote as Record<string, unknown>).price);
           hasValidIncomingLatest = incomingLatest !== null && incomingLatest > 0;
           const missing = new Set(
             Array.isArray((incomingQuote as { missingFields?: unknown[] }).missingFields)
               ? ((incomingQuote as { missingFields?: unknown[] }).missingFields || []).map(String)
               : []
           );
+          const sanitized: Record<string, unknown> = {};
           for (const [k, v] of Object.entries(incomingQuote)) {
+            if (missing.has(k)) continue;
             if (positiveKeys.has(k)) {
-              const numVal = toFiniteNum(v);
-              if (numVal === null || numVal <= 0 || missing.has(k)) continue;
-              if (!Object.is((mergedQuote as Record<string, unknown>)[k], numVal)) {
-                (mergedQuote as Record<string, unknown>)[k] = numVal;
-                quoteChanged = true;
-              }
+              const numVal = nullableNumber(v);
+              if (numVal !== null && numVal > 0) sanitized[k] = numVal;
               continue;
             }
-            if (v === null || v === undefined || missing.has(k)) continue;
-            if (k === "name") {
-              const text = String(v).trim();
-              if (!text) continue;
-            }
+            if (v === null || v === undefined) continue;
+            if (k === "name" && !String(v).trim()) continue;
             if (k === "industry") {
               const text = String(v).trim();
               if (!text || text === "未分类") continue;
             }
-            if (!Object.is((mergedQuote as Record<string, unknown>)[k], v)) {
-              (mergedQuote as Record<string, unknown>)[k] = v;
-              quoteChanged = true;
-            }
+            sanitized[k] = v;
           }
+          const mergedResult = mergeIncomingQuoteFields(current.quote, sanitized);
+          mergedQuote = mergedResult.merged;
+          quoteChanged = mergedResult.changed;
         }
         const nextProvider = snapshot?.actualProvider || current.actualProvider;
         const providerChanged = nextProvider !== current.actualProvider;
@@ -629,10 +621,9 @@ export function useMarketWorkspaceFeed({
   useEffect(() => {
     if (view !== "sectors" || !live) return;
     const inSession = () => {
-      const cn = new Date(Date.now() + 8 * 3600_000);
-      const date = cn.toISOString().slice(0, 10);
-      const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
-      return isTradingDay(date) && ((minute >= 9 * 60 + 15 && minute <= 11 * 60 + 30) || (minute >= 13 * 60 && minute <= 15 * 60 + 5));
+      const parts = shanghaiClockParts();
+      if (!parts) return false;
+      return isTradingDay(parts.date) && ((parts.minutes >= 9 * 60 + 15 && parts.minutes <= 11 * 60 + 30) || (parts.minutes >= 13 * 60 && parts.minutes <= 15 * 60 + 5));
     };
     // 从别的页面切回来时，手里的榜单可能是几分钟前的（比如开盘前看过一次，涨停家数还都是 0）：超过 30 秒就马上刷新，不等下一分钟。
     const age = Date.now() - Date.parse(sectorFetchedAtRef.current || "");

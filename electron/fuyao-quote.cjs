@@ -10,7 +10,7 @@
  * - 盘中（交易日 9:30–11:30、13:00–15:00）快照数据时间落后超过 3 分钟视为陈旧，交给下一路。
  */
 const { upperLimitPrice, lowerLimitPrice } = require("./price-limit-rules.cjs");
-const { tradingDateStatus } = require("./market-time-rules.cjs");
+const { beijingParts: shanghaiParts, inTradingSession, tradingSessionLagSeconds: sessionLagSeconds } = require("./market-time-rules.cjs");
 
 const PROFILE_TTL_MS = 6 * 60 * 60 * 1000;
 const STALE_SECONDS = 180;
@@ -27,40 +27,7 @@ function quoteError(message, code) {
   return error;
 }
 
-function shanghaiParts(ms) {
-  const cn = new Date(ms + 8 * 3600 * 1000);
-  const text = cn.toISOString();
-  const hours = cn.getUTCHours();
-  const mins = cn.getUTCMinutes();
-  const secs = cn.getUTCSeconds();
-  return { date: text.slice(0, 10), minutes: hours * 60 + mins, secondsOfDay: hours * 3600 + mins * 60 + secs };
-}
 
-function overlapSeconds(fromSec, toSec, winStart, winEnd) {
-  return Math.max(0, Math.min(toSec, winEnd) - Math.max(fromSec, winStart));
-}
-
-/** 交易日盘中时段（半开区间 [09:30, 11:30)、[13:00, 15:00)）。日历未知的日期按工作日处理。 */
-function inTradingSession(ms) {
-  const { date, minutes } = shanghaiParts(ms);
-  if (tradingDateStatus(date) === false) return false;
-  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
-  if (day === 0 || day === 6) return false;
-  return (minutes >= 9 * 60 + 30 && minutes < 11 * 60 + 30) || (minutes >= 13 * 60 && minutes < 15 * 60);
-}
-
-function sessionLagSeconds(nowMs, quoteMs) {
-  if (!Number.isFinite(quoteMs)) return null;
-  const raw = Math.max(0, Math.round((nowMs - quoteMs) / 1000));
-  const nowP = shanghaiParts(nowMs);
-  const quoteP = shanghaiParts(quoteMs);
-  if (nowP.date === quoteP.date && nowP.secondsOfDay > quoteP.secondsOfDay) {
-    const lunchDeduct = overlapSeconds(quoteP.secondsOfDay, nowP.secondsOfDay, (11 * 60 + 30) * 60, 13 * 3600);
-    const closeAuctionDeduct = overlapSeconds(quoteP.secondsOfDay, nowP.secondsOfDay, (14 * 60 + 57) * 60, 15 * 3600);
-    return Math.max(0, raw - lunchDeduct - closeAuctionDeduct);
-  }
-  return raw;
-}
 /** 仅沪深A股走扶摇（北交所、可转债、ETF、指数仍走原链路）。 */
 function fuyaoQuoteSupports(security) {
   const code = String(security?.code || "");

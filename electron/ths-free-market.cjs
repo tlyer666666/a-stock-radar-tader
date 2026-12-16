@@ -29,7 +29,7 @@
 const { fetchArrayBufferWithPolicy } = require("./http-client.cjs");
 const { thsHeaders, unwrapJsonp, num } = require("./ths-quote.cjs");
 const { getHexinToken } = require("./ths-hexin-v.cjs");
-const { tradingDateStatus } = require("./market-time-rules.cjs");
+const { beijingDate, inTradingSession: isActiveTradingSession, tradingSessionLagSeconds } = require("./market-time-rules.cjs");
 
 const THS_FREE_HOST = "https://d.10jqka.com.cn";
 const THS_STOCK_REFERER = "https://stockpage.10jqka.com.cn/";
@@ -127,43 +127,6 @@ function posNum(value) {
   return parsed !== null && parsed > 0 ? parsed : null;
 }
 
-function beijingMinutes(ms) {
-  const text = new Date(ms + 8 * 3600 * 1000).toISOString();
-  return Number(text.slice(11, 13)) * 60 + Number(text.slice(14, 16));
-}
-
-function beijingSeconds(ms) {
-  const cn = new Date(ms + 8 * 3600 * 1000);
-  return cn.getUTCHours() * 3600 + cn.getUTCMinutes() * 60 + cn.getUTCSeconds();
-}
-
-function overlapSeconds(fromSec, toSec, winStart, winEnd) {
-  return Math.max(0, Math.min(toSec, winEnd) - Math.max(fromSec, winStart));
-}
-
-function isActiveTradingSession(ms) {
-  if (ms === null || !Number.isFinite(ms)) return false;
-  const date = beijingDate(ms);
-  if (tradingDateStatus(date) === false) return false;
-  const min = beijingMinutes(ms);
-  return (min >= 9 * 60 + 30 && min < 11 * 60 + 30) || (min >= 13 * 60 && min < 15 * 60);
-}
-
-function tradingSessionLagSeconds(serverMs, updatedMs) {
-  if (serverMs === null || updatedMs === null) return null;
-  const raw = Math.max(0, Math.round((serverMs - updatedMs) / 1000));
-  if (beijingDate(serverMs) === beijingDate(updatedMs)) {
-    const fromSec = beijingSeconds(updatedMs);
-    const toSec = beijingSeconds(serverMs);
-    if (toSec > fromSec) {
-      const lunchDeduct = overlapSeconds(fromSec, toSec, (11 * 60 + 30) * 60, 13 * 3600);
-      const closeAuctionDeduct = overlapSeconds(fromSec, toSec, (14 * 60 + 57) * 60, 15 * 3600);
-      return Math.max(0, raw - lunchDeduct - closeAuctionDeduct);
-    }
-  }
-  return raw;
-}
-
 /** "2026-10-21 23:13:51 北京时间" / "2026-10-21 15:00" → epoch ms（按北京时间解释）。 */
 function parseBeijingTime(value) {
   const match = String(value || "").match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
@@ -171,10 +134,6 @@ function parseBeijingTime(value) {
   const [, year, month, day, hour, minute, second = "00"] = match;
   const ms = Date.parse(`${year}-${month}-${day}T${hour}:${minute}:${second}+08:00`);
   return Number.isFinite(ms) ? ms : null;
-}
-
-function beijingDate(ms) {
-  return new Date(ms + 8 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
 /** 交易所处于连续交易/竞价阶段（盘中）时才做陈旧判断；闭市、午休、停牌不判。 */

@@ -1,3 +1,4 @@
+import "../../styles/routes/etf-theme.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessagesSquare, Repeat, RefreshCw } from "lucide-react";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";

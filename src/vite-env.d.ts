@@ -458,5 +458,6 @@ type ThsWebState = import("./shared/ipc-contract").ThsWebBridgeState;
 
 interface Window {
   stockApi: import("./shared/ipc-contract").StockApi;
+  stockRadar?: import("./shared/ipc-contract").StockRadarBridge | undefined;
   __aStockOpenSettings?: ((category?: string) => void) | undefined;
 }

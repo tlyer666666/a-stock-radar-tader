@@ -53,11 +53,7 @@ const RUN_RETENTION_MS = 10 * 60 * 1000;
 // 同时进行的问股对话数（每段对话同一时间只跑一个）。模型请求各自独立，工具数据有 2 分钟共享缓存，6 个并发不会把行情源打满。
 const MAX_ACTIVE_RUNS = 6;
 
-const clip = (value, max) => {
-  const text = String(value ?? "").replace(/\r\n?/g, "\n").trim();
-  return [...text].length > max ? `${[...text].slice(0, max - 1).join("")}…` : text;
-};
-const oneLine = (value, max) => clip(String(value ?? "").replace(/\s+/g, " "), max);
+const { clip: oneLine, clipMultiline: clip } = require("./num-utils.cjs");
 const agentError = (message, code = "AGENT_INVALID") => Object.assign(new Error(message), { code });
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 

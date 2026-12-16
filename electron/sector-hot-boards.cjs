@@ -16,7 +16,9 @@
  *   - 所有数值解析严格保持 null，绝不把空串或 "--" 误转为 0。
  */
 
-const { num } = require("./num-utils.cjs");
+const { num, round2 } = require("./num-utils.cjs");
+const { beijingParts } = require("./market-time-rules.cjs");
+const { makeAbortError, attachSignal, runDeduplicated } = require("./shared-flight.cjs");
 
 const CATEGORIES = Object.freeze(["industry", "concept", "style", "region", "index", "stock"]);
 const SORTS = Object.freeze(["desc", "speed", "volumeRatio", "limitUp", "inflow", "amount", "turnoverRate", "asc"]);
@@ -165,10 +167,6 @@ function decodeHtmlEntities(text) {
 
 function stripTags(html) {
   return decodeHtmlEntities(String(html || "").replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
-}
-
-function round2(n) {
-  return n === null ? null : Math.round(n * 100) / 100;
 }
 
 function parsePct(raw) {
@@ -791,28 +789,7 @@ function summarizeHotBoard(items, { complete = false, limitUpTotal = null } = {}
   };
 }
 
-function abortError(reason) {
-  return reason instanceof Error ? reason : new DOMException("Aborted", "AbortError");
-}
-
-function attachSignal(promise, signal, onCancel) {
-  if (!signal) return promise;
-  if (signal.aborted) {
-    onCancel?.();
-    return Promise.reject(abortError(signal.reason));
-  }
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      onCancel?.();
-      reject(abortError(signal.reason));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
-      error => { signal.removeEventListener("abort", onAbort); reject(error); }
-    );
-  });
-}
+const abortError = reason => makeAbortError({ reason });
 
 async function runBatched(items, batchSize, worker, signal = null) {
   const results = [];
@@ -873,11 +850,10 @@ function createHotSectorBoards({
         const json = await readJson(THS_LIMIT_UP_POOL_URL, { headers: thsHeaders(THS_LIMIT_REFERER, true) }, 6000);
         let parsed = parseThsLimitUpPool(json);
         if (!parsed?.stocks?.length) {
-          const cn = new Date(now() + 8 * 3600000);
-          const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
+          const { date: todayCn, minutes: minute } = beijingParts(now());
           if (minute < 9 * 60 + 30) {
             const { createTradingCalendar } = require("./trend-trading-calendar.cjs");
-            const prevSession = createTradingCalendar().previousSession(cn.toISOString().slice(0, 10), false);
+            const prevSession = createTradingCalendar().previousSession(todayCn, false);
             if (prevSession) {
               const prevJson = await readJson(`${THS_LIMIT_UP_POOL_URL}&date=${prevSession.replace(/-/g, "")}`, { headers: thsHeaders(THS_LIMIT_REFERER, true) }, 6000).catch(() => null);
               const prevParsed = parseThsLimitUpPool(prevJson);
@@ -1449,33 +1425,28 @@ function createHotSectorBoards({
       return formatResponse(category, sort, cached, filterOpts);
     }
 
-    // 最后一位订阅者走掉时这次请求已被中止，但要等网络层回报才会离开表：这段时间里新来的调用方不能搭上它，否则拿到的是别人的「已取消」。
-    let flight = inflight.get(cacheKey) || null;
-    if (flight?.controller.signal.aborted) flight = null;
-    if (flight && forceRefresh && now() - flight.startedAt >= 5_000) flight = null;
-    if (!flight) {
-      const generation = (generations.get(cacheKey) || 0) + 1;
-      generations.delete(cacheKey);
-      generations.set(cacheKey, generation);
-      if (generations.size > 64) {
-        for (const oldKey of generations.keys()) {
-          if (!inflight.has(oldKey)) {
-            generations.delete(oldKey);
-            if (generations.size <= 64) break;
+    try {
+      const entry = await runDeduplicated(inflight, cacheKey, signal, async sharedSignal => {
+        const generation = (generations.get(cacheKey) || 0) + 1;
+        generations.delete(cacheKey);
+        generations.set(cacheKey, generation);
+        if (generations.size > 64) {
+          for (const oldKey of generations.keys()) {
+            if (!inflight.has(oldKey)) {
+              generations.delete(oldKey);
+              if (generations.size <= 64) break;
+            }
           }
         }
-      }
-      const controller = new AbortController();
-      const promise = (async () => {
         let fetched;
-        if (category === "industry") fetched = await fetchIndustry(controller.signal, forceRefresh);
-        else if (category === "concept") fetched = await fetchConcept(sort, controller.signal, forceRefresh);
-        else if (category === "region") fetched = await fetchRegion(controller.signal, forceRefresh);
-        else if (category === "style") fetched = await fetchStyle(controller.signal);
-        else if (category === "stock") fetched = await fetchStock(sort, market, controller.signal, forceRefresh);
-        else fetched = await fetchIndex(sort, controller.signal);
+        if (category === "industry") fetched = await fetchIndustry(sharedSignal, forceRefresh);
+        else if (category === "concept") fetched = await fetchConcept(sort, sharedSignal, forceRefresh);
+        else if (category === "region") fetched = await fetchRegion(sharedSignal, forceRefresh);
+        else if (category === "style") fetched = await fetchStyle(sharedSignal);
+        else if (category === "stock") fetched = await fetchStock(sort, market, sharedSignal, forceRefresh);
+        else fetched = await fetchIndex(sort, sharedSignal);
 
-        const entry = {
+        const built = {
           at: now(),
           fetchedAt: new Date(now()).toISOString(),
           source: fetched.source,
@@ -1485,38 +1456,18 @@ function createHotSectorBoards({
             limitUpTotal: fetched.limitUpTotal ?? null
           })
         };
-        if (!controller.signal.aborted && generations.get(cacheKey) === generation) {
+        if (!sharedSignal.aborted && generations.get(cacheKey) === generation) {
           cache.delete(cacheKey);
-          cache.set(cacheKey, entry);
+          cache.set(cacheKey, built);
           if (cache.size > 32) cache.delete(cache.keys().next().value);
         }
-        return entry;
-      })().finally(() => {
-        if (inflight.get(cacheKey)?.generation === generation) {
-          inflight.delete(cacheKey);
-        }
+        return built;
+      }, {
+        shouldReuse: flight => !forceRefresh || now() - flight.startedAt < 5_000,
+        now
       });
-      flight = { promise, controller, waiters: 0, generation, startedAt: now() };
-      inflight.set(cacheKey, flight);
-    }
-
-    flight.waiters += 1;
-    let released = false;
-    const release = (abortIfEmpty) => {
-      if (released) return;
-      released = true;
-      flight.waiters -= 1;
-      if (abortIfEmpty && flight.waiters <= 0) {
-        flight.controller.abort();
-      }
-    };
-
-    try {
-      const entry = await attachSignal(flight.promise, signal, () => release(true));
-      release(false);
       return formatResponse(category, sort, entry, filterOpts);
     } catch (error) {
-      release(false);
       if (signal?.aborted) throw error;
       if (cached && now() - cached.at <= 30 * 60_000) return formatResponse(category, sort, cached, filterOpts);
       throw error;

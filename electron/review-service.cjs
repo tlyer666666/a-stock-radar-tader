@@ -1,4 +1,5 @@
-const { shanghaiDateTime, tradingDateStatus } = require("./market-time-rules.cjs");
+const { shanghaiDateTime, tradingDateStatus, beijingDate, beijingParts } = require("./market-time-rules.cjs");
+const { makeAbortError: sharedAbortError, attachFlightSubscriber } = require("./shared-flight.cjs");
 const services = require("./services.cjs");
 const { buildMarketReviewDecision, marketScenarios, validBreadth } = require("./review-decision.cjs");
 
@@ -113,10 +114,9 @@ function indexReview(definition, chart, generatedAt = new Date().toISOString()) 
 }
 
 function marketSession(generatedAt) {
-  const date = new Date(generatedAt);
-  const chinaTime = new Date(date.getTime() + 8 * 60 * 60 * 1000);
-  if (tradingDateStatus(shanghaiDateTime(generatedAt).slice(0, 10)) === false) return "休市";
-  const minutes = chinaTime.getUTCHours() * 60 + chinaTime.getUTCMinutes();
+  const ms = new Date(generatedAt).getTime();
+  const { date, minutes } = beijingParts(ms);
+  if (tradingDateStatus(date || shanghaiDateTime(generatedAt).slice(0, 10)) === false) return "休市";
   if (minutes < 9 * 60 + 15) return "盘前";
   if (minutes < 11 * 60 + 30) return "上午盘中";
   if (minutes < 13 * 60) return "午间";
@@ -461,7 +461,7 @@ function reviewSettingsKey(settings) {
 }
 
 function makeReviewAbortError(signal) {
-  return signal?.reason ?? Object.assign(new Error("复盘请求已取消"), { name: "AbortError" });
+  return sharedAbortError(signal, "复盘请求已取消");
 }
 
 function isReviewAbortError(error, signal) {
@@ -469,47 +469,11 @@ function isReviewAbortError(error, signal) {
 }
 
 function attachReviewSubscriber(key, entry, callerSignal) {
-  if (callerSignal?.aborted) return Promise.reject(makeReviewAbortError(callerSignal));
-  const token = {};
-  entry.subscribers.add(token);
-  if (!callerSignal) {
-    entry.promise.then(
-      () => { entry.subscribers.delete(token); },
-      () => { entry.subscribers.delete(token); }
-    );
-    return entry.promise;
-  }
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      entry.subscribers.delete(token);
-      if (entry.subscribers.size === 0) {
-        if (reviewInFlight.get(key) === entry) reviewInFlight.delete(key);
-        if (!entry.controller.signal.aborted) {
-          entry.controller.abort(makeReviewAbortError(callerSignal));
-        }
-      }
-      reject(makeReviewAbortError(callerSignal));
-    };
-    callerSignal.addEventListener("abort", onAbort, { once: true });
-    entry.promise.then(
-      value => {
-        if (settled) return;
-        settled = true;
-        callerSignal.removeEventListener("abort", onAbort);
-        entry.subscribers.delete(token);
-        resolve(value);
-      },
-      error => {
-        if (settled) return;
-        settled = true;
-        callerSignal.removeEventListener("abort", onAbort);
-        entry.subscribers.delete(token);
-        reject(error);
-      }
-    );
+  return attachFlightSubscriber(entry, callerSignal, {
+    onEmpty: current => {
+      if (reviewInFlight.get(key) === current) reviewInFlight.delete(key);
+    },
+    createError: makeReviewAbortError
   });
 }
 
@@ -598,7 +562,7 @@ async function loadProfessionalReview(options) {
   const latestIndexDate = Array.isArray(indices)
     ? indices.map((item) => String(item?.date || item?.chart?.rows?.at?.(-1)?.date || "").slice(0, 10)).find((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
     : "";
-  const fallbackDate = latestIndexDate || new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10); // 优先最近指数交易日，兜底北京时间日期
+  const fallbackDate = latestIndexDate || beijingDate(); // 优先最近指数交易日，兜底北京时间日期
   const safeEmotion = emotion || {
     date: fallbackDate,
     limitUpCount: Array.isArray(limitUpSnapshot?.rows) ? limitUps.length : null,

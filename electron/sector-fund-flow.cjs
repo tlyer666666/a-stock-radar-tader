@@ -1,5 +1,6 @@
 'use strict';
 const { BoundedCache } = require('./bounded-cache.cjs');
+const { beijingDate: shanghaiDate, beijingParts } = require('./market-time-rules.cjs');
 
 const ORIGINS = ['https://push2.eastmoney.com/api/qt', 'https://push2delay.eastmoney.com/api/qt'];
 const EAST_COOLDOWN_MS = 5 * 60_000;
@@ -16,12 +17,8 @@ const positiveOrNull = value => {
   return parsed !== null && parsed > 0 ? parsed : null;
 };
 
-/** 北京时间的日期（YYYY-MM-DD）与分钟数。 */
-const shanghaiDate = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
-const shanghaiMinute = ms => {
-  const cn = new Date(ms + 8 * 3600000);
-  return cn.getUTCHours() * 60 + cn.getUTCMinutes();
-};
+/** 北京时间的分钟数。 */
+const shanghaiMinute = ms => beijingParts(ms).minutes;
 
 /**
  * 板块成分的「主力净流入」，同一个请求顺带取实时行情（最新价、涨跌幅、成交额、换手、昨收）。

@@ -1,4 +1,5 @@
 /** AI 问股页面的纯逻辑：快捷问题、立场配色、步骤摘要、跨页面带股票过来。 */
+import { shanghaiClockParts, shanghaiDateTag } from "../../dateUtils";
 import { inferAssetType } from "../../domain/securityIdentifiers";
 
 export type QuickTaskContext = { costPrice?: number | null | undefined };
@@ -103,13 +104,14 @@ export function formatDuration(ms: number | undefined): string {
 
 /** 对话列表里的时间：今天显示时分，今年显示月日，否则显示日期。 */
 export function shortTime(iso: string, now = new Date()): string {
-  const date = new Date(iso);
-  if (!Number.isFinite(date.getTime())) return "";
-  const day = (value: Date) => new Date(value.getTime() + 8 * 3600000).toISOString().slice(0, 10);
-  const text = new Date(date.getTime() + 8 * 3600000).toISOString();
-  if (day(date) === day(now)) return text.slice(11, 16);
-  if (text.slice(0, 4) === day(now).slice(0, 4)) return `${Number(text.slice(5, 7))}月${Number(text.slice(8, 10))}日`;
-  return text.slice(0, 10);
+  const parts = shanghaiClockParts(iso);
+  if (!parts) return "";
+  const nowDay = shanghaiDateTag(now);
+  if (parts.date === nowDay) return parts.hm;
+  if (parts.date.slice(0, 4) === nowDay.slice(0, 4)) {
+    return `${Number(parts.date.slice(5, 7))}月${Number(parts.date.slice(8, 10))}日`;
+  }
+  return parts.date;
 }
 
 /** 识别 6 位代码 A 股、场内基金（ETF/LOF/REITs）与可转债。 */

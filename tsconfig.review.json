@@ -1,9 +1,14 @@
 {
   "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.cache/tsconfig.review.tsbuildinfo"
+  },
   "include": [
     "src/vite-env.d.ts",
     "src/components/AppErrorBoundary.tsx",
     "src/ProfessionalReview.tsx",
+    "src/features/review/**/*.ts",
+    "src/features/review/**/*.tsx",
     "src/previewApi.ts",
     "src/review-entry.tsx",
     "src/safeStorage.ts"

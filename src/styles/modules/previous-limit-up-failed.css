@@ -1,3 +1,5 @@
+@layer mod-base, modules;
+@layer modules {
 .previous-limit-up-failed-page {
   display: flex;
   min-width: 0;
@@ -341,3 +343,4 @@
 .puf-table .puf-seal-times span,
 .puf-table .puf-seal-times small { display: block; }
 .puf-table .puf-seal-times small { color: var(--terminal-muted); font-size: var(--fs-2xs); }
+}

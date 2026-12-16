@@ -6,6 +6,8 @@
  * 打法里的「软件实测」只写本软件在 2021–2026 全A日线回放里两段一致的结论，不写没验证过的胜率。
  */
 
+const { clip: clipEllipsis } = require("./num-utils.cjs");
+
 const MAX_SELECTED = 3;
 const MAX_CUSTOM = 20;
 const MAX_CUSTOM_TOOLS = 6;
@@ -507,8 +509,7 @@ function normalizeVerdicts(raw, skills) {
     const skill = names.get(String(item?.skill || "").trim());
     if (!skill) return null;
     // 依据要求 ≤40 字，模型常常多写几个字：放宽到 64 字，超出时加省略号（别把「1.3 倍」截成「1.」）。
-    const reason = String(item?.reason || "").replace(/\s+/g, " ").trim();
-    return { skill: skill.name, id: skill.id, verdict: VERDICTS.includes(item?.verdict) ? item.verdict : "不适用", reason: [...reason].length > 64 ? `${[...reason].slice(0, 63).join("")}…` : reason };
+    return { skill: skill.name, id: skill.id, verdict: VERDICTS.includes(item?.verdict) ? item.verdict : "不适用", reason: clipEllipsis(item?.reason, 64) };
   }).filter(Boolean).filter((item, index, list) => list.findIndex(other => other.id === item.id) === index);
 }
 

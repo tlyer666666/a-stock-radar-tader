@@ -1,8 +1,9 @@
 import { isClosedArchive } from "./features/paper-simulation/paperClosedHistory";
 import { paperLotRule } from "./features/paper-simulation/paperTradingRules";
+import { isPlainRecord } from "./numericValue";
 // Storage documents must be usable before choosing the primary over its backup.
 // These guards preserve legacy numeric strings without coercing objects or arrays.
-const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+const record = isPlainRecord;
 const numeric = (value: unknown): boolean => (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) && Number.isFinite(Number(value));
 const code = (value: unknown): boolean => typeof value === "string" && /^\d{6}$/.test(value);
 const collection = (value: unknown, usable: (row: unknown) => boolean): boolean => Array.isArray(value) && (value.length === 0 || value.some(usable));

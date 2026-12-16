@@ -5,33 +5,21 @@
  * 条件满足就记下来并发系统通知（窗口最小化也能收到）；页面下次同步时取走触发记录、弹出提醒卡片。
  * 每个条件只触发一次。只读报价，不下单。
  */
+const { num: finite } = require("./num-utils.cjs");
+const { CN_OFFSET_MS, beijingDate, beijingParts, inTradingSession } = require("./market-time-rules.cjs");
+const { eastSecid: defaultSecid, isExchangeFundCode, isConvertibleBondCode } = require("./price-limit-rules.cjs");
+
 const MAX_ITEMS = 30;
 const MAX_HITS = 50;
 const CONCURRENCY = 4;
-
-function finite(value) {
-  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-const BSE_CODE_PATTERN = /^(?:(?:43|83|87|88)\d{4}|920\d{3})$/;
-const SH_CODE_PATTERN = /^(?:6\d{5}|900\d{3}|5\d{5}|11\d{4})$/;
-const ETF_CODE_PATTERN = /^(?:5\d{5}|159\d{3})$/;
-const CONVERTIBLE_BOND_CODE_PATTERN = /^(?:110|111|113|118|123|125|126|127|128)\d{3}$/;
-
-function defaultSecid(code) {
-  if (BSE_CODE_PATTERN.test(code)) return `0.${code}`;
-  if (SH_CODE_PATTERN.test(code)) return `1.${code}`;
-  return `0.${code}`;
-}
 
 function inferAssetType(code, rawAssetType) {
   if (rawAssetType === "stock" || rawAssetType === "etf" || rawAssetType === "convertibleBond") {
     return rawAssetType;
   }
   if (rawAssetType === "bond") return "convertibleBond";
-  if (ETF_CODE_PATTERN.test(code)) return "etf";
-  if (CONVERTIBLE_BOND_CODE_PATTERN.test(code)) return "convertibleBond";
+  if (isExchangeFundCode(code)) return "etf";
+  if (isConvertibleBondCode(code)) return "convertibleBond";
   return "stock";
 }
 
@@ -81,12 +69,12 @@ function extractQuoteBeijingDate(q) {
   if (!rawTime) return "";
   if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(rawTime)) {
     const ms = Date.parse(rawTime);
-    return Number.isFinite(ms) ? new Date(ms + 8 * 3600_000).toISOString().slice(0, 10) : "";
+    return Number.isFinite(ms) ? beijingDate(ms) : "";
   }
   const m = rawTime.match(/^(\d{4}-\d{2}-\d{2})(?:$|[\sT])/);
   if (m) return m[1];
   const ms = Date.parse(rawTime);
-  return Number.isFinite(ms) ? new Date(ms + 8 * 3600_000).toISOString().slice(0, 10) : "";
+  return Number.isFinite(ms) ? beijingDate(ms) : "";
 }
 
 function createNoteWatcher({ getQuote, getQuotes = null, notify = () => undefined, inSession, isTradingDate = null, now = () => Date.now(), intervalMs = 15_000,
@@ -234,22 +222,11 @@ function createNoteWatcher({ getQuote, getQuotes = null, notify = () => undefine
   return { sync, tick, stop: () => { items = []; stopTimer(); } };
 }
 
-/** A 股连续竞价时段（北京时间，交易日 [09:30, 11:30)、[13:00, 15:00)；11:30 午休与 15:00 收盘整点已休市）。 */
-function inTradingSession(ms, isTradingDate) {
-  const cn = new Date(ms + 8 * 3600_000);
-  const date = cn.toISOString().slice(0, 10);
-  const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
-  return isTradingDate(date) && ((minute >= 570 && minute < 690) || (minute >= 780 && minute < 900));
-}
-
 /** ms 在盘中原样返回；否则返回下一个盘中开始时刻（当天 9:30 / 13:00，或之后第一个交易日 9:30）。 */
 function nextSessionStart(ms, isTradingDate) {
   if (inTradingSession(ms, isTradingDate)) return ms;
-  const CN = 8 * 3600_000;
-  const cn = new Date(ms + CN);
-  let date = cn.toISOString().slice(0, 10);
-  const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
-  const at = (day, minutes) => Date.parse(`${day}T00:00:00Z`) - CN + minutes * 60_000;
+  let { date, minutes: minute } = beijingParts(ms);
+  const at = (day, minutes) => Date.parse(`${day}T00:00:00Z`) - CN_OFFSET_MS + minutes * 60_000;
   if (isTradingDate(date)) {
     if (minute < 570) return at(date, 570);
     if (minute >= 690 && minute < 780) return at(date, 780);

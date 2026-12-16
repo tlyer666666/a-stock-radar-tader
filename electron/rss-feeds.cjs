@@ -11,6 +11,7 @@
 
 const { isIP } = require("node:net");
 const { isPublicUnicastIp, createPublicLookup } = require("./native-http.cjs");
+const { clip } = require("./num-utils.cjs");
 
 const MAX_FEEDS = 12;
 const MAX_ITEMS_PER_FEED = 40;
@@ -19,7 +20,6 @@ const MAX_BYTES = 1024 * 1024;
 const MAX_FIELD_CHARS = 16 * 1024;
 
 const isPlainObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const clip = (value, max) => { const text = String(value ?? "").replace(/\s+/g, " ").trim(); return [...text].length > max ? `${[...text].slice(0, max - 1).join("")}…` : text; };
 
 /** 只接受公网 https 地址。 */
 function normalizeFeedUrl(value) {

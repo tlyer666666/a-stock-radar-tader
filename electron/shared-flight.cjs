@@ -1,0 +1,143 @@
+"use strict";
+
+/**
+ * 共享在途请求（single-flight）与 AbortSignal 订阅合并：
+ * - 引用计数 subscribers Set：单调用方取消只退订自身，不污染其他并发订阅者；
+ * - 最后一个订阅者取消时才中止 flight.controller，并立即从在途表驱逐；
+ * - 新调用方绝不复用已中止（controller.signal.aborted === true）的 flight。
+ */
+function makeAbortError(signal, fallbackMessage = "Aborted", code) {
+  const reason = signal && typeof signal === "object" && "reason" in signal ? signal.reason : undefined;
+  if (
+    reason instanceof Error ||
+    (reason && typeof reason === "object" && (typeof reason.name === "string" || typeof reason.message === "string"))
+  ) {
+    return reason;
+  }
+  if (code !== undefined) {
+    return Object.assign(new Error(fallbackMessage), { name: "AbortError", code });
+  }
+  return new DOMException(fallbackMessage, "AbortError");
+}
+
+function attachSignal(promise, signal, onCancel, createError = sig => makeAbortError(sig)) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    onCancel?.();
+    return Promise.reject(createError(signal));
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      onCancel?.();
+      reject(createError(signal));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    Promise.resolve(promise).then(
+      value => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      error => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      }
+    );
+  });
+}
+
+function attachFlightSubscriber(flight, callerSignal, { onEmpty, createError = sig => makeAbortError(sig) } = {}) {
+  if (callerSignal?.aborted) return Promise.reject(createError(callerSignal));
+  const subscribers = flight.subscribers ||= new Set();
+  const token = {};
+  subscribers.add(token);
+  const promise = flight.promise || flight.pending;
+  if (!callerSignal) {
+    promise.then(
+      () => { subscribers.delete(token); },
+      () => { subscribers.delete(token); }
+    );
+    return promise;
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      subscribers.delete(token);
+      const err = createError(callerSignal);
+      if (subscribers.size === 0) {
+        onEmpty?.(flight);
+        if (flight.controller && !flight.controller.signal.aborted) {
+          flight.controller.abort(err);
+        }
+      }
+      reject(err);
+    };
+    callerSignal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      value => {
+        if (settled) return;
+        settled = true;
+        callerSignal.removeEventListener("abort", onAbort);
+        subscribers.delete(token);
+        resolve(value);
+      },
+      error => {
+        if (settled) return;
+        settled = true;
+        callerSignal.removeEventListener("abort", onAbort);
+        subscribers.delete(token);
+        reject(error);
+      }
+    );
+  });
+}
+
+function runDeduplicated(inflightMap, key, callerSignal, factory, { shouldReuse, createError = sig => makeAbortError(sig), now = Date.now } = {}) {
+  if (callerSignal?.aborted) return Promise.reject(createError(callerSignal));
+  let flight = inflightMap.get(key) || null;
+  if (flight?.controller?.signal?.aborted) {
+    inflightMap.delete(key);
+    flight = null;
+  } else if (flight && typeof shouldReuse === "function" && !shouldReuse(flight)) {
+    flight = null;
+  }
+  if (!flight) {
+    const controller = new AbortController();
+    const entry = {
+      key,
+      controller,
+      subscribers: new Set(),
+      startedAt: now(),
+      promise: null
+    };
+    const promise = (async () => factory(controller.signal, entry))()
+      .finally(() => {
+        if (inflightMap.get(key) === entry) inflightMap.delete(key);
+      });
+    promise.catch(() => {});
+    entry.promise = promise;
+    flight = entry;
+    inflightMap.set(key, flight);
+  }
+  return attachFlightSubscriber(flight, callerSignal, {
+    onEmpty: current => {
+      if (inflightMap.get(key) === current) inflightMap.delete(key);
+    },
+    createError
+  });
+}
+
+module.exports = {
+  makeAbortError,
+  attachSignal,
+  attachFlightSubscriber,
+  runDeduplicated
+};

@@ -9,6 +9,8 @@ import { PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimi
 import { whenVisible } from "../../visiblePolling";
 import { bondSortState, selectBonds, toggleBondSort, type BondMarketFilter, type BondPriceFilter, type BondSort, type BondSortColumn, type ConvertibleBond, type ConvertibleBondSnapshot } from "./bondTypes";
 import { inferSecurityMeta } from "../../domain/securityIdentifiers";
+import { fmtSignedPercent, toneClassOf } from "../../domain/formatters";
+import { formatShanghaiDateTime } from "../../dateUtils";
 import { userErrorText } from "../../userErrorText";
 
 const PAGE = 50;
@@ -36,13 +38,10 @@ export function matchesBondQuickSlice(bond: ConvertibleBond, slice: BondQuickSli
 }
 
 const fixed = (value: number | null | undefined, digits = 3) => value === null || value === undefined || !Number.isFinite(value) ? "--" : value.toFixed(digits);
-const signed = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) ? "--" : `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
-const tone = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) || value === 0 ? "" : value > 0 ? "rise" : "fall";
+const signed = (value: number | null | undefined) => fmtSignedPercent(value);
+const tone = (value: number | null | undefined) => toneClassOf(value, "rise-fall");
 const amountText = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) ? "--" : value >= 1e8 ? `${(value / 1e8).toFixed(2)} 亿` : `${(value / 1e4).toFixed(0)} 万`;
-const timeText = (value: string | null | undefined) => {
-  const parsed = Date.parse(String(value || ""));
-  return Number.isFinite(parsed) ? new Date(parsed).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }) : "--";
-};
+const timeText = (value: string | null | undefined) => formatShanghaiDateTime(value);
 
 function bondSecurity(bond: ConvertibleBond): Security {
   return { code: bond.code, name: bond.name, secid: bond.secid, thscode: bond.thscode, assetType: "convertibleBond", marketName: "可转债" };

@@ -1,3 +1,6 @@
+import "../../styles/modules/research-workspace.css";
+import "../../styles/modules/trend-screener.css";
+import "../../styles/routes/strategy-selection-theme.css";
 import { SelectionKline } from "../strategy-selection/SelectionKline";
 import { AlertTriangle, ArrowDownRight, ArrowRight, Bookmark, BookmarkCheck, Calculator, Check, ChevronDown, ChevronRight, CircleHelp, ClipboardCheck, Download, Layers3, ListFilter, LoaderCircle, MessagesSquare, Play, RefreshCw, Search, ShieldCheck, Square, Target, Trash2, TrendingUp, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
@@ -13,6 +16,7 @@ import TrendStrategyPanel from "./TrendStrategyPanel";
 import TrendScanDiagnostics from "./TrendScanDiagnostics";
 import TrendResearchTools from "./TrendResearchTools";
 import { readTrendViewPreferences, saveTrendViewPreferences, type TrendViewPreferences } from "../../trendViewPreferences";
+import { formatShanghaiDateTime } from "../../dateUtils";
 import { userErrorText } from "../../userErrorText";
 
 type Filter = "all" | "signal" | "A" | "B" | "watch";
@@ -69,11 +73,7 @@ const running = (phase?: TrendScanStatus["phase"]) => phase === "loading-univers
 const number = (value: number, digits = 2) => Number.isFinite(value) ? value.toFixed(digits) : "—";
 const count = (value: number) => Number.isFinite(value) ? value.toLocaleString("zh-CN") : "—";
 const inputNumber = (value: string) => value.trim() ? Number(value) : Number.NaN;
-const dateTime = (value?: string) => {
-  if (!value) return "未记录";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" });
-};
+const dateTime = (value?: string) => (value ? formatShanghaiDateTime(value, value) : "未记录");
 const errorText = (reason: unknown) => userErrorText(reason);
 const filterLabels: Record<Filter, string> = { all: "全部候选", signal: "有效信号", A: "A 回踩转强", B: "B 平台突破", watch: "趋势观察" };
 

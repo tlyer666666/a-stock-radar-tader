@@ -7,14 +7,7 @@
  * 不含账户、持仓或密钥；结果有长度上限。
  */
 
-const clip = (value, max) => {
-  const text = String(value ?? "").replace(/\s+/g, " ").trim();
-  return [...text].length > max ? `${[...text].slice(0, max - 1).join("")}…` : text;
-};
-const finite = value => typeof value === "number" && Number.isFinite(value) ? value : null;
-const round = (value, digits = 2) => finite(value) === null ? null : Number(value.toFixed(digits));
-const yi = value => finite(value) === null ? null : round(value / 1e8, 2);
-const take = (value, max) => (Array.isArray(value) ? value : []).slice(0, max);
+const { strictFinite: finite, roundStrict: round, yiStrict: yi, clip, take } = require("./num-utils.cjs");
 const intArg = (value, low, high, fallback) => {
   const parsed = Math.round(Number(value));
   return Number.isFinite(parsed) ? Math.max(low, Math.min(high, parsed)) : fallback;

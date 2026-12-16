@@ -9,7 +9,7 @@ import { useSelectionQuotes } from "../strategy-selection/useSelectionQuotes";
 import { SelectionQuoteControls, SelectionQuotePrice } from "../strategy-selection/SelectionQuoteCells";
 import { SelectionKline } from "../strategy-selection/SelectionKline";
 import { CopyCodesButton } from "../strategy-selection/CopyCodesButton";
-import { aiErrorMessage, buildAiBoardRows, ratingTone, secidFor } from "../strategy-selection/aiSelectionModel";
+import { aiErrorMessage, buildAiBoardRows, formatAiStamp, ratingTone, secidFor } from "../strategy-selection/aiSelectionModel";
 import { AI_CUSTOM_MAX, applyCustomListMutation, buildAiAgentContext, buildAiQuickPlanTarget, mergeNotice, profileFacts } from "./aiCustomModel";
 import { AiDimChips, AiScoreCell } from "./AiFrameworkParts";
 import { AiScoringCoverage, AiSelectAllHeader, AiSelectCell, AiSelectionBar, scoreAction, scoringCoverage, useRowSelection } from "./AiRowSelection";
@@ -18,7 +18,7 @@ import { AiCommentRow } from "./AiCommentRow";
 const RATING_FILTERS = ["全部", "重点关注", "关注", "观望", "回避"] as const;
 const PAGE_SIZE = 20;
 const toSecurity = (row: { code: string; name: string }): Security => ({ code: row.code, name: row.name, secid: secidFor(row.code), assetType: "stock" });
-const stamp = (value: AiRanking) => `${value.model} · 数据日 ${value.asOfDate || "--"} · ${new Date(value.generatedAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}${value.cached ? " · 本机已保存" : ""}`;
+const stamp = (value: AiRanking) => `${value.model} · 数据日 ${value.asOfDate || "--"} · ${formatAiStamp(value.generatedAt, "--")}${value.cached ? " · 本机已保存" : ""}`;
 
 /**
  * 「AI 选股 → 我的股票」：任意股票都能交给 AI 一起打分排名。

@@ -53,8 +53,14 @@ export function buildAiBoardRows<T extends { code: string; name: string }>(sourc
   return [...ranked, ...sources.filter(row => !scored.has(row.code)).map(row => ({ code: row.code, name: row.name, source: row, ai: undefined }))];
 }
 
+import { formatShanghaiDateTime } from "../../dateUtils";
 import { inferSecid } from "../../domain/securityIdentifiers";
 import { userErrorText } from "../../userErrorText";
 
 /** 证券代码 → 规范行情 secid。 */
 export const secidFor = inferSecid;
+
+/** AI 生成时间统一显示北京时间；缺失或非法时间戳回退 fallback，杜绝 Invalid Date。 */
+export function formatAiStamp(value: string | number | Date | null | undefined, fallback = ""): string {
+  return formatShanghaiDateTime(value, fallback);
+}

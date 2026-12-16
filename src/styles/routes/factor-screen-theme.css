@@ -1,0 +1,52 @@
+.factor-screen { padding: var(--space-sm) var(--space-md) var(--space-md); margin-bottom: var(--space-md); min-width: 0; }
+
+.factor-screen-hint { font-size: var(--fs-2xs); color: var(--ink-3); }
+
+.factor-screen-body { display: grid; gap: var(--space-sm); margin-top: var(--space-sm); min-width: 0; }
+
+.factor-screen-meta { margin: 0; font-size: var(--fs-xs); color: var(--ink-2); line-height: 1.6; }
+
+.factor-screen-meta b { color: var(--ink-1); }
+
+.factor-screen-empty { margin: 0; font-size: var(--fs-xs); color: var(--ink-3); }
+
+.factor-screen-table th,
+.factor-screen-table td { font-variant-numeric: tabular-nums; }
+
+.factor-screen-table th:nth-child(1),
+.factor-screen-table td:nth-child(1),
+.factor-screen-table th:nth-child(3),
+.factor-screen-table td:nth-child(3),
+.factor-screen-table th:nth-child(4),
+.factor-screen-table td:nth-child(4) { text-align: right; }
+
+.factor-screen-table th:nth-child(2),
+.factor-screen-table td:nth-child(2),
+.factor-screen-table th:nth-child(5),
+.factor-screen-table td:nth-child(5),
+.factor-screen-table th:nth-child(6),
+.factor-screen-table td:nth-child(6),
+.factor-screen-table th:nth-child(7),
+.factor-screen-table td:nth-child(7) { text-align: left; }
+
+.factor-screen-table td { vertical-align: top; font-size: var(--fs-xs); white-space: normal; }
+
+.factor-screen-table td small { display: block; font-size: var(--fs-2xs); color: var(--ink-3); }
+
+.factor-screen-table td small.rise { color: var(--up); }
+
+.factor-screen-table td small.fall { color: var(--down); }
+
+.factor-screen-factors span { display: inline-block; margin: 0 8px 2px 0; color: var(--ink-3); white-space: nowrap; }
+
+.factor-screen-factors b { color: var(--ink-1); font-variant-numeric: tabular-nums; }
+
+.factor-screen-why { min-width: 220px; }
+
+.factor-screen-why span { display: block; margin-bottom: 2px; color: var(--ink-2); }
+
+.factor-screen-why em { margin-left: 6px; padding: 0 5px; border-radius: 999px; font-style: normal; font-size: var(--fs-2xs); line-height: 15px; background: var(--info-soft); color: var(--info); }
+
+.factor-screen-why em.unknown { background: var(--warn-soft); color: var(--warn); }
+
+.factor-screen-why em.inferred { background: var(--flat-soft); color: var(--ink-3); }

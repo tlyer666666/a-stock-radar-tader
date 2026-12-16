@@ -88,7 +88,7 @@ export default [
       ecmaVersion: 2022,
       sourceType: "module",
       parserOptions: {
-        project: ["./tsconfig.json", "./tsconfig.review.json"],
+        project: ["./tsconfig.json"],
         tsconfigRootDir: import.meta.dirname
       }
     },
