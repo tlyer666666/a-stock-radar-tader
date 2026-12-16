@@ -1,5 +1,7 @@
 "use strict";
 
+const fs = require("node:fs");
+const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const { performance: clock } = require("node:perf_hooks");
 const { BoundedCache } = require("./bounded-cache.cjs");
@@ -23,6 +25,8 @@ const MAX_CACHE_ENTRIES = 10000;
 const MAX_CACHE_BYTES = 64 * 1024 * 1024;
 const MAX_CACHE_ENTRY_BYTES = 4 * 1024 * 1024;
 const CACHE_TTL_MS = 15 * 60 * 1000;
+const UNIVERSE_CACHE_FRESH_MS = 6 * 60 * 60 * 1000;
+const UNIVERSE_CACHE_FALLBACK_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_HISTORY_CONCURRENCY = 6;
 const PIPELINE_VERSION = "trend-scan-3.3.0";
 // 只有涨停形态（classic/quality）要求近期涨停；经典技术策略库不要求。
@@ -164,6 +168,11 @@ function createTrendScreenerService(deps) {
   // until its physical request settles, even if an adapter ignores AbortSignal.
   let historyInFlight = 0;
   const historyWaiters = [];
+  let statusVersion = 0;
+  let sourcesRefreshedAtVersion = -1;
+  let progressSnapshotCache = { version: -1, json: "" };
+  const bumpStatusVersion = () => { statusVersion += 1; };
+  let universeCacheWriteChain = Promise.resolve();
   const initialStrategies = [strategies().normalizeTrendStrategy()];
   let status = {
     jobId: "", phase: "idle", startedAt: "", updatedAt: "", asOf: "",
@@ -179,22 +188,43 @@ function createTrendScreenerService(deps) {
   const refreshSources = token => {
     if (active !== token || typeof deps.getDiagnostics !== "function") return;
     const sources = deps.getDiagnostics({ signal: token.controller.signal })?.sources;
-    if (Array.isArray(sources)) status.diagnostics.sources = clone(sources);
+    if (Array.isArray(sources)) {
+      status.diagnostics.sources = clone(sources);
+      bumpStatusVersion();
+      sourcesRefreshedAtVersion = statusVersion;
+    }
   };
   const publish = (token, withSources = false) => {
     if (current(token)) {
-      if (withSources) refreshSources(token);
       status.updatedAt = stamp();
       status.performance.elapsedMs = elapsed(token);
+      bumpStatusVersion();
+      if (withSources) refreshSources(token);
     }
   };
   const snapshot = (cursor) => {
-    if (active && current(active)) refreshSources(active);
-    const unchanged = cursor && cursor.candidateEpoch === candidateEpoch &&
-      cursor.jobId === status.jobId && cursor.candidateRevision === candidateRevision;
-    // Destructure before cloning so unchanged candidates incur neither clone nor IPC cost.
-    const { candidates, ...progress } = status;
-    const value = clone(unchanged ? progress : { ...progress, candidates });
+    if (active && current(active) && sourcesRefreshedAtVersion !== statusVersion) {
+      refreshSources(active);
+      sourcesRefreshedAtVersion = statusVersion;
+    }
+    const unchanged = Boolean(
+      cursor
+      && cursor.candidateEpoch === candidateEpoch
+      && cursor.jobId === status.jobId
+      && cursor.candidateRevision === candidateRevision
+    );
+    // Cache serialized progress by monotonic statusVersion; only re-stringify when status mutates.
+    if (progressSnapshotCache.version !== statusVersion) {
+      const { candidates: _omittedCandidates, ...progress } = status;
+      progressSnapshotCache = {
+        version: statusVersion,
+        json: JSON.stringify(progress)
+      };
+    }
+    const value = JSON.parse(progressSnapshotCache.json);
+    if (!unchanged) {
+      value.candidates = status.candidates.length ? clone(status.candidates) : [];
+    }
     value.candidateEpoch = candidateEpoch;
     value.candidateRevision = candidateRevision;
     if (active && current(active)) value.performance.elapsedMs = elapsed(active);
@@ -217,6 +247,7 @@ function createTrendScreenerService(deps) {
       errorSummary.message = `为控制扫描状态占用，另有 ${omittedErrorCount} 条错误未逐条展示；请结合失败计数和板块覆盖信息判断。`;
     }
     status.updatedAt = stamp();
+    bumpStatusVersion();
   };
 
   function drainHistoryQueue() {
@@ -250,7 +281,10 @@ function createTrendScreenerService(deps) {
     try {
       signal.throwIfAborted();
       if (!current(token)) return null;
-      status.performance.peakHistoryConcurrency = Math.max(status.performance.peakHistoryConcurrency, historyInFlight);
+      if (historyInFlight > status.performance.peakHistoryConcurrency) {
+        status.performance.peakHistoryConcurrency = historyInFlight;
+        bumpStatusVersion();
+      }
       return await operation();
     } finally {
       historyInFlight -= 1;
@@ -258,10 +292,14 @@ function createTrendScreenerService(deps) {
     }
   }
 
-  function fetchStockHistory(token, security, adjustment) {
+  function fetchStockHistory(token, security, adjustment, extraOptions = null) {
     return withHistorySlot(token, () => {
       status.performance[adjustment === "none" ? "rawRequests" : "adjustedRequests"] += 1;
-      return deps.fetchHistory(security, adjustment, { signal: token.controller.signal });
+      bumpStatusVersion();
+      return deps.fetchHistory(security, adjustment, {
+        signal: token.controller.signal,
+        ...(extraOptions || {})
+      });
     });
   }
 
@@ -303,101 +341,344 @@ function createTrendScreenerService(deps) {
     return { strategies: selections, strategySetHash: strategySetHash(selections), forceRefresh: options.forceRefresh === true };
   }
 
+  function resolveUniverseCacheFile() {
+    const target = typeof deps.universeCacheFile === "function"
+      ? deps.universeCacheFile()
+      : deps.universeCacheFile;
+    return typeof target === "string" && target ? target : null;
+  }
+
+  function shanghaiDateText(dateVal = now()) {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(new Date(dateVal));
+  }
+
+  async function readUniverseCache() {
+    const file = resolveUniverseCacheFile();
+    if (!file) return null;
+    try {
+      const parsed = JSON.parse(await fs.promises.readFile(file, "utf8"));
+      if (
+        parsed?.v !== 1
+        || !Number.isFinite(parsed.savedAt)
+        || !parsed.boards
+        || typeof parsed.boards !== "object"
+        || Array.isArray(parsed.boards)
+      ) {
+        return null;
+      }
+      const ageMs = new Date(now()).getTime() - Number(parsed.savedAt);
+      if (!(ageMs >= 0 && ageMs <= UNIVERSE_CACHE_FALLBACK_MS)) return null;
+      return { ...parsed, ageMs, isFresh: ageMs <= UNIVERSE_CACHE_FRESH_MS };
+    } catch {
+      return null;
+    }
+  }
+
+  function writeUniverseCache(boardEntries) {
+    const file = resolveUniverseCacheFile();
+    if (!file) return Promise.resolve(false);
+    const keepRow = row => {
+      const code = String(row?.code ?? row?.f12 ?? "").trim();
+      const name = String(row?.name ?? row?.f14 ?? "").trim();
+      const exchange = /^(?:60[0135]|68[89])/.test(code) ? "SH" : isBseAshareCode(code) ? "BJ" : "SZ";
+      return {
+        code,
+        name,
+        secid: String(row?.secid || `${exchange === "SH" ? 1 : 0}.${code}`),
+        industry: String(row?.industry ?? row?.f100 ?? "未分类"),
+        assetType: row?.assetType || "stock",
+        ...(isoDate(row?.listingDate)
+          ? { listingDate: row.listingDate, listingDateSource: String(row.listingDateSource || "provided-listing-date") }
+          : {})
+      };
+    };
+    const currentTime = new Date(now());
+    const payload = {
+      v: 1,
+      savedAt: currentTime.getTime(),
+      savedDate: shanghaiDateText(currentTime),
+      boards: Object.fromEntries(boardEntries.map(entry => [entry.label, entry.rows.map(keepRow)]))
+    };
+    const run = async () => {
+      const tempFile = path.join(path.dirname(file), `selection-universe.json.${process.pid}.${Date.now()}.tmp`);
+      try {
+        await fs.promises.mkdir(path.dirname(file), { recursive: true });
+        await fs.promises.writeFile(tempFile, JSON.stringify(payload), { mode: 0o600 });
+        await fs.promises.rename(tempFile, file);
+        return true;
+      } catch {
+        await fs.promises.rm(tempFile, { force: true }).catch(() => {});
+        return false;
+      }
+    };
+    universeCacheWriteChain = universeCacheWriteChain.then(run, run);
+    return universeCacheWriteChain;
+  }
+
   async function loadUniverse(token) {
     const unique = new Map();
     const closeSnapshots = new Map();
     token.closeSnapshots = closeSnapshots;
     const loadedCodes = new Set();
-    let expectedSum = 0;
-    for (let boardIndex = 0; boardIndex < BOARDS.length; boardIndex += 1) {
+    const cachedUniverse = await readUniverseCache();
+    if (!current(token)) return null;
+
+    let boardResults = null;
+    if (
+      !token.forceRefresh
+      && cachedUniverse?.isFresh
+      && BOARDS.every(def => Array.isArray(cachedUniverse.boards[def.label]) && cachedUniverse.boards[def.label].length > 0)
+    ) {
+      boardResults = BOARDS.map((definition, boardIndex) => {
+        const savedRows = cachedUniverse.boards[definition.label].map(row => ({ ...row }));
+        const board = status.boards[boardIndex];
+        board.expected = savedRows.length;
+        board.loaded = savedRows.length;
+        board.complete = true;
+        board.fromCache = cachedUniverse.savedDate || "cache";
+        return {
+          boardIndex,
+          label: definition.label,
+          expected: savedRows.length,
+          loaded: savedRows.length,
+          complete: true,
+          fromCache: board.fromCache,
+          rows: savedRows,
+          error: null
+        };
+      });
+    } else {
+      let expectedSum = 0;
+      let liveLoadedCount = 0;
+      let fatalError = null;
+
+      const validatePageResponse = (response, page, currentTotal, received) => {
+        const reported = Number(response?.total);
+        if (
+          response?.total === null
+          || response?.total === undefined
+          || !Number.isSafeInteger(reported)
+          || reported < 0
+          || !Array.isArray(response?.rows)
+        ) {
+          throw new Error(`第 ${page} 页缺少有效 total/rows`);
+        }
+        let nextTotal = currentTotal;
+        if (nextTotal === null) {
+          if (reported > MAX_UNIVERSE_TOTAL - expectedSum) {
+            const error = new Error(`全市场证券名单超过安全上限 ${MAX_UNIVERSE_TOTAL.toLocaleString("zh-CN")}，已停止扫描`);
+            error.code = "TREND_UNIVERSE_LIMIT_EXCEEDED";
+            throw error;
+          }
+          nextTotal = reported;
+          expectedSum += nextTotal;
+        } else if (reported !== nextTotal) {
+          throw new Error(`第 ${page} 页总数从 ${nextTotal} 变为 ${reported}`);
+        }
+        const rows = response.rows;
+        if (rows.length > PAGE_SIZE) throw new Error(`第 ${page} 页返回 ${rows.length} 条，超过请求上限 ${PAGE_SIZE}`);
+        if (nextTotal === 0) {
+          if (rows.length) throw new Error("总数为零却返回证券");
+          return { total: 0, rows: [], done: true };
+        }
+        if (!rows.length) throw new Error(`第 ${page} 页为空，已取 ${received}/${nextTotal}`);
+        return { total: nextTotal, rows, done: false };
+      };
+
+      const loadBoardPages = async (definition, boardIndex, prefetchedFirstPage = null, prefetchedError = null) => {
+        const board = status.boards[boardIndex];
+        let total = null;
+        let received = 0;
+        const seenOnBoard = new Set();
+        const collectedRows = [];
+        try {
+          if (prefetchedError) throw prefetchedError;
+          for (let page = 1; current(token) && !fatalError; page += 1) {
+            const response = page === 1 && prefetchedFirstPage !== null
+              ? prefetchedFirstPage
+              : await deps.fetchUniversePage({
+                  filter: definition.filter,
+                  page,
+                  pageSize: PAGE_SIZE,
+                  signal: token.controller.signal
+                });
+            if (!current(token) || fatalError) return null;
+            const checked = validatePageResponse(response, page, total, received);
+            if (total === null) {
+              total = checked.total;
+              board.expected = total;
+              status.universeExpected = expectedSum;
+              bumpStatusVersion();
+            }
+            if (checked.done) break;
+            for (const row of checked.rows) {
+              const code = String(row?.code ?? row?.f12 ?? "").trim();
+              if (!code || seenOnBoard.has(code)) throw new Error(`第 ${page} 页重复或缺少证券代码 ${code}`);
+              seenOnBoard.add(code);
+              received += 1;
+              collectedRows.push(row);
+            }
+            liveLoadedCount += checked.rows.length;
+            board.loaded = received;
+            status.universeLoaded = liveLoadedCount;
+            publish(token);
+            if (received >= total) break;
+            if (checked.rows.length < PAGE_SIZE) throw new Error(`第 ${page} 页不足 ${PAGE_SIZE} 条，已取 ${received}/${total}`);
+          }
+          if (!current(token) || fatalError) return null;
+          if (received !== total) throw new Error(`板块名单缺页：${received}/${total}`);
+          board.complete = true;
+          bumpStatusVersion();
+          return {
+            boardIndex,
+            label: definition.label,
+            expected: total,
+            loaded: received,
+            complete: true,
+            fromCache: null,
+            rows: collectedRows,
+            error: null
+          };
+        } catch (error) {
+          if (!current(token)) return null;
+          if (error?.code === "TREND_UNIVERSE_LIMIT_EXCEEDED") {
+            status.universeExpected = null;
+            bumpStatusVersion();
+            if (!fatalError) fatalError = error;
+            throw error;
+          }
+          if (error?.code === "MARKET_DATA_SOURCE_UNAVAILABLE" && !cachedUniverse) {
+            if (!fatalError) fatalError = error;
+            throw error;
+          }
+          return {
+            boardIndex,
+            label: definition.label,
+            expected: total,
+            loaded: received,
+            complete: false,
+            fromCache: null,
+            rows: collectedRows,
+            error: errorMessage(error)
+          };
+        }
+      };
+
+      // Probe board 0 page 1 first so source-wide outages or implausible totals fail fast on call #1,
+      // then fan out all 5 boards (including remaining pages of board 0) concurrently in parallel.
+      let firstPageResponse = null;
+      let firstPageError = null;
+      try {
+        firstPageResponse = await deps.fetchUniversePage({
+          filter: BOARDS[0].filter,
+          page: 1,
+          pageSize: PAGE_SIZE,
+          signal: token.controller.signal
+        });
+        if (!current(token)) return null;
+        const firstReported = Number(firstPageResponse?.total);
+        if (Number.isSafeInteger(firstReported) && firstReported > MAX_UNIVERSE_TOTAL) {
+          const limitErr = new Error(`全市场证券名单超过安全上限 ${MAX_UNIVERSE_TOTAL.toLocaleString("zh-CN")}，已停止扫描`);
+          limitErr.code = "TREND_UNIVERSE_LIMIT_EXCEEDED";
+          status.universeExpected = null;
+          bumpStatusVersion();
+          throw limitErr;
+        }
+      } catch (probeError) {
+        if (!current(token)) return null;
+        if (
+          probeError?.code === "TREND_UNIVERSE_LIMIT_EXCEEDED"
+          || (probeError?.code === "MARKET_DATA_SOURCE_UNAVAILABLE" && !cachedUniverse)
+        ) {
+          throw probeError;
+        }
+        firstPageError = probeError;
+      }
+
+      boardResults = await Promise.all(
+        BOARDS.map((definition, boardIndex) =>
+          loadBoardPages(
+            definition,
+            boardIndex,
+            boardIndex === 0 ? firstPageResponse : null,
+            boardIndex === 0 ? firstPageError : null
+          )
+        )
+      );
       if (!current(token)) return null;
+    }
+
+    for (let boardIndex = 0; boardIndex < BOARDS.length; boardIndex += 1) {
+      const res = boardResults[boardIndex];
+      if (!res) return null;
       const definition = BOARDS[boardIndex];
       const board = status.boards[boardIndex];
-      let total = null;
-      let received = 0;
-      const seenOnBoard = new Set();
-      try {
-        for (let page = 1; current(token); page += 1) {
-          const response = await deps.fetchUniversePage({ filter: definition.filter, page, pageSize: PAGE_SIZE, signal: token.controller.signal });
-          if (!current(token)) return null;
-          const reported = Number(response?.total);
-          if (response?.total === null || response?.total === undefined ||
-              !Number.isSafeInteger(reported) || reported < 0 || !Array.isArray(response?.rows)) {
-            throw new Error(`第 ${page} 页缺少有效 total/rows`);
-          }
-          if (total === null) {
-            if (reported > MAX_UNIVERSE_TOTAL - expectedSum) {
-              const error = new Error(`全市场证券名单超过安全上限 ${MAX_UNIVERSE_TOTAL.toLocaleString("zh-CN")}，已停止扫描`);
-              error.code = "TREND_UNIVERSE_LIMIT_EXCEEDED";
-              throw error;
-            }
-            total = reported;
-            board.expected = total;
-            expectedSum += total;
-            status.universeExpected = expectedSum;
-          } else if (reported !== total) {
-            throw new Error(`第 ${page} 页总数从 ${total} 变为 ${reported}`);
-          }
-          const rows = response.rows;
-          if (rows.length > PAGE_SIZE) throw new Error(`第 ${page} 页返回 ${rows.length} 条，超过请求上限 ${PAGE_SIZE}`);
-          if (total === 0) {
-            if (rows.length) throw new Error("总数为零却返回证券");
-            break;
-          }
-          if (!rows.length) throw new Error(`第 ${page} 页为空，已取 ${received}/${total}`);
-          for (const row of rows) {
-            const code = String(row?.code ?? row?.f12 ?? "").trim();
-            if (!code || seenOnBoard.has(code)) throw new Error(`第 ${page} 页重复或缺少证券代码 ${code}`);
-            seenOnBoard.add(code);
-            received += 1;
-            if (!loadedCodes.has(code)) {
-              loadedCodes.add(code);
-              const name = String(row?.name ?? row?.f14 ?? "").trim();
-              if (!name) {
-                applyOutcomes(token, { code }, sharedOutcomes(token, {
-                  kind: "unavailable", reason: "证券名称缺失，无法排除 ST/退市风险"
-                }), "universe");
-              } else if (knownSuspended(row) && validAStock(code) &&
-                         !riskName(name) && row?.isST !== true && row?.st !== true) {
-                applyOutcomes(token, { code }, sharedOutcomes(token, {
-                  kind: "unavailable", reason: "证券已标记停牌，未纳入趋势评估"
-                }), "universe");
-              } else {
-                const security = normalizeSecurity(row);
-                if (security) {
-                  unique.set(security.code, security);
-                  if (row?.closeSnapshot && typeof row.closeSnapshot === "object") closeSnapshots.set(security.code, row.closeSnapshot);
-                  status.diagnostics.funnel.universeEligible = unique.size;
-                }
-                else applyOutcomes(token, { code }, sharedOutcomes(token, { kind: "excluded" }), "universe");
-              }
-            }
-          }
-          board.loaded = received;
-          status.universeLoaded = loadedCodes.size;
-          publish(token);
-          if (received >= total) break;
-          if (rows.length < PAGE_SIZE) throw new Error(`第 ${page} 页不足 ${PAGE_SIZE} 条，已取 ${received}/${total}`);
+      if (!res.complete) {
+        const saved = cachedUniverse?.boards?.[definition.label];
+        if (Array.isArray(saved) && saved.length > 0) {
+          res.rows = saved.map(row => ({ ...row }));
+          res.expected = saved.length;
+          res.loaded = saved.length;
+          res.complete = true;
+          res.fromCache = cachedUniverse.savedDate || "cache";
+          res.error = null;
+          board.expected = saved.length;
+          board.loaded = saved.length;
+          board.complete = true;
+          board.fromCache = res.fromCache;
+          delete board.error;
+        } else {
+          board.loaded = res.loaded;
+          board.complete = false;
+          board.error = res.error;
+          status.failed += 1;
+          status.strategyStats.forEach(item => { item.failed += 1; });
+          fail(token, "universe", `${board.label}：${board.error}`);
         }
-        if (received !== total) throw new Error(`板块名单缺页：${received}/${total}`);
-        board.complete = true;
-      } catch (error) {
-        if (!current(token)) return null;
-        board.loaded = received;
-        board.error = errorMessage(error);
-        if (error?.code === "TREND_UNIVERSE_LIMIT_EXCEEDED") {
-          status.universeExpected = null;
-          throw error;
+      }
+      for (const row of res.rows) {
+        const code = String(row?.code ?? row?.f12 ?? "").trim();
+        if (!code || loadedCodes.has(code)) continue;
+        loadedCodes.add(code);
+        const name = String(row?.name ?? row?.f14 ?? "").trim();
+        if (!name) {
+          applyOutcomes(token, { code }, sharedOutcomes(token, {
+            kind: "unavailable", reason: "证券名称缺失，无法排除 ST/退市风险"
+          }), "universe");
+        } else if (knownSuspended(row) && validAStock(code) &&
+                   !riskName(name) && row?.isST !== true && row?.st !== true) {
+          applyOutcomes(token, { code }, sharedOutcomes(token, {
+            kind: "unavailable", reason: "证券已标记停牌，未纳入趋势评估"
+          }), "universe");
+        } else {
+          const security = normalizeSecurity(row);
+          if (security) {
+            unique.set(security.code, security);
+            if (row?.closeSnapshot && typeof row.closeSnapshot === "object") {
+              closeSnapshots.set(security.code, row.closeSnapshot);
+            }
+            status.diagnostics.funnel.universeEligible = unique.size;
+          } else {
+            applyOutcomes(token, { code }, sharedOutcomes(token, { kind: "excluded" }), "universe");
+          }
         }
-        if (error?.code === "MARKET_DATA_SOURCE_UNAVAILABLE") throw error;
-        status.failed += 1;
-        status.strategyStats.forEach(item => { item.failed += 1; });
-        fail(token, "universe", `${board.label}：${board.error}`);
       }
     }
+
+    if (boardResults.every(item => item && item.complete && !item.fromCache && item.rows.length > 0)) {
+      void writeUniverseCache(boardResults);
+    }
+
     status.universeExpected = status.boards.every((board) => board.expected !== null)
-      ? expectedSum : null;
+      ? status.boards.reduce((sum, board) => sum + board.expected, 0)
+      : null;
     status.universeLoaded = loadedCodes.size;
+    bumpStatusVersion();
     return [...unique.values()];
   }
 
@@ -414,6 +695,7 @@ function createTrendScreenerService(deps) {
       if (inferred.date) { calendar = observed; expected = inferred; }
     }
     status.freshness = { state: "unknown", expectedDate: expected.date, actualDate: null, reason: expected.reason, inferredCalendar: expected.inferred === true };
+    bumpStatusVersion();
     if (!expected.date) throw new Error(expected.reason);
     const cutoff = expected.date;
     if (!input) input = await withHistorySlot(token, () => deps.fetchBenchmark({ signal: token.controller.signal }));
@@ -422,6 +704,7 @@ function createTrendScreenerService(deps) {
     if (rows.length < MIN_BENCHMARK_BARS) throw new Error(`中证全指有效日线不足 ${MIN_BENCHMARK_BARS} 根：${rows.length}`);
     const asOf = rows.at(-1).date;
     status.freshness = { state: asOf === expected.date ? "current" : "stale", expectedDate: expected.date, actualDate: asOf, reason: asOf === expected.date ? expected.reason : `行情未更新：应为${expected.date}，实际${asOf}`, inferredCalendar: expected.inferred === true };
+    bumpStatusVersion();
     if (asOf !== expected.date) throw new Error(status.freshness.reason);
     const expectedDates = calendar.sessionsThrough(asOf, MIN_BENCHMARK_BARS);
     if (!expectedDates || rows.slice(-MIN_BENCHMARK_BARS).some((row,index)=>row.date!==expectedDates[index])) throw new Error("指数日期与独立交易日历不齐，不能用两个共同缺页的行情源互相证明完整");
@@ -431,6 +714,7 @@ function createTrendScreenerService(deps) {
     const closes = rows.slice(-60).map((row) => row.close);
     const ma60 = closes.reduce((sum, close) => sum + close, 0) / 60;
     status.marketGate = rows.at(-1).close >= ma60 ? "open" : "blocked";
+    bumpStatusVersion();
     return rows;
   }
 
@@ -463,7 +747,7 @@ function createTrendScreenerService(deps) {
     let diagnostic = { rawValidated: false, recentLimitPassed: false, stage: "raw" };
     try {
       let raw;
-      try { raw = await fetchStockHistory(token, security, "none"); }
+      try { raw = await fetchStockHistory(token, security, "none", token.asOf ? { asOf: token.asOf } : null); }
       catch (error) { failureKind = error?.code === "TREND_DATA_UNAVAILABLE" ? "unavailable" : "failed"; throw error; }
       if (!current(token)) return;
       if (raw?.adjustment !== "none") throw new Error("不复权日线实际复权状态未确认");
@@ -502,7 +786,7 @@ function createTrendScreenerService(deps) {
         diagnostic.recentLimitPassed = Boolean(prefilter) || !limitRequired(token.optionsArray);
         diagnostic.stage = "adjusted";
         let front;
-        try { front = await fetchStockHistory(token, security, "front"); }
+        try { front = await fetchStockHistory(token, security, "front", { rawRows }); }
         catch (error) { failureKind = error?.code === "TREND_DATA_UNAVAILABLE" ? "unavailable" : "failed"; throw error; }
         if (!current(token)) return;
         if (front?.adjustment !== "front") throw new Error("前复权日线实际复权状态未确认");
@@ -770,10 +1054,12 @@ function createTrendScreenerService(deps) {
         candidates: [], errors: [], note: "正在获取全市场名单；公开行情规则推算，待核验。",
         validation: "unvalidated", ...strategyStatus(selected, token.strategySetHash), performance: emptyPerformance(), diagnostics: { ...emptyDiagnostics(), limitRequired: limitRequired(token.optionsArray) }, freshness: { state: "unknown", expectedDate: null, actualDate: null, reason: "等待核对行情日期" }
       };
+      bumpStatusVersion();
       queueMicrotask(() => { void scan(token); });
       return snapshot();
     },
     getStatus(cursor) { return snapshot(cursor); },
+    getStatusVersion() { return statusVersion; },
     cancel() {
       if (active && !active.cancelled) {
         refreshSources(active);
@@ -785,6 +1071,7 @@ function createTrendScreenerService(deps) {
         status.updatedAt = stamp();
         status.performance.elapsedMs = elapsed(active);
         status.note = "扫描已取消；结果仅为部分覆盖，不能据此认定无候选。";
+        bumpStatusVersion();
       }
       return snapshot();
     }

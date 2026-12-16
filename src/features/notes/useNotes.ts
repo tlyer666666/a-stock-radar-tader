@@ -3,7 +3,7 @@ import { hydrateFromNativeKv, loadSafeLocalJson, mirrorToNativeKv, saveSafeLocal
 import { startVisibleInterval } from "../../visiblePolling";
 import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
 import {
-  EMPTY_NOTES, MAX_NOTES, MAX_NOTE_LENGTH, NOTES_KEY, aiQuestion, awaiting, deferOutOfSession, dueToFire, isIntradayText, markFired, normalizeIntervalMinutes, normalizeNotes, snooze, watchingConditions,
+  EMPTY_NOTES, MAX_NOTES, MAX_NOTE_LENGTH, NOTES_KEY, aiQuestion, awaiting, deferOutOfSession, dueToFire, inTradingSession, isIntradayText, markFired, normalizeIntervalMinutes, normalizeNotes, snooze, watchingConditions,
   type Note, type NoteCondition, type NoteRepeat, type NoteStock, type NotesStore
 } from "./notesModel";
 
@@ -185,6 +185,18 @@ export function useNotes() {
   // ---------- 到点提醒 ----------
   const check = useCallback(() => {
     const now = Date.now();
+    if (!inTradingSession(now)) {
+      // 午休或收盘后，自动收起此前悬而未决的「只在盘中·按分钟循环」提醒浮窗，避免收盘后仍挂着做T提醒。
+      setPopup(current => {
+        if (!current.length) return current;
+        const next = current.filter(entry => {
+          if (entry.kind !== "time") return true;
+          const target = storeRef.current.notes.find(item => item.id === entry.id);
+          return !(target?.sessionOnly && target.repeat === "interval");
+        });
+        return next.length === current.length ? current : next;
+      });
+    }
     const background = Boolean(window.stockApi?.syncNoteIntervals);
     // 只在盘中提醒的：盘外到点的这一次顺延到下一个盘中时点，不弹窗、不出声、不发系统通知。
     const deferred = deferOutOfSession(storeRef.current.notes, now).filter(item => !background || storeRef.current.notes.find(note => note.id === item.id)?.repeat !== "interval");
@@ -258,9 +270,12 @@ export function useNotes() {
             return { ...note, remindAt: new Date(hit.nextAt).toISOString(), lastFiredAt: new Date(hit.lastFiredAt!).toISOString(), firedFor: null };
           })
         }));
-        showPopups(due, "time");
-        speak(`随心记提醒：${brief(due[0]!.text)}`);
-        autoAsk(due);
+        const inSessionNow = inTradingSession(Date.now());
+        const notifyDue = due.filter(note => !note.sessionOnly || inSessionNow);
+        if (!notifyDue.length) continue;
+        showPopups(notifyDue, "time");
+        speak(`随心记提醒：${brief(notifyDue[0]!.text)}`);
+        autoAsk(notifyDue);
       }
     } catch { /* 应用通信中断时下次同步重试。 */ }
     finally { syncingIntervals.current = false; }

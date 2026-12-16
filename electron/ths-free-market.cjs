@@ -29,6 +29,7 @@
 const { fetchArrayBufferWithPolicy } = require("./http-client.cjs");
 const { thsHeaders, unwrapJsonp, num } = require("./ths-quote.cjs");
 const { getHexinToken } = require("./ths-hexin-v.cjs");
+const { tradingDateStatus } = require("./market-time-rules.cjs");
 
 const THS_FREE_HOST = "https://d.10jqka.com.cn";
 const THS_STOCK_REFERER = "https://stockpage.10jqka.com.cn/";
@@ -131,15 +132,34 @@ function beijingMinutes(ms) {
   return Number(text.slice(11, 13)) * 60 + Number(text.slice(14, 16));
 }
 
+function beijingSeconds(ms) {
+  const cn = new Date(ms + 8 * 3600 * 1000);
+  return cn.getUTCHours() * 3600 + cn.getUTCMinutes() * 60 + cn.getUTCSeconds();
+}
+
+function overlapSeconds(fromSec, toSec, winStart, winEnd) {
+  return Math.max(0, Math.min(toSec, winEnd) - Math.max(fromSec, winStart));
+}
+
+function isActiveTradingSession(ms) {
+  if (ms === null || !Number.isFinite(ms)) return false;
+  const date = beijingDate(ms);
+  if (tradingDateStatus(date) === false) return false;
+  const min = beijingMinutes(ms);
+  return (min >= 9 * 60 + 30 && min < 11 * 60 + 30) || (min >= 13 * 60 && min < 15 * 60);
+}
+
 function tradingSessionLagSeconds(serverMs, updatedMs) {
   if (serverMs === null || updatedMs === null) return null;
   const raw = Math.max(0, Math.round((serverMs - updatedMs) / 1000));
-  if (
-    beijingDate(serverMs) === beijingDate(updatedMs) &&
-    beijingMinutes(updatedMs) <= 11 * 60 + 30 &&
-    beijingMinutes(serverMs) >= 13 * 60
-  ) {
-    return Math.max(0, raw - 90 * 60);
+  if (beijingDate(serverMs) === beijingDate(updatedMs)) {
+    const fromSec = beijingSeconds(updatedMs);
+    const toSec = beijingSeconds(serverMs);
+    if (toSec > fromSec) {
+      const lunchDeduct = overlapSeconds(fromSec, toSec, (11 * 60 + 30) * 60, 13 * 3600);
+      const closeAuctionDeduct = overlapSeconds(fromSec, toSec, (14 * 60 + 57) * 60, 15 * 3600);
+      return Math.max(0, raw - lunchDeduct - closeAuctionDeduct);
+    }
   }
   return raw;
 }
@@ -204,6 +224,16 @@ function normalizeThsFreeQuote(security, items) {
   const serverMs = parseBeijingTime(items.time);
   const status = String(items.stockStatus || "");
   const lagSeconds = serverMs === null ? null : tradingSessionLagSeconds(serverMs, updatedMs);
+  const isSuspended = items.suspended === true || parseSuspendedStatus(items.tradeStatus ?? status) === true;
+  if (
+    serverMs !== null &&
+    updatedMs !== null &&
+    isActiveTradingSession(serverMs) &&
+    beijingDate(updatedMs) < beijingDate(serverMs) &&
+    !isSuspended
+  ) {
+    throw thsFreeError(`同花顺免费行情盘中仍返回跨日旧快照（${beijingDate(updatedMs)}）`, "THS_FREE_STALE", { lagSeconds });
+  }
   if (isTradingStatus(status) && lagSeconds !== null && lagSeconds > MAX_TRADING_LAG_SECONDS) {
     throw thsFreeError(`同花顺免费行情盘中已 ${lagSeconds} 秒未更新`, "THS_FREE_STALE", { lagSeconds });
   }
@@ -611,6 +641,7 @@ function rebaseStaleTimeShare(share, clock, previousDate) {
   const last = String(share?.rows?.at(-1)?.date || "").slice(11, 16);
   if (!share || share.date !== clock?.date || !/^\d{2}:\d{2}$/.test(last)) return share;
   const lastMinute = Number(last.slice(0, 2)) * 60 + Number(last.slice(3, 5));
+  if (clock.minute >= 9 * 60 + 25 && lastMinute <= 9 * 60 + 30) return share;
   if (lastMinute <= clock.minute + 2 || !/^\d{4}-\d{2}-\d{2}$/.test(String(previousDate || ""))) return share;
   return { ...share, date: previousDate, rows: share.rows.map((row) => ({ ...row, date: `${previousDate}${String(row.date).slice(10)}` })) };
 }
@@ -640,6 +671,7 @@ module.exports = {
   resolveThsFreeSymbol,
   thsFreeSupports,
   parseBeijingTime,
+  tradingSessionLagSeconds,
   normalizeThsFreeQuote,
   thsFreeQuote,
   thsFreeFiveRange,

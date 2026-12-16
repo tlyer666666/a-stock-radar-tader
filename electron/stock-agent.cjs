@@ -367,7 +367,14 @@ function validateFinal(raw, skills = []) {
     ...(memoryCandidates.length ? { memoryCandidates } : {}),
     ...(isRecord(source.plan) ? { rawPlan: source.plan } : {}),
     ...(isRecord(source.riskReview) && ["pass", "downgrade", "veto"].includes(source.riskReview.verdict)
-      ? { riskReview: { verdict: source.riskReview.verdict, reasons: (Array.isArray(source.riskReview.reasons) ? source.riskReview.reasons : []).map(item => oneLine(item, 50)).filter(Boolean).slice(0, 4) } } : {}),
+      ? {
+          riskReview: {
+            verdict: source.riskReview.verdict,
+            reasons: (Array.isArray(source.riskReview.reasons) ? source.riskReview.reasons : []).map(item => oneLine(item, 50)).filter(Boolean).slice(0, 4),
+            ...(source.riskReview.independent === true ? { independent: true } : {})
+          }
+        }
+      : {}),
     ...(skills.length ? { skillVerdicts: skillLib.normalizeVerdicts(source.skillVerdicts, skills) } : {})
   };
 }
@@ -481,6 +488,56 @@ function shouldUseMultiExpert({ multiPass, mode, question, focus, marketIntent, 
   return !isFollowUp && Array.isArray(skills) && skills.some(item => ["expert_roundtable", "nine_dim_deep_research", "bull_bear_debate"].includes(item?.id));
 }
 
+const OVERVIEW_TOOL_IDS = new Set(["profile", "stock_overview"]);
+
+function codeOfPackedToolItem(item) {
+  const raw = item?.data?.code || item?.args?.code || "";
+  return String(raw).match(/^\d{6}$/)?.[0] || "";
+}
+
+/**
+ * 预取结果送进提示词前去重：当同标的已同时预取成功专项明细工具（multi_timeframe / chip_and_rr / announcements / fundamental_audit）时，
+ * 浅拷贝剥离 stock_overview / profile 中完全重复的重型子对象（weekly / chip / riskReward / announcements / fundamentals），
+ * 绝不原地修改 BoundedCache 里缓存的工具数据对象。
+ */
+function dedupePrefetchInitialData(packedList) {
+  if (!Array.isArray(packedList) || packedList.length < 2) return packedList;
+  const coveredByCode = new Map();
+  for (const item of packedList) {
+    if (!item?.ok || !isRecord(item.data)) continue;
+    const code = codeOfPackedToolItem(item);
+    if (!code) continue;
+    let keys = coveredByCode.get(code);
+    if (!keys) {
+      keys = new Set();
+      coveredByCode.set(code, keys);
+    }
+    if (item.tool === "multi_timeframe") keys.add("weekly");
+    else if (item.tool === "chip_and_rr") {
+      keys.add("chip");
+      keys.add("riskReward");
+    } else if (item.tool === "announcements") keys.add("announcements");
+    else if (item.tool === "fundamental_audit") keys.add("fundamentals");
+  }
+  if (!coveredByCode.size) return packedList;
+  return packedList.map(item => {
+    if (!item?.ok || !OVERVIEW_TOOL_IDS.has(item.tool) || !isRecord(item.data)) return item;
+    const code = codeOfPackedToolItem(item);
+    const omitKeys = code ? coveredByCode.get(code) : null;
+    if (!omitKeys || !omitKeys.size) return item;
+    let stripped = false;
+    const clonedData = {};
+    for (const [key, val] of Object.entries(item.data)) {
+      if (omitKeys.has(key)) {
+        stripped = true;
+      } else {
+        clonedData[key] = val;
+      }
+    }
+    return stripped ? { ...item, data: clonedData } : item;
+  });
+}
+
 function maxTokensForIntent(intent, mode, hasSkills) {
   const id = intent?.id || "";
   if (id === "focused_qa") return 2400;
@@ -554,7 +611,7 @@ async function runAgentTurn({ ai, tools, history = [], question, focus = null, p
   if (prefetchCalls.length) {
     prefetchCalls.forEach(call => seen.add(toolCallKey(call)));
     const names = [...new Set(prefetchCalls.map(call => toolName(call.tool)))].join("、");
-    initialData = packResults(await execute(`按「${intent.label}」先读取${focus ? focus.name : !focus && marketIntent ? "大盘与外围" : ""}${activePrefetchSkills.length ? `（按${activePrefetchSkills.map(skill => `「${skill.name}」`).join("")}）` : ""}的${names}`, prefetchCalls, "prefetch"));
+    initialData = dedupePrefetchInitialData(packResults(await execute(`按「${intent.label}」先读取${focus ? focus.name : !focus && marketIntent ? "大盘与外围" : ""}${activePrefetchSkills.length ? `（按${activePrefetchSkills.map(skill => `「${skill.name}」`).join("")}）` : ""}的${names}`, prefetchCalls, "prefetch")));
   }
   const effectiveContextChars = Number.isFinite(Number(maxContextChars)) && Number(maxContextChars) > 0
     ? Number(maxContextChars)
@@ -658,7 +715,9 @@ async function runAgentTurn({ ai, tools, history = [], question, focus = null, p
     });
     const multiFinal = validateFinal(multiRaw, skills);
     if (multiFinal) {
-      await maybeIndependentRiskReview(multiFinal);
+      if (!multiRaw?.contrarianRiskReviewed) {
+        await maybeIndependentRiskReview(multiFinal);
+      }
       return finish(multiFinal);
     }
   }
@@ -742,7 +801,7 @@ async function runAgentTurn({ ai, tools, history = [], question, focus = null, p
   } : undefined;
   const text = salvagedPlainMarkdown || await ai.chat({ system: buildFinalOnlySystem(intent), json: false, temperature: 0.3, maxTokens: Math.min(5000, maxTokensForIntent(intent, mode, skills.length > 0)), signal, ...(onPlainToken ? { onToken: onPlainToken } : {}),
     user: fitJson({ question: clip(question, MAX_QUESTION), ...(focus ? { focus } : {}), ...(skills.length ? { skills: skills.map(skill => skill.name) } : {}), conversation: turns.slice(-4),
-      toolResults: packResults(results).filter(item => item.ok) }, 26000) });
+      toolResults: dedupePrefetchInitialData(packResults(results).filter(item => item.ok)) }, 26000) });
   const answer = clip(text, MAX_ANSWER);
   if (!answer) throw agentError("AI 没有给出回答，请重试或换一个模型", "AI_EMPTY");
   if (salvagedPlainMarkdown) {
@@ -1125,6 +1184,6 @@ function compactSteps(steps) {
 }
 
 module.exports = { createStockAgentService, runAgentTurn, systemPrompt, validateFinal, fitJson, isAgentStore, compactSteps, securityOf, normalizeFocus, focusPrefetchCalls,
-  classifyQuestionIntent, shouldUseMultiExpert,
+  classifyQuestionIntent, shouldUseMultiExpert, dedupePrefetchInitialData,
   extractStreamPreview, toolCallKey,
   sanitizeUserContext, isMarketQuestion, DEEP_PREFETCH_EXTRA, MAX_ACTIVE_RUNS, MAX_TOOL_ROUNDS, MAX_CALLS_PER_ROUND, PREFETCH_TOOLS, MAX_STORE_BYTES, TURN_WRAP_UP_MS };

@@ -70,6 +70,25 @@ function sameWatchCondition(left, right) {
     left.condition.op === right.condition.op && left.condition.value === right.condition.value);
 }
 
+function extractQuoteBeijingDate(q) {
+  if (!q || typeof q !== "object") return "";
+  if (typeof q.quoteDate === "string" && /^\d{4}-\d{2}-\d{2}/.test(q.quoteDate.trim())) {
+    return q.quoteDate.trim().slice(0, 10);
+  }
+  const rawTime = q.quoteAtIsTradeTime === false
+    ? ""
+    : (typeof q.quoteAt === "string" && q.quoteAt.trim() ? q.quoteAt.trim() : typeof q.updatedAt === "string" && q.updatedAt.trim() ? q.updatedAt.trim() : "");
+  if (!rawTime) return "";
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(rawTime)) {
+    const ms = Date.parse(rawTime);
+    return Number.isFinite(ms) ? new Date(ms + 8 * 3600_000).toISOString().slice(0, 10) : "";
+  }
+  const m = rawTime.match(/^(\d{4}-\d{2}-\d{2})(?:$|[\sT])/);
+  if (m) return m[1];
+  const ms = Date.parse(rawTime);
+  return Number.isFinite(ms) ? new Date(ms + 8 * 3600_000).toISOString().slice(0, 10) : "";
+}
+
 function createNoteWatcher({ getQuote, getQuotes = null, notify = () => undefined, inSession, isTradingDate = null, now = () => Date.now(), intervalMs = 15_000,
   setTimer = null, clearTimer = null } = {}) {
   const customTimer = typeof setTimer === "function";
@@ -168,12 +187,15 @@ function createNoteWatcher({ getQuote, getQuotes = null, notify = () => undefine
     lastCheckAt = now();
     const fired = [];
     if (!inSession(lastCheckAt)) return;
-    const todayCn = new Date(lastCheckAt + 8 * 3600_000).toISOString().slice(0, 10);
+    const checkCn = new Date(lastCheckAt + 8 * 3600_000);
+    const todayCn = checkCn.toISOString().slice(0, 10);
+    const checkMinutes = checkCn.getUTCHours() * 60 + checkCn.getUTCMinutes();
     for (const item of items) {
       if (!sameWatchCondition(submitted.get(item.id), item)) continue;
       const q = quotes.get(`${item.secid}:${item.assetType}`);
-      const rawQuoteDate = typeof q?.quoteDate === "string" ? q.quoteDate.slice(0, 10) : "";
+      const rawQuoteDate = extractQuoteBeijingDate(q);
       if (/^\d{4}-\d{2}-\d{2}$/.test(rawQuoteDate) && rawQuoteDate < todayCn) continue;
+      if (q?.quoteAtIsTradeTime === false && finite(q?.volume) === 0 && checkMinutes >= 9 * 60 + 15 && checkMinutes < 9 * 60 + 35) continue;
       const detail = evaluateCondition(item.condition, q);
       if (detail) fired.push({ item, detail });
     }
@@ -212,12 +234,12 @@ function createNoteWatcher({ getQuote, getQuotes = null, notify = () => undefine
   return { sync, tick, stop: () => { items = []; stopTimer(); } };
 }
 
-/** A 股连续竞价时段（北京时间，交易日 9:30–11:30、13:00–15:00）。 */
+/** A 股连续竞价时段（北京时间，交易日 [09:30, 11:30)、[13:00, 15:00)；11:30 午休与 15:00 收盘整点已休市）。 */
 function inTradingSession(ms, isTradingDate) {
   const cn = new Date(ms + 8 * 3600_000);
   const date = cn.toISOString().slice(0, 10);
   const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
-  return isTradingDate(date) && ((minute >= 570 && minute <= 690) || (minute >= 780 && minute <= 900));
+  return isTradingDate(date) && ((minute >= 570 && minute < 690) || (minute >= 780 && minute < 900));
 }
 
 /** ms 在盘中原样返回；否则返回下一个盘中开始时刻（当天 9:30 / 13:00，或之后第一个交易日 9:30）。 */
@@ -230,7 +252,7 @@ function nextSessionStart(ms, isTradingDate) {
   const at = (day, minutes) => Date.parse(`${day}T00:00:00Z`) - CN + minutes * 60_000;
   if (isTradingDate(date)) {
     if (minute < 570) return at(date, 570);
-    if (minute > 690 && minute < 780) return at(date, 780);
+    if (minute >= 690 && minute < 780) return at(date, 780);
   }
   for (let guard = 0; guard < 40; guard += 1) {
     date = new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);

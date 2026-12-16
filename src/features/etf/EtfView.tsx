@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, ChevronRight, CircleAlert, Layers, MessagesSquare, RefreshCw, Repeat, Search, X } from "lucide-react";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
 import StockRowActions from "../../components/StockRowActions";
 import { canOpenAgent, openAgentFor, openAgentForMarket } from "../ai-agent/agentModel";
-import EtfRotationPanel from "./EtfRotationPanel";
 import { useVirtualWindow } from "../../components/useVirtualWindow";
-import { PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";
+import { LoadingState, PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import { createRefreshGate } from "../../refreshGate";
 import { startVisibleInterval } from "../../visiblePolling";
 import { userErrorText } from "../../userErrorText";
 import { ETF_CATEGORY_FILTERS, countByFilter, etfSecurity, isT0Etf, premiumWarning, selectEtfs, t0ActiveEtfs, toggleEtfSort, type EtfCategoryFilter, type EtfSort, type EtfSortColumn } from "./etfModel";
 import type { EtfItem, EtfMarketSnapshot } from "./etfTypes";
+
+const LazyEtfRotationPanel = lazy(() => import("./EtfRotationPanel"));
 
 const PAGE = 60;
 const isFiniteNum = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -206,7 +207,11 @@ export default function EtfView({ onOpenSecurity, favoriteCodes, onToggleFavorit
           <span><Repeat size={14} /> <b>ETF 双动量轮动信号与历史回测</b></span>
           <small>沪深300 / 中证500 / 创业板 / 红利低波 / 纳指 / 黄金 规则轮动 · 点击展开计算</small>
         </summary>
-        {rotationOpen && <EtfRotationPanel active={rotationOpen} onOpen={sec => onOpenSecurity(sec)} />}
+        {rotationOpen && (
+          <Suspense fallback={<LoadingState />}>
+            <LazyEtfRotationPanel active={rotationOpen} onOpen={sec => onOpenSecurity(sec)} />
+          </Suspense>
+        )}
       </details>
     )}
     <section className="panel bond-panel">

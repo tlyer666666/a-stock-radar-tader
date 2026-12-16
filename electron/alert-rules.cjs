@@ -13,6 +13,8 @@
  * - 样本不够或日线取不到时记为「数据不足」，不当成没触发，也不发通知。
  */
 
+const { tradingDateStatus } = require("./market-time-rules.cjs");
+
 const TYPES = Object.freeze({
   ma_cross: { label: "收盘价穿均线", directions: ["above", "below"] },
   rsi: { label: "RSI 穿阈值", directions: ["above", "below"] },
@@ -30,6 +32,7 @@ const finite = value => { const n = typeof value === "number" ? value : typeof v
 const intIn = (value, low, high, fallback) => { const n = finite(value); return n !== null && Number.isInteger(n) && n >= low && n <= high ? n : fallback; };
 const clip = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const cnParts = ms => { const d = new Date(ms + 8 * 3600_000); return { date: d.toISOString().slice(0, 10), minutes: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
+const isTradingDay = date => tradingDateStatus(date) !== false;
 
 // ---------- 指标（纯函数，输入升序的已收盘日线） ----------
 
@@ -341,7 +344,7 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
   /**
    * 评估所有启用的规则。dryRuleId 给出时只试跑那一条：不写历史、不发通知、不记冷却。
    */
-  async function run({ dryRuleId = "", onlyMarket = false, signal } = {}) {
+  async function run({ dryRuleId = "", onlyMarket = false, signal, scheduled = false } = {}) {
     if (signal?.aborted) throw makeAbortError(signal);
     if (!dryRuleId) {
       while (running) {
@@ -350,7 +353,7 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
           break;
         }
         // 同一种评估正在跑就等它的结果；正在跑的是「只看大盘」而这次要完整评估时，等它跑完再跑完整的。
-        if (onlyMarket || running.mode === "full") return attachRunSubscriber(running, signal);
+        if (onlyMarket || (running.mode === "full" && (scheduled || !running.scheduled))) return attachRunSubscriber(running, signal);
         const current = running;
         await new Promise((resolve, reject) => {
           let finished = false;
@@ -404,9 +407,8 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
         if (runSignal?.aborted) throw makeAbortError(runSignal);
         if (rule.type === "market_light") {
           const clockNow = cnParts(at);
-          if (onlyMarket && !dryRuleId && clockNow.minutes < 9 * 60 + 30) {
-            const wd = new Date(at + 8 * 3600_000).getUTCDay();
-            if (wd !== 0 && wd !== 6) continue;
+          if ((onlyMarket || scheduled) && !dryRuleId && clockNow.minutes < 9 * 60 + 30 && isTradingDay(clockNow.date)) {
+            continue;
           }
           let light = null;
           try { light = marketLight(await loadBoard({ signal: runSignal })); } catch (error) { if (isAbortError(error, runSignal)) throw error; light = null; }
@@ -467,14 +469,29 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
           const anchorMs = Number.isFinite(barCloseMs) ? Math.min(at, barCloseMs) : at;
           state.cooldowns[key] = { until: anchorMs + rule.cooldownHours * 3600_000, date: result.date };
           state.history.unshift(entry);
-          notices.push(`${result.target}：${entry.detail}`);
+          const catchUpLabel = result.date && result.date < todayCn ? `（${result.date} 收盘）` : "";
+          notices.push(`${result.target}：${entry.detail}${catchUpLabel}`);
         } else if (!state.history.some(item => item.ruleId === entry.ruleId && item.code === entry.code && item.status === "degraded" && itemDateCn(item.at) === todayCn)) {
           state.history.unshift(entry); // 数据不足每天每只只记一次（按北京日期去重）
         }
       }
       // 只有确实评出过结果（或根本没有启用规则，或所有降级均为名单为空/新股样本不足等非网络瞬时原因）才算「今天评估过」；网络取数全部降级时不记，稍后重试。
+      // 交易日 15:10 后定时完整评估时，若上游日线尚未产出当日 D 线（全部非降级指标结果仍停在 < todayCn 的 D-1），不推进 lastRunAt 以便 10 分钟定时器继续重试。
+      const clockAt = cnParts(at);
+      const indicatorTargetResults = results.filter(item => Boolean(item.code));
+      const nonDegradedIndicators = indicatorTargetResults.filter(item => item.status !== "degraded");
+      const awaitingTodayCloseBar = Boolean(
+        scheduled &&
+        !onlyMarket &&
+        clockAt.minutes >= 15 * 60 + 10 &&
+        isTradingDay(todayCn) &&
+        indicatorTargetResults.length > 0 &&
+        (nonDegradedIndicators.length > 0
+          ? nonDegradedIndicators.every(item => Boolean(item.date && item.date < todayCn))
+          : (transientFailure || indicatorTargetResults.every(item => Boolean(item.date && item.date < todayCn))))
+      );
       const anyEvaluated = results.length === 0 || results.some(item => item.status !== "degraded") || !transientFailure;
-      if (!onlyMarket && anyEvaluated) state.lastRunAt = iso;
+      if (!onlyMarket && anyEvaluated && !awaitingTodayCloseBar) state.lastRunAt = iso;
       save(state);
       if (notices.length) {
         try { notify({ title: notices.length === 1 ? "指标预警" : `指标预警：${notices.length} 条触发`, body: notices.slice(0, 6).join("\n").slice(0, 240) }); } catch { /* 通知失败不影响记录 */ }
@@ -482,7 +499,7 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
       return { results, at: iso, dry: false, triggered: notices.length };
     })();
     if (!dryRuleId) {
-      const flight = { promise: task, controller, subscribers: new Set(), mode: onlyMarket ? "market" : "full" };
+      const flight = { promise: task, controller, subscribers: new Set(), mode: onlyMarket ? "market" : "full", scheduled: Boolean(scheduled) };
       running = flight;
       const clearRunning = () => { if (running === flight) running = null; };
       task.then(clearRunning, clearRunning);

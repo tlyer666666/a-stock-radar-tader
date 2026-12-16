@@ -10,6 +10,7 @@
  */
 
 const { num } = require("./num-utils.cjs");
+const { tradingDateStatus } = require("./market-time-rules.cjs");
 
 const TAPE_CACHE_MS = 2_000;
 const HOT_CACHE_MS = 60_000;
@@ -126,14 +127,8 @@ function summarizeTicks(ticks) {
   };
 }
 
-/** 东方财富涨跌分布桶（"-11" 跌停 … "0" 平 … "11" 涨停；k 表示 k-1%~k%）→ 同花顺式 11 档。 */
-function normalizeBreadth(json) {
-  const fenbu = Array.isArray(json?.data?.fenbu) ? json.data.fenbu : null;
-  if (!fenbu) return null;
-  const raw = {};
-  for (const item of fenbu) for (const [k, v] of Object.entries(item || {})) raw[Number(k)] = Number(v) || 0;
-  const sum = keys => keys.reduce((s, k) => s + (raw[k] || 0), 0);
-  const buckets = [
+function makeBreadthBuckets(sum) {
+  return [
     { id: "limitUp", label: "涨停", tone: "up", count: sum([11]) },
     { id: "gt7", label: ">7%", tone: "up", count: sum([8, 9, 10]) },
     { id: "5to7", label: "5~7%", tone: "up", count: sum([6, 7]) },
@@ -146,6 +141,16 @@ function normalizeBreadth(json) {
     { id: "ltM7", label: "<-7%", tone: "down", count: sum([-8, -9, -10]) },
     { id: "limitDown", label: "跌停", tone: "down", count: sum([-11]) }
   ];
+}
+
+/** 东方财富涨跌分布桶（"-11" 跌停 … "0" 平 … "11" 涨停；k 表示 k-1%~k%）→ 同花顺式 11 档。 */
+function normalizeBreadth(json) {
+  const fenbu = Array.isArray(json?.data?.fenbu) ? json.data.fenbu : null;
+  if (!fenbu) return null;
+  const raw = {};
+  for (const item of fenbu) for (const [k, v] of Object.entries(item || {})) raw[Number(k)] = Number(v) || 0;
+  const sum = keys => keys.reduce((s, k) => s + (raw[k] || 0), 0);
+  const buckets = makeBreadthBuckets(sum);
   const up = sum([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   const down = sum([-1, -2, -3, -4, -5, -6, -7, -8, -9, -10, -11]);
   const flat = sum([0]);
@@ -227,7 +232,7 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
     callerSignal?.throwIfAborted?.();
     const hit = cache.get(key);
     if (!forceRefresh && hit?.value && hit.expiresAt > now()) return Promise.resolve(hit.value);
-    if (!forceRefresh && hit?.flight && !hit.flight.controller.signal.aborted) return attachSignal(hit.flight, callerSignal);
+    if (hit?.flight && !hit.flight.controller.signal.aborted) return attachSignal(hit.flight, callerSignal);
     const controller = new AbortController();
     const flight = { controller, waiters: new Set(), pending: null };
     const pending = Promise.resolve().then(() => loader(controller.signal)).then(value => {
@@ -379,9 +384,39 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
         { signal: flightSignal, headers: { Referer: "https://quote.eastmoney.com/" } },
         8000
       );
+      const currentMs = now();
       const value = normalizeBreadth(json);
-      if (!value) throw new Error("涨跌分布暂时没取到");
-      return { ...value, fetchedAt: new Date(now()).toISOString(), source: "东方财富涨跌分布" };
+      if (value) {
+        return { ...value, fetchedAt: new Date(currentMs).toISOString(), source: "东方财富涨跌分布" };
+      }
+      const cn = new Date(currentMs + 8 * 3600_000);
+      const todayCn = cn.toISOString().slice(0, 10);
+      const minutes = cn.getUTCHours() * 60 + cn.getUTCMinutes();
+      const inPreOpenReset = tradingDateStatus(todayCn) !== false && minutes >= 9 * 60 && minutes < 9 * 60 + 30;
+      if (inPreOpenReset && Array.isArray(json?.data?.fenbu)) {
+        const qdate = String(json?.data?.qdate || "");
+        const parsedDate = /^\d{8}$/.test(qdate) ? `${qdate.slice(0, 4)}-${qdate.slice(4, 6)}-${qdate.slice(6, 8)}` : "";
+        return {
+          date: parsedDate >= todayCn ? parsedDate : todayCn,
+          buckets: makeBreadthBuckets(() => 0),
+          up: 0,
+          down: 0,
+          flat: 0,
+          total: 0,
+          limitUp: 0,
+          limitDown: 0,
+          preOpenPending: true,
+          temperature: null,
+          mood: "待开盘",
+          fetchedAt: new Date(currentMs).toISOString(),
+          source: "东方财富涨跌分布"
+        };
+      }
+      const prior = cache.get("breadth")?.value;
+      if (inPreOpenReset && prior) {
+        return { ...prior, preOpenPending: true, temperature: null, mood: "待开盘", fetchedAt: new Date(currentMs).toISOString() };
+      }
+      throw new Error("涨跌分布暂时没取到");
     }, signal);
   }
 

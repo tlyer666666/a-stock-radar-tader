@@ -333,6 +333,120 @@ function edgeGateFromStats(historicalStats, options = {}) {
   };
 }
 
+function resolveQuoteTradingDate(quote) {
+  if (!quote || typeof quote !== "object") return "";
+  if (typeof quote.quoteDate === "string" && /^\d{4}-\d{2}-\d{2}/.test(quote.quoteDate.trim())) {
+    return quote.quoteDate.trim().slice(0, 10);
+  }
+  const rawTime = quote.quoteAtIsTradeTime === false
+    ? ""
+    : (typeof quote.quoteAt === "string" && quote.quoteAt.trim()
+      ? quote.quoteAt.trim()
+      : typeof quote.updatedAt === "string" && quote.updatedAt.trim()
+        ? quote.updatedAt.trim()
+        : "");
+  if (!rawTime) return "";
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(rawTime)) {
+    const ms = Date.parse(rawTime);
+    return Number.isFinite(ms) ? new Date(ms + 8 * 3600_000).toISOString().slice(0, 10) : "";
+  }
+  const m = rawTime.match(/^(\d{4}-\d{2}-\d{2})(?:$|[\sT])/);
+  if (m) return m[1];
+  const ms = Date.parse(rawTime);
+  return Number.isFinite(ms) ? new Date(ms + 8 * 3600_000).toISOString().slice(0, 10) : "";
+}
+
+function cloneHistoryWithMeta(source, nextRows) {
+  if (source && typeof source === "object") {
+    if (source.dataSource !== undefined) {
+      Object.defineProperty(nextRows, "dataSource", { value: source.dataSource, enumerable: false });
+    }
+    if (source.actualAdjustment !== undefined) {
+      Object.defineProperty(nextRows, "actualAdjustment", { value: source.actualAdjustment, enumerable: false });
+    }
+  }
+  return nextRows;
+}
+
+function syncLiveQuoteIntoHistory(history, quote, nowMs = Date.now()) {
+  if (!Array.isArray(history) || !history.length || !quote || Number(history.actualAdjustment ?? 1) === 2) return history;
+  const latestPrice = finiteOrNull(quote.latest);
+  if (!(latestPrice > 0)) return history;
+  const quoteDate = resolveQuoteTradingDate(quote);
+  const todayCn = new Date(Number(nowMs) + 8 * 3600_000).toISOString().slice(0, 10);
+  if (!quoteDate || quoteDate !== todayCn) return history;
+  const last = history.at(-1);
+  if (!last || !last.date) return history;
+  const qOpen = finiteOrNull(quote.open);
+  const qHigh = finiteOrNull(quote.high);
+  const qLow = finiteOrNull(quote.low);
+  const qVol = finiteOrNull(quote.volume);
+  const qAmt = finiteOrNull(quote.amount);
+  const qTurn = finiteOrNull(quote.turnover);
+  if (last.date === quoteDate) {
+    const highCandidates = [last.high, qHigh, latestPrice].map(finiteOrNull).filter(v => v !== null && v > 0);
+    const lowCandidates = [last.low, qLow, latestPrice].map(finiteOrNull).filter(v => v !== null && v > 0);
+    const updated = {
+      ...last,
+      open: qOpen !== null && qOpen > 0 ? qOpen : last.open,
+      high: highCandidates.length ? Math.max(...highCandidates) : last.high,
+      low: lowCandidates.length ? Math.min(...lowCandidates) : last.low,
+      close: latestPrice,
+      volume: qVol !== null && qVol >= 0 ? Math.max(Number(last.volume) || 0, qVol) : last.volume,
+      amount: qAmt !== null && qAmt >= 0 ? Math.max(Number(last.amount) || 0, qAmt) : last.amount,
+      ...(qTurn !== null && qTurn >= 0 ? { turnover: Math.max(Number(last.turnover) || 0, qTurn) } : {})
+    };
+    return cloneHistoryWithMeta(history, [...history.slice(0, -1), updated]);
+  }
+  if (quoteDate > last.date && qOpen > 0 && qHigh > 0 && qLow > 0) {
+    const cnNow = new Date(Number(nowMs) + 8 * 3600_000);
+    const minutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes();
+    if (minutes < 9 * 60 + 30) return history;
+    const adjustment = Number(history.actualAdjustment ?? 1);
+    const exRightsGap = adjustment === 1 && finiteOrNull(quote.preClose) > 0 && Number(last.close) > 0
+      && Math.abs(Number(quote.preClose) / Number(last.close) - 1) > 0.005;
+    if (exRightsGap) return history;
+    const appended = {
+      date: quoteDate,
+      open: qOpen,
+      high: Math.max(qHigh, latestPrice),
+      low: Math.min(qLow, latestPrice),
+      close: latestPrice,
+      volume: qVol !== null && qVol >= 0 ? qVol : null,
+      volumeUnit: "lots",
+      amount: qAmt !== null && qAmt >= 0 ? qAmt : null,
+      ...(qTurn !== null && qTurn >= 0 ? { turnover: qTurn } : {}),
+      ...(finiteOrNull(quote.preClose) > 0 ? { preClose: Number(quote.preClose) } : {}),
+      ...(finiteOrNull(quote.change) !== null ? { change: Number(quote.change) } : {}),
+      ...(finiteOrNull(quote.changePct) !== null ? { changePct: Number(quote.changePct) } : {})
+    };
+    return cloneHistoryWithMeta(history, [...history, appended]);
+  }
+  return history;
+}
+
+function resolveSessionVolumeFraction(barDate, nowMs = Date.now()) {
+  try {
+    const cnNow = new Date(Number(nowMs) + 8 * 3600_000);
+    const todayCn = cnNow.toISOString().slice(0, 10);
+    if (String(barDate || "") !== todayCn) return 1;
+    if (tradingDateStatus(todayCn) === false) return 1;
+    const day = cnNow.getUTCDay();
+    if (day === 0 || day === 6) return 1;
+    const minutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes();
+    // 盘前竞价与开盘前 15 分钟（09:30–09:44，elapsed < 15）样本过短，与 stock-profile.cjs 一致返回 null，不做放大投影
+    if (minutes < 9 * 60 + 30) return null;
+    if (minutes >= 15 * 60) return 1;
+    const elapsed = minutes <= 11 * 60 + 30 ? minutes - (9 * 60 + 30)
+      : minutes < 13 * 60 ? 120
+      : 120 + (minutes - 13 * 60);
+    if (elapsed < 15) return null;
+    return elapsed / 240;
+  } catch {
+    return 1;
+  }
+}
+
 function analyzeHistory(
   security,
   quote,
@@ -388,7 +502,13 @@ function analyzeHistory(
   const slopesUp = ma5 !== null && priorMa5 !== null && ma10 !== null && priorMa10 !== null && ma20 !== null && priorMa20 !== null && ma5 > priorMa5 && ma10 > priorMa10 && ma20 > priorMa20;
   const divergence = ma20 ? ((ma5 - ma20) / ma20) * 100 : 0;
   // 量比按复权股数比较：近 5 日内有送转时，除权前的成交量换算到现在的股本，避免股本扩大被当成放量。
+  // 当日 bar 优先使用实时 quote.volume，避免被 30 分钟缓存的 replayHistory 旧成交量拖慢。
+  const quoteTradingDate = resolveQuoteTradingDate(quote);
+  const liveQuoteVolume = finiteOrNull(quote?.volume);
   const comparableVolume = (row) => {
+    if (quoteTradingDate && row?.date === quoteTradingDate && liveQuoteVolume !== null && liveQuoteVolume >= 0) {
+      return liveQuoteVolume;
+    }
     const raw = rawByDate?.get?.(row.date)?.row;
     const factor = raw && Number(raw.close) > 0 ? Number(row.close) / Number(raw.close) : null;
     return factor && Number.isFinite(factor) && factor > 0 && Number(raw.volume) > 0 ? Number(raw.volume) / factor : row.volume;
@@ -396,31 +516,14 @@ function analyzeHistory(
   const avgVol5 = average(history.slice(-6, -1).map(comparableVolume));
   const rawVolumeRatio = avgVol5 ? comparableVolume(latest) / avgVol5 : 0;
   // 盘中未收盘 bar 的成交量只是全天的一部分：按已交易分钟占比归一到全天等效，否则早盘量比系统性偏低
-  //（缩量形态假匹配、放量硬否决失效）。盘后/非当日 bar 不缩放。
-  const sessionVolumeFraction = (() => {
-    try {
-      const cnNow = new Date(Date.now() + 8 * 3600_000);
-      const todayCn = cnNow.toISOString().slice(0, 10);
-      if (String(latest?.date || "") !== todayCn) return 1;
-      if (tradingDateStatus(todayCn) === false) return 1;
-      const day = cnNow.getUTCDay();
-      if (day === 0 || day === 6) return 1;
-      const minutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes();
-      // 09:15-09:30 集合竞价尚未进入连续竞价，成交量仅占全天极小比例：返回 null 标记盘前竞价态，避免被误判为 0.02x 极度缩量
-      if (minutes < 9 * 60 + 30) return null;
-      if (minutes === 9 * 60 + 30) return 0.08;
-      if (minutes >= 15 * 60) return 1;
-      const traded = minutes <= 11 * 60 + 30 ? minutes - (9 * 60 + 30)
-        : minutes < 13 * 60 ? 120
-        : 120 + (minutes - 13 * 60);
-      return Math.max(0.08, traded / 240);
-    } catch { return 1; }
-  })();
+  //（缩量形态假匹配、放量硬否决失效）。开盘前 15 分钟（elapsed < 15）返回 null 不放大，盘后/非当日 bar 不缩放。
+  const sessionVolumeFraction = resolveSessionVolumeFraction(latest?.date);
+  const volumeRatioNormalized = sessionVolumeFraction !== null && sessionVolumeFraction < 1;
   const volumeRatio = sessionVolumeFraction === null
     ? 1
     : (avgVol5 ? comparableVolume(latest) / (sessionVolumeFraction * avgVol5) : 0);
   const avgTurn20 = average(history.slice(-21, -1).map((x) => x.turnover).filter((v) => Number.isFinite(v) && v > 0));
-  const latestTurnover = finiteOrNull(latest.turnover);
+  const latestTurnover = (quoteTradingDate && latest?.date === quoteTradingDate ? finiteOrNull(quote?.turnover) : null) ?? finiteOrNull(latest.turnover);
   const projectedLatestTurnover = sessionVolumeFraction !== null && latestTurnover !== null && latestTurnover > 0
     ? latestTurnover / sessionVolumeFraction
     : null;
@@ -528,7 +631,7 @@ function analyzeHistory(
     closePosition,
     volumeRatio,
     rawVolumeRatio,
-    volumeRatioNormalized: sessionVolumeFraction < 1,
+    volumeRatioNormalized,
     heldSupport
   });
 
@@ -605,6 +708,9 @@ function analyzeHistory(
     slopesUp,
     divergence,
     volumeRatio,
+    rawVolumeRatio,
+    sessionVolumeFraction,
+    volumeRatioNormalized,
     relativeTurnover,
     maxDrawdown,
     closePosition,
@@ -957,6 +1063,7 @@ async function analyzeSecurity(input, settings = {}, options = {}) {
   const security = toSecurity(input);
   if (!/^\d{6}$/.test(security.code)) throw new Error("请输入正确的6位股票代码");
   const core = await dataByProvider(security, settings);
+  core.history = syncLiveQuoteIntoHistory(core.history, core.quote);
   const isStockAsset = security.assetType === "stock";
   if (isStockAsset && isRiskStockName(core.quote.name)) {
     throw new Error(`${core.quote.name} 属于 ST 或退市风险股票，已按策略剔除`);
@@ -1412,6 +1519,8 @@ module.exports = {
   clampScore,
   edgeGateFromStats,
   analyzeHistory,
+  resolveSessionVolumeFraction,
+  syncLiveQuoteIntoHistory,
   strategyDefinitionsFor,
   dataByProvider,
   analyzeSecurity

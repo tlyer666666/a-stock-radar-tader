@@ -8,7 +8,7 @@ import { canOpenAgent, openAgentFor } from "../ai-agent/agentModel";
 import { useSelectionQuotes } from "../strategy-selection/useSelectionQuotes";
 import { SelectionQuoteControls, SelectionQuotePrice } from "../strategy-selection/SelectionQuoteCells";
 import { SelectionKline } from "../strategy-selection/SelectionKline";
-import { CopyCodesButton } from "../strategy-selection/StrategySignalsView";
+import { CopyCodesButton } from "../strategy-selection/CopyCodesButton";
 import { aiErrorMessage, buildAiBoardRows, ratingTone, secidFor } from "../strategy-selection/aiSelectionModel";
 import { AI_CUSTOM_MAX, applyCustomListMutation, buildAiAgentContext, buildAiQuickPlanTarget, mergeNotice, profileFacts } from "./aiCustomModel";
 import { AiDimChips, AiScoreCell } from "./AiFrameworkParts";

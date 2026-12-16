@@ -1,8 +1,7 @@
 import { Suspense, lazy, useState } from "react";
 import { ArrowDownUp, BellRing, Bot, Check, Crosshair, Loader2, MessageSquareText, Star, X } from "lucide-react";
-import { cnParts, cnTime, formatRemind, isTradingDay, mentionedStockCodes, nextTradingDay, type Note, type NoteCondition, type NoteStock } from "./notesModel";
-import { stanceTone } from "../ai-agent/agentModel";
-import { openAgentConversation } from "../ai-agent/useAgentConversation";
+import { cnParts, cnTime, formatRemind, inTradingSession, isTradingDay, mentionedStockCodes, nextOpenPreMarketDay, type Note, type NoteCondition, type NoteStock } from "./notesModel";
+import { openAgentConversation, stanceTone } from "../ai-agent/agentModel";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
 import type { NotesApi } from "./useNotes";
@@ -59,22 +58,47 @@ const stockTargetOf = (note: Note): Security | null => {
   return { code, name: code, secid, assetType: inferAssetType(code) };
 };
 
+const inLunchWindow = (ms: number): boolean => {
+  const { date, minutes } = cnParts(ms);
+  return isTradingDay(date) && minutes >= 11 * 60 + 30 && minutes < 13 * 60;
+};
+
 /** 结合当前北京时间交易时段生成浮窗延后选项，避免午休/尾盘点「1 小时后」落入休市盲区。 */
-export function buildPopupSnoozeOptions(now = Date.now()): Array<{ label: string; at: number }> {
+export function buildPopupSnoozeOptions(
+  now = Date.now(),
+  note?: Pick<Note, "sessionOnly"> | null
+): Array<{ label: string; at: number }> {
   const { date, minutes } = cnParts(now);
   const tradingToday = isTradingDay(date);
-  const nextDay = nextTradingDay(date);
-  const options: Array<{ label: string; at: number }> = [
-    { label: "10 分钟后", at: now + 600_000 },
-    { label: "1 小时后", at: now + 3600_000 }
-  ];
-  if (tradingToday && minutes >= 11 * 60 + 20 && minutes < 12 * 60 + 55) {
+  const inSessionNow = inTradingSession(now);
+  const sessionOnly = Boolean(note?.sessionOnly);
+  const plus10m = now + 600_000;
+  const plus1h = now + 3600_000;
+  const options: Array<{ label: string; at: number }> = [];
+
+  const allowRelative = (targetMs: number) => {
+    if (sessionOnly) return inTradingSession(targetMs);
+    if (inSessionNow && inLunchWindow(targetMs)) return false;
+    return true;
+  };
+
+  if (allowRelative(plus10m)) options.push({ label: "10 分钟后", at: plus10m });
+  if (allowRelative(plus1h)) options.push({ label: "1 小时后", at: plus1h });
+
+  const crossesIntoLunch = tradingToday && minutes < 12 * 60 + 55 && (
+    minutes >= 11 * 60 + 20 || inLunchWindow(plus10m) || inLunchWindow(plus1h)
+  );
+  if (crossesIntoLunch) {
     options.push({ label: "午后开盘 13:00", at: cnTime(date, 13 * 60) });
   }
   if (tradingToday && minutes < 14 * 60 + 35) {
     options.push({ label: "今日尾盘 14:45", at: cnTime(date, 14 * 60 + 45) });
   }
-  options.push({ label: "下个交易日开盘前", at: cnTime(nextDay, 9 * 60 + 15) });
+  const preOpenDay = nextOpenPreMarketDay(now);
+  options.push({
+    label: preOpenDay === date ? "今日开盘前 09:15" : "下个交易日开盘前",
+    at: cnTime(preOpenDay, 9 * 60 + 15)
+  });
   return options;
 }
 
@@ -96,15 +120,15 @@ export function NoteReminderStack({
   onAddFavorite?: ((stock: Security) => void) | undefined;
   favoriteCodes?: ReadonlySet<string> | undefined;
 }) {
-  const cockpit = useCockpitAdd();
   const notes = api.popupNotes;
+  const cockpit = useCockpitAdd(undefined, notes.length > 0);
   if (!notes.length) return null;
   const now = Date.now();
-  const snoozeOptions = buildPopupSnoozeOptions(now);
   return <>
     <aside className="notes-popup-stack" aria-label="随心记提醒" role="alert">
       {notes.length > 1 && <div className="notes-popup-head"><BellRing size={14} />{notes.length} 条提醒<button type="button" className="link-btn" onClick={() => api.dismiss()}>全部收起</button></div>}
       {notes.map(({ note, kind }) => {
+        const snoozeOptions = buildPopupSnoozeOptions(now, note);
         const byCondition = kind === "condition" && Boolean(note.conditionHit);
         const displayRemindAt = note.lastFiredAt || note.firedFor || note.remindAt;
         const targetStock = stockTargetOf(note);

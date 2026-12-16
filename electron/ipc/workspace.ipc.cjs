@@ -277,19 +277,29 @@ function registerWorkspaceIpc({
   let restoreExpiry;
   let clearStagedSenderListeners = null;
   let backupRunning = false;
+  let backupInFlightPromise = null;
   let restorePreparing = false;
   let restoreCommitting = false;
   const restoreBusy = () => Object.assign(new Error("正在备份或恢复数据，请稍后再试"), { code: "BACKUP_BUSY" });
   handleTrustedIpc("backup:run", async (_, local, options) => {
-    if (backupRunning || restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
+    const reason = options && options.reason === "auto" ? "auto" : "manual";
+    if (restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
+    if (backupRunning) {
+      if (reason === "auto" && backupInFlightPromise) return await backupInFlightPromise;
+      throw restoreBusy();
+    }
     backupRunning = true;
-    try {
-      const reason = options && options.reason === "auto" ? "auto" : "manual";
+    const task = (async () => {
       await flushHotWrites();
       if (restorePreparing || stagedRestore || restoreCommitting || getRestoredProfilePendingRestart()) throw restoreBusy();
       const res = await backup.run(backupLocal(local), { reason });
       return { ...res, status: await backupStatus() };
+    })();
+    backupInFlightPromise = task;
+    try {
+      return await task;
     } finally {
+      if (backupInFlightPromise === task) backupInFlightPromise = null;
       backupRunning = false;
     }
   });

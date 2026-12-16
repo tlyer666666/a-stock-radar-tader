@@ -18,7 +18,7 @@ const {
 const path = require("path");
 const fs = require("fs");
 const crypto = require("node:crypto");
-const { createRuntimeLogger } = require("./runtime-diagnostics.cjs");
+const { createRuntimeLogger, DEFAULT_RUNTIME_LOG_DEDUPE_MS } = require("./runtime-diagnostics.cjs");
 const { pathToFileURL } = require("node:url");
 const { createCustomStrategyStore } = require("./custom-strategy-store.cjs");
 const { createLocalKvStore } = require("./local-kv-sqlite.cjs");
@@ -57,28 +57,65 @@ if (hasSingleInstanceLock) {
   }
 }
 
+function keychainMarkerPath(userDataDir) {
+  return path.join(userDataDir, ".keychain-migrated-v1");
+}
+
+function clearKeychainMigratedMarker(userDataDir) {
+  try { fs.unlinkSync(keychainMarkerPath(userDataDir)); } catch { /* absent or unwritable */ }
+}
+
+function writeKeychainMigratedMarker(userDataDir) {
+  try {
+    const dirStat = fs.lstatSync(userDataDir);
+    if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) return false;
+    const marker = keychainMarkerPath(userDataDir);
+    try {
+      if (fs.lstatSync(marker).isSymbolicLink()) return false;
+    } catch { /* ENOENT expected on first write */ }
+    const noFollow = fs.constants?.O_NOFOLLOW || 0;
+    const fd = fs.openSync(marker, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | noFollow, 0o600);
+    try { fs.writeSync(fd, "1\n", 0, "utf8"); } finally { fs.closeSync(fd); }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasPendingKeychainCiphertext(userDataDir) {
+  // 主文件和 .last-good 备份都检查：主文件损坏时会从备份恢复，备份里的钥匙串密文也要能迁回。
+  return [
+    "settings",
+    "settings.last-good",
+    "ai-profiles",
+    "ai-profiles.last-good",
+    "backup-config",
+    "backup-config.last-good"
+  ].some(name => {
+    try {
+      const raw = fs.readFileSync(path.join(userDataDir, `${name}.json`), "utf8");
+      if (!raw.includes('"safe:') || !/"safe:(?!QVMx)/.test(raw)) return false;
+      return hasSystemCiphertext(JSON.parse(raw));
+    }
+    catch { return false; }
+  });
+}
+
 // 1.6.49：不再使用 macOS 钥匙串（每次更新重新签名后都会弹登录密码）。
 // 只有本机设置里还留着 1.6.48 写入的钥匙串密文时，这一次启动才访问钥匙串把它们迁回本机加密；
-// 迁完之后的启动都用 Chromium 的模拟钥匙串，不再碰系统钥匙串。
+// 迁完之后写入 .keychain-migrated-v1 轻量标记文件，后续启动仅做 1 次 stat 系统调用而不再读取解析 6 个 JSON 文件。
 const keychainMigrationPending = (() => {
   if (!hasSingleInstanceLock) return false;
   try {
-    // 主文件和 .last-good 备份都检查：主文件损坏时会从备份恢复，备份里的钥匙串密文也要能迁回。
-    return [
-      "settings",
-      "settings.last-good",
-      "ai-profiles",
-      "ai-profiles.last-good",
-      "backup-config",
-      "backup-config.last-good"
-    ].some(name => {
-      try {
-        const raw = fs.readFileSync(path.join(app.getPath("userData"), `${name}.json`), "utf8");
-        if (!raw.includes('"safe:') || !/"safe:(?!QVMx)/.test(raw)) return false;
-        return hasSystemCiphertext(JSON.parse(raw));
-      }
-      catch { return false; }
-    });
+    const userDataDir = app.getPath("userData");
+    const marker = keychainMarkerPath(userDataDir);
+    try {
+      const stat = fs.lstatSync(marker);
+      if (stat.isFile() && !stat.isSymbolicLink()) return false;
+    } catch { /* marker absent on first boot or after backup restore */ }
+    if (hasPendingKeychainCiphertext(userDataDir)) return true;
+    writeKeychainMigratedMarker(userDataDir);
+    return false;
   } catch { return false; }
 })();
 if (process.platform === "darwin" && !keychainMigrationPending) app.commandLine?.appendSwitch?.("use-mock-keychain");
@@ -273,7 +310,9 @@ function debugLog(message) {
 const runtimeErrorLog = createRuntimeLogger({
   isEnabled: () => app.isPackaged || process.env.ASTOCK_DEBUG === "1",
   getDirectory: () => app.getPath("userData"),
-  debugLog
+  debugLog,
+  async: true,
+  dedupeWindowMs: DEFAULT_RUNTIME_LOG_DEDUPE_MS
 });
 
 if (app.isPackaged && typeof crashReporter?.start === "function") {
@@ -342,6 +381,9 @@ function writeJson(name, value, validator, synchronizeBackup = false, options = 
   if (typeof restoreCommitting !== "undefined" && restoreCommitting && options?.allowDuringRestoreCommit !== true) {
     throw Object.assign(new Error("正在恢复备份，请稍后再试"), { code: "BACKUP_BUSY" });
   }
+  if (options?.allowDuringRestoreCommit === true) {
+    clearKeychainMigratedMarker(app.getPath("userData"));
+  }
   invalidateStoredListCache(name);
   const written = writeJsonAtomic(jsonPath(name), backupJsonPath(name), value, validator,
     error => runtimeErrorLog("persistence-backup-degraded", error, name), { synchronizeBackup });
@@ -357,7 +399,33 @@ function writeJson(name, value, validator, synchronizeBackup = false, options = 
 // AI 问股（stock-agent）已受 MAX_STORE_BYTES 限制且依赖同步抛错实现事务回滚、persistenceError 与 unsavedMessages 钉住，继续使用同步 writeJson(..., true)。
 const asyncWriteMirrors = new Map(); // 文件名 → 最新已受理的值
 const asyncWriteGenerations = new Map(); // 文件名 → 最新写代数
-function writeJsonHot(name, value, validator, synchronizeBackup = false) {
+const asyncWriteTimers = new Map(); // 文件名 → { timer, flush }
+const HOT_STORE_COALESCE_MS = 250;
+function dispatchHotWrite(name, value, validator, synchronizeBackup, pretty, gen) {
+  writeJsonAtomicAsync(jsonPath(name), backupJsonPath(name), value, validator,
+    error => runtimeErrorLog("persistence-backup-degraded", error, name), { synchronizeBackup, pretty })
+    .catch(error => {
+      if (asyncWriteGenerations.get(name) === gen) asyncWriteMirrors.delete(name);
+      runtimeErrorLog("persistence-write-failed", error, name);
+    });
+}
+function flushPendingHotTimers(name) {
+  if (name) {
+    const pending = asyncWriteTimers.get(name);
+    if (pending) {
+      asyncWriteTimers.delete(name);
+      if (typeof clearTimeout === "function") clearTimeout(pending.timer);
+      pending.flush();
+    }
+    return;
+  }
+  for (const [key, pending] of [...asyncWriteTimers.entries()]) {
+    asyncWriteTimers.delete(key);
+    if (typeof clearTimeout === "function") clearTimeout(pending.timer);
+    pending.flush();
+  }
+}
+function writeJsonHot(name, value, validator, synchronizeBackup = false, options = {}) {
   if (restoredProfilePendingRestart) {
     throw Object.assign(new Error("备份恢复完成，应用正在重启"), { code: "BACKUP_RESTARTING" });
   }
@@ -370,26 +438,56 @@ function writeJsonHot(name, value, validator, synchronizeBackup = false) {
   const gen = (asyncWriteGenerations.get(name) || 0) + 1;
   asyncWriteGenerations.set(name, gen);
   asyncWriteMirrors.set(name, value);
-  writeJsonAtomicAsync(jsonPath(name), backupJsonPath(name), value, validator,
-    error => runtimeErrorLog("persistence-backup-degraded", error, name), { synchronizeBackup })
-    .catch(error => {
-      if (asyncWriteGenerations.get(name) === gen) asyncWriteMirrors.delete(name);
-      runtimeErrorLog("persistence-write-failed", error, name);
-    });
+  const pretty = typeof options?.pretty === "boolean" ? options.pretty : name !== "ai-selection";
+  const defaultCoalesce = name === "ai-selection" ? HOT_STORE_COALESCE_MS : 0;
+  const coalesceMs = typeof options?.coalesceMs === "number" && options.coalesceMs >= 0
+    ? Math.trunc(options.coalesceMs)
+    : defaultCoalesce;
+  const existing = asyncWriteTimers.get(name);
+  if (existing) {
+    asyncWriteTimers.delete(name);
+    if (typeof clearTimeout === "function") clearTimeout(existing.timer);
+  }
+  if (coalesceMs > 0 && typeof setTimeout === "function") {
+    const flush = () => dispatchHotWrite(name, value, validator, synchronizeBackup, pretty, gen);
+    const timer = setTimeout(() => {
+      if (asyncWriteTimers.get(name)?.timer === timer) {
+        asyncWriteTimers.delete(name);
+        flush();
+      }
+    }, coalesceMs);
+    timer?.unref?.();
+    asyncWriteTimers.set(name, { timer, flush });
+  } else {
+    dispatchHotWrite(name, value, validator, synchronizeBackup, pretty, gen);
+  }
   return value;
 }
 function readJsonHot(name, fallback, validator) {
   if (asyncWriteMirrors.has(name)) return asyncWriteMirrors.get(name);
   return readJson(name, fallback, validator);
 }
-function flushHotWrites(name) {
-  return flushAsyncWrites(name ? jsonPath(name) : undefined);
+async function flushHotWrites(name) {
+  while (true) {
+    flushPendingHotTimers(name);
+    await flushAsyncWrites(name ? jsonPath(name) : undefined);
+    if (name ? !asyncWriteTimers.has(name) : asyncWriteTimers.size === 0) return;
+  }
 }
 function clearHotMirrors(name) {
   if (name) {
+    const existing = asyncWriteTimers.get(name);
+    if (existing) {
+      asyncWriteTimers.delete(name);
+      if (typeof clearTimeout === "function") clearTimeout(existing.timer);
+    }
     asyncWriteMirrors.delete(name);
     return;
   }
+  for (const [, existing] of asyncWriteTimers) {
+    if (typeof clearTimeout === "function") clearTimeout(existing.timer);
+  }
+  asyncWriteTimers.clear();
   asyncWriteMirrors.clear();
 }
 
@@ -1805,7 +1903,9 @@ const readAiCustomList = () => normalizeAiCustomItems(readJson("ai-custom-stocks
 async function loadAiStockProfiles(securities, { signal, asOfDate = "", track = factory => factory() } = {}) {
   signal?.throwIfAborted();
   const list = normalizeAiCustomItems(securities);
-  const industries = await track(() => resolveStockIndustries(list.map(item => item.code), { signal })).catch(() => { signal?.throwIfAborted(); return new Map(); });
+  const industriesPromise = list.length
+    ? Promise.resolve().then(() => track(() => resolveStockIndustries(list.map(item => item.code), { signal }))).catch(() => new Map())
+    : Promise.resolve(new Map());
   // 并行拉取公共基准（沪深300用于相对强弱RS）、行业强度榜（板块排名）和扶摇生态（龙虎榜），单批只查一次且有超时/取消兜底。
   const quickCap = (fn, ms) => new Promise(resolve => {
     if (signal?.aborted) { resolve(null); return; }
@@ -1924,13 +2024,15 @@ async function loadAiStockProfiles(securities, { signal, asOfDate = "", track = 
     settled = await Promise.allSettled(list.map(async item => {
       signal?.throwIfAborted();
       const chart = await track(() => getChart({ code: item.code, name: item.name, assetType: "stock" }, "101", { limit: 120 }, { signal }));
-      const [meta] = await Promise.all([
+      const [meta, industries] = await Promise.all([
         sharedMetaPromise,
+        industriesPromise,
         Promise.race([noticesDone, noticeDeadline]),
         Promise.race([fundamentalsDone, fundDeadline])
       ]);
+      signal?.throwIfAborted();
       const { benchmarkRows, industryByName, dragonByCode } = meta || { benchmarkRows: null, industryByName: new Map(), dragonByCode: {} };
-      const indName = industries.get(item.code) || "";
+      const indName = industries?.get?.(item.code) || "";
       const secInfo = indName && industryByName.has(indName) ? industryByName.get(indName) : null;
       const rawDragon = dragonByCode[item.code];
       const dragonTiger = rawDragon ? {
@@ -2205,11 +2307,11 @@ function startAlertRulesSchedule() {
       const lastRun = state.lastRunAt ? Date.parse(state.lastRunAt) : 0;
       const missedClose = Boolean(lastClose && !(lastRun >= lastClose));
       if (missedClose) {
-        void hub.run({ signal: alertRulesAbortController.signal }).catch(() => undefined);
+        void hub.run({ signal: alertRulesAbortController.signal, scheduled: true }).catch(() => undefined);
         return;
       }
       if (inTradingSession(now, isTradingDate)) {
-        void hub.run({ onlyMarket: true, signal: alertRulesAbortController.signal }).catch(() => undefined);
+        void hub.run({ onlyMarket: true, scheduled: true, signal: alertRulesAbortController.signal }).catch(() => undefined);
       }
     } catch (error) { debugLog(`alert-rules ${error?.message || error}`); }
   };
@@ -2474,7 +2576,12 @@ if (!hasSingleInstanceLock) {
   session?.defaultSession?.on?.("will-download", handleDefaultSessionDownload);
   if (keychainMigrationPending) {
     // 把钥匙串密文迁回本机加密（设置、AI 模型配置与备份密码）；下次启动起不再访问钥匙串。
-    try { loadStoredSettings(); readAiProfileStore(); readMigratedBackupConfig(); debugLog("keychain secrets moved back to local storage"); }
+    try {
+      loadStoredSettings(); readAiProfileStore(); readMigratedBackupConfig();
+      const userDataDir = app.getPath("userData");
+      if (!hasPendingKeychainCiphertext(userDataDir)) writeKeychainMigratedMarker(userDataDir);
+      debugLog("keychain secrets moved back to local storage");
+    }
     catch (error) { runtimeErrorLog("keychain-migration", error); }
   }
   configureFuyao({ getApiKey: () => settingsForService().fuyaoApiKey });
@@ -2597,7 +2704,10 @@ if (!hasSingleInstanceLock) {
     testProvider,
     normalizeExternalHttpsUrl,
     getRestoredProfilePendingRestart: () => restoredProfilePendingRestart,
-    setRestoredProfilePendingRestart: value => { restoredProfilePendingRestart = Boolean(value); },
+    setRestoredProfilePendingRestart: value => {
+      restoredProfilePendingRestart = Boolean(value);
+      if (restoredProfilePendingRestart) clearKeychainMigratedMarker(app.getPath("userData"));
+    },
     setTrendScanOwner: owner => { trendScanOwner = owner; },
     setWorkspaceAgentSnapshot: snapshot => { workspaceAgentSnapshot = snapshot; },
     searchSecurities,
@@ -2717,6 +2827,7 @@ const finishShutdown = createShutdownGate({
     } catch (error) {
       runtimeErrorLog("shutdown-resource", error);
     }
+    try { await runtimeErrorLog.flush?.(); } catch { /* best-effort diagnostics drain */ }
   },
   complete: () => app.quit(),
   onError: error => runtimeErrorLog("shutdown-cleanup", error)

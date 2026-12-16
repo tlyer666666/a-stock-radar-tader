@@ -16,7 +16,7 @@ import { cockpitBatchMessage, emitAppToast, COCKPIT_TOAST_ACTION } from "../cock
 import { useSelectionQuotes } from "../strategy-selection/useSelectionQuotes";
 import { SelectionQuoteControls, SelectionQuotePrice } from "../strategy-selection/SelectionQuoteCells";
 import { SelectionKline } from "../strategy-selection/SelectionKline";
-import { CopyCodesButton } from "../strategy-selection/StrategySignalsView";
+import { CopyCodesButton } from "../strategy-selection/CopyCodesButton";
 import { AI_MAX_PICKS, aiErrorMessage, buildAiBoardRows, buildAiPicks, ratingTone, secidFor } from "../strategy-selection/aiSelectionModel";
 import { getSelectionReport, setPendingStrategyText, setSelectionReport, subscribeSelectionReport } from "../strategy-selection/selectionReportStore";
 

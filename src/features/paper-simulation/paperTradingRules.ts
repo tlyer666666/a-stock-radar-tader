@@ -52,11 +52,10 @@ export const paperEffectiveQuoteIso = (payload: AnalysisPayload): string => {
   const updatedAt = payload.updatedAt && Number.isFinite(Date.parse(payload.updatedAt)) ? payload.updatedAt : "";
   if (quoteAt && Number.isFinite(Date.parse(quoteAt))) {
     // 盘后或午休拉取收盘/午盘快照时，上游 quoteAt 常固定停在 11:30:00 或 15:00:00，
-    // 若实际拉取时间 updatedAt 已晚于 quoteAt 超过 90 秒且处于休市/非交易时段，以实际拉取时间标记，防止盘后按收盘价撮合。
+    // 一旦实际拉取时间 updatedAt 已处于休市/非交易时段，立即以实际拉取时间标记，消除 90 秒盘后后视撮合窗口。
     if (updatedAt) {
-      const qMs = Date.parse(quoteAt);
       const uMs = Date.parse(updatedAt);
-      if (uMs - qMs > 90_000 && paperDate(quoteAt) === paperDate(updatedAt) && paperSessionBlock(new Date(uMs)) !== "") {
+      if (Number.isFinite(uMs) && paperDate(quoteAt) === paperDate(updatedAt) && paperSessionBlock(new Date(uMs)) !== "") {
         return updatedAt;
       }
     }
@@ -76,7 +75,7 @@ export const paperQuoteEvidence = (payload: AnalysisPayload): Partial<PaperPosit
     ? explicitQuoteDate
     : (quoteIso ? paperDate(quoteIso) : "");
   const effectiveQuoteAt = rawQuoteAt && Number.isFinite(Date.parse(rawQuoteAt))
-    ? (quoteIso && Date.parse(quoteIso) > Date.parse(rawQuoteAt) + 90_000 ? quoteIso : rawQuoteAt)
+    ? (quoteIso && Date.parse(quoteIso) > Date.parse(rawQuoteAt) ? quoteIso : rawQuoteAt)
     : (!isTradeTime && quoteIso ? quoteIso : undefined);
   return {
     quoteDate: effectiveDate,

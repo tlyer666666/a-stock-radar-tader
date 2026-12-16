@@ -20,6 +20,7 @@
 
 const { num } = require("./num-utils.cjs");
 const { parseChineseMoney } = require("./sector-hot-boards.cjs");
+const { tradingDateStatus } = require("./market-time-rules.cjs");
 
 const SCOPES = Object.freeze(["industry", "concept", "stock"]);
 const CACHE_TTL_MS = 30_000;
@@ -348,6 +349,7 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
   const generations = new Map();
   let marketCache = null;
   let marketInflight = null;
+  let marketInflightAt = 0;
   let marketGeneration = 0;
 
   const thsHeaders = (referer, withToken = true) => {
@@ -367,11 +369,12 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
     if (!forceRefresh && marketCache && now() - marketCache.at < CACHE_TTL_MS) {
       return marketCache.value;
     }
-    if (!forceRefresh && marketInflight) {
+    if (marketInflight && (!forceRefresh || now() - marketInflightAt < 5_000)) {
       return attachSignal(marketInflight, signal);
     }
 
     const gen = ++marketGeneration;
+    marketInflightAt = now();
     const job = (async () => {
       const [officialRes, realheadRes] = await Promise.allSettled([
         fetchText(THS_ALL_A_FUNDS_URL, { headers: thsHeaders(THS_STOCKPAGE_REFERER, false) }, 5500, "utf-8"),
@@ -443,7 +446,8 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
     const prevEntry = cache.get(scope);
     const prev = prevEntry && now() - prevEntry.at <= MAX_STALE_MS ? prevEntry.value : null;
     const cn = new Date(now() + 8 * 3600000);
-    const isPreOpen = cn.getUTCDay() !== 0 && cn.getUTCDay() !== 6 && (cn.getUTCHours() * 60 + cn.getUTCMinutes()) < 9 * 60 + 30;
+    const todayCn = cn.toISOString().slice(0, 10);
+    const isPreOpen = tradingDateStatus(todayCn) !== false && (cn.getUTCHours() * 60 + cn.getUTCMinutes()) < 9 * 60 + 30;
 
     if (!inRows.length && !outRows.length) {
       if (isPreOpen) {
@@ -483,8 +487,9 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
     }
 
     // 最后一位订阅者走掉时这次请求已被中止，但要等网络层回报才会离开表：这段时间里新来的调用方不能搭上它，否则拿到的是别人的「已取消」。
-    let flight = !forceRefresh ? inflight.get(scope) : null;
+    let flight = inflight.get(scope) || null;
     if (flight?.controller.signal.aborted) flight = null;
+    if (flight && forceRefresh && now() - flight.startedAt >= 5_000) flight = null;
     if (!flight) {
       const generation = (generations.get(scope) || 0) + 1;
       generations.set(scope, generation);
@@ -500,7 +505,7 @@ function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () =>
           inflight.delete(scope);
         }
       });
-      flight = { promise, controller, waiters: 0, generation };
+      flight = { promise, controller, waiters: 0, generation, startedAt: now() };
       inflight.set(scope, flight);
     }
 

@@ -21,12 +21,16 @@ const { isOpeningLimitUpEntry } = require("./price-limit-rules.cjs");
 const { priceBasisIssueAt } = require("./quant-history-safety.cjs");
 
 const MAX_CACHE_ENTRIES = 150;
+const MAX_CACHE_BYTES = 4 * 1024 * 1024;
+const STORE_ENVELOPE_BYTES = Buffer.byteLength('{"version":1,"entries":[]}', "utf8");
 
 function isAiStore(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value) && Array.isArray(value.entries);
 }
 
-function createAiService({ getConfig, getRankProfiles = null, getInstructions = () => ({}), getFramework = () => null, store = null, loadMarket = async () => null, resolveStock = null, evaluateOutcomes = null, fetchImpl, now = () => Date.now(), marketTimeoutMs = 8000 } = {}) {
+function createAiService({ getConfig, getRankProfiles = null, getInstructions = () => ({}), getFramework = () => null, store = null, loadMarket = async () => null, resolveStock = null, evaluateOutcomes = null, fetchImpl, now = () => Date.now(), marketTimeoutMs = 8000, maxCacheEntries = MAX_CACHE_ENTRIES, maxCacheBytes = MAX_CACHE_BYTES } = {}) {
+  const effectiveMaxEntries = Number.isInteger(maxCacheEntries) && maxCacheEntries > 0 ? maxCacheEntries : MAX_CACHE_ENTRIES;
+  const effectiveMaxBytes = Number.isFinite(Number(maxCacheBytes)) && Number(maxCacheBytes) > 0 ? Math.trunc(Number(maxCacheBytes)) : MAX_CACHE_BYTES;
   const controller = new AbortController();
   const runtime = createServiceRuntime({ controller, jobOptions: { maxActive: 2, maxQueued: 4 } });
   // Two admitted calls can each score up to eight configured models. Shared
@@ -86,6 +90,15 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
     lessonsCache.clear();
     lessonsInFlight.clear();
   };
+  const entryByteCache = new WeakMap();
+  const entryByteLength = entry => {
+    let bytes = entryByteCache.get(entry);
+    if (bytes === undefined) {
+      bytes = Buffer.byteLength(JSON.stringify(entry), "utf8");
+      entryByteCache.set(entry, bytes);
+    }
+    return bytes;
+  };
   const readEntries = () => {
     if (memo) return memo;
     try { const value = store?.read?.(); memo = isAiStore(value) ? value.entries.filter(entry => entry && typeof entry.key === "string") : []; }
@@ -94,7 +107,19 @@ function createAiService({ getConfig, getRankProfiles = null, getInstructions = 
   };
   const writeEntry = (key, kind, value) => {
     runtime.checkpoint();
-    const entries = [{ key, kind, savedAt: new Date(now()).toISOString(), value }, ...readEntries().filter(entry => entry.key !== key)].slice(0, MAX_CACHE_ENTRIES);
+    const fresh = { key, kind, savedAt: new Date(now()).toISOString(), value };
+    const candidates = readEntries()
+      .filter(entry => entry.key !== key)
+      .sort((a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || "")));
+    const entries = [fresh];
+    let totalBytes = STORE_ENVELOPE_BYTES + entryByteLength(fresh);
+    for (const entry of candidates) {
+      if (entries.length >= effectiveMaxEntries) break;
+      const nextBytes = totalBytes + 1 + entryByteLength(entry);
+      if (nextBytes > effectiveMaxBytes) break;
+      entries.push(entry);
+      totalBytes = nextBytes;
+    }
     memo = entries;
     if (kind === "rank" || kind === "custom") invalidateLessonsCache(value?.asOfDate);
     try { store?.write?.({ version: 1, entries }); } catch { /* 缓存写失败不影响本次结果 */ }
@@ -1187,4 +1212,4 @@ function marketFromEcology(data, indices = null) {
   };
 }
 
-module.exports = { createAiService, combineRankings, marketFromEcology, isAiStore, evaluateRowsOutcome };
+module.exports = { createAiService, combineRankings, marketFromEcology, isAiStore, evaluateRowsOutcome, MAX_CACHE_ENTRIES, MAX_CACHE_BYTES };

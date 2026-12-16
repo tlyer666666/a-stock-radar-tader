@@ -11,7 +11,8 @@ import ConsecutiveBoardLadder from "./ConsecutiveBoardLadder";
 import { WorkspaceErrorBoundary } from "../../components/AppErrorBoundary";
 import StockMonitorEditor from "../../components/StockMonitorEditor";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
-import { buildStopLossMonitorConfig, computeMonitorStopPrice, maskSensitiveText } from "../collections/holdingsLedger";
+import { buildStopLossMonitorConfig, computeHoldingTradeSharePresets, computeMonitorStopPrice, maskSensitiveText } from "../collections/holdingsLedger";
+import { detectT0, isConvertibleBondCode, priceDecimalsOf, priceTickOf } from "../../domain/etfTradingRule";
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import type { ChartCandleRow } from "../../shared/ipc-contract";
 import type { PaperExecutionReadiness } from "../../domain/executionReadiness";
@@ -39,7 +40,7 @@ import {
   EmptyInline, ErrorState, Fact, LoadingState, Metric, PageHeading, PanelTitle, ReturnBar
 } from "../../components/terminal/TerminalPrimitives";
 import { fmt, fmtMoney, nullableNumber, subtractNullable } from "../../domain/formatters";
-import { paperPriceLimitRate } from "../paper-simulation/paperTradingRules";
+import { paperLotRule, paperPriceLimitRate } from "../paper-simulation/paperTradingRules";
 import { clampNumber, normalizeRiskProfile, riskProfileLabel } from "../../domain/settings";
 import { paperCloseReasonLabel, type PaperClosedPosition, type PaperPosition } from "../../domain/paperSimulationTypes";
 import { tradeSignalLabel } from "../../domain/executionLabels";
@@ -222,7 +223,7 @@ export type DashboardProps = {
   monitors?: DashboardMonitorsApi | undefined;
   privacyMask?: boolean | undefined;
   onQuickHoldingTrade?: ((trade: { code: string; name: string; secid: string; side: "buy" | "sell"; shares: number; price: number }) => Promise<boolean> | boolean) | undefined;
-  onTransferToT?: ((stock: { code: string; name: string; secid: string }) => void) | undefined;
+  onTransferToT?: ((stock: Security) => void) | undefined;
   onShowToast?: ((message: string) => void) | undefined;
   onOpenSettings?: ((category?: string) => void) | undefined;
   onPrevStock?: (() => void) | undefined;
@@ -300,6 +301,9 @@ export function Dashboard({
     setQuickTradeOpen(false);
     setMonitorEditorOpen(false);
     setQuickTradePrice("");
+    if (/^\d{6}$/.test(analysisTargetKey)) {
+      setQuickTradeShares(String(paperLotRule(analysisTargetKey).min));
+    }
     setQuickPlanTarget(null);
     setAgentDrawerOpen(false);
     if (mode !== "analysis" || !analysisTargetKey) return undefined;
@@ -750,7 +754,7 @@ export function Dashboard({
               {isWatched ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}
               {isWatched ? "已加入自选" : "加入自选"}
             </button>
-            {notes && !assetLabel && /^\d{6}$/.test(String(security?.code || "")) && <QuickNote api={notes}
+            {notes && /^\d{6}$/.test(String(security?.code || "")) && <QuickNote api={notes}
               stock={{ code: security.code, name: String(quote.name || security.name || security.code).slice(0, 16), secid: String(security.secid || inferSecid(security.code)) }} />}
             {onOpenBacktest && <button className="secondary-btn" onClick={() => onOpenBacktest(security)}>
               <LineChart size={17} />
@@ -834,9 +838,14 @@ export function Dashboard({
         </div>
       </section>
 
-      {!assetLabel && (() => {
-        const activeCode = quote.code || security.code;
-        const activeName = quote.name || security.name;
+      {(() => {
+        const activeCode = String(quote.code || security.code || "");
+        const activeName = String(quote.name || security.name || activeCode);
+        const resolvedAssetType = security.assetType || inferAssetType(activeCode);
+        const isConvertibleBond = resolvedAssetType === "convertibleBond" || isConvertibleBondCode(activeCode);
+        const isT0Asset = isConvertibleBond || detectT0(activeCode, activeName);
+        const priceDigits = priceDecimalsOf(activeCode);
+        const priceTick = priceTickOf(activeCode);
         const matchedHoldingItem: HoldingItem | null = Array.isArray(holdings)
           ? (holdings.find((item) => item?.code === activeCode) || null)
           : null;
@@ -845,13 +854,27 @@ export function Dashboard({
         const hasLivePrice = Number.isFinite(liveLatestNum) && liveLatestNum > 0;
         const holdingCost = matchedHoldingItem ? Number(matchedHoldingItem.costPrice) : 0;
         const holdingShares = matchedHoldingItem ? Number(matchedHoldingItem.shares) : 0;
+        const sellableShares = matchedHoldingItem
+          ? (isT0Asset
+              ? holdingShares
+              : typeof matchedHoldingItem.sellableShares === "number" && Number.isFinite(matchedHoldingItem.sellableShares)
+                ? Math.max(0, Math.min(holdingShares, Math.floor(matchedHoldingItem.sellableShares)))
+                : holdingShares)
+          : 0;
+        const quickTradePresets = computeHoldingTradeSharePresets({
+          code: activeCode,
+          side: quickTradeSide,
+          totalShares: holdingShares,
+          sellableShares: matchedHoldingItem && (matchedHoldingItem.sellableShares !== undefined || isT0Asset) ? sellableShares : undefined
+        });
         const holdingFloatingPnl = matchedHoldingItem && hasLivePrice ? (liveLatestNum - holdingCost) * holdingShares : null;
         const holdingFloatingPct = matchedHoldingItem && hasLivePrice && holdingCost > 0
           ? ((liveLatestNum - holdingCost) / holdingCost) * 100
           : null;
         const activeMonitorConfig = monitors?.configs?.[activeCode] || null;
         const monitorStopPrice = computeMonitorStopPrice(activeMonitorConfig);
-        const effectiveStop = monitorStopPrice ?? (tradePlan.stopLossPrice ? Number(tradePlan.stopLossPrice) : null);
+        const planStopPrice = !assetLabel && tradePlan.stopLossPrice ? Number(tradePlan.stopLossPrice) : null;
+        const effectiveStop = monitorStopPrice ?? planStopPrice;
         const stopDistancePct = effectiveStop && hasLivePrice
           ? ((liveLatestNum - effectiveStop) / liveLatestNum) * 100
           : null;
@@ -866,7 +889,7 @@ export function Dashboard({
             const targetStop = computeMonitorStopPrice(nextCfg);
             onShowToast?.(
               targetStop
-                ? `${activeName} 已启用盯盘止损 ≤ ${targetStop.toFixed(2)} (${stopPct}%)`
+                ? `${activeName} 已启用盯盘止损 ≤ ${targetStop.toFixed(priceDigits)} (${stopPct}%)`
                 : `${activeName} 已启用盘中跌幅 ≤ ${stopPct}% 预警`
             );
           }
@@ -898,12 +921,14 @@ export function Dashboard({
           : String(a.trendLabel || "结构观察中");
         const topRisk = Array.isArray(a.risks) && a.risks.length
           ? String(a.risks[0])
-          : (!hasTradePlan && killReasonsText ? killReasonsText : "暂未发现显著风控风险");
-        const stopText = tradePlan.stopLossPrice ? fmt(tradePlan.stopLossPrice) : "按关键支撑";
-        const targetText = tradePlan.takeProfitPrice ? fmt(tradePlan.takeProfitPrice) : "动态跟踪";
-        const humanVerdict = hasTradePlan
-          ? `可按计划执行（${signal}），建议仓位 ${tradePlan.positionSizePercent ?? "--"}%，止损 ${stopText} / 止盈 ${targetText}；最大约束：${topRisk}`
-          : `当前以观望等待为主（${killReasonsText || "尚未同时满足全部入场门槛"}）；核心关注：${topHighlight}`;
+          : (!assetLabel && !hasTradePlan && killReasonsText ? killReasonsText : "暂未发现显著风控风险");
+        const stopText = tradePlan.stopLossPrice ? fmt(tradePlan.stopLossPrice, priceDigits) : "按关键支撑";
+        const targetText = tradePlan.takeProfitPrice ? fmt(tradePlan.takeProfitPrice, priceDigits) : "动态跟踪";
+        const humanVerdict = assetLabel
+          ? `${assetLabel}实时跟踪（${a.trendLabel || signal}），支持在上方工具栏记持仓、设止损盯盘、加入驾驶舱或侧边问 AI；核心关注：${topHighlight}`
+          : hasTradePlan
+            ? `可按计划执行（${signal}），建议仓位 ${tradePlan.positionSizePercent ?? "--"}%，止损 ${stopText} / 止盈 ${targetText}；最大约束：${topRisk}`
+            : `当前以观望等待为主（${killReasonsText || "尚未同时满足全部入场门槛"}）；核心关注：${topHighlight}`;
         const agentContext = {
           origin: "market_workspace",
           grade: a.grade,
@@ -927,7 +952,7 @@ export function Dashboard({
                       {maskSensitiveText(`${fmt(holdingShares, 0)} 股`, privacyMask)}
                     </span>
                     <span className="mw-holding-stat">
-                      成本 <b>{fmt(holdingCost)}</b>
+                      成本 <b>{fmt(holdingCost, priceDigits)}</b>
                     </span>
                     {holdingFloatingPct !== null && (
                       <span className={`mw-holding-stat ${holdingFloatingPct >= 0 ? "tone-up" : "tone-down"}`}>
@@ -941,7 +966,7 @@ export function Dashboard({
                       {effectiveStop ? (
                         <>
                           {monitorStopPrice ? "盯盘损 " : "参考损 "}
-                          <b>{effectiveStop.toFixed(2)}</b>
+                          <b>{effectiveStop.toFixed(priceDigits)}</b>
                           {stopDistancePct !== null && <small> (距现价 {stopDistancePct.toFixed(1)}%)</small>}
                         </>
                       ) : (
@@ -963,7 +988,10 @@ export function Dashboard({
                     className={`secondary-btn mw-action-btn${quickTradeOpen ? " active" : ""}`}
                     onClick={() => {
                       setQuickTradeSide("buy");
-                      if (hasLivePrice) setQuickTradePrice(liveLatestNum.toFixed(2));
+                      if (!quickTradeOpen) {
+                        setQuickTradeShares(String(paperLotRule(activeCode).min));
+                      }
+                      if (hasLivePrice) setQuickTradePrice(liveLatestNum.toFixed(priceDigits));
                       setQuickTradeOpen(v => !v);
                     }}
                   >
@@ -976,10 +1004,10 @@ export function Dashboard({
                     type="button"
                     className={`secondary-btn mw-action-btn${activeMonitorConfig?.enabled ? " active" : ""}`}
                     onClick={() => applyQuickStop(-5)}
-                    title={monitorStopPrice ? `当前盯盘止损 ≤ ${monitorStopPrice.toFixed(2)}，点击按最新价重算 -5%` : "按现价或成本 -5% 一键开启价格预警"}
+                    title={monitorStopPrice ? `当前盯盘止损 ≤ ${monitorStopPrice.toFixed(priceDigits)}，点击按最新价重算 -5%` : "按现价或成本 -5% 一键开启价格预警"}
                   >
                     <Bell size={14} />
-                    {monitorStopPrice ? `盯盘损 ${monitorStopPrice.toFixed(2)}` : "设 -5% 止损"}
+                    {monitorStopPrice ? `盯盘损 ${monitorStopPrice.toFixed(priceDigits)}` : "设 -5% 止损"}
                   </button>
                 )}
                 {monitors?.save && !monitorStopPrice && (
@@ -1016,7 +1044,7 @@ export function Dashboard({
                         code: activeCode,
                         name: activeName,
                         secid: security.secid,
-                        assetType: security.assetType,
+                        assetType: resolvedAssetType,
                         referencePrice: refPrice,
                         initialStopPrice,
                         initialTargetPrice,
@@ -1025,17 +1053,17 @@ export function Dashboard({
                         defaultNote: assetLabel ? `${assetLabel}详情加入驾驶舱` : (tradePlan.signal ? `研判信号 ${tradeSignalLabel(tradePlan.signal)}` : "个股详情加入驾驶舱")
                       });
                     }}
-                    title={plannedCodes.has(activeCode) ? "已在今日驾驶舱，点击可调整买点与止损" : (tradePlan.stopLossPrice ? "按个股研判止损与目标价预填加入今日驾驶舱" : "一键加入今日驾驶舱（按现价设买入区 -1%~+2%、止损 -6%，保留 5 个交易日）")}
+                    title={plannedCodes.has(activeCode) ? "已在今日驾驶舱，点击可调整买点与止损" : (!assetLabel && tradePlan.stopLossPrice ? "按个股研判止损与目标价预填加入今日驾驶舱" : "一键加入今日驾驶舱（按现价设买入区 -1%~+2%、止损 -6%，保留 5 个交易日）")}
                   >
                     <ClipboardPlus size={14} />
                     {plannedCodes.has(activeCode) ? "已在驾驶舱" : "+驾驶舱"}
                   </button>
                 )}
-                {onTransferToT && (
+                {onTransferToT && !isConvertibleBond && (
                   <button
                     type="button"
                     className="secondary-btn mw-action-btn"
-                    onClick={() => onTransferToT({ code: activeCode, name: activeName, secid: security.secid })}
+                    onClick={() => onTransferToT({ code: activeCode, name: activeName, secid: security.secid || inferSecid(activeCode), assetType: resolvedAssetType })}
                   >
                     <ArrowLeftRight size={14} />
                     转做T
@@ -1045,7 +1073,7 @@ export function Dashboard({
                   <button
                     type="button"
                     className={`secondary-btn mw-action-btn${inComparePool ? " active" : ""}`}
-                    onClick={() => onAddToCompare({ code: activeCode, name: activeName, secid: security.secid || inferSecid(activeCode), assetType: security.assetType || inferAssetType(activeCode) }, false)}
+                    onClick={() => onAddToCompare({ code: activeCode, name: activeName, secid: security.secid || inferSecid(activeCode), assetType: resolvedAssetType }, false)}
                     title={inComparePool ? "已在多股对比池，点击移出" : "加入多股对比池与其他候选横向 PK"}
                   >
                     <BarChart3 size={14} />
@@ -1107,7 +1135,7 @@ export function Dashboard({
             )}
 
             {quickTradeOpen && onQuickHoldingTrade && (
-              <form className="panel mw-quick-trade-panel" onSubmit={e => void submitQuickTrade(e)} aria-label="快捷加减仓记账">
+              <form className="panel mw-quick-trade-panel" noValidate onSubmit={e => void submitQuickTrade(e)} aria-label="快捷加减仓记账">
                 <div className="mw-quick-trade-sides" role="group" aria-label="买卖方向">
                   <button
                     type="button"
@@ -1126,25 +1154,51 @@ export function Dashboard({
                   </button>
                 </div>
                 <label className="mw-quick-trade-field">
-                  <span>股数</span>
+                  <span>
+                    股数
+                    {quickTradeSide === "sell" && matchedHoldingItem && (
+                      <small className="mw-quick-trade-t1-hint">
+                        {" · "}可卖 {maskSensitiveText(`${sellableShares.toLocaleString("zh-CN")} 股`, privacyMask)}
+                        {!isT0Asset && sellableShares < holdingShares
+                          ? `（T+1锁仓 ${maskSensitiveText(`${(holdingShares - sellableShares).toLocaleString("zh-CN")} 股`, privacyMask)}）`
+                          : isT0Asset
+                            ? "（T+0）"
+                            : ""}
+                      </small>
+                    )}
+                  </span>
                   <input
                     type="number"
                     min="1"
-                    step="100"
+                    step="1"
                     value={quickTradeShares}
                     onChange={e => setQuickTradeShares(e.target.value)}
                     aria-label="快捷成交股数"
                   />
                 </label>
+                {quickTradePresets.length > 0 && (
+                  <div className="holdings-lot-pills mw-quick-trade-presets" role="group" aria-label="快捷股数档位">
+                    {quickTradePresets.map(preset => (
+                      <button
+                        key={`${preset.label}-${preset.shares}`}
+                        type="button"
+                        className={`holdings-lot-pill${quickTradeShares.trim() === String(preset.shares) ? " active" : ""}`}
+                        onClick={() => setQuickTradeShares(String(preset.shares))}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <label className="mw-quick-trade-field">
                   <span>成交均价</span>
                   <input
                     type="number"
-                    step="0.01"
-                    min="0.01"
+                    step={String(priceTick)}
+                    min={String(priceTick)}
                     value={quickTradePrice}
                     onChange={e => setQuickTradePrice(e.target.value)}
-                    placeholder={hasLivePrice ? liveLatestNum.toFixed(2) : "输入价格"}
+                    placeholder={hasLivePrice ? liveLatestNum.toFixed(priceDigits) : "输入价格"}
                     aria-label="快捷成交均价"
                   />
                 </label>
@@ -1160,7 +1214,7 @@ export function Dashboard({
                 <span className={`synthesis-badge ${scoreTone}`}>{`等级 ${a.grade || "--"} · MRS ${a.mrs ?? "--"} · ${signal}`}</span>
                 {matchedHolding && <span className="synthesis-pill holding">已持仓</span>}
                 {isWatched && <span className="synthesis-pill watch">已自选</span>}
-                {hasTradePlan && <span className="synthesis-pill buy">计划可交易</span>}
+                {!assetLabel && hasTradePlan && <span className="synthesis-pill buy">计划可交易</span>}
               </div>
               <div className="executive-synthesis-copy">
                 <span className="executive-synthesis-verdict"><b>核心结论</b>{humanVerdict}</span>
@@ -1213,7 +1267,7 @@ export function Dashboard({
                       <EmbeddedAiAgentView
                         key={activeCode}
                         holdings={holdings}
-                        embeddedFocus={{ code: activeCode, name: activeName }}
+                        embeddedFocus={resolvedAssetType === "etf" ? { kind: "etf", code: activeCode, name: activeName } : { code: activeCode, name: activeName }}
                         embeddedMode="stock-drawer"
                         userContext={agentContext}
                         onOpenStock={onOpen}

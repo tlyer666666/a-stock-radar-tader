@@ -28,17 +28,25 @@ function quoteError(message, code) {
 }
 
 function shanghaiParts(ms) {
-  const text = new Date(ms + 8 * 3600 * 1000).toISOString();
-  return { date: text.slice(0, 10), minutes: Number(text.slice(11, 13)) * 60 + Number(text.slice(14, 16)) };
+  const cn = new Date(ms + 8 * 3600 * 1000);
+  const text = cn.toISOString();
+  const hours = cn.getUTCHours();
+  const mins = cn.getUTCMinutes();
+  const secs = cn.getUTCSeconds();
+  return { date: text.slice(0, 10), minutes: hours * 60 + mins, secondsOfDay: hours * 3600 + mins * 60 + secs };
 }
 
-/** 交易日连续竞价时段（含收盘前一刻）。日历未知的日期按工作日处理。 */
+function overlapSeconds(fromSec, toSec, winStart, winEnd) {
+  return Math.max(0, Math.min(toSec, winEnd) - Math.max(fromSec, winStart));
+}
+
+/** 交易日盘中时段（半开区间 [09:30, 11:30)、[13:00, 15:00)）。日历未知的日期按工作日处理。 */
 function inTradingSession(ms) {
   const { date, minutes } = shanghaiParts(ms);
   if (tradingDateStatus(date) === false) return false;
   const day = new Date(`${date}T00:00:00Z`).getUTCDay();
   if (day === 0 || day === 6) return false;
-  return (minutes >= 9 * 60 + 30 && minutes <= 11 * 60 + 30) || (minutes >= 13 * 60 && minutes <= 15 * 60);
+  return (minutes >= 9 * 60 + 30 && minutes < 11 * 60 + 30) || (minutes >= 13 * 60 && minutes < 15 * 60);
 }
 
 function sessionLagSeconds(nowMs, quoteMs) {
@@ -46,8 +54,10 @@ function sessionLagSeconds(nowMs, quoteMs) {
   const raw = Math.max(0, Math.round((nowMs - quoteMs) / 1000));
   const nowP = shanghaiParts(nowMs);
   const quoteP = shanghaiParts(quoteMs);
-  if (nowP.date === quoteP.date && quoteP.minutes <= 11 * 60 + 30 && nowP.minutes >= 13 * 60) {
-    return Math.max(0, raw - 90 * 60);
+  if (nowP.date === quoteP.date && nowP.secondsOfDay > quoteP.secondsOfDay) {
+    const lunchDeduct = overlapSeconds(quoteP.secondsOfDay, nowP.secondsOfDay, (11 * 60 + 30) * 60, 13 * 3600);
+    const closeAuctionDeduct = overlapSeconds(quoteP.secondsOfDay, nowP.secondsOfDay, (14 * 60 + 57) * 60, 15 * 3600);
+    return Math.max(0, raw - lunchDeduct - closeAuctionDeduct);
   }
   return raw;
 }
@@ -197,9 +207,10 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
     ]);
     const latest = Number(snap.latest);
     if (!(latest > 0)) throw quoteError("同花顺扶摇快照没有有效现价", "FUYAO_EMPTY");
+    const currentNow = now();
     const quoteMs = Date.parse(snap.quoteAt || "");
-    const lagSeconds = sessionLagSeconds(now(), quoteMs);
-    if (inTradingSession(now()) && (lagSeconds === null || lagSeconds > staleSeconds)) {
+    const lagSeconds = sessionLagSeconds(currentNow, quoteMs);
+    if (inTradingSession(currentNow) && (lagSeconds === null || lagSeconds > staleSeconds)) {
       throw quoteError(`同花顺扶摇行情盘中已 ${lagSeconds !== null ? lagSeconds : "--"} 秒未更新`, "FUYAO_STALE");
     }
     const callerName = security.name && String(security.name).trim() !== code ? String(security.name).trim() : "";
@@ -207,7 +218,7 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
     const liveRiskOrIpo = /^(?:\*?ST|S\*?ST|[NC])/i.test(profileName) || profileName.includes("退");
     const name = String((liveRiskOrIpo ? profileName : callerName || profileName) || code);
     const preClose = Number(snap.preClose) > 0 ? Number(snap.preClose) : null;
-    const today = shanghaiParts(Number.isFinite(quoteMs) ? quoteMs : now()).date;
+    const today = shanghaiParts(Number.isFinite(quoteMs) ? quoteMs : currentNow).date;
     const limitUp = preClose ? upperLimitPrice(preClose, { date: today }, code, name) : null;
     const limitDown = preClose ? lowerLimitPrice(preClose, { date: today }, code, name) : null;
     const volumeLots = finiteOrNull(snap.volume);
@@ -237,14 +248,14 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
       industry: String(security.industry || ""),
       turnover, change: finiteOrNull(snap.change) ?? (preClose ? latest - preClose : null), changePct,
       amplitude: preClose && Number(snap.high) > 0 && Number(snap.low) > 0 ? (Number(snap.high) - Number(snap.low)) / preClose * 100 : null,
-      quoteAt: Number.isFinite(quoteMs) ? new Date(quoteMs).toISOString() : new Date(now()).toISOString(),
+      quoteAt: Number.isFinite(quoteMs) ? new Date(quoteMs).toISOString() : new Date(currentNow).toISOString(),
       ...(snap.quoteAtIsTradeTime === true ? { quoteAtIsTradeTime: true, quoteAtIsBatchTime: false } : {}),
       ...(snap.quoteAtIsBatchTime === true ? { quoteAtIsTradeTime: false, quoteAtIsBatchTime: true } : {}),
       marketStatus,
       ...(suspended !== null ? { suspended } : {}),
       lagSeconds: snap.quoteAtIsBatchTime === true
         ? null
-        : (Number.isFinite(quoteMs) && inTradingSession(now()) ? Math.max(0, Math.round((now() - quoteMs) / 1000)) : null),
+        : (Number.isFinite(quoteMs) && inTradingSession(currentNow) ? lagSeconds : null),
       source: "fuyao", missingFields
     };
   }
@@ -252,4 +263,4 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
   return { quote, supports: fuyaoQuoteSupports, shutdown };
 }
 
-module.exports = { createFuyaoQuoteSource, fuyaoQuoteSupports, inTradingSession };
+module.exports = { createFuyaoQuoteSource, fuyaoQuoteSupports, inTradingSession, sessionLagSeconds };

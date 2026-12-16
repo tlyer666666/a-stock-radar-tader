@@ -614,8 +614,9 @@ export const evaluatePaperExecutionReadinessLocal = (
   reasonList.push(...marketReadiness.hard);
   softReasonList.push(...marketReadiness.soft);
   const rawQuoteAt = typeof payload.quote?.quoteAt === "string" ? payload.quote.quoteAt.trim() : "";
-  if (rawQuoteAt && Number.isFinite(Date.parse(rawQuoteAt))) {
-    const quoteSessionBlock = paperSessionBlock(new Date(rawQuoteAt));
+  const effectiveQuoteAt = rawQuoteAt ? (paperEffectiveQuoteIso(payload) || rawQuoteAt) : "";
+  if (effectiveQuoteAt && Number.isFinite(Date.parse(effectiveQuoteAt))) {
+    const quoteSessionBlock = paperSessionBlock(new Date(effectiveQuoteAt));
     if (quoteSessionBlock) reasonList.push(quoteSessionBlock);
   }
 
@@ -1414,6 +1415,22 @@ export const advancePaperSimulationByQuote = (
   const closedPositions: PaperClosedPosition[] = [...normalized.closedPositions];
   const openPositions: PaperPosition[] = [];
   const blocks: string[] = [];
+  const hasMeaningfulQuoteEvidenceChange = (position: PaperPosition, nextEvidence: Partial<PaperPosition>): boolean =>
+    Object.entries(nextEvidence).some(([key, value]) => {
+      if (key === "quoteAt") {
+        const prevQuoteAt = position.quoteAt;
+        if (!prevQuoteAt || !value) return prevQuoteAt !== value;
+        if (
+          position.quoteDate &&
+          position.quoteDate === (nextEvidence.quoteDate ?? position.quoteDate) &&
+          paperSessionBlock(new Date(String(prevQuoteAt))) !== "" &&
+          paperSessionBlock(new Date(String(value))) !== ""
+        ) {
+          return false;
+        }
+      }
+      return position[key as keyof PaperPosition] !== value;
+    });
 
   for (const position of normalized.openPositions) {
     if (position.code !== code) {
@@ -1443,10 +1460,11 @@ export const advancePaperSimulationByQuote = (
         latestPrice: latest,
         ...(nextSettlementBlock ? { settlementBlockedReason: nextSettlementBlock } : {})
       };
-      openPositions.push(blockedPos);
-      changed ||= (position.settlementBlockedReason || "") !== nextSettlementBlock
+      const posChanged = (position.settlementBlockedReason || "") !== nextSettlementBlock
         || latest !== position.latestPrice
-        || Object.entries(nextEvidence).some(([key, value]) => position[key as keyof PaperPosition] !== value);
+        || hasMeaningfulQuoteEvidenceChange(position, nextEvidence);
+      openPositions.push(posChanged ? blockedPos : position);
+      changed ||= posChanged;
       blocks.push(corporateBlock); continue;
     }
     const quoteEvidence = paperQuoteEvidence(payload);
@@ -1486,10 +1504,14 @@ export const advancePaperSimulationByQuote = (
       closedPositions.unshift(settle.record);
       changed = true;
     } else {
-      openPositions.push(withPrice);
-      changed ||= Boolean(previousBlock) || latest !== position.latestPrice || highWaterMark !== position.highWaterMark
-        || holdingBars !== position.holdingBars || barProgress.lastHoldingBarDate !== position.lastHoldingBarDate
-        || Object.entries(quoteEvidence).some(([key, value]) => position[key as keyof PaperPosition] !== value);
+      const posChanged = Boolean(previousBlock)
+        || latest !== position.latestPrice
+        || highWaterMark !== position.highWaterMark
+        || holdingBars !== position.holdingBars
+        || barProgress.lastHoldingBarDate !== position.lastHoldingBarDate
+        || hasMeaningfulQuoteEvidenceChange(position, quoteEvidence);
+      openPositions.push(posChanged ? withPrice : position);
+      changed ||= posChanged;
     }
   }
 

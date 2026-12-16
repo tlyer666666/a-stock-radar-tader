@@ -10,7 +10,7 @@ import type { AnalysisPayload } from "./features/market/analysisTypes";
 import { useMarketWorkspaceFeed } from "./features/market/useMarketWorkspaceFeed";
 import { useWorkspaceCopilot } from "./features/copilot/useWorkspaceCopilot";
 import { renderAppHeaderBar } from "./components/AppHeaderBar";
-import { renderAppWorkspaceRoutes, type AnalysisOrigin } from "./components/AppWorkspaceRoutes";
+import { renderAppWorkspaceRoutes, type AnalysisOrigin, type PaperMetricsSnapshot, type StableRouteHandlers } from "./components/AppWorkspaceRoutes";
 import { WORKSPACE_VIEWS, type WorkspaceView as View } from "./workspaceView";
 import { simpleAnalysisOrigin } from "./workspaceExperience";
 import type { PaperClosedPosition } from "./domain/paperSimulationTypes";
@@ -58,7 +58,6 @@ import { type ComponentProps, lazy, Suspense, useCallback, useEffect, useMemo, u
 import { registerAgentOpener } from "./features/ai-agent/agentModel";
 import { useWorkspaceCollections } from "./features/collections/useWorkspaceCollections";
 import { useAutoBackup } from "./features/backup/backupClient";
-import { NoteReminderStack } from "./features/notes/NoteReminderStack";
 import { WorkspaceErrorBoundary } from "./components/AppErrorBoundary";
 import { MemoWorkspaceNavigation as WorkspaceNavigation } from "./components/WorkspaceNavigation";
 import type { StockMonitorConfig } from "./stockMonitorRules";
@@ -102,6 +101,7 @@ const LazyNewsView = lazy(() => import("./features/information/NewsView").then(m
 const QuickPaletteModal = lazy(() => import("./components/terminal/QuickPaletteModal"));
 const LazyQuickMonitorModal = lazy(() => import("./components/QuickMonitorModal").then(module => ({ default: module.QuickMonitorModal })));
 const LazyMasterPasswordUnlockModal = lazy(() => import("./components/MasterPasswordUnlockModal").then(module => ({ default: module.MasterPasswordUnlockModal })));
+const LazyNoteReminderStack = lazy(() => import("./features/notes/NoteReminderStack").then(module => ({ default: module.NoteReminderStack })));
 const LazyFavoritesView = lazy(() => import("./features/collections/CollectionViews").then(module => ({ default: module.FavoritesView })));
 const LazyWatchlistView = lazy(() => import("./features/collections/CollectionViews").then(module => ({ default: module.WatchlistView })));
 
@@ -432,6 +432,9 @@ function App() {
   const [dashboardMode, setDashboardMode] = useState<"pool" | "analysis">("pool");
   const [watchlistNode, setWatchlistNode] = useState("all");
   const [analysisOrigin, setAnalysisOrigin] = useState<AnalysisOrigin | null>(null);
+  const analysisOriginRef = useRef(analysisOrigin);
+  analysisOriginRef.current = analysisOrigin;
+  const backtestReturnModeRef = useRef<"pool" | "analysis">("pool");
   // 个股页「AI 问股深入分析」：带上股票打开 AI 问股（只在主窗口注册，复盘独立窗口里不显示这个按钮）。
   useEffect(() => {
     registerAgentOpener(() => { setAnalysisOrigin(null); setView("ai-agent"); });
@@ -651,21 +654,22 @@ function App() {
     if (next === "dashboard") setDashboardMode("pool");
   };
 
-  const returnFromAnalysis = () => {
-    const targetView = analysisOrigin?.view || "dashboard";
+  const returnFromAnalysis = useCallback(() => {
+    const origin = analysisOriginRef.current;
+    const targetView = origin?.view || "dashboard";
     const savedScroll = scrollPositionsRef.current[targetView];
     if (typeof savedScroll === "number" && savedScroll > 0) {
       pendingRestoreScrollRef.current = { view: targetView, top: savedScroll };
     }
-    if (analysisOrigin) {
-      if (analysisOrigin.node) setWatchlistNode(analysisOrigin.node);
-      if (analysisOrigin.view === "news" || analysisOrigin.view === "announcements") {
-        const route = resolveInformationCenterRoute(analysisOrigin.view, analysisOrigin.informationTab);
+    if (origin) {
+      if (origin.node) setWatchlistNode(origin.node);
+      if (origin.view === "news" || origin.view === "announcements") {
+        const route = resolveInformationCenterRoute(origin.view, origin.informationTab);
         setInformationTab(route.informationTab);
         setView(route.view);
-      } else setView(analysisOrigin.view);
-      if (analysisOrigin.view === "dashboard") {
-        setDashboardMode(analysisOrigin.dashboardMode || backtestReturnMode);
+      } else setView(origin.view);
+      if (origin.view === "dashboard") {
+        setDashboardMode(origin.dashboardMode || backtestReturnModeRef.current);
       }
     } else {
       setDashboardMode("pool");
@@ -673,7 +677,7 @@ function App() {
     }
     setAnalysisOrigin(null);
     setAnalysisQueue([]);
-  };
+  }, []);
 
   const {
     backtestReturnMode,
@@ -719,6 +723,8 @@ function App() {
       setView("backtest");
     }
   });
+
+  backtestReturnModeRef.current = backtestReturnMode;
 
   const copilot = useWorkspaceCopilot({
     view,
@@ -1095,6 +1101,175 @@ function App() {
     return ok;
   }, [stockMonitors.save, favoriteCodes, holdings, addFavoriteSecurity]);
 
+  const limitUpQueue = useMemo<Security[]>(
+    () => view === "dashboard"
+      ? limitUps
+          .map(row => ({
+            code: String(row.code || ""),
+            name: String(row.name || row.code || ""),
+            secid: String(row.secid || "")
+          }))
+          .filter(item => /^\d{6}$/.test(item.code))
+      : [],
+    [view, limitUps]
+  );
+
+  const watchlistQuotes = useMemo(
+    () => view === "watchlist"
+      ? Object.fromEntries(Object.entries(newsLiveQuotes).map(([code, q]) => [code, { latest: q.price, changePct: q.changePct }]))
+      : {},
+    [view, newsLiveQuotes]
+  );
+
+  const paperMetrics = useMemo<PaperMetricsSnapshot>(
+    () => ({
+      equity: paperSummary.equity,
+      cash: paperSummary.normalized.cash,
+      openValue: paperSummary.openValue,
+      openPnl: paperSummary.openPnl,
+      openPnlPercent: paperSummary.openPnlPercent,
+      cumulativeRealizedPnl: paperSummary.cumulativeRealizedPnl,
+      closedCount: paperSummary.closedCount,
+      winCount: paperSummary.winCount
+    }),
+    [
+      paperSummary.equity,
+      paperSummary.normalized.cash,
+      paperSummary.openValue,
+      paperSummary.openPnl,
+      paperSummary.openPnlPercent,
+      paperSummary.cumulativeRealizedPnl,
+      paperSummary.closedCount,
+      paperSummary.winCount
+    ]
+  );
+
+  const currentAnalysisCode = payload?.security?.code || (typeof analysisTarget === "string" ? analysisTarget : analysisTarget?.code) || "";
+  const activeNavQueue = analysisQueue.length > 0 ? analysisQueue : compareCandidates;
+  const seqIndex = view === "dashboard" && currentAnalysisCode ? activeNavQueue.findIndex(item => item.code === currentAnalysisCode) : -1;
+  const prevStock = seqIndex > 0 ? activeNavQueue[seqIndex - 1] : undefined;
+  const nextStock = seqIndex >= 0 && seqIndex + 1 < activeNavQueue.length ? activeNavQueue[seqIndex + 1] : undefined;
+  const seqPosition = useMemo(
+    () => seqIndex >= 0 && activeNavQueue.length > 1
+      ? {
+          index: seqIndex + 1,
+          total: activeNavQueue.length,
+          prevName: prevStock?.name,
+          nextName: nextStock?.name
+        }
+      : undefined,
+    [seqIndex, activeNavQueue.length, prevStock?.name, nextStock?.name]
+  );
+
+  const isFavoriteCode = useCallback((code: string) => favoriteCodes.has(code), [favoriteCodes]);
+
+  const routeCallbacksRef = useRef({
+    view,
+    watchlistNode,
+    analysisOrigin,
+    activeNavQueue,
+    prevStock,
+    nextStock,
+    analysisTarget,
+    limitUpQueue,
+    favoriteItems,
+    holdings,
+    observationItems,
+    openAnalysis,
+    navigateTo,
+    openBacktest,
+    toggleFavorite,
+    addFavoriteSecurity,
+    addFavoriteSecurities,
+    loadSecurity,
+    closePaperTradeForCode,
+    originForView,
+    openSettings
+  });
+  routeCallbacksRef.current = {
+    view,
+    watchlistNode,
+    analysisOrigin,
+    activeNavQueue,
+    prevStock,
+    nextStock,
+    analysisTarget,
+    limitUpQueue,
+    favoriteItems,
+    holdings,
+    observationItems,
+    openAnalysis,
+    navigateTo,
+    openBacktest,
+    toggleFavorite,
+    addFavoriteSecurity,
+    addFavoriteSecurities,
+    loadSecurity,
+    closePaperTradeForCode,
+    originForView,
+    openSettings
+  };
+
+  const stableRouteHandlers = useMemo<StableRouteHandlers>(
+    () => ({
+      onReturnToSignals: () => routeCallbacksRef.current.navigateTo("signals"),
+      onCockpitOpenStock: (stock, label = "返回今日驾驶舱", queue) =>
+        routeCallbacksRef.current.openAnalysis(stock, { view: "cockpit", label }, queue),
+      onCockpitNavigate: (next) =>
+        next === "backtest" ? routeCallbacksRef.current.openBacktest() : routeCallbacksRef.current.navigateTo(next),
+      onDashboardToggleWatch: () => { void routeCallbacksRef.current.toggleFavorite(); },
+      onToggleFavoriteSecurity: (stock) => { void routeCallbacksRef.current.toggleFavorite(stock); },
+      onNavigateView: (next) => routeCallbacksRef.current.navigateTo(next),
+      onDashboardPrevStock: () => {
+        const ctx = routeCallbacksRef.current;
+        if (ctx.prevStock) ctx.openAnalysis(ctx.prevStock, ctx.analysisOrigin, ctx.activeNavQueue);
+      },
+      onDashboardNextStock: () => {
+        const ctx = routeCallbacksRef.current;
+        if (ctx.nextStock) ctx.openAnalysis(ctx.nextStock, ctx.analysisOrigin, ctx.activeNavQueue);
+      },
+      onDashboardOpen: (security, queue) => {
+        const ctx = routeCallbacksRef.current;
+        ctx.openAnalysis(security, { view: "dashboard", label: "返回涨停池" }, queue && queue.length ? queue : ctx.limitUpQueue);
+      },
+      onAddFavorite: (stock) => { void routeCallbacksRef.current.addFavoriteSecurity(stock); },
+      isFavoriteCode,
+      onDashboardRetry: () => {
+        const ctx = routeCallbacksRef.current;
+        if (ctx.analysisTarget) void ctx.loadSecurity(ctx.analysisTarget, false, true);
+      },
+      onFavoritesOpen: (item) => {
+        const ctx = routeCallbacksRef.current;
+        ctx.openAnalysis(item, { view: "favorites", label: "返回自选监控" }, ctx.favoriteItems);
+      },
+      onClosePaperManual: (code) => routeCallbacksRef.current.closePaperTradeForCode(code, "MANUAL"),
+      onHoldingsOpenPaper: (security) =>
+        routeCallbacksRef.current.openAnalysis(security, { view: "holdings", label: "返回持仓股" }),
+      onHoldingsOpen: (item) => {
+        const ctx = routeCallbacksRef.current;
+        ctx.openAnalysis(item, { view: "holdings", label: "返回持仓股" }, ctx.holdings);
+      },
+      onWatchlistOpen: (item) => {
+        const ctx = routeCallbacksRef.current;
+        ctx.openAnalysis(item, {
+          view: "watchlist",
+          node: ctx.watchlistNode,
+          label: observationReturnLabel(ctx.watchlistNode)
+        }, ctx.observationItems);
+      },
+      onBatchAddFavorites: (secs) => {
+        void routeCallbacksRef.current.addFavoriteSecurities?.(secs);
+      },
+      onSignalsOpen: (stock, queue) => {
+        const ctx = routeCallbacksRef.current;
+        ctx.openAnalysis(stock, ctx.originForView(ctx.view), queue);
+      },
+      onOpenAiPicks: () => routeCallbacksRef.current.navigateTo("ai-picks"),
+      onOpenAiSettings: () => routeCallbacksRef.current.openSettings("ai")
+    }),
+    [isFavoriteCode]
+  );
+
   return (
     <div className="app-shell terminal-shell" data-workspace={view} data-view={view} data-nav-collapsed={navigationCollapsed}>
       <WindowTitleBar />
@@ -1311,7 +1486,12 @@ function App() {
           settingsCategory,
           settingsRequestSeq,
           sourceHealth,
-          openSettings
+          openSettings,
+          stableRouteHandlers,
+          paperMetrics,
+          limitUpQueue,
+          watchlistQuotes,
+          seqPosition
         })}
 
         <footer className="terminal-statusbar">
@@ -1360,17 +1540,21 @@ function App() {
           ))}
         </div>
       )}
-      <WorkspaceErrorBoundary label="随心记提醒" compact>
-        <NoteReminderStack
-          api={notes}
-          favoriteCodes={favoriteCodes}
-          onAddMonitor={(stock, condition) => { void addNoteToMonitor(stock, condition); }}
-          onAddToT={addNoteToT}
-          onAddFavorite={(stock) => { void addFavoriteSecurity(stock); }}
-          onOpenNotes={() => navigateTo("notes")}
-          onOpenStock={(stock: Security) => openAnalysis(stock, originForView(view))}
-        />
-      </WorkspaceErrorBoundary>
+      {notes.popupNotes.length > 0 && (
+        <WorkspaceErrorBoundary label="随心记提醒" compact>
+          <Suspense fallback={null}>
+            <LazyNoteReminderStack
+              api={notes}
+              favoriteCodes={favoriteCodes}
+              onAddMonitor={(stock, condition) => { void addNoteToMonitor(stock, condition); }}
+              onAddToT={addNoteToT}
+              onAddFavorite={(stock) => { void addFavoriteSecurity(stock); }}
+              onOpenNotes={() => navigateTo("notes")}
+              onOpenStock={(stock: Security) => openAnalysis(stock, originForView(view))}
+            />
+          </Suspense>
+        </WorkspaceErrorBoundary>
+      )}
       <ConfirmDialog request={confirmRequest} onResolve={resolveConfirm} />
       {quickMonitorTarget && (
         <Suspense fallback={null}>

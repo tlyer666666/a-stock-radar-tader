@@ -178,13 +178,18 @@ function strategySignalOptions(raw = {}) {
 }
 
 function buildStrategySignalReportInWorker(candidates, historiesByCode, benchmarkRows, replay) {
-  return serviceRuntime.track(() => workerRunner.run(workerScriptPath(__dirname, "../strategy-signal-worker.cjs"), {
-    candidates, historiesByCode, benchmarkRows, replay
-  }, {
+  const benchmarkKey = Array.isArray(benchmarkRows) && benchmarkRows.length
+    ? `${benchmarkRows.length}:${benchmarkRows[0]?.date || ""}:${benchmarkRows.at(-1)?.date || ""}:${benchmarkRows.at(-1)?.close ?? ""}`
+    : undefined;
+  const payload = benchmarkKey
+    ? { candidates, historiesByCode, benchmarkRows, benchmarkKey, replay }
+    : { candidates, historiesByCode, benchmarkRows, replay };
+  return serviceRuntime.track(() => workerRunner.run(workerScriptPath(__dirname, "../strategy-signal-worker.cjs"), payload, {
     signal: serviceSignal(),
     // 全市场回放对应 job 的 scan 预算（600s），不能沿用 runner 的 120s 默认值
     timeoutMs: DEFAULT_OPERATION_TIMEOUTS.scan,
-    timeoutMessage: "策略计算超时，请重新选股"
+    timeoutMessage: "策略计算超时，请重新选股",
+    reuse: true
   }));
 }
 
@@ -403,7 +408,7 @@ const strategySelectionLoader = createStrategySelectionService({
   loadHistory: async security => {
     const signal = serviceSignal();
     if (security.assetType === "index") return serviceRuntime.track(() => trackServiceRequest(strategySelectionMarketData.fetchBenchmark({ signal })));
-    const result = await serviceRuntime.track(() => trackServiceRequest(strategySelectionMarketData.fetchHistory(toSecurity(security), "none", { signal })));
+    const result = await serviceRuntime.track(() => trackServiceRequest(strategySelectionMarketData.fetchHistory(toSecurity(security), "none", { signal, clone: false })));
     // The dedicated adapter rejects malformed/duplicate rows; it never drops
     // evidence to repair a window or estimates amount from close * volume.
     Object.defineProperty(result.rows, "dataSource", { value: result.source || "unknown", configurable: true });
@@ -541,7 +546,7 @@ function leaderboardSignalTo() {
 
 const strategyLeaderboardLoader = createStrategyLeaderboardService({
   listCodes: () => dailyBarStore.listLocalCodes(),
-  readRows: code => dailyBarStore.readLocal(code),
+  readRows: code => dailyBarStore.readLocal(code, { clone: false }),
   loadNames: leaderboardUniverseNames,
   loadBenchmark: () => serviceRuntime.track(() => trackServiceRequest(strategySelectionMarketData.fetchBenchmark({ signal: serviceSignal() }))),
   runChunk: (candidates, histories, benchmark, replay) => buildStrategySignalReportInWorker(candidates, histories, benchmark, replay),
