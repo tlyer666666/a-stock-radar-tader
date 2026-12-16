@@ -21,7 +21,14 @@
 const { num, round2 } = require("./num-utils.cjs");
 const { parseChineseMoney } = require("./sector-hot-boards.cjs");
 const { tradingDateStatus, beijingParts } = require("./market-time-rules.cjs");
-const { makeAbortError, attachSignal, runDeduplicated } = require("./shared-flight.cjs");
+const sharedFlight = require("./shared-flight.cjs");
+// Keep this module's original abort semantics: an Error reason is rethrown as-is, anything else
+// becomes a DOMException("Aborted", "AbortError").
+const abortError = sharedFlight.errorReasonOrAbort;
+const abortFromSignal = sig => abortError(sig?.reason);
+const attachSignal = (promise, signal, onCancel) => sharedFlight.attachSignal(promise, signal, onCancel, abortFromSignal);
+const runDeduplicated = (map, key, signal, factory, options = {}) =>
+  sharedFlight.runDeduplicated(map, key, signal, factory, { createError: abortFromSignal, ...options });
 
 const SCOPES = Object.freeze(["industry", "concept", "stock"]);
 const CACHE_TTL_MS = 30_000;
@@ -317,7 +324,6 @@ function splitInflowOutflow(inflowRows, outflowRows) {
   return { inflows, outflows };
 }
 
-const abortError = reason => makeAbortError({ reason });
 
 function createMarketFundFlow({ fetchText, getHexinToken = () => "", now = () => Date.now() }) {
   const cache = new Map();

@@ -1,5 +1,3 @@
-import "../../styles/theme/watch-desk.css";
-import "../../styles/routes/cockpit-theme.css";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, BellRing, Flame, MessagesSquare, X } from "lucide-react";
 import QuickPlanModal, { type QuickPlanTarget } from "../../components/QuickPlanModal";

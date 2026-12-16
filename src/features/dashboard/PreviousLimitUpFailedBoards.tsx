@@ -1,5 +1,3 @@
-import "../../styles/modules/previous-limit-up-failed.css";
-import "../../styles/routes/market-theme.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AiInterpretPanel } from "../ai-review/AiInterpretPanel";
 import { Activity, ArrowDown, ArrowUp, CircleAlert, LoaderCircle, RefreshCw, Search } from "lucide-react";

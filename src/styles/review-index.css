@@ -1,32 +1,14 @@
-@layer mod-base, modules;
 @import "./tokens.css";
 @import "./modules/review.css";
-@import "./modules/stock-monitor.css" layer(mod-base);
+@import "./modules/stock-monitor.css";
 @import "./modules/terminal-research.css";
-@import "./modules/terminal-ui.css" layer(modules);
+@import "./modules/terminal-ui.css";
 @import "./modules/analysis-workspace.css";
-@import "./modules/system-base.css" layer(modules);
-@import "./modules/system-typography.css" layer(modules);
-@import "./modules/system-components.css" layer(modules);
-@import "./modules/system-motion.css" layer(modules);
+@import "./modules/system-base.css";
+@import "./modules/system-typography.css";
+@import "./modules/system-components.css";
+@import "./modules/system-motion.css";
 @import "./theme/components.css";
-@import "./routes/review-theme.css";
-@import "./routes/ai-review-shared.css";
 @import "./theme/ai-agent.css";
 @import "./theme/density.css";
 @import "./theme/states.css";
-
-:root {
-  --ui-font: var(--font-sans);
-  font-family: var(--ui-font) !important;
-}
-html, body, button, input, textarea, select, .professional-review {
-  font-family: var(--ui-font) !important;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-}
-body { font-size: var(--fs-base); line-height: 1.5; }
-button, input, textarea, select { font: inherit; }
-.review-stock-price b, .review-stock-grade strong, .review-factor > b, .review-metric b {
-  font-variant-numeric: tabular-nums;
-}

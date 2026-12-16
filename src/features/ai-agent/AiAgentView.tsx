@@ -1,5 +1,3 @@
-import "../../styles/routes/ai-review-shared.css";
-import "../../styles/routes/decision-center-theme.css";
 import "../../styles/theme/ai-agent.css";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import {

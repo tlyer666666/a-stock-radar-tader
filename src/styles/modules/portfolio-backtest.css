@@ -1,5 +1,3 @@
-@layer mod-base, modules;
-@layer modules {
 .portfolio-backtest-view {
   display: grid;
   gap: 13px;
@@ -1262,5 +1260,4 @@ button.pbt-tr:disabled {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-}
 }

@@ -1,4 +1,3 @@
-import "../../styles/routes/holdings-theme.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ShieldAlert } from "lucide-react";
 import { loadSafeLocalJson, saveSafeLocalJson } from "../../safeStorage";

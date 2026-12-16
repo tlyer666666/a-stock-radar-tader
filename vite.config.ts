@@ -22,13 +22,6 @@ module.exports = defineConfig(({ command }: { command: "serve" | "build" }) => (
     }
   ],
   base: "./",
-  ...(command === "build"
-    ? {
-        css: {
-          transformer: "lightningcss"
-        }
-      }
-    : {}),
   server: {
     port: 5173,
     strictPort: true
@@ -40,7 +33,7 @@ module.exports = defineConfig(({ command }: { command: "serve" | "build" }) => (
       polyfill: false
     },
     ...(process.env.ASTOCK_DESKTOP_BUILD === "1"
-      ? { target: "chrome128", cssTarget: "chrome128" }
+      ? { target: "chrome128" }
       : {}),
     rolldownOptions: {
       output: {

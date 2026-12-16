@@ -1,4 +1,3 @@
-import "../../styles/routes/compare-analysis.css";
 import {
   BarChart3,
   ChevronRight,

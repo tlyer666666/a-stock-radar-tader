@@ -1,5 +1,3 @@
-import "../../styles/modules/watch-workspace.css";
-import "../../styles/theme/watch-desk.css";
 import type { BatchQuoteRequest, BatchQuoteResult } from "../../domain/batchQuoteTypes";
 import type { WorkspaceView } from "../../workspaceView";
 import type { WatchQuote } from "./watchlistModel";

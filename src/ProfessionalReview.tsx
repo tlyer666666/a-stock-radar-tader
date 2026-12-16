@@ -1,8 +1,3 @@
-import "./styles/modules/review.css";
-import "./styles/modules/terminal-research.css";
-import "./styles/modules/analysis-workspace.css";
-import "./styles/routes/review-theme.css";
-import "./styles/routes/ai-review-shared.css";
 import { Archive, BarChart3, Target } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import QuickPlanModal, { type QuickPlanTarget } from "./components/QuickPlanModal";

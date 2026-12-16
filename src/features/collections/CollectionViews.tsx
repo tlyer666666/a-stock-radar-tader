@@ -1,6 +1,3 @@
-import "../../styles/modules/watch-workspace.css";
-import "../../styles/theme/watch-desk.css";
-import "../../styles/routes/holdings-theme.css";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import HoldingsRiskBoard from "./HoldingsRiskBoard";
 import {

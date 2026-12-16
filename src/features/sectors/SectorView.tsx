@@ -1,5 +1,3 @@
-import "../../styles/routes/sectors-theme.css";
-import "../../styles/routes/ai-review-shared.css";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Activity, CircleAlert, Database, Flame, Layers3, LayoutDashboard, LoaderCircle, MessagesSquare, Radar, RefreshCw, Search, Target } from "lucide-react";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";

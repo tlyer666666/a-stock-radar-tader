@@ -1,6 +1,3 @@
-import "../../styles/modules/portfolio-backtest.css";
-import "../../styles/routes/leaderboard-theme.css";
-import "../../styles/routes/backtest-route.css";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Layers3, LineChart, RefreshCw, Target, Trophy } from "lucide-react";
 import { PanelTitle } from "../../components/terminal/TerminalPrimitives";

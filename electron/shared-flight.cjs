@@ -6,18 +6,26 @@
  * - 最后一个订阅者取消时才中止 flight.controller，并立即从在途表驱逐；
  * - 新调用方绝不复用已中止（controller.signal.aborted === true）的 flight。
  */
-function makeAbortError(signal, fallbackMessage = "Aborted", code) {
-  const reason = signal && typeof signal === "object" && "reason" in signal ? signal.reason : undefined;
-  if (
-    reason instanceof Error ||
-    (reason && typeof reason === "object" && (typeof reason.name === "string" || typeof reason.message === "string"))
-  ) {
-    return reason;
+/**
+ * Abort error factories preserving each original module's exact semantics:
+ * - makeAbortError(signal, message[, code]) — service hubs (decision-signals, factor-screen,
+ *   review-service, ths-seal-source, alert-rules): any non-nullish reason is returned as-is,
+ *   otherwise a plain Error named "AbortError" (with optional code).
+ * - makeAbortError(signal) without a message — default for attachSignal / flight subscribers
+ *   (index-board, etf-market, market-pulse-feeds, fundamentals): truthy reason or DOMException.
+ * - errorReasonOrAbort(reason) — f10-research, sector-hot-boards, market-fund-flow: an Error
+ *   reason as-is, anything else becomes DOMException.
+ */
+function makeAbortError(signal, fallbackMessage, code) {
+  const reason = signal ? signal.reason : undefined;
+  if (fallbackMessage !== undefined) {
+    return reason ?? Object.assign(new Error(fallbackMessage), code !== undefined ? { name: "AbortError", code } : { name: "AbortError" });
   }
-  if (code !== undefined) {
-    return Object.assign(new Error(fallbackMessage), { name: "AbortError", code });
-  }
-  return new DOMException(fallbackMessage, "AbortError");
+  return reason || new DOMException("Aborted", "AbortError");
+}
+
+function errorReasonOrAbort(reason) {
+  return reason instanceof Error ? reason : new DOMException("Aborted", "AbortError");
 }
 
 function attachSignal(promise, signal, onCancel, createError = sig => makeAbortError(sig)) {
@@ -137,6 +145,7 @@ function runDeduplicated(inflightMap, key, callerSignal, factory, { shouldReuse,
 
 module.exports = {
   makeAbortError,
+  errorReasonOrAbort,
   attachSignal,
   attachFlightSubscriber,
   runDeduplicated

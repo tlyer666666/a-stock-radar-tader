@@ -1,4 +1,3 @@
-import "../../styles/routes/decision-center-theme.css";
 import "../../styles/theme/ai-agent.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessagesSquare, RefreshCw, Target, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";

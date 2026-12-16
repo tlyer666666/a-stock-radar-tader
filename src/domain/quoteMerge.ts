@@ -2,9 +2,10 @@
  * Shallow quote snapshot field merger shared across live market workspace feeds,
  * multi-stock comparison polling, and index-board streaming.
  *
- * Preserves existing truthy numeric/string fields when an incremental tick omits
- * or sends null/undefined for non-cleared attributes, and skips allocating a new
- * object reference when every field is `Object.is`-identical.
+ * Keeps existing fields when an incremental tick omits them or sends null/undefined;
+ * every other value (including "" and NaN) is written exactly like the original inline
+ * merges did. Callers apply their own field-specific filters first (name, industry,
+ * empty index-tick strings). Skips allocating when every field is `Object.is`-identical.
  */
 export function mergeIncomingQuoteFields<T extends Record<string, unknown>>(
   prev: T,
@@ -13,10 +14,6 @@ export function mergeIncomingQuoteFields<T extends Record<string, unknown>>(
   let next: Record<string, unknown> | null = null;
   for (const [key, value] of Object.entries(incoming)) {
     if (value === undefined || value === null) continue;
-    if (typeof value === "number" && !Number.isFinite(value)) continue;
-    if (typeof value === "string" && value.length === 0 && typeof prev[key] === "string" && (prev[key] as string).length > 0) {
-      continue;
-    }
     if (!Object.is(prev[key], value)) {
       if (!next) next = { ...prev };
       next[key] = value;
