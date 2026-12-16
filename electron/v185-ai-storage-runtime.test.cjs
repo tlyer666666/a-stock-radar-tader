@@ -509,12 +509,10 @@ test("Task 2: main.cjs parallelizes loadAiStockProfiles industry lookup, passes 
     assert.equal(atomicCalls, 1);
     assert.equal(seenOptions[0].opts.pretty, true);
 
-    // flushHotWrites immediately cancels the 250ms timer, dispatches 1 compact write, and waits for disk completion
-    const t0 = performance.now();
-    await ctx.flushHotWrites();
-    const elapsed = performance.now() - t0;
-    assert.ok(elapsed < 200, `flushHotWrites must flush immediately without waiting 250ms (took ${elapsed.toFixed(1)}ms)`);
-    assert.equal(atomicCalls, 2, "8 rapid ai-selection writes coalesced into 1 single disk write");
+    // flushHotWrites immediately cancels the 250ms timer, dispatches 1 compact write synchronously, and waits for disk completion
+    const flushPromise = ctx.flushHotWrites();
+    assert.equal(atomicCalls, 2, "flushHotWrites must cancel the 250ms timer and dispatch 1 coalesced disk write synchronously");
+    await flushPromise;
 
     const rawAiDisk = fs.readFileSync(path.join(dir, "ai-selection.json"), "utf8");
     assert.equal(rawAiDisk.includes("\n"), false, "ai-selection.json must be serialized compactly without indentation bloat");
