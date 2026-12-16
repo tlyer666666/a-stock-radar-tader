@@ -150,7 +150,10 @@ test('chart supports anchored wheel zoom, drag pan, reset and every timeframe wh
     });
     await openView(page,'t-assistant','做T助手');await page.getByRole('button',{name:'从持仓导入',exact:true}).click();
     const box=page.locator('.t-toolbox'),svg=box.locator('svg.t-toolbox-chart');await svg.waitFor();
-    await svg.scrollIntoViewIfNeeded();let rect=await svg.boundingBox();
+    await page.getByRole('alert').filter({hasText:'分时暂缺'}).waitFor();
+    await svg.evaluate(el=>{el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    let rect=await svg.boundingBox();
     const x=rect.x+rect.width*.55,y=rect.y+rect.height*.3;
     const scrollBefore=await svg.evaluate(e=>{const positions=[];for(let p=e.parentElement;p;p=p.parentElement)positions.push(p.scrollTop);return positions;});
     await page.mouse.move(x,y);await page.mouse.wheel(0,-160);
