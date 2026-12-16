@@ -1,4 +1,5 @@
 import type { TrendCandidate, TrendExecutionCheck } from "./trendScreenerTypes";
+import { shanghaiDateTag } from "./dateUtils";
 import { userErrorText } from "./userErrorText";
 
 export const TREND_EXECUTION_TTL_MS = 60_000;
@@ -35,7 +36,7 @@ export function currentTrendExecution(check: TrendExecutionCheck | null, signalD
   const checked = Date.parse(check.checkedAt);
   const quoteAt = check.quoteAt === undefined ? NaN : Date.parse(check.quoteAt);
   if (!Number.isFinite(quoteAt)) return { state: "unknown", reasons: ["缺少源端报价时间，不能用检查时间替代"] };
-  const today = new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
+  const today = shanghaiDateTag(now);
   const cutoff = Date.parse(`${today}T09:35:00+08:00`);
   const opening = Date.parse(`${today}T09:25:00+08:00`);
   const validUntil = check.validUntil === undefined ? Infinity : Date.parse(check.validUntil);

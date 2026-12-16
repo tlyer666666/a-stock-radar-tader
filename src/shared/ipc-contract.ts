@@ -24,6 +24,7 @@ import type {
   TrendStrategyId
 } from "../trendScreenerTypes";
 import type { BackupApi } from "../features/backup/backupClient";
+import type { FuyaoReview } from "../features/review/FuyaoReviewSection";
 
 export const MAIN_IPC_CHANNELS = [
   "agent:cancel",
@@ -499,9 +500,52 @@ export type MarketFundFlowSnapshot = {
   outflows: MarketFundFlowItem[];
 };
 
+export type LimitEcologyDragonDeskDetail = { name: string; net: number | null };
+export type LimitEcologyDragonEntry = {
+  name: string;
+  changePct: number | null;
+  net: number | null;
+  buy: number | null;
+  sell: number | null;
+  orgNet: number | null;
+  hotMoneyNet: number | null;
+  reason: string;
+  concepts: string[];
+  days: number | null;
+  orgBuyCount?: number | null;
+  orgSellCount?: number | null;
+  netRate?: number | null;
+  desks?: string[];
+  deskDetails?: LimitEcologyDragonDeskDetail[];
+};
+export type LimitEcologyHotPeriod = NonNullable<NonNullable<FuyaoReview["hotLists"]>["day"]>;
+export type LimitEcologyHotRow = NonNullable<LimitEcologyHotPeriod["hot"]>[number];
+export type LimitEcologySnapshot = Omit<FuyaoReview, "dragonTiger" | "hotLists"> & {
+  hotLists?:
+    | FuyaoReview["hotLists"]
+    | Record<string, Record<string, LimitEcologyHotRow[]>>
+    | null;
+  dragonTiger?: (NonNullable<FuyaoReview["dragonTiger"]> & {
+    byCode?: Record<string, LimitEcologyDragonEntry>;
+  }) | null;
+};
+
+export type StockRadarBridge = {
+  market?: {
+    getBatchQuotes?: ((securities: BatchQuoteRequest[]) => Promise<BatchQuoteResult>) | undefined;
+  } | undefined;
+};
+
 export type StockApi = SectorExplorerApi & {
   search(query: string): Promise<Security[]>;
   analyze(security: Security | string, options?: { forceRefresh?: boolean }): Promise<AnalysisPayload>;
+  getQuote?(security: Security | string): Promise<{
+    quote?: QuoteSnapshotPayload["quote"];
+    latest?: number | null;
+    price?: number | null;
+    changePct?: number | null;
+    [key: string]: unknown;
+  }>;
   getQuoteSnapshot(security: Security | string): Promise<QuoteSnapshotPayload>;
   getDataFederation(security: Security | string): Promise<Record<string, unknown>>;
   getMarketSourceHealth?(): Promise<MarketSourceHealth>;
@@ -529,7 +573,7 @@ export type StockApi = SectorExplorerApi & {
   /** 策略实测榜（回测中心）：全市场日线按批回放后的排行榜；statusOnly 只取进度。 */
   getStrategyLeaderboard?(options?: { refresh?: boolean; statusOnly?: boolean; cachedOnly?: boolean }): Promise<StrategyLeaderboardReport>;
   getBatchQuotes?(securities: BatchQuoteRequest[]): Promise<BatchQuoteResult>;
-  getLimitEcology?(options?: { forceRefresh?: boolean }): Promise<Record<string, unknown>>;
+  getLimitEcology?(options?: { forceRefresh?: boolean }): Promise<LimitEcologySnapshot>;
   ai?: {
     status(): Promise<{ configured: boolean; model: string; profile?: string; rankModels?: string[]; framework?: string }>;
     rank(input: AiSelectionInput): Promise<AiRanking>;

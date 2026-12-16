@@ -12,7 +12,7 @@ const { fetchWithPolicy, runWithTransportSlot, fetchJsonWithPolicy } = require("
 const { shutdownNewsService } = require("../news-service.cjs");
 const { shutdownDataFederation } = require("../data-federation.cjs");
 const { execFile } = require("node:child_process");
-const { isBseAshareCode } = require("../price-limit-rules.cjs");
+const _priceLimitRules = require("../price-limit-rules.cjs");
 const { createStockIndustryIndex } = require("../stock-industry-index.cjs");
 
 let fuyaoApiKeyProvider = () => "";
@@ -288,27 +288,11 @@ async function performFetchJson(url, options = {}, timeoutMs = 12000) {
 }
 
 function isConvertibleBondCode(code = "") {
-  return /^(110|111|113|118|123|125|126|127|128)\d{3}$/.test(String(code));
+  return _priceLimitRules.isConvertibleBondCode(String(code));
 }
 
 function securityExchangeFromCode(code = "", assetType = "stock") {
-  const normalizedCode = String(code);
-  if (assetType === "stock") {
-    if (!isAStockCode(normalizedCode)) return "";
-    if (/^(?:60[0135]|68[89])\d{3}$/.test(normalizedCode)) return "SH";
-    if (/^(?:00[0-3]|30[012])\d{3}$/.test(normalizedCode)) return "SZ";
-    if (isBseAshareCode(normalizedCode)) return "BJ";
-    return "";
-  }
-  if (assetType === "etf") {
-    if (/^5\d{5}$/.test(normalizedCode)) return "SH";
-    if (/^(?:159\d{3}|16\d{4}|18[04]\d{3})$/.test(normalizedCode)) return "SZ";
-    return "";
-  }
-  if (assetType === "convertibleBond" && isConvertibleBondCode(normalizedCode)) {
-    return /^(?:110|111|113|118)/.test(normalizedCode) ? "SH" : "SZ";
-  }
-  return "";
+  return _priceLimitRules.securityExchangeFromCode(code, assetType);
 }
 
 function canonicalSecurityIdentifiers(code, assetType = "stock") {
@@ -378,9 +362,7 @@ function toSecurity(input) {
 }
 
 function isAStockCode(code = "") {
-  const value = String(code).trim();
-  return /^(?:00[0-3]|30[012]|60[0135]|68[89])\d{3}$/.test(value) ||
-    isBseAshareCode(value);
+  return _priceLimitRules.isAStockCode(code);
 }
 
 function configureFuyao({ getApiKey } = {}) {

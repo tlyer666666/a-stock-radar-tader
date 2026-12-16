@@ -16,6 +16,7 @@
  */
 
 const { fetchJsonWithPolicy } = require("./http-client.cjs");
+const { beijingDate: shanghaiDate } = require("./market-time-rules.cjs");
 
 const FUYAO_HOST = "https://fuyao.aicubes.cn";
 const POLICY = Object.freeze({ timeoutMs: 8000, retries: 1, minimumGapMs: 120, queueTimeoutMs: 15000, maxResponseBytes: 4 * 1024 * 1024 });
@@ -74,10 +75,6 @@ function plausibleAmount(rawAmount, shares, price, { index = false } = {}) {
   return ratio >= AMOUNT_RATIO_MIN && ratio <= AMOUNT_RATIO_MAX ? amount : null;
 }
 
-/** 毫秒时间戳 → 北京时间 YYYY-MM-DD。 */
-function shanghaiDate(ms) {
-  return new Date(Number(ms) + 8 * 3600 * 1000).toISOString().slice(0, 10);
-}
 
 /** 东方财富式 secid（1.600000 / 0.000001）或代码 → 扶摇 thscode。 */
 function fuyaoThscode(security) {

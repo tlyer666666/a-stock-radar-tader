@@ -8,8 +8,10 @@
  * 任一子接口失败时降级返回 null，不阻塞其余维度；F10 基础数据缓存 4 小时，融资融券缓存 15 分钟。
  */
 
-const { num } = require("./num-utils.cjs");
-const EXCHANGE_FUND_RE = /^(?:5(?:0|1|2|6|8)\d{4}|159\d{3}|16\d{4}|184\d{3})$/;
+const { num, round, yi, wan, clip, take } = require("./num-utils.cjs");
+const { beijingDate } = require("./market-time-rules.cjs");
+const { isExchangeFundCode, securityExchangeFromCode } = require("./price-limit-rules.cjs");
+const { runDeduplicated } = require("./shared-flight.cjs");
 
 const EM_HEADERS = {
   Referer: "https://emweb.securities.eastmoney.com/",
@@ -24,32 +26,17 @@ const F10_CACHE_MS = 4 * 3600_000;
 const MARGIN_CACHE_MS = 15 * 60_000;
 const MAX_CACHE_ENTRIES = 160;
 
-const round = (value, digits = 2) => {
-  const n = num(value);
-  return n === null ? null : Number(n.toFixed(digits));
-};
-const yi = (value, digits = 2) => {
-  const n = num(value);
-  return n === null ? null : Number((n / 1e8).toFixed(digits));
-};
-const wan = (value, digits = 1) => {
-  const n = num(value);
-  return n === null ? null : Number((n / 1e4).toFixed(digits));
-};
 const pct = (value, digits = 1) => {
   const n = num(value);
   return n === null ? null : Number((n * 100).toFixed(digits));
 };
-const clip = (value, max) => {
-  const text = String(value ?? "").replace(/\s+/g, " ").trim();
-  return [...text].length > max ? `${[...text].slice(0, max - 1).join("")}…` : text;
-};
-const take = (value, max) => (Array.isArray(value) ? value : []).slice(0, max);
 
 /** 6 位 A 股代码 → 东财 F10 证券代码（SH/SZ/BJ）；场内 ETF/LOF 基金直接返回空串。 */
 function toEmSecCode(code) {
   const clean = String(code || "").trim();
-  if (!/^\d{6}$/.test(clean) || EXCHANGE_FUND_RE.test(clean)) return "";
+  if (!/^\d{6}$/.test(clean) || isExchangeFundCode(clean)) return "";
+  const ex = securityExchangeFromCode(clean, "stock");
+  if (ex) return `${ex}${clean}`;
   if (clean.startsWith("6")) return `SH${clean}`;
   if (clean.startsWith("92") || clean.startsWith("8") || clean.startsWith("4")) return `BJ${clean}`;
   if (clean.startsWith("0") || clean.startsWith("3")) return `SZ${clean}`;
@@ -268,7 +255,7 @@ function normalizeShareholders(shRaw, nowMs = Date.now()) {
     if (/ETF|基金/.test(h.name) || /基金/.test(h.type)) instTags.add("公募/ETF");
   }
 
-  const todayShanghai = new Date(nowMs + 8 * 3600_000).toISOString().slice(0, 10);
+  const todayShanghai = beijingDate(nowMs);
   const todayUtcMs = Date.parse(`${todayShanghai}T00:00:00Z`);
   const allUnlocks = (Array.isArray(shRaw.xsjj) ? shRaw.xsjj : []).map(item => {
     const date = String(item?.LIFT_DATE || "").slice(0, 10);
@@ -318,29 +305,6 @@ function normalizeMargin(rzrqRaw) {
   };
 }
 
-function abortError(reason) {
-  return reason instanceof Error ? reason : new DOMException("Aborted", "AbortError");
-}
-
-function attachSignal(promise, signal, onCancel) {
-  if (!signal) return promise;
-  if (signal.aborted) {
-    onCancel?.();
-    return Promise.reject(abortError(signal.reason));
-  }
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      onCancel?.();
-      reject(abortError(signal.reason));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
-      error => { signal.removeEventListener("abort", onAbort); reject(error); }
-    );
-  });
-}
-
 function createF10Research({ fetchJson, now = () => Date.now() } = {}) {
   if (typeof fetchJson !== "function") throw new TypeError("fetchJson is required");
   const f10Cache = new Map();
@@ -363,35 +327,6 @@ function createF10Research({ fetchJson, now = () => Date.now() } = {}) {
       if (tracker) tracker.failed += 1;
       return null;
     }
-  }
-
-  function runDeduplicated(inflightMap, key, signal, factory) {
-    if (signal?.aborted) return Promise.reject(abortError(signal.reason));
-    // 最后一位订阅者走掉时这次请求已被中止，但要等网络层回报才会离开表：这段时间里新来的调用方不能搭上它，否则拿到的是别人的「已取消」。
-    let flight = inflightMap.get(key);
-    if (flight?.controller.signal.aborted) flight = null;
-    if (!flight) {
-      const controller = new AbortController();
-      const promise = (async () => factory(controller.signal))().finally(() => {
-        if (inflightMap.get(key) === flight) inflightMap.delete(key);
-      });
-      flight = { promise, controller, waiters: 0 };
-      inflightMap.set(key, flight);
-    }
-    flight.waiters += 1;
-    let released = false;
-    const release = (abortIfEmpty) => {
-      if (released) return;
-      released = true;
-      flight.waiters -= 1;
-      if (abortIfEmpty && flight.waiters <= 0) {
-        flight.controller.abort();
-      }
-    };
-    return attachSignal(flight.promise, signal, () => release(true)).then(
-      value => { release(false); return value; },
-      error => { release(false); throw error; }
-    );
   }
 
   async function loadF10Core(code, { signal, forceRefresh = false } = {}) {

@@ -1,13 +1,11 @@
+import { fmtSignedPercent } from "../../domain/formatters";
+import { nullableNumber } from "../../numericValue";
 import type { StrategyLeaderboardReport, StrategyLeaderboardStrategyRow } from "../../shared/ipc-contract";
 
 export type LeaderboardSortColumn = "rank" | "winRate" | "edge" | "edge10" | "edge20";
 export type LeaderboardSort = { column: LeaderboardSortColumn; direction: "asc" | "desc" };
 
-const num = (value: unknown) => (
-  value !== null && value !== undefined && value !== "" && typeof value !== "boolean" && Number.isFinite(Number(value))
-    ? Number(value)
-    : null
-);
+const num = nullableNumber;
 
 /** 主口径：5 日持有期的按信号日等权优势；取不到则退回胜率，再退回平均收益。 */
 export function rowEdge(row: StrategyLeaderboardStrategyRow, horizon = "5"): number | null {
@@ -58,7 +56,7 @@ export function verdictLabel(level: string): { text: string; tone: "good" | "war
   }
 }
 
-const signedPct = (value: number | null) => value === null ? "--" : `${value > 0 ? "+" : ""}${value.toFixed(1)}%`;
+const signedPct = (value: number | null) => fmtSignedPercent(value, 1);
 
 /** 排行旁的一句话：哪几套在近一年里跑赢同期涨停股基线，哪几套稳定跑输。 */
 export function leaderboardHeadline(report: StrategyLeaderboardReport | null | undefined): string {

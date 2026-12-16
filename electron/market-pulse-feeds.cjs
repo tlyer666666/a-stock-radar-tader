@@ -10,19 +10,14 @@
  */
 
 const { num } = require("./num-utils.cjs");
-const { tradingDateStatus } = require("./market-time-rules.cjs");
+const { tradingDateStatus, beijingParts } = require("./market-time-rules.cjs");
+const { eastSecid, tencentSymbol } = require("./price-limit-rules.cjs");
+const { attachFlightSubscriber } = require("./shared-flight.cjs");
 
 const TAPE_CACHE_MS = 2_000;
 const HOT_CACHE_MS = 60_000;
 const BREADTH_CACHE_MS = 10_000;
 const BIG_ORDER_RMB = 1_000_000;
-
-function tencentSymbol(code) {
-  const c = String(code || "");
-  if (/^(?:4|8)\d{5}$/.test(c) || /^92\d{4}$/.test(c)) return `bj${c}`;
-  if (/^(?:5\d|60|68|11|90)\d{4}$/.test(c)) return `sh${c}`;
-  return `sz${c}`;
-}
 
 /** 腾讯 qt 文本 → 五档与内外盘。量单位：手。 */
 function parseOrderBook(text, code) {
@@ -95,10 +90,6 @@ function parseEastTicks(json, code = "") {
       big: amount !== null && amount >= BIG_ORDER_RMB
     };
   }).filter(Boolean);
-}
-
-function eastSecid(code) {
-  return /^(?:5\d|60|68|11|90)\d{4}$/.test(code) ? `1.${code}` : `0.${code}`;
 }
 
 function summarizeTicks(ticks) {
@@ -201,40 +192,13 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
   if (typeof fetchText !== "function") throw new TypeError("fetchText is required");
   const cache = new Map();
 
-  function attachSignal(flight, callerSignal) {
-    if (!callerSignal) {
-      const token = {};
-      flight.waiters.add(token);
-      return flight.pending.finally(() => flight.waiters.delete(token));
-    }
-    callerSignal.throwIfAborted();
-    return new Promise((resolve, reject) => {
-      const token = {};
-      flight.waiters.add(token);
-      const cleanup = () => {
-        flight.waiters.delete(token);
-        callerSignal.removeEventListener("abort", onAbort);
-      };
-      const onAbort = () => {
-        cleanup();
-        if (flight.waiters.size === 0) flight.controller.abort(callerSignal.reason);
-        reject(callerSignal.reason || new DOMException("Aborted", "AbortError"));
-      };
-      callerSignal.addEventListener("abort", onAbort, { once: true });
-      flight.pending.then(
-        value => { cleanup(); resolve(value); },
-        error => { cleanup(); reject(error); }
-      );
-    });
-  }
-
   function cached(key, ttl, forceRefresh, loader, callerSignal) {
     callerSignal?.throwIfAborted?.();
     const hit = cache.get(key);
     if (!forceRefresh && hit?.value && hit.expiresAt > now()) return Promise.resolve(hit.value);
-    if (hit?.flight && !hit.flight.controller.signal.aborted) return attachSignal(hit.flight, callerSignal);
+    if (hit?.flight && !hit.flight.controller.signal.aborted) return attachFlightSubscriber(hit.flight, callerSignal);
     const controller = new AbortController();
-    const flight = { controller, waiters: new Set(), pending: null };
+    const flight = { controller, subscribers: new Set(), promise: null };
     const pending = Promise.resolve().then(() => loader(controller.signal)).then(value => {
       if (!controller.signal.aborted && cache.get(key)?.flight === flight) {
         cache.set(key, { value, expiresAt: now() + ttl });
@@ -249,9 +213,9 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
       throw error;
     });
     pending.catch(() => {});
-    flight.pending = pending;
+    flight.promise = pending;
     cache.set(key, { ...(hit?.value ? { value: hit.value, expiresAt: hit.expiresAt } : {}), flight });
-    return attachSignal(flight, callerSignal);
+    return attachFlightSubscriber(flight, callerSignal);
   }
 
   async function stockTape({ code, forceRefresh = false, signal } = {}) {
@@ -389,9 +353,7 @@ function createMarketPulseFeeds({ fetchJson, fetchText, now = () => Date.now() }
       if (value) {
         return { ...value, fetchedAt: new Date(currentMs).toISOString(), source: "东方财富涨跌分布" };
       }
-      const cn = new Date(currentMs + 8 * 3600_000);
-      const todayCn = cn.toISOString().slice(0, 10);
-      const minutes = cn.getUTCHours() * 60 + cn.getUTCMinutes();
+      const { date: todayCn, minutes } = beijingParts(currentMs);
       const inPreOpenReset = tradingDateStatus(todayCn) !== false && minutes >= 9 * 60 && minutes < 9 * 60 + 30;
       if (inPreOpenReset && Array.isArray(json?.data?.fenbu)) {
         const qdate = String(json?.data?.qdate || "");

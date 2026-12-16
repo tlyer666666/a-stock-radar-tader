@@ -1,3 +1,6 @@
+import "../../styles/modules/terminal-research.css";
+import "../../styles/modules/research-workspace.css";
+import "../../styles/routes/strategy-selection-theme.css";
 import { useSelectionQuotes } from "./useSelectionQuotes";
 import { SelectionQuotePrice, SelectionQuoteLiquidity, SelectionQuoteControls } from "./SelectionQuoteCells";
 import { SelectionKline } from "./SelectionKline";
@@ -150,7 +153,7 @@ export function StrategySelectionCoverage({ report, previous = false }: { report
     report.failed ? `${report.failed} 只股票日线读取失败` : ""].filter(Boolean);
   const disclosures = [...(report.notes || [])].filter(Boolean);
   const boards = coverage?.boards?.length ? coverage.boards.map(board => `${board.label} ${board.loaded}${board.complete ? "" : "（不完整）"}`).join("、") : "";
-  const updated = report.generatedAt && Number.isFinite(Date.parse(report.generatedAt)) ? new Date(report.generatedAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }) : "未提供";
+  const updated = formatShanghaiDateTime(report.generatedAt, "未提供");
   return <>
     {!!issues.length && <div className="warning-banner" role="status"><CircleAlert size={17} /><span>{issues.join("；")}。异常或陈旧证券不计入本轮新命中。</span></div>}
     <div className="strategy-method-note"><Clock3 size={16} /><span>
@@ -567,7 +570,7 @@ export function CustomStrategyRules({ strategy, group, patterns }: { strategy: C
         {group?.conditions?.length ? <ul>{group.conditions.map((line, index) => <li key={index}>{line}</li>)}</ul>
           : <ul>{summary.required.length > 0 && <li>必要条件：{summary.required.join("、")}</li>}{summary.optional.length > 0 && <li>其他条件：{summary.optional.join("、")}</li>}<li>匹配规则：全部条件（不含门槛）中至少满足 {strategy.minMatchPercent}%</li><li>风险否决：始终启用</li></ul>}</div>
       <div className="strategy-rule-field"><span>选股范围</span><p>{summary.universe}</p></div>
-      <div className="strategy-rule-field"><span>来源</span><p>{strategy.origin === "legacy-settings" ? "由设置页“自主策略组合”迁移或导入；设置中的组合仍用于个股分析与预警" : strategy.origin === "copy" ? "复制自另一套策略" : "用户创建"}{strategy.updatedAt ? ` · 最近保存 ${new Date(strategy.updatedAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}` : ""}</p></div>
+      <div className="strategy-rule-field"><span>来源</span><p>{strategy.origin === "legacy-settings" ? "由设置页“自主策略组合”迁移或导入；设置中的组合仍用于个股分析与预警" : strategy.origin === "copy" ? "复制自另一套策略" : "用户创建"}{strategy.updatedAt ? ` · 最近保存 ${formatShanghaiDateTime(strategy.updatedAt)}` : ""}</p></div>
     </div>
   </details>;
 }

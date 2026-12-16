@@ -1,3 +1,5 @@
+import "./styles/modules/sector-explorer.css";
+import "./styles/routes/sectors-theme.css";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronRight, Layers3, RefreshCw, Search, X } from 'lucide-react';
 import type { SectorExplorerApi, SectorExplorerCatalog, SectorExplorerDetail, SectorExplorerEntry, SectorExplorerMember, SectorExplorerQuote, SectorExplorerQuotes, SectorExplorerTrend } from './sectorExplorerTypes';
@@ -5,6 +7,8 @@ import { eligibleSignalTestStocks } from './signalTestRequest';
 import { whenVisible } from './visiblePolling';
 import { userErrorText } from "./userErrorText";
 import { inferExchange, inferSecurityMeta } from "./domain/securityIdentifiers";
+import { fmtSignedPercent, toneClassOf } from "./domain/formatters";
+import { formatShanghaiDateTime } from "./dateUtils";
 type Filter = 'all' | SectorExplorerEntry['kind'];
 const tabs: {
     id: Filter;
@@ -13,8 +17,8 @@ const tabs: {
 const statusName = { ready: '已获取', partial: '部分资料', unavailable: '来源不可用', stale: '旧资料' };
 const numberText = (value: number | null, suffix = '') => value !== null && Number.isFinite(value) ? `${value.toFixed(2)}${suffix}` : '—';
 const amountText = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) ? '—' : value >= 1e8 ? `${(value / 1e8).toFixed(2)} 亿` : `${(value / 1e4).toFixed(2)} 万`;
-const signedPercent = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
-const toneOf = (value: number | null | undefined) => value === null || value === undefined || !Number.isFinite(value) || value === 0 ? '' : value > 0 ? 'rise' : 'fall';
+const signedPercent = (value: number | null | undefined) => fmtSignedPercent(value, 2, { fallback: '—' });
+const toneOf = (value: number | null | undefined) => toneClassOf(value, 'rise-fall');
 const flowText = (value: number | null | undefined) => {
     if (value === null || value === undefined || !Number.isFinite(value)) return '—';
     const abs = Math.abs(value);
@@ -62,7 +66,7 @@ function TrendSparkline({ trend }: { trend: SectorExplorerTrend }) {
     const tone = toneOf(closes.at(-1)! - closes[0]!);
     return <svg className={`sector-explorer-sparkline ${tone}`} viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label={`近 ${closes.length} 个交易日板块指数走势`}><polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"/></svg>;
 }
-const localTime = (value: string) => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN', { hour12: false, timeZone: "Asia/Shanghai" }) : '未提供';
+const localTime = (value: string) => formatShanghaiDateTime(value, '未提供');
 function openSource(url: string) {
     const target = String(url || "").trim();
     if (!target || typeof window === 'undefined') return;
@@ -159,7 +163,7 @@ export default function SectorExplorerPanel({ onOpenStock, active = true }: {
     const [error, setError] = useState('');
     const [listLimit, setListLimit] = useState(60);
     const stockApi = typeof window === 'undefined' ? null : window.stockApi;
-    const api = stockApi as unknown as SectorExplorerApi | null;
+    const api: SectorExplorerApi | null = stockApi ?? null;
     const current = useRef({ catalog: '', detail: '', classification: '', alive: true });
     const sequence = useRef(0);
     const stockSearchGeneration = useRef(0);

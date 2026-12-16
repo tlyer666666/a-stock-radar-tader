@@ -1,5 +1,7 @@
 "use strict";
 
+const { beijingDate } = require("../market-time-rules.cjs");
+
 function registerAiIpc({
   handleTrustedIpc,
   aiPayload,
@@ -38,7 +40,7 @@ function registerAiIpc({
   serviceRequestRuntime = () => ({}),
   trackAbortableRequest = null
 }) {
-  const shanghaiToday = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  const shanghaiToday = () => beijingDate();
   const withAbortableRuntime = async (event, payload, fn) => {
     const baseRuntime = serviceRequestRuntime(event, payload) || {};
     if (baseRuntime.signal) return fn(baseRuntime);

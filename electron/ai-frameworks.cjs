@@ -11,10 +11,11 @@
  * 命中所选策略的硬规则时最多给“观望”。AI 没有返回时由软件按适配度最高的两套组合。
  */
 
+const { strictFinite: num } = require("./num-utils.cjs");
+
 const MAX_ADJUST = 15;
 const CAP_SCORE = 59;
 const clamp = (value, low = 0, high = 100) => Math.max(low, Math.min(high, value));
-const num = value => typeof value === "number" && Number.isFinite(value) ? value : null;
 const fmt = (value, digits = 1) => num(value) === null ? "--" : value.toFixed(digits);
 
 /** 维度库：每个维度根据体检数据给 0–100 分并附一句依据。 */

@@ -11,19 +11,7 @@
  */
 
 const { skillCatalogText } = require("./review-skills.cjs");
-
-const clip = (value, max) => {
-  const text = String(value ?? "").replace(/\s+/g, " ").trim();
-  if (text.length <= max) return text;
-  const chars = [...text];
-  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : text;
-};
-const clipMultiline = (value, max) => {
-  const text = String(value ?? "").replace(/\r\n?/g, "\n").trim();
-  if (text.length <= max) return text;
-  const chars = [...text];
-  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : text;
-};
+const { strictFinite: finite, roundStrict: round, clip, clipMultiline, take: list } = require("./num-utils.cjs");
 
 function createReviewStreamPump(onProgress, computeText, buildEvent, signal = null) {
   if (typeof onProgress !== "function") return null;
@@ -68,10 +56,7 @@ function createReviewStreamPump(onProgress, computeText, buildEvent, signal = nu
     }
   }, { flush, close, resetRound() { if (timer) { clearTimeout(timer); timer = null; } hasPending = false; pendingFull = ""; pendingMeta = null; } });
 }
-const finite = value => typeof value === "number" && Number.isFinite(value) ? value : null;
-const round = (value, digits = 2) => finite(value) === null ? null : Number(value.toFixed(digits));
 const pct = value => finite(value) === null ? null : round(value * 100, 1);
-const list = (value, max) => (Array.isArray(value) ? value : []).slice(0, max);
 const texts = (value, maxItems, maxLength) => list(value, maxItems * 2).map(item => clip(item, maxLength)).filter(Boolean).slice(0, maxItems);
 const bad = message => Object.assign(new Error(message), { code: "AI_BAD_OUTPUT" });
 

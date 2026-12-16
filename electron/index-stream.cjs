@@ -25,6 +25,7 @@ const FIELDS = "f43,f44,f45,f46,f48,f60,f86,f113,f114,f115,f169,f170";
 const BACKOFF_MS = [1000, 2000, 5000, 10000, 30000];
 
 const { num } = require("./num-utils.cjs");
+const { shanghaiDateTime, beijingDate } = require("./market-time-rules.cjs");
 const count = value => { const n = num(value); return n !== null && n >= 0 ? Math.round(n) : null; };
 
 function streamUrl(secid) {
@@ -36,7 +37,7 @@ function quoteFromFields(fields, meta) {
   const rawLatest = num(fields.f43);
   const latest = rawLatest !== null && rawLatest > 0 ? rawLatest : null;
   const s = num(fields.f86);
-  const stamp = s !== null && s > 0 ? new Date(s * 1000 + 8 * 3600_000).toISOString() : "";
+  const stamp = s !== null && s > 0 ? shanghaiDateTime(s * 1000) : "";
   return {
     code: meta.code, secid: meta.secid, name: meta.name,
     latest, change: num(fields.f169), changePct: num(fields.f170),
@@ -115,7 +116,7 @@ function createIndexStream({
     try { emit({ at: new Date(lastTickAt).toISOString(), atMs: lastTickAt, quotes }); } catch { /* 页面不在不影响推送 */ }
   }
 
-  const cnDayOfSec = sec => (sec !== null && sec > 0 ? new Date(sec * 1000 + 8 * 3600_000).toISOString().slice(0, 10) : "");
+  const cnDayOfSec = sec => (sec !== null && sec > 0 ? beijingDate(sec * 1000) : "");
   const INTRADAY_INDEX_FIELDS = ["f43", "f44", "f45", "f46", "f47", "f48", "f113", "f114", "f115", "f169", "f170"];
 
   function accept(meta, event, { fromStream = true } = {}) {

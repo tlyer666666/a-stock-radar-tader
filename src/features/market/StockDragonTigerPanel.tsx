@@ -1,15 +1,10 @@
 import { useEffect, useState } from "react";
 import { Landmark } from "lucide-react";
 import { shanghaiDateTag } from "../../dateUtils";
+import { toneClassOf } from "../../domain/formatters";
+import type { LimitEcologyDragonEntry } from "../../shared/ipc-contract";
 
-type DeskDetail = { name: string; net: number | null };
-type DragonEntry = {
-  name: string; changePct: number | null; net: number | null; buy: number | null; sell: number | null;
-  orgNet: number | null; hotMoneyNet: number | null; reason: string; concepts: string[]; days: number | null;
-  orgBuyCount?: number | null; orgSellCount?: number | null; netRate?: number | null;
-  desks?: string[]; deskDetails?: DeskDetail[];
-};
-type EcologyLike = { available?: boolean; dragonTiger?: { date: string; byCode?: Record<string, DragonEntry> } | null };
+type DragonEntry = LimitEcologyDragonEntry;
 
 const money = (v: number | null | undefined) => {
   if (v === null || v === undefined || !Number.isFinite(v)) return "--";
@@ -18,7 +13,7 @@ const money = (v: number | null | undefined) => {
   return abs >= 1e8 ? `${sign}${(abs / 1e8).toFixed(2)}亿` : `${sign}${Math.round(abs / 1e4).toLocaleString("zh-CN")}万`;
 };
 const plain = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? "--" : money(v).replace(/^\+/, ""));
-const tone = (v: number | null | undefined) => (v === null || v === undefined || v === 0 ? "" : v > 0 ? "rise" : "fall");
+const tone = (v: number | null | undefined) => toneClassOf(v, "rise-fall");
 const formatDragonDate = (raw: string) => {
   const normalized = String(raw || "").trim().replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
   if (!normalized) return "最近交易日";
@@ -39,9 +34,8 @@ export default function StockDragonTigerPanel({ code }: { code: string }) {
     if (typeof api?.getLimitEcology !== "function" || !/^\d{6}$/.test(code)) return undefined;
     let alive = true;
     void Promise.resolve(api.getLimitEcology({}))
-      .then(raw => {
+      .then(value => {
         if (!alive) return;
-        const value = raw as unknown as EcologyLike;
         const hit = value?.dragonTiger?.byCode?.[code];
         if (hit) { setEntry(hit); setDate(value.dragonTiger?.date || ""); }
       })

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadSafeLocalJson, saveSafeLocalJson } from "../../safeStorage";
+import { isPlainRecord } from "../../numericValue";
 import { startVisibleInterval } from "../../visiblePolling";
 import { buildTimeShare, type TimeShare } from "../market/timeShareModel";
 import { analyzeT, isActionable, normalizeTConfig, settleTrades, type TAnalysis, type TConfig, type TReplay, type TTrade } from "./tEngine";
@@ -24,7 +25,7 @@ export type TRuntime = {
 export type TAssistantApi = ReturnType<typeof useTAssistant>;
 
 const REFRESH_MS = 10_000;
-const isStore = (value: unknown) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const isStore = isPlainRecord;
 
 /**
  * 做T助手的数据层（挂在 App 上，切到别的页面也继续跟踪和提醒）：
@@ -346,17 +347,8 @@ export function useTAssistant({ live, holdings, onAlert, privacyMask = false }: 
       typeof document !== "undefined" &&
       (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus()));
     if (isBackgrounded && typeof window !== "undefined" && typeof window.stockApi?.notify === "function") {
-      type NotifyFn = (message: {
-        title: string;
-        body?: string;
-        code?: string;
-        name?: string;
-        secid?: string;
-        targetView?: string;
-      }) => Promise<{ shown: boolean }>;
-      const notify = window.stockApi.notify as unknown as NotifyFn;
       const target = primaryItem;
-      void notify({
+      void window.stockApi.notify({
         title: "做T助手盘中信号",
         body: alertText,
         ...(target ? { code: target.code, name: target.name, secid: target.secid, targetView: "dashboard" } : {})

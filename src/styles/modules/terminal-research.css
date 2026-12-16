@@ -1,3 +1,5 @@
+@layer mod-base, modules;
+@layer modules {
 /* Presentation-only overrides for the two research workspaces. */
 .strategy-signals-view,
 .professional-review {
@@ -281,4 +283,5 @@
   .professional-review .review-exposure { grid-column: 1 / -1; align-items: flex-start; }
   .professional-review .review-stock-hero { grid-template-columns: minmax(0, 1fr) auto; }
   .professional-review .review-factor-overview-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 }

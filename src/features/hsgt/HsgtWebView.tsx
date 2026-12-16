@@ -1,3 +1,6 @@
+import "../../styles/routes/hsgt-theme.css";
+import "../../styles/routes/sectors-theme.css";
+import "../../styles/routes/ai-review-shared.css";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink, Home, LogIn, LogOut, RefreshCw } from "lucide-react";
 

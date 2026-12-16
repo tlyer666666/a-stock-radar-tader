@@ -23,14 +23,8 @@ const DETAIL_QUOTE_CACHE_MS = 2500;
 const DETAIL_COOLDOWN_MS = 5000;
 
 const { num } = require("./num-utils.cjs");
-
-function shanghaiDate(ms) {
-  return new Date(ms + 8 * 3600_000).toISOString().slice(0, 10);
-}
-
-function shanghaiToday(ms) {
-  return shanghaiDate(ms).replace(/-/g, "");
-}
+const { beijingDate: shanghaiDate, beijingCompactDate: shanghaiToday } = require("./market-time-rules.cjs");
+const { makeAbortError: sharedAbortError, runDeduplicated } = require("./shared-flight.cjs");
 
 /** 同花顺涨停池一行 → 带五档的报价：封单量（股）就是涨停价上的买一量；池里的股票当前处在涨停价。 */
 function quoteFromLimitPoolRow(row, { fetchedAt, date }) {
@@ -93,78 +87,20 @@ function createThsSealSource({ fetchJson, thsQuote, thsFiveRange, tencentBatch =
   }
 
   function makeAbortError(signal) {
-    return signal?.reason ?? Object.assign(new Error("同花顺池请求已取消"), { name: "AbortError" });
-  }
-
-  function attachPoolSubscriber(flight, callerSignal) {
-    if (callerSignal?.aborted) return Promise.reject(makeAbortError(callerSignal));
-    const token = {};
-    flight.subscribers.add(token);
-    if (!callerSignal) {
-      flight.promise.then(
-        () => { flight.subscribers.delete(token); },
-        () => { flight.subscribers.delete(token); }
-      );
-      return flight.promise;
-    }
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const onAbort = () => {
-        if (settled) return;
-        settled = true;
-        flight.subscribers.delete(token);
-        if (flight.subscribers.size === 0) {
-          if (poolPending.get(flight.path) === flight) poolPending.delete(flight.path);
-          if (!flight.controller.signal.aborted) {
-            flight.controller.abort(makeAbortError(callerSignal));
-          }
-        }
-        reject(makeAbortError(callerSignal));
-      };
-      callerSignal.addEventListener("abort", onAbort, { once: true });
-      flight.promise.then(
-        value => {
-          if (settled) return;
-          settled = true;
-          callerSignal.removeEventListener("abort", onAbort);
-          flight.subscribers.delete(token);
-          resolve(value);
-        },
-        error => {
-          if (settled) return;
-          settled = true;
-          callerSignal.removeEventListener("abort", onAbort);
-          flight.subscribers.delete(token);
-          reject(error);
-        }
-      );
-    });
+    return sharedAbortError(signal, "同花顺池请求已取消");
   }
 
   function cachedPool(path, ttl, signal) {
     if (signal?.aborted) return Promise.reject(makeAbortError(signal));
     const hit = poolCaches.get(path);
     if (hit && hit.expiresAt > now()) return Promise.resolve(hit.value);
-    let flight = poolPending.get(path);
-    if (flight && flight.controller.signal.aborted) {
-      poolPending.delete(path);
-      flight = null;
-    }
-    if (!flight) {
-      const controller = new AbortController();
-      const subscribers = new Set();
-      const promise = fetchPool(path, controller.signal).then(value => {
-        if (controller.signal.aborted) throw makeAbortError(controller.signal);
-        const entry = { value: { ...value, fetchedAt: new Date(now()).toISOString() }, expiresAt: now() + ttl };
-        poolCaches.set(path, entry);
-        return entry.value;
-      });
-      flight = { path, promise, controller, subscribers };
-      poolPending.set(path, flight);
-      const cleanup = () => { if (poolPending.get(path) === flight) poolPending.delete(path); };
-      promise.then(cleanup, cleanup);
-    }
-    return attachPoolSubscriber(flight, signal);
+    return runDeduplicated(poolPending, path, signal, async sharedSignal => {
+      const value = await fetchPool(path, sharedSignal);
+      if (sharedSignal.aborted) throw makeAbortError(sharedSignal);
+      const entry = { value: { ...value, fetchedAt: new Date(now()).toISOString() }, expiresAt: now() + ttl };
+      poolCaches.set(path, entry);
+      return entry.value;
+    }, { createError: makeAbortError, now });
   }
 
   /** 两个池合成一张表：代码 → 报价。涨停池失败时整张表视为不可用（交给腾讯兜底），炸板池失败只少一类状态。 */

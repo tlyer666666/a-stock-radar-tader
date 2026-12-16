@@ -1,4 +1,6 @@
 import { inferSecid } from "../../domain/securityIdentifiers";
+import { formatShanghaiHm, shanghaiClockParts, shanghaiDateTag } from "../../dateUtils";
+import { isPlainRecord } from "../../numericValue";
 import { isTradingDay } from "../notes/notesModel";
 import { normalizeTConfig, settleTrades, type TAction, type TAnalysis, type TConfig, type TSide, type TTrade } from "./tEngine";
 
@@ -28,7 +30,7 @@ export const MAX_T_TRADES = 1000;
 export const EMPTY_T_STORE: TStore = { items: [], trades: {}, voice: true, showReplay: true };
 export const secidForCode = inferSecid;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const isRecord = isPlainRecord;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function normalizeTrade(value: unknown): TTrade | null {
@@ -94,19 +96,18 @@ export function withTrades(store: TStore, day: string, code: string, update: (tr
 
 /** 北京时间是否在连续竞价时段（交易日 [09:25, 11:30)、[13:00, 15:00)，跳过法定节假日与周末；11:30 午休与 15:00 收盘整点不再发实时信号）。 */
 export function inTradingSession(now = new Date()): boolean {
-  const cn = new Date(now.getTime() + 8 * 3600_000);
-  const date = cn.toISOString().slice(0, 10);
-  const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
-  return isTradingDay(date) && ((minute >= 9 * 60 + 25 && minute < 11 * 60 + 30) || (minute >= 13 * 60 && minute < 15 * 60));
+  const parts = shanghaiClockParts(now);
+  if (!parts) return false;
+  return isTradingDay(parts.date) && ((parts.minutes >= 9 * 60 + 25 && parts.minutes < 11 * 60 + 30) || (parts.minutes >= 13 * 60 && parts.minutes < 15 * 60));
 }
 
 /** 北京时间 HH:MM。 */
 export function shanghaiClock(now = new Date()): string {
-  return new Date(now.getTime() + 8 * 3600_000).toISOString().slice(11, 16);
+  return formatShanghaiHm(now);
 }
 
 export function shanghaiDay(now = new Date()): string {
-  return new Date(now.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
+  return shanghaiDateTag(now);
 }
 
 function isFreshSessionClock(quoteTime: string | undefined, clockTime: string | undefined): boolean {

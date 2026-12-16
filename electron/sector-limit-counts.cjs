@@ -2,13 +2,7 @@
 const { createServiceRuntime, semanticKey } = require('./service-runtime.cjs');
 const { BoundedCache } = require('./bounded-cache.cjs');
 const { createTradingCalendar, shanghaiClock, validDate } = require('./trend-trading-calendar.cjs');
-const _priceLimitRules = require('./price-limit-rules.cjs');
-const isAStockCode = typeof _priceLimitRules.isAStockCode === 'function'
-  ? _priceLimitRules.isAStockCode
-  : (code = '') => {
-      const value = String(code).trim();
-      return /^(?:00[0-3]|30[012]|60[0135]|68[89])\d{3}$/.test(value) || _priceLimitRules.isBseAshareCode(value);
-    };
+const { isAStockCode } = require('./price-limit-rules.cjs');
 const NON_ASHARE_KNOWN_RE = /^(?:200|900|400|420|820)\d{3}$/;
 
 const MEMBER_TTL = 4 * 60 * 60 * 1000;

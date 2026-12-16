@@ -163,9 +163,9 @@ const NotesView = lazy(() => import("../features/notes/NotesView"));
 const DecisionCenterView = lazy(() => import("../features/decision/DecisionCenterView"));
 const FactorScreenPanel = lazy(() => import("../features/strategy-selection/FactorScreenPanel"));
 const TodayCockpitView = lazy(() => import("../features/cockpit/TodayCockpitView").then(module => ({ default: memo(module.default) })));
-const LazyFavoritesView = lazy(() => import("../features/collections/CollectionViews").then(module => ({ default: memo(module.FavoritesView) })));
+const LazyFavoritesView = lazy(() => import("../features/collections/FavoritesView").then(module => ({ default: memo(module.FavoritesView) })));
 const LazyHoldingsView = lazy(() => import("../features/collections/CollectionViews").then(module => ({ default: memo(module.HoldingsView) })));
-const LazyWatchlistView = lazy(() => import("../features/collections/CollectionViews").then(module => ({ default: memo(module.WatchlistView) })));
+const LazyWatchlistView = lazy(() => import("../features/collections/WatchlistView").then(module => ({ default: memo(module.WatchlistView) })));
 const PreviousLimitUpFailedBoards = lazy(() => import("../features/dashboard/PreviousLimitUpFailedBoards"));
 const AiInterpretPanel = lazy(() => import("../features/ai-review/AiInterpretPanel").then(module => ({ default: module.AiInterpretPanel })));
 

@@ -111,6 +111,27 @@ export const saveSafeLocalJson = (key: string, value: unknown, validate = sameSt
   }
 };
 
+export const loadSafeLocalString = (key: string, fallback = ""): string => {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return fallback;
+    const raw = window.localStorage.getItem(key);
+    return raw !== null ? raw : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+export const saveSafeLocalString = (key: string, value: string): boolean => {
+  if (writesPaused) return false;
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return false;
+    window.localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export function mirrorToNativeKv(key: string, serialized: string): void {
   if (writesPaused) return;
   try {

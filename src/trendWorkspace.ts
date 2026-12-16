@@ -3,6 +3,7 @@ import { validStrategySnapshot, libraryDefinition, strategyName, sameTrendStrate
 import { inferAssetType, inferSecid } from "./domain/securityIdentifiers";
 import { priceDecimalsOf, priceTickOf } from "./domain/etfTradingRule";
 import { isCalendarCovered, isTradingDay } from "./features/notes/notesModel";
+import { isPlainRecord } from "./numericValue";
 import { areSafeLocalWritesPaused } from "./safeStorage";
 
 export const TREND_PLAN_STORAGE_KEY = "a-stock-radar:trend-plans:v1";
@@ -24,8 +25,7 @@ export type SavedTrendPlan = {
 
 type PlanStorage = Pick<Storage, "getItem" | "setItem">;
 type PlanReadResult = { plans: SavedTrendPlan[]; error: string };
-type UnknownRecord = Record<string, unknown>;
-const record = (value: unknown): value is UnknownRecord => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const record = isPlainRecord;
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 

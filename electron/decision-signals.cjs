@@ -15,7 +15,10 @@
  */
 
 const { intervalPriceBasisIssue } = require("./quant-history-safety.cjs");
-const { isOnePriceLimitUpEntry } = require("./price-limit-rules.cjs");
+const { isOnePriceLimitUpEntry, isExchangeFundCode } = require("./price-limit-rules.cjs");
+const { beijingDate, beijingParts } = require("./market-time-rules.cjs");
+const { num: finite, clip, round2 } = require("./num-utils.cjs");
+const { makeAbortError: sharedAbortError, attachFlightSubscriber } = require("./shared-flight.cjs");
 const ACTIONS = Object.freeze(["buy", "add", "hold", "reduce", "sell", "watch", "avoid"]);
 const ACTION_LABEL = Object.freeze({ buy: "买入", add: "加仓", hold: "持有", reduce: "减仓", sell: "卖出", watch: "观望", avoid: "回避" });
 const BULLISH = new Set(["buy", "add", "hold"]);
@@ -29,15 +32,9 @@ const MIN_SAMPLE = 10;
 const MAX_SIGNALS = 600;
 const DAY_MS = 86_400_000;
 
-const finite = value => {
-  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
-  return Number.isFinite(n) ? n : null;
-};
 const price = value => { const n = finite(value); return n !== null && n > 0 && n < 1e6 ? Math.round(n * 1000) / 1000 : null; };
-const clip = (value, max) => { const text = String(value ?? "").replace(/\s+/g, " ").trim(); return [...text].length > max ? `${[...text].slice(0, max - 1).join("")}…` : text; };
-const cnDate = ms => Number.isFinite(ms) ? new Date(ms + 8 * 3600_000).toISOString().slice(0, 10) : "";
-const cnMinutes = ms => { if (!Number.isFinite(ms)) return NaN; const d = new Date(ms + 8 * 3600_000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
-const round2 = value => value === null ? null : Math.round(value * 100) / 100;
+const cnDate = ms => Number.isFinite(ms) ? beijingDate(ms) : "";
+const cnMinutes = ms => Number.isFinite(ms) ? beijingParts(ms).minutes : NaN;
 
 /**
  * 校验 AI 给的计划并套护栏。返回 { plan, guardrail }；没有可用动作返回 null。
@@ -306,7 +303,7 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
         old.status = "invalidated"; old.updatedAt = iso; old.endedReason = `${today} 出了方向相反的新建议：${ACTION_LABEL[plan.action]}`;
       }
     }
-    const signal = { id: id(), code: String(code), name: clip(name || code, 16), assetType: assetType === "etf" || /^(?:5\d{5}|15\d{4}|16\d{4}|184\d{3})$/.test(String(code)) ? "etf" : "stock", status: "active",
+    const signal = { id: id(), code: String(code), name: clip(name || code, 16), assetType: assetType === "etf" || isExchangeFundCode(String(code)) ? "etf" : "stock", status: "active",
       createdAt: iso, updatedAt: iso, expiresAt: new Date(expiryOf(at, plan.horizon)).toISOString(), ...fields, outcomes: {}, feedback: null };
     state.signals.unshift(signal);
     save(state);
@@ -345,50 +342,12 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
     return { removed: before - state.signals.length };
   }
 
-  const makeAbortError = sig => sig?.reason ?? Object.assign(new Error("建议验证已取消"), { name: "AbortError" });
+  const makeAbortError = sig => sharedAbortError(sig, "建议验证已取消");
 
   function attachEvaluateSubscriber(flight, callerSignal) {
-    if (callerSignal?.aborted) return Promise.reject(makeAbortError(callerSignal));
-    const token = {};
-    flight.subscribers.add(token);
-    if (!callerSignal) {
-      flight.promise.then(
-        () => { flight.subscribers.delete(token); },
-        () => { flight.subscribers.delete(token); }
-      );
-      return flight.promise;
-    }
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const onAbort = () => {
-        if (settled) return;
-        settled = true;
-        flight.subscribers.delete(token);
-        if (flight.subscribers.size === 0) {
-          if (evaluating === flight) evaluating = null;
-          if (!flight.controller.signal.aborted) {
-            flight.controller.abort(makeAbortError(callerSignal));
-          }
-        }
-        reject(makeAbortError(callerSignal));
-      };
-      callerSignal.addEventListener("abort", onAbort, { once: true });
-      flight.promise.then(
-        value => {
-          if (settled) return;
-          settled = true;
-          callerSignal.removeEventListener("abort", onAbort);
-          flight.subscribers.delete(token);
-          resolve(value);
-        },
-        error => {
-          if (settled) return;
-          settled = true;
-          callerSignal.removeEventListener("abort", onAbort);
-          flight.subscribers.delete(token);
-          reject(error);
-        }
-      );
+    return attachFlightSubscriber(flight, callerSignal, {
+      onEmpty: current => { if (evaluating === current) evaluating = null; },
+      createError: makeAbortError
     });
   }
 
@@ -476,9 +435,8 @@ function createDecisionSignals({ store, loadBars = null, now = () => Date.now(),
 
   /** 只用已收盘的日线评分：盘中（15:05 前）丢掉当天那根，否则会用没走完的价格下结论，而且结论不会再改。 */
   function closedBars(rows) {
-    const cn = new Date(now() + 8 * 3600_000);
-    const today = cn.toISOString().slice(0, 10);
-    const closed = cn.getUTCHours() * 60 + cn.getUTCMinutes() >= 15 * 60 + 5;
+    const { date: today, minutes } = beijingParts(now());
+    const closed = minutes >= 15 * 60 + 5;
     return (Array.isArray(rows) ? rows : []).filter(row => { const date = String(row?.date || "").slice(0, 10); return date < today || (date === today && closed); });
   }
 

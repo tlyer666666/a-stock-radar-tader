@@ -1,7 +1,8 @@
+import "../../styles/routes/ai-review-shared.css";
 import { useEffect, useRef, useState } from "react";
 import { Bot, LoaderCircle, MessagesSquare, RefreshCw, Sparkles } from "lucide-react";
 import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
-import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
+import { aiErrorMessage, formatAiStamp } from "../strategy-selection/aiSelectionModel";
 
 const INTERPRET_VERDICT_TONE: Record<string, string> = {
   进攻接力: "strong",
@@ -106,7 +107,7 @@ export function AiInterpretPanel({ kind, asOfDate, getData, compact = false, dis
       <h3>
         {value.verdict && <em className={`ai-primary-verdict ${INTERPRET_VERDICT_TONE[value.verdict] || ""}`}>{value.verdict}</em>}
         {value.headline || `${value.title}解读`}
-        {kind !== "sectors" && <small>{value.asOfDate ? `数据日 ${value.asOfDate} · ` : ""}{value.model} · {new Date(value.generatedAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}{value.cached ? " · 本机已保存" : ""}</small>}
+        {kind !== "sectors" && <small>{value.asOfDate ? `数据日 ${value.asOfDate} · ` : ""}{value.model} · {formatAiStamp(value.generatedAt, "--")}{value.cached ? " · 本机已保存" : ""}</small>}
       </h3>
       {(value.soleFocus || value.soleTrap) && (
         <div className="ai-primary-call-grid">

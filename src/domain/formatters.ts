@@ -63,6 +63,62 @@ export const fmtPercent = (value: unknown, digits = 2): string => {
   return parsed === null ? "--" : percentText(parsed, digits);
 };
 
+export function fmtSignedNumber(
+  value: unknown,
+  digits = 2,
+  options: { plusOnZero?: boolean; fallback?: string; suffix?: string } = {}
+): string {
+  const parsed = nullableNumber(value);
+  const fallback = options.fallback ?? "--";
+  if (parsed === null) return fallback;
+  const sign = parsed > 0 || (options.plusOnZero === true && parsed >= 0) ? "+" : "";
+  return `${sign}${parsed.toFixed(digits)}${options.suffix ?? ""}`;
+}
+
+export function fmtSignedPercent(
+  value: unknown,
+  digits = 2,
+  options: { plusOnZero?: boolean; fallback?: string } = {}
+): string {
+  return fmtSignedNumber(value, digits, { ...options, suffix: "%" });
+}
+
+export function formatLocaleCompactMoney(
+  value: unknown,
+  options: { signed?: boolean; fallback?: string; smallSuffix?: string } = {}
+): string {
+  const parsed = nullableNumber(value);
+  const fallback = options.fallback ?? "--";
+  if (parsed === null) return fallback;
+  const sign = parsed < 0 ? "-" : options.signed && parsed > 0 ? "+" : "";
+  const abs = Math.abs(parsed);
+  if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)}亿`;
+  if (abs >= 1e4) return `${sign}${Math.round(abs / 1e4).toLocaleString("zh-CN")}万`;
+  return `${sign}${Math.round(abs).toLocaleString("zh-CN")}${options.smallSuffix ?? ""}`;
+}
+
+export type TonePalette = "up-down" | "up-down-flat" | "rise-fall" | "tone-up-down";
+
+export function toneClassOf(
+  value: unknown,
+  palette: TonePalette = "up-down",
+  epsilon = 0
+): string {
+  const parsed = nullableNumber(value);
+  if (parsed === null) return palette === "up-down-flat" ? "flat" : "";
+  if (parsed > epsilon) {
+    if (palette === "rise-fall") return "rise";
+    if (palette === "tone-up-down") return "tone-up";
+    return "up";
+  }
+  if (parsed < -epsilon) {
+    if (palette === "rise-fall") return "fall";
+    if (palette === "tone-up-down") return "tone-down";
+    return "down";
+  }
+  return palette === "up-down-flat" ? "flat" : "";
+}
+
 export const subtractNullable = (left: unknown, right: unknown): number | null => {
   const leftNumber = nullableNumber(left);
   const rightNumber = nullableNumber(right);

@@ -1,3 +1,4 @@
+import "../../styles/routes/etf-theme.css";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, ChevronRight, CircleAlert, Layers, MessagesSquare, RefreshCw, Repeat, Search, X } from "lucide-react";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
@@ -8,6 +9,8 @@ import { LoadingState, PageHeading, PanelTitle } from "../../components/terminal
 import { createRefreshGate } from "../../refreshGate";
 import { startVisibleInterval } from "../../visiblePolling";
 import { userErrorText } from "../../userErrorText";
+import { fmtSignedPercent, toneClassOf } from "../../domain/formatters";
+import { formatShanghaiTime } from "../../dateUtils";
 import { ETF_CATEGORY_FILTERS, countByFilter, etfSecurity, isT0Etf, premiumWarning, selectEtfs, t0ActiveEtfs, toggleEtfSort, type EtfCategoryFilter, type EtfSort, type EtfSortColumn } from "./etfModel";
 import type { EtfItem, EtfMarketSnapshot } from "./etfTypes";
 
@@ -16,13 +19,10 @@ const LazyEtfRotationPanel = lazy(() => import("./EtfRotationPanel"));
 const PAGE = 60;
 const isFiniteNum = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const price = (value: number | null | undefined) => !isFiniteNum(value) ? "--" : value.toFixed(3);
-const signed = (value: number | null | undefined, digits = 2) => !isFiniteNum(value) ? "--" : `${value > 0 ? "+" : ""}${value.toFixed(digits)}%`;
-const tone = (value: number | null | undefined) => !isFiniteNum(value) || value === 0 ? "" : value > 0 ? "rise" : "fall";
+const signed = (value: number | null | undefined, digits = 2) => !isFiniteNum(value) ? "--" : fmtSignedPercent(value, digits);
+const tone = (value: number | null | undefined) => !isFiniteNum(value) ? "" : toneClassOf(value, "rise-fall");
 const money = (value: number | null | undefined) => !isFiniteNum(value) ? "--" : value >= 1e8 ? `${(value / 1e8).toFixed(2)} 亿` : `${(value / 1e4).toFixed(0)} 万`;
-const timeText = (value: string | undefined) => {
-  const parsed = Date.parse(String(value || ""));
-  return Number.isFinite(parsed) ? new Date(parsed).toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }) : "--";
-};
+const timeText = (value: string | undefined) => formatShanghaiTime(value);
 const percent = (value: number | null | undefined) => !isFiniteNum(value) ? "--" : `${value.toFixed(2)}%`;
 const signature = (snapshot: EtfMarketSnapshot | null) => snapshot ? snapshot.items.map(item => `${item.code}:${item.latest}:${item.amount}:${item.premiumPct ?? ""}`).join("|") : "";
 

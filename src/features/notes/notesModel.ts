@@ -1,5 +1,6 @@
 import marketCalendar from "../../../config/a-share-market-calendar.json";
 import { inferSecid } from "../../domain/securityIdentifiers";
+import { isPlainRecord } from "../../numericValue";
 
 /**
  * 随心记：随手记下的想法，可选一个提醒时间（和重复规则）、可关联一只股票。
@@ -69,7 +70,7 @@ export function isIntradayText(text: string): boolean {
   return INTRADAY_RE.test(value) && !OFF_SESSION_RE.test(value);
 }
 const DAY = 86400_000;
-const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const isRecord = isPlainRecord;
 
 /** 北京时间的「日期 + 分钟」拆分与拼回。 */
 export function cnParts(ms: number) {

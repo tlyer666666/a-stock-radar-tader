@@ -23,9 +23,8 @@ const DEFAULTS = Object.freeze({
 const POOL_NAMES = Object.freeze({ "510300": "沪深300ETF", "510500": "中证500ETF", "159915": "创业板ETF", "512890": "红利低波ETF", "513100": "纳指ETF", "518880": "黄金ETF", "511880": "银华日利（货币）" });
 const SWEEP = Object.freeze([20, 40, 60, 90, 120, 160, 200]);
 
-const finite = value => { const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN; return Number.isFinite(n) ? n : null; };
+const { num: finite, round } = require("./num-utils.cjs");
 const intIn = (value, low, high, fallback) => { const n = finite(value); return n !== null && Number.isInteger(n) && n >= low && n <= high ? n : fallback; };
-const round = (value, digits = 2) => value === null || !Number.isFinite(value) ? null : Number(value.toFixed(digits));
 
 function normalizeConfig(raw = {}) {
   const codes = value => [...new Set((Array.isArray(value) ? value : String(value || "").split(/[,，\s]+/)).map(item => String(item).trim()).filter(code => /^\d{6}$/.test(code)))];

@@ -8,13 +8,8 @@
  *  Stage 4：4 席专家原始分析作为独立可折叠档案返回，并抽取结构化交易计划供决策中心与独立风控终审。
  */
 
+const { clip: oneLine, clipMultiline: clip } = require("./num-utils.cjs");
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
-
-const clip = (value, max) => {
-  const text = String(value ?? "").replace(/\r\n?/g, "\n").trim();
-  return [...text].length > max ? `${[...text].slice(0, max - 1).join("")}…` : text;
-};
-const oneLine = (value, max) => clip(String(value ?? "").replace(/\s+/g, " "), max);
 
 function isRetryableTransportError(error) {
   const msg = String(error?.message || error || "");

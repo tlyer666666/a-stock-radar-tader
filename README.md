@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/a-stock-radar-bull-v1.png" alt="A-Share Quant Radar Logo" width="128" />
 
-  <h1>A-Share Quant Radar · A股雷达 v1.8.5</h1>
+  <h1>A-Share Quant Radar · A股雷达 v1.9.0</h1>
 
   <p><strong>面向 A 股实盘研究的全景驾驶舱、全市场策略选股、AI 选股/问股/复盘、盘中做T与可审计回测桌面工作台</strong></p>
   <p>从盘前计划、竞价核对、盘中哨兵与做T，到盘后全市场选股、五步专业复盘与网盘加密备份，把分散的研究闭环收进一个安全纯粹的跨平台桌面应用。</p>
@@ -17,7 +17,7 @@
 
   <p>
     <a href="https://github.com/tlyer666666/a-stock-radar-tader/releases/latest">下载最新版</a> ·
-    <a href="#-核心能力185">核心能力</a> ·
+    <a href="#-核心能力190">核心能力</a> ·
     <a href="#-界面导览">界面导览</a> ·
     <a href="#-策略选股与回测">策略与回测</a> ·
     <a href="#-技术架构与安全基座">技术架构</a> ·
@@ -33,8 +33,13 @@
 > [!IMPORTANT]
 > 本项目用于行情研究、规则验证、AI 辅助分析与模拟记录，不构成投资建议，不提供收益保证，也不执行真实券商交易。
 
-## 🚀 1.8.5 近期重点演进摘要
+## 🚀 1.9.0 近期重点演进摘要
 
+- **1.9.0 全仓模块化架构重构、首屏 CSS 瘦身 63.4%、路由独立分包与按需冷启动优化**：
+  - **前后端公共基础库提炼与跨模块去重**：后端统一收口 `electron/market-time-rules.cjs`（北京时间日期/时刻与半开交易时段判定）、`electron/num-utils.cjs`（严格有限数值、亿/万单位换算与文本裁剪）、`electron/price-limit-rules.cjs`（证券市场识别与东财/腾讯代码映射）并新建 `electron/shared-flight.cjs`（引用计数 `AbortSignal` 单飞请求合并），消除 37 个后端服务中的内联重复实现；前端扩充 `src/domain/formatters.ts`、`src/dateUtils.ts`、`src/safeStorage.ts`、`src/numericValue.ts` 并新增 `src/domain/quoteMerge.ts` 与强类型 `ipc-contract.ts` 桥接签名，清零工作台 `as unknown as` 弱类型断言。
+  - **后端巨型核心模块解耦与主进程按需冷启动**：将 `electron/strategy-signal-engine.cjs`（`4,685` 行 → `97` 行门面）拆分为 `electron/strategy-engine/` 下五大职责子模块（序列数学、特征计算、策略定义、样本验证与组合回放、报告装配）；从 `services/backtest.cjs` 与 `services/sectors.cjs` 独立抽离 `market-providers.cjs` 与 `sector-providers.cjs` 数据源适配层；将 `electron/main.cjs` 20 余项重型特性模块改为惰性按需加载，并抽离 `electron/main/streams-and-watchers.cjs` 统一托管实时流与后台巡检器。
+  - **前端巨型工作台模块化拆分与独立路由懒加载分包**：深度解耦 `ProfessionalReview.tsx`（`-70.9%`，拆出 `src/features/review/*` 八大复盘模块）、`PortfolioBacktestView.tsx`（`-58.8%`）、`TodayCockpitView.tsx`（`-57.7%`）、`MarketWorkspace.tsx`（`-53.8%`）、`CollectionViews.tsx`（`-52.9%`，将自选监控、十日观察池与实盘持仓拆分为 3 个独立路由按需分包）、`BacktestView.tsx`（`-36.8%`）与 `App.tsx`（抽离 `src/hooks/*` 四大全局状态与快捷键 Hook）。
+  - **全局 CSS `@layer` 架构治理、按路由拆包瘦身 63.4% 与构建管线升级**：引入 `@layer mod-base, modules` 确定性层叠隔离与 `src/styles/routes/*` 路由专属样式表，清理全仓失效死规则与被 100% 覆盖的重复样式块（`components.css` 缩减 `73.5%`、`audit-remediation.css` 缩减 `75.0%`、`app-base.css` 缩减 `50.4%`），首屏同步样式 `index-*.css` 从 `693.26 kB` 降至 **`253.87 kB`（-63.38%）**、独立复盘样式降至 `232.85 kB`（`-29.62%`）并按需产出 30 个异步路由 CSS 分包；构建管线升级原生 Rust `lightningcss`、增量 `tsc` 缓存与图标共享分包（`vendor-icons` 缩减 `58.8%`），全量 **269 套单测（2,797 项，正常与 +75 天时钟偏移双跑全绿，行覆盖率 `84.66%`）** 与 **23 套 Playwright UI 回归** 零失败通过。
 - **1.8.5 实盘时段边界校准、全市场多核热池提速、AI/存储减负与分包重渲染治理**：
   - **实盘交互修复与高频后台报错清零**：修复个股页行内「快捷加减仓记账」HTML5 `stepMismatch` 拦截整百股提交问题，补齐 `T+1` 可卖提示、仓位快捷胶囊与 ETF/可转债 3 位小数步进；解锁 ETF 与可转债详情页完整交易联动工具栏与随心记，并将专业复盘 `+驾驶舱` 统一升级至新版 `<QuickPlanModal />`；驾驶舱展开全部哨兵后批量行情上限提升至 160 只并全面对齐 ETF 3 位小数定价；消除早盘 `09:15–09:25` 竞价涨跌分布归零报错刷屏、`forceRefresh` 并发击穿单飞锁以及自动备份毫秒级撞车 `BACKUP_BUSY`。
   - **A 股交易时段、预警、做T与模拟盘规则精修**：将做T间隔提醒、行情新鲜度与盯盘轮询统一收口至半开区间 `[09:30, 11:30)` / `[13:00, 15:00)`（消除 `11:30` / `15:00` 收盘点无意义提醒与熔断误判），并在尾盘 `14:57–15:00` 收盘集合竞价与午休时段准确扣除行情延迟；修复 `09:25–09:27` 开盘竞价分时误回退昨日日期与昨收价问题；补齐单股报价跨日保护、停牌股盯盘免打扰、T 工具箱收盘 K 线补拉、早盘补跑 `alert-rules` 盘前跳过大盘灯与 `15:10` 日线未落库自动重试、模拟盘休市/T+1 静默巡检与收盘后 90 秒后视镜成交封堵、盘中量比实时成交同步及随心记贪睡 `sessionOnly` 保持与 Copilot 实时预警保底槽位。
@@ -108,7 +113,7 @@
 
 ---
 
-## ✨ 核心能力（1.8.5）
+## ✨ 核心能力（1.9.0）
 
 | 功能域（侧栏三分区） | 模块 | 核心能力说明 |
 | --- | --- | --- |
@@ -178,7 +183,7 @@ flowchart LR
 | **Services** | Node.js 零第三方运行时依赖服务层（`electron/services/*`）；多源行情编排、共享熔断器、有界内存缓存、公告与短线生态聚合 |
 | **Compute** | 独立 `worker_threads` 工作线程池；全市场 400 只分批特征计算、单股/组合历史回放与趋势研究 |
 | **Security & Storage** | `0700` 数据目录与 `0600` 原子 JSON 双写（`.last-good` 自动恢复 + 异步写队列）、内置 `node:sqlite` 大容量本地存储、本机 `AES-256-GCM`（`local-secret.key` + 可选主密码锁 `AS2`）凭据加密、网盘加密备份（`>= 8` 位异步 `scrypt`）与恢复前跨窗安全关闭 |
-| **Quality** | 双入口 TypeScript 严格检查、ESLint 10、2,440+ 项单元与契约测试、23 套 Playwright UI 回归、Electron Fuses 与 SHA-256 构建回执核验 |
+| **Quality** | 双入口 TypeScript 严格检查、ESLint 10、2,790+ 项钉时钟单元与契约测试、23 套 Playwright UI 回归、Electron Fuses 与 SHA-256 构建回执核验 |
 
 完整目录职责与维护规范请参阅 [项目架构与维护边界](docs/ARCHITECTURE.md)。
 
@@ -223,5 +228,5 @@ corepack pnpm run deploy
 ---
 
 <div align="center">
-  <sub>Built for auditable A-share research · A-Share Quant Radar v1.8.5</sub>
+  <sub>Built for auditable A-share research · A-Share Quant Radar v1.9.0</sub>
 </div>

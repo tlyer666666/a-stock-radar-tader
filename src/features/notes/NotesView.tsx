@@ -1,3 +1,4 @@
+import "../../styles/theme/notes.css";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { AlarmClock, ArrowDownUp, BellRing, Bot, CandlestickChart, Check, CircleAlert, Clock3, Crosshair, Loader2, NotebookPen, Pencil, Repeat2, RotateCcw, Search, Sparkles, Star, Trash2, Volume2, VolumeX, X } from "lucide-react";
 import {

@@ -2,165 +2,299 @@
  * 做T助手（1.6.57）：顶部操作条 + 左侧跟踪列表 + 右侧个股（信号、关键价位、分时、成交登记、参数）。
  * 卖出用跌色（绿）、买入用涨色（红），与券商软件一致。
  * ============================================================ */
+
 .t-assistant-view { display: flex; flex-direction: column; gap: var(--space-md); min-width: 0; }
+
 .t-assistant-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-sm) var(--space-lg); align-items: center; padding: var(--space-md) var(--space-lg); }
+
 .t-assistant-title h2 { display: flex; align-items: center; gap: var(--space-xs); margin: 0; font-size: var(--fs-lg); color: var(--ink-1); }
+
 .t-assistant-title h2 > svg { color: var(--accent); }
+
 .t-assistant-title p { margin: 4px 0 0; color: var(--ink-3); font-size: var(--fs-xs); line-height: 1.6; }
+
 .t-assistant-actions { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; justify-content: flex-end; }
+
 .t-assistant-status { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--space-md); flex-wrap: wrap; color: var(--ink-3); font-size: var(--fs-2xs); }
+
 .t-assistant-warn { display: inline-flex; align-items: center; gap: 4px; color: var(--danger); }
 
 .t-assistant-search { position: relative; display: flex; align-items: center; gap: 6px; width: 250px; height: var(--control-h-sm); padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-3); }
+
 .t-assistant-search:focus-within { border-color: var(--accent); }
+
 .t-assistant-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--ink-1); font: inherit; font-size: var(--fs-xs); }
+
 .t-assistant-options { position: absolute; z-index: var(--z-pop); top: calc(100% + 4px); left: 0; right: 0; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line-2); border-radius: var(--radius-md); background: var(--surface-1); box-shadow: var(--shadow-3); }
+
 .t-assistant-options button { width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-sm); padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-1); cursor: pointer; font-size: var(--fs-sm); }
+
 .t-assistant-options li[aria-selected="true"] button, .t-assistant-options button:hover { background: var(--selected-bg); }
+
 .t-assistant-options small { color: var(--ink-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
 
 .t-assistant-empty { display: flex; flex-direction: column; align-items: center; gap: var(--space-xs); padding: var(--space-3xl) var(--space-lg); color: var(--ink-3); text-align: center; }
+
 .t-assistant-empty > svg { color: var(--accent); }
+
 .t-assistant-empty b { color: var(--ink-1); font-size: var(--fs-md); }
+
 .t-assistant-empty p { margin: 0; max-width: 520px; font-size: var(--fs-xs); line-height: 1.7; }
 
 .t-assistant-layout { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: var(--space-md); align-items: start; }
+
 .t-assistant-list { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; padding: var(--space-xs); max-height: calc(100vh - 220px); overflow: auto; }
+
 .t-assistant-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--space-sm); padding: var(--space-xs) var(--space-sm); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-1); text-align: left; cursor: pointer; }
+
 .t-assistant-row:hover { background: var(--hover-bg); }
+
 .t-assistant-row.active { background: var(--selected-bg); box-shadow: inset 2px 0 var(--accent); }
+
 .t-assistant-row-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+
 .t-assistant-row-name b { font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; }
+
 .t-assistant-row-name small, .t-assistant-row-state small { color: var(--ink-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+
 .t-assistant-row-price { display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; }
+
 .t-assistant-row-price em { font-style: normal; font-size: var(--fs-sm); font-weight: 600; }
+
 .t-assistant-row-price small { font-size: var(--fs-2xs); color: var(--ink-3); }
+
 .t-assistant-row-state { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
 .t-assistant-view .up { color: var(--up); }
+
 .t-assistant-view .down { color: var(--down); }
 
 .t-assistant-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--radius-full); font-size: var(--fs-2xs); font-weight: 600; background: var(--flat-soft); color: var(--ink-3); }
+
 .t-assistant-badge.sell { background: var(--down-soft); color: var(--down); }
+
 .t-assistant-badge.buy { background: var(--up-soft); color: var(--up); }
+
 .t-assistant-badge.watch { background: var(--warn-soft); color: var(--warn); }
 
 .t-assistant-main { display: flex; flex-direction: column; gap: var(--space-md); min-width: 0; }
+
 .t-assistant-stock-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); flex-wrap: wrap; padding: var(--space-sm) var(--space-lg); }
+
 .t-assistant-stock-head h3 { margin: 0; font-size: var(--fs-md); color: var(--ink-1); }
+
 .t-assistant-stock-head h3 small { color: var(--ink-3); font-size: var(--fs-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
+
 .t-assistant-stock-head p { display: flex; align-items: baseline; gap: var(--space-md); flex-wrap: wrap; margin: 2px 0 0; color: var(--ink-2); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+
 .t-assistant-stock-head p b { font-size: var(--fs-xl); }
+
 .t-assistant-regime { padding: 1px 8px; border-radius: var(--radius-full); background: var(--flat-soft); color: var(--ink-2); }
+
 .t-assistant-regime.up { background: var(--up-soft); color: var(--up); }
+
 .t-assistant-regime.down { background: var(--down-soft); color: var(--down); }
+
 .t-assistant-stock-actions { display: flex; align-items: center; gap: var(--space-md); flex-wrap: wrap; }
+
 .t-assistant-stock-actions small { color: var(--ink-3); font-size: var(--fs-2xs); }
+
 .t-assistant-stock-actions .link-btn { display: inline-flex; align-items: center; gap: 4px; margin-left: 0; font-size: var(--fs-xs); }
+
 .t-assistant-stock-actions .link-btn.danger { color: var(--ink-3); }
+
 .t-assistant-stock-actions .link-btn.danger:hover { color: var(--danger); }
+
 .t-assistant-loading { padding: var(--space-2xl); color: var(--ink-3); text-align: center; }
 
 .t-assistant-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(280px, 1fr); gap: var(--space-md); align-items: start; }
 
 .t-assistant-signal { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-md) var(--space-lg); border-left: 4px solid var(--line-2); }
+
 .t-assistant-signal.sell { border-left-color: var(--down); }
+
 .t-assistant-signal.buy { border-left-color: var(--up); }
+
 .t-assistant-signal.normal:not(.sell):not(.buy) { border-left-color: var(--warn); }
+
 .t-assistant-signal-kicker { color: var(--ink-3); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: .04em; }
+
 .t-assistant-signal.strong .t-assistant-signal-kicker { color: var(--accent); }
+
 .t-assistant-signal h3 { margin: 2px 0 0; font-size: var(--fs-2xl); color: var(--ink-1); }
+
 .t-assistant-signal.sell h3 { color: var(--down); }
+
 .t-assistant-signal.buy h3 { color: var(--up); }
+
 .t-assistant-signal-order { margin: 4px 0 0; color: var(--ink-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+
 .t-assistant-signal-order b { color: var(--ink-1); font-size: var(--fs-md); }
+
 .t-assistant-signal ul { margin: 0; padding-left: 1.1em; color: var(--ink-2); font-size: var(--fs-xs); line-height: 1.75; }
+
 .t-assistant-signal .primary-btn { align-self: flex-start; }
 
 .t-assistant-levels, .t-assistant-trades, .t-assistant-config { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-md) var(--space-lg); }
+
 .t-assistant-view h4 { margin: 0; color: var(--ink-1); font-size: var(--fs-sm); }
+
 .t-assistant-levels dl { display: grid; grid-template-columns: 1fr 1fr; gap: 4px var(--space-lg); margin: 0 0 var(--space-xs); }
+
 .t-assistant-levels dl > div { display: flex; justify-content: space-between; gap: var(--space-sm); padding: 3px 0; border-bottom: 1px dashed var(--line-1); font-size: var(--fs-xs); }
+
 .t-assistant-levels dt { color: var(--ink-3); }
+
 .t-assistant-levels dd { margin: 0; color: var(--ink-1); font-weight: 600; font-variant-numeric: tabular-nums; }
+
 .t-assistant-levels dd.sell { color: var(--down); }
+
 .t-assistant-levels dd.buy { color: var(--up); }
 
 .t-assistant-chart-panel { display: flex; flex-direction: column; gap: var(--space-xs); padding: var(--space-md) var(--space-lg); }
+
 .t-assistant-chart-head { display: flex; align-items: center; gap: var(--space-md); flex-wrap: wrap; font-size: var(--fs-sm); }
+
 .t-assistant-chart-head .link-btn { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: var(--fs-xs); }
+
 .t-assistant-legend { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: var(--fs-2xs); }
+
 .t-assistant-legend i { display: inline-block; width: 14px; height: 2px; margin-left: 6px; background: var(--chart-4); }
+
 .t-assistant-legend i.vwap { background: var(--chart-3); }
+
 .t-assistant-legend i.band { height: 8px; background: var(--accent-soft); }
+
 .t-assistant-legend i.trade { width: 0; height: 0; background: transparent; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 8px solid var(--up); }
+
 .t-assistant-legend i.virtual { width: 8px; height: 8px; border: 1.5px solid var(--ink-3); border-radius: 50%; background: transparent; }
+
 .t-assistant-note, .t-assistant-muted { margin: 0; color: var(--ink-3); font-size: var(--fs-2xs); line-height: 1.7; }
+
 .t-assistant-note b { font-variant-numeric: tabular-nums; }
 
 .t-chart { min-width: 0; }
+
 .t-chart-strip { display: flex; align-items: baseline; gap: var(--space-md); flex-wrap: wrap; min-height: 20px; color: var(--ink-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+
 .t-chart-strip b { color: var(--ink-1); }
+
 .t-chart-strip em { font-style: normal; color: var(--ink-1); }
+
 .t-chart > svg { display: block; width: 100%; height: 300px; }
+
 .t-chart-band { fill: var(--accent-soft); opacity: .5; }
+
 .t-chart-grid { stroke: var(--line-1); stroke-width: 1; vector-effect: non-scaling-stroke; }
+
 .t-chart-preclose { stroke: var(--ink-4); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+
 .t-chart .chart-axis-text.up { fill: var(--up); }
+
 .t-chart .chart-axis-text.down { fill: var(--down); }
+
 .t-chart-price { fill: none; stroke: var(--chart-4); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+
 .t-chart-vwap { fill: none; stroke: var(--chart-3); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+
 .t-chart-level line { stroke-width: 1; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+
 .t-chart-level text { font-size: var(--fs-2xs); }
+
 .t-chart-level.upper line, .t-chart-level.target-sell line { stroke: var(--down); }
+
 .t-chart-level.upper text, .t-chart-level.target-sell text { fill: var(--down); }
+
 .t-chart-level.lower line, .t-chart-level.target-buy line { stroke: var(--up); }
+
 .t-chart-level.lower text, .t-chart-level.target-buy text { fill: var(--up); }
+
 .t-chart-level.stop line { stroke: var(--warn); }
+
 .t-chart-level.stop text { fill: var(--warn); }
+
 .t-chart-virtual { fill: var(--surface-1); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+
 .t-chart-virtual.sell { stroke: var(--down); }
+
 .t-chart-virtual.buy { stroke: var(--up); }
+
 .t-chart-trade.sell path, .t-chart-trade.sell text { fill: var(--down); }
+
 .t-chart-trade.buy path, .t-chart-trade.buy text { fill: var(--up); }
+
 .t-chart-trade text { font-size: var(--fs-2xs); font-weight: 700; }
+
 .t-chart-now { fill: var(--accent); stroke: var(--surface-1); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+
 .t-chart-labels { position: relative; height: 18px; margin-top: 4px; color: var(--ink-3); font-size: var(--fs-2xs); }
+
 .t-chart-labels > span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
 
 .t-assistant-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
+
 .t-assistant-open { margin: 0; padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-sm); background: var(--warn-soft); color: var(--ink-1); font-size: var(--fs-xs); }
+
 .t-assistant-form { display: flex; align-items: flex-end; gap: var(--space-sm); flex-wrap: wrap; }
+
 .t-assistant-form label { display: flex; flex-direction: column; gap: 2px; color: var(--ink-3); font-size: var(--fs-2xs); }
+
 .t-assistant-form input { width: 92px; height: var(--control-h-sm); padding: 0 8px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-1); font: inherit; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+
 .t-assistant-form input:focus { outline: none; border-color: var(--accent); }
+
 .t-assistant-side { display: inline-flex; border: 1px solid var(--line-2); border-radius: var(--radius-sm); overflow: hidden; }
+
 .t-assistant-side button { height: var(--control-h-sm); padding: 0 14px; border: 0; background: var(--surface-2); color: var(--ink-2); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+
 .t-assistant-side button.active.sell { background: var(--down); color: var(--ink-on-accent); }
+
 .t-assistant-side button.active.buy { background: var(--up); color: var(--ink-on-accent); }
+
 .t-assistant-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+
 .t-assistant-table th { padding: 4px 6px; border-bottom: 1px solid var(--line-1); color: var(--ink-3); font-weight: 500; text-align: right; }
+
 .t-assistant-table td { padding: 4px 6px; border-bottom: 1px solid var(--line-1); color: var(--ink-1); text-align: right; }
+
 .t-assistant-table :is(th, td):first-child { text-align: left; }
+
 .t-assistant-table td.sell { color: var(--down); }
+
 .t-assistant-table td.buy { color: var(--up); }
+
 .t-assistant-table .icon-btn { display: inline-grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-4); cursor: pointer; }
+
 .t-assistant-table .icon-btn:hover { background: var(--danger-soft); color: var(--danger); }
 
 .t-assistant-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-sm) var(--space-md); }
+
 .t-assistant-fields label { display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-xs); color: var(--ink-2); }
+
 .t-assistant-fields :is(input, select) { height: var(--control-h-sm); padding: 0 8px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-1); font: inherit; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+
 .t-assistant-fields :is(input, select):focus { outline: none; border-color: var(--accent); }
+
 .t-assistant-fields small { color: var(--ink-4); font-size: var(--fs-2xs); line-height: 1.5; }
 
 .t-assistant-disclaimer { margin: 0; color: var(--ink-4); font-size: var(--fs-2xs); line-height: 1.7; }
+
 .t-assistant-diagnosis { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); flex-wrap: wrap; padding: var(--space-sm) var(--space-md); }
+
 .t-assistant-diagnosis-info { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; min-width: 0; flex: 1; }
+
 .t-assistant-diagnosis-info p { margin: 0; font-size: var(--fs-xs); color: var(--ink-2); line-height: 1.5; }
+
 .t-assistant-diagnosis-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--radius-full); font-size: var(--fs-xs); font-weight: 700; color: var(--ink-1); background: var(--surface-3); }
+
 .t-assistant-diagnosis-badge.buy { color: var(--up); background: var(--up-soft); }
+
 .t-assistant-diagnosis-badge.sell { color: var(--down); background: var(--down-soft); }
+
 .t-assistant-diagnosis-badge.warn { color: var(--warn); background: var(--warn-soft); }
+
 .t-assistant-winrate { color: var(--ink-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+
 .t-assistant-config-sync { display: flex; align-items: center; justify-content: flex-end; margin-top: var(--space-xs); }
 
 @media (max-width: 1100px) {
@@ -173,82 +307,183 @@
 }
 
 /* 单股历史与量价工具箱 */
+
 .t-toolbox { min-width: 0; padding: var(--space-md) var(--space-lg); display: flex; flex-direction: column; gap: var(--space-sm); }
+
 .toolbox-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-sm); }
+
 .toolbox-heading h3 { margin: 0; font-size: var(--fs-md); color: var(--ink-1); }
+
 .toolbox-heading p { margin: 4px 0 0; font-size: var(--fs-xs); color: var(--ink-3); }
+
 .toolbox-timeframes, .toolbox-indicators, .toolbox-draw-toolbar, .t-toolbox-window, .toolbox-drawing-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+
 .t-toolbox button { border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); padding: 5px 9px; min-height: 30px; font-size: var(--fs-xs); cursor: pointer; }
+
 .t-toolbox button:hover { background: var(--hover-bg); }
+
 .t-toolbox button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--selected-bg); }
+
 .t-toolbox button:disabled { opacity: .5; cursor: default; }
+
 .t-toolbox button:focus-visible, .t-toolbox input:focus-visible, .t-toolbox select:focus-visible, .t-toolbox-chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
 .toolbox-timeframes label, .toolbox-draw-toolbar label { display: flex; align-items: center; gap: 5px; color: var(--ink-3); font-size: var(--fs-xs); }
+
 .t-toolbox input, .t-toolbox select { min-width: 0; width: 100px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-1); padding: 5px 6px; font: inherit; }
+
 .toolbox-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 4px 0; }
+
 .toolbox-summary > div { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line-1); background: var(--surface-2); border-radius: var(--radius-sm); }
+
 .toolbox-summary span { color: var(--ink-3); font-size: var(--fs-xs); }
+
 .toolbox-summary b { color: var(--ink-1); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+
 .toolbox-summary small { color: var(--ink-3); font-size: var(--fs-2xs); line-height: 1.5; }
+
 .toolbox-reading { border-left: 3px solid var(--accent); padding: 8px 12px; background: var(--selected-bg); border-radius: var(--radius-sm); color: var(--ink-2); font-size: var(--fs-xs); line-height: 1.7; }
+
 .toolbox-reading b { color: var(--ink-1); }
+
 .toolbox-reading p { margin: 3px 0; }
+
 .toolbox-reading small { color: var(--ink-3); }
+
 .toolbox-draw-toolbar { padding: 9px 0; border-top: 1px solid var(--line-1); border-bottom: 1px solid var(--line-1); }
+
 .toolbox-quote, .toolbox-legend { display: flex; flex-wrap: wrap; gap: 5px 12px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--ink-2); margin: 7px 0; }
+
 .toolbox-quote b { color: var(--ink-1); }
+
 .t-toolbox-window > span, .toolbox-drawing-list > span { color: var(--ink-3); font-size: var(--fs-2xs); }
+
 .t-toolbox-chart-wrap { min-width: 0; }
+
 .t-toolbox-chart { display: block; width: 100%; height: auto; overflow: hidden; touch-action: pan-y; cursor: crosshair; }
+
 .t-toolbox-chart text { fill: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
+
 .toolbox-grid { stroke: var(--line-1); stroke-width: 1; }
+
 .toolbox-candle.is-up { fill: var(--surface-1); stroke: var(--up); stroke-width: 1.25; }
+
 .toolbox-bar.is-up { fill: var(--surface-1); stroke: var(--up); stroke-width: 1; }
+
 .toolbox-candle.is-down, .toolbox-bar.is-down { fill: var(--down); stroke: var(--down); }
+
 .toolbox-series { fill: none; stroke-width: 1.4; pointer-events: none; }
+
 .toolbox-line-5 { color: var(--warn); stroke: var(--warn); }
+
 .toolbox-line-10 { color: var(--accent); stroke: var(--accent); }
+
 .toolbox-line-20 { color: var(--up); stroke: var(--up); }
+
 .toolbox-line-60 { color: var(--down); stroke: var(--down); }
+
 .toolbox-line-boll { color: var(--ink-3); stroke: var(--ink-3); stroke-dasharray: 4 3; }
+
 .toolbox-crosshair { stroke: var(--ink-4); stroke-dasharray: 3 3; pointer-events: none; }
+
 .toolbox-drawing { cursor: pointer; }
+
 .toolbox-drawing line { stroke: var(--accent); stroke-width: 1.8; }
+
 .toolbox-drawing text { fill: var(--accent); }
+
 .toolbox-drawing rect { fill: var(--selected-bg); stroke: var(--accent); stroke-dasharray: 3 3; }
+
 .toolbox-drawing .toolbox-hit-line { stroke: var(--accent); stroke-opacity: 0; stroke-width: 14; pointer-events: stroke; }
+
 .toolbox-drawing.is-selected > line:not(.toolbox-hit-line) { stroke-width: 3; }
+
 .toolbox-pending { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; pointer-events: none; }
+
 .toolbox-help, .toolbox-meta, .toolbox-formulas { color: var(--ink-3); font-size: var(--fs-2xs); line-height: 1.65; margin: 0; }
+
 .toolbox-meta { display: flex; flex-direction: column; gap: 3px; }
+
 .toolbox-formulas { border-top: 1px solid var(--line-1); padding-top: 8px; }
+
 .toolbox-formulas summary { cursor: pointer; color: var(--ink-2); }
+
 .toolbox-formulas p { margin: 8px 0; }
+
 .toolbox-warning { color: var(--warn); background: var(--warn-soft); border-radius: var(--radius-sm); padding: 8px 12px; font-size: var(--fs-xs); overflow-wrap: anywhere; }
+
 .toolbox-empty { padding: var(--space-xl); text-align: center; color: var(--ink-3); }
+
 @media (max-width: 1100px) { .toolbox-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
 @media (max-width: 760px) { .t-toolbox { padding: var(--space-sm); } .toolbox-summary { grid-template-columns: minmax(0, 1fr); } .toolbox-draw-toolbar button { min-height: 36px; } }
 
 /* Keep period switching available while inspecting the chart. */
+
 .toolbox-timeframes { position: sticky; top: 0; z-index: 5; padding: 8px 0; background: var(--surface-1); border-bottom: 1px solid var(--line-2); }
+
 .t-toolbox-chart { touch-action: none; user-select: none; }
+
 .t-toolbox-chart.can-pan { cursor: grab; }
+
 .t-toolbox-chart.is-dragging { cursor: grabbing; }
 
 .t-inline-ai { min-width: 0; padding: var(--space-sm); }
+
 .t-inline-ai[hidden] { display: none; }
+
 .t-inline-ai-actions { display: flex; justify-content: flex-end; }
+
 .t-inline-ai .ai-agent-layout { display: flex; flex-direction: column; min-height: 0; }
+
 .t-inline-ai .ai-agent-chat { min-height: 360px; max-height: 720px; }
+
 .t-inline-ai .ai-agent-stream { min-height: 180px; max-height: 440px; }
 
 .t-assistant-unlock-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; border: 1px dashed var(--warn); border-radius: var(--radius-sm); background: var(--warn-soft); font-size: var(--fs-2xs); color: var(--ink-1); }
+
 .t-assistant-pill-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+
 .t-assistant-pill-label { font-size: var(--fs-2xs); color: var(--ink-3); }
+
 .t-assistant-pill { min-height: 24px; padding: 2px 8px; border: 1px solid var(--line-2); border-radius: var(--radius-full); background: var(--surface-2); color: var(--ink-2); font: inherit; font-size: var(--fs-2xs); cursor: pointer; font-variant-numeric: tabular-nums; }
+
 .t-assistant-pill:hover, .t-assistant-pill.active { border-color: var(--accent); color: var(--accent); background: var(--selected-bg); }
+
 .t-assistant-draft-helpers { flex: 1 1 100%; display: flex; flex-direction: column; gap: 5px; padding-top: 4px; border-top: 1px dashed var(--line-1); }
+
 .t-assistant-draft-hint { margin: 0; font-size: var(--fs-2xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
 .t-assistant-draft-hint.warn { color: var(--warn); }
+
 .t-assistant-config-sync { gap: 8px; flex-wrap: wrap; }
+
 .t-toolbox-host[hidden] { display: none; }
+
+.t-assistant-t0-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-full);
+  color: var(--accent);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1.4;
+}
+
+.t-assistant-rule-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  color: var(--ink-2);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  vertical-align: middle;
+}
+
+.t-assistant-rule-tag.t0 {
+  border-color: var(--accent);
+  color: var(--accent);
+}

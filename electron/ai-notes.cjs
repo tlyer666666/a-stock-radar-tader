@@ -20,15 +20,8 @@ const SYSTEM = `你是 A 股交易者的记事助手。用户随手写了一段�
    盘前准备、收盘后复盘、看公告研报、周末计划填 false。拿不准填 false。
 只输出 JSON：{"text":"...","when":"YYYY-MM-DD HH:mm"|null,"repeat":"none","code":"600519"|null,"stockName":null,"condition":{...}|null,"note":"","sessionOnly":false}`;
 
-const _priceLimitRules = require("./price-limit-rules.cjs");
-const isAStockCode = typeof _priceLimitRules.isAStockCode === "function"
-  ? _priceLimitRules.isAStockCode
-  : (code = "") => {
-      const value = String(code).trim();
-      return /^(?:00[0-3]|30[012]|60[0135]|68[89])\d{3}$/.test(value) || _priceLimitRules.isBseAshareCode(value);
-    };
-
-const clip = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+const { isAStockCode } = require("./price-limit-rules.cjs");
+const { clipPlain: clip } = require("./num-utils.cjs");
 
 const isSupportedNoteCode = raw => {
   const code = String(raw || "").trim();

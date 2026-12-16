@@ -9,17 +9,11 @@
 
 const { createServiceRuntime } = require("./service-runtime.cjs");
 const { BoundedCache } = require("./bounded-cache.cjs");
-const { isBseAshareCode } = require("./price-limit-rules.cjs");
+const { isExchangeFundCode, eastSecid } = require("./price-limit-rules.cjs");
+const { beijingDate, beijingShortTime } = require("./market-time-rules.cjs");
+const { strictFinite: finite, roundStrict: round, yiStrict: yi, clip, take } = require("./num-utils.cjs");
 const { buildWeeklyStructure, buildChipProfile, buildRiskReward, buildRelativeStrength, summarizeFundamentals, summarizeAnnouncements, cleanRows, buildStockProfile } = require("./stock-profile.cjs");
 
-const clip = (value, max) => {
-  const text = String(value ?? "").replace(/\s+/g, " ").trim();
-  return [...text].length > max ? `${[...text].slice(0, max - 1).join("")}…` : text;
-};
-const finite = value => typeof value === "number" && Number.isFinite(value) ? value : null;
-const round = (value, digits = 2) => finite(value) === null ? null : Number(value.toFixed(digits));
-const yi = value => finite(value) === null ? null : round(value / 1e8, 2);
-const take = (value, max) => (Array.isArray(value) ? value : []).slice(0, max);
 const intArg = (value, low, high, fallback) => {
   if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return fallback;
   const parsed = Math.round(Number(value));
@@ -34,12 +28,12 @@ const beijingTime = value => {
   // 不带时区的时间本来就是北京时间，直接截取；带时区的换算成北京时间。
   if (!/(Z|[+-]\d{2}:?\d{2})$/.test(text)) return text.replace("T", " ").slice(5, 16);
   const ms = Date.parse(text);
-  return Number.isFinite(ms) ? new Date(ms + 8 * 3600000).toISOString().slice(5, 16).replace("T", " ") : clip(text, 16);
+  return Number.isFinite(ms) ? beijingShortTime(ms) : clip(text, 16);
 };
 /** 扶摇短线数据的取数日期（北京时间 YYYY-MM-DD）。涨停池等是「最近交易日」的数据，盘前/周末取到的是上一交易日。 */
 const tradeDateOf = value => {
   const ms = Date.parse(String(value?.fetchedAt || ""));
-  return Number.isFinite(ms) ? new Date(ms + 8 * 3600000).toISOString().slice(0, 10) : "";
+  return Number.isFinite(ms) ? beijingDate(ms) : "";
 };
 /** 等 promise 最多 ms 毫秒；超时或失败返回 null（不影响其他数据）。 */
 const within = (promise, ms) => new Promise(resolve => {
@@ -49,19 +43,11 @@ const within = (promise, ms) => new Promise(resolve => {
 const DIRECTION_LABEL = { positive: "利好", negative: "利空", mixed: "多空交织", neutral: "中性" };
 const toolError = message => Object.assign(new Error(message), { code: "TOOL_FAILED" });
 
-const ETF_CODE = /^(?:5\d{5}|15\d{4}|16\d{4}|184\d{3})$/;
-
-/** 沪市（6 开头 A 股、900 开头 B 股、5 开头场内基金）secid 前缀 1；深市与北交所（含 920 新代码）为 0。 */
-function exchangePrefix(code) {
-  if (isBseAshareCode(code)) return "0";
-  return /^(?:6\d{5}|900\d{3}|5\d{5})$/.test(code) ? "1" : "0";
-}
-
 /** 6 位代码 → 证券标识；5/15/16 开头的是场内基金。 */
 function securityOf(code, name = "") {
   const value = String(code || "").match(/\d{6}/)?.[0] || "";
   if (!value) throw toolError("请给出 6 位股票代码（不知道代码时先用 search_stock 查）");
-  return { code: value, name: String(name || value), secid: `${exchangePrefix(value)}.${value}`, assetType: ETF_CODE.test(value) ? "etf" : "stock" };
+  return { code: value, name: String(name || value), secid: eastSecid(value), assetType: isExchangeFundCode(value) ? "etf" : "stock" };
 }
 
 const INDEX_NAMES = ["上证指数", "深证成指", "创业板指", "沪深300", "中证全指"];

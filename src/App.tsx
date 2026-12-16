@@ -62,13 +62,15 @@ import { WorkspaceErrorBoundary } from "./components/AppErrorBoundary";
 import { MemoWorkspaceNavigation as WorkspaceNavigation } from "./components/WorkspaceNavigation";
 import type { StockMonitorConfig } from "./stockMonitorRules";
 import { useReportHsgtOverlay } from "./features/hsgt/overlayContext";
-import { applySavedVisualPreferences, applyUiScale, normalizeSettingsCategory, normalizeUiScale, stepUiScale, UI_SCALE_STORAGE_KEY } from "./domain/visualPreferences";
+import { applySavedVisualPreferences, normalizeSettingsCategory } from "./domain/visualPreferences";
 import { initialSettings, normalizeSettings } from "./domain/settings";
-import { loadSafeLocalJson, saveSafeLocalJson } from "./safeStorage";
-import { COCKPIT_TOAST_EVENT, type AppToastAction } from "./features/cockpit/cockpitAdd";
+import { loadSafeLocalString, saveSafeLocalString } from "./safeStorage";
 import { expireStaleTrendPlans } from "./trendWorkspace";
 import { formatShanghaiTime } from "./dateUtils";
-import { isUsableSecurityCollection, uniqueSecurities } from "./securitySelection";
+import { renderAppToastStack, useToastQueue } from "./hooks/useToastQueue";
+import { useCompareAndRecentStocks } from "./hooks/useCompareAndRecentStocks";
+import { useGlobalWorkspaceShortcuts } from "./hooks/useGlobalWorkspaceShortcuts";
+import { useWorkspaceNavigationEvents, WORKSPACE_NAVIGATE_EVENT } from "./hooks/useWorkspaceNavigationEvents";
 
 export {
   advancePaperSimulationByQuote, buildBacktestHistoryRecord, buildExecutionDecisionLogEntry,
@@ -102,8 +104,8 @@ const QuickPaletteModal = lazy(() => import("./components/terminal/QuickPaletteM
 const LazyQuickMonitorModal = lazy(() => import("./components/QuickMonitorModal").then(module => ({ default: module.QuickMonitorModal })));
 const LazyMasterPasswordUnlockModal = lazy(() => import("./components/MasterPasswordUnlockModal").then(module => ({ default: module.MasterPasswordUnlockModal })));
 const LazyNoteReminderStack = lazy(() => import("./features/notes/NoteReminderStack").then(module => ({ default: module.NoteReminderStack })));
-const LazyFavoritesView = lazy(() => import("./features/collections/CollectionViews").then(module => ({ default: module.FavoritesView })));
-const LazyWatchlistView = lazy(() => import("./features/collections/CollectionViews").then(module => ({ default: module.WatchlistView })));
+const LazyFavoritesView = lazy(() => import("./features/collections/FavoritesView").then(module => ({ default: module.FavoritesView })));
+const LazyWatchlistView = lazy(() => import("./features/collections/WatchlistView").then(module => ({ default: module.WatchlistView })));
 
 export function FavoritesView(props: ComponentProps<typeof LazyFavoritesView>) {
   return <Suspense fallback={<LoadingState />}><LazyFavoritesView {...props} /></Suspense>;
@@ -125,19 +127,12 @@ export { computeExecutionProjection };
 const DEFAULT_VIEW_STORAGE_KEY = "a-stock-radar:default-view";
 const PRIVACY_MASK_STORAGE_KEY = "a-stock-radar:privacy-mask:v1";
 const SIDEBAR_CORE_ONLY_KEY = "a-stock-radar:sidebar-core-only:v1";
-const RECENT_STOCKS_STORAGE_KEY = "a-stock-radar:recent-stocks:v1";
-const COMPARE_SELECTION_STORAGE_KEY = "a-stock-radar:compare-selection";
-const PENDING_BACKTEST_INTENT_KEY = "a-stock-radar:pending-backtest-intent";
-export const WORKSPACE_NAVIGATE_EVENT = "a-stock-radar:navigate-workspace";
+export { WORKSPACE_NAVIGATE_EVENT };
 
 function App() {
-  const [defaultCockpit, setDefaultCockpit] = useState<boolean>(() => {
-    try {
-      return typeof window === "undefined" || window.localStorage?.getItem(DEFAULT_VIEW_STORAGE_KEY) !== "signals";
-    } catch {
-      return true;
-    }
-  });
+  const [defaultCockpit, setDefaultCockpit] = useState<boolean>(
+    () => loadSafeLocalString(DEFAULT_VIEW_STORAGE_KEY) !== "signals"
+  );
   const [view, setView] = useState<View>(() => {
     try {
       return typeof window !== "undefined" && window.localStorage?.getItem(DEFAULT_VIEW_STORAGE_KEY) === "signals"
@@ -147,33 +142,19 @@ function App() {
       return "cockpit";
     }
   });
-  const [privacyMask, setPrivacyMask] = useState<boolean>(() => {
-    try {
-      return typeof window !== "undefined" && window.localStorage?.getItem(PRIVACY_MASK_STORAGE_KEY) === "true";
-    } catch {
-      return false;
-    }
-  });
+  const [privacyMask, setPrivacyMask] = useState<boolean>(
+    () => loadSafeLocalString(PRIVACY_MASK_STORAGE_KEY) === "true"
+  );
   const privacyMaskRef = useRef(privacyMask);
   privacyMaskRef.current = privacyMask;
-  const [sidebarCoreOnly, setSidebarCoreOnly] = useState<boolean>(() => {
-    try {
-      return typeof window === "undefined" || window.localStorage?.getItem(SIDEBAR_CORE_ONLY_KEY) !== "false";
-    } catch {
-      return true;
-    }
-  });
+  const [sidebarCoreOnly, setSidebarCoreOnly] = useState<boolean>(
+    () => loadSafeLocalString(SIDEBAR_CORE_ONLY_KEY) !== "false"
+  );
   const sidebarCoreOnlyRef = useRef(sidebarCoreOnly);
   sidebarCoreOnlyRef.current = sidebarCoreOnly;
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchActiveIdx, setSearchActiveIdx] = useState(-1);
-  const [recentStocks, setRecentStocks] = useState<Security[]>(() =>
-    uniqueSecurities(loadSafeLocalJson<unknown>(RECENT_STOCKS_STORAGE_KEY, [], isUsableSecurityCollection)).slice(0, 8)
-  );
-  const [compareSelection, setCompareSelection] = useState<Security[]>(() =>
-    uniqueSecurities(loadSafeLocalJson<unknown>(COMPARE_SELECTION_STORAGE_KEY, [], isUsableSecurityCollection)).slice(0, 6)
-  );
   const [masterLocked, setMasterLocked] = useState(false);
   const [quickMonitorTarget, setQuickMonitorTarget] = useState<Security | null>(null);
   const [settingsCategory, setSettingsCategory] = useState("sources");
@@ -181,84 +162,12 @@ function App() {
   const [isOffline, setIsOffline] = useState<boolean>(() => typeof navigator !== "undefined" && navigator.onLine === false);
   const reconnectRefreshRef = useRef<() => void>(() => {});
 
-  type ToastEntry = { id: number; text: string; tone: "info" | "warn" | "error"; durationMs: number; expiresAt: number; action?: AppToastAction | undefined };
-  const [toasts, setToasts] = useState<ToastEntry[]>([]);
-  const toastHoverAtRef = useRef<number | null>(null);
-  const toastTimersRef = useRef<Map<number, number>>(new Map());
-  const toastSeqRef = useRef(0);
-  const dismissToast = useCallback((id: number) => {
-    const timer = toastTimersRef.current.get(id);
-    if (timer !== undefined && typeof window !== "undefined") window.clearTimeout(timer);
-    toastTimersRef.current.delete(id);
-    setToasts(current => current.filter(item => item.id !== id));
-  }, []);
-  const showToast = useCallback((message: string, action?: AppToastAction) => {
-    const text = String(message || "").trim();
-    if (!text) return;
-    const tone: ToastEntry["tone"] = /失败|错误|异常|无效|不能|拒绝|受限|不可用|超限/.test(text)
-      ? "error"
-      : /注意|提示|警告|暂停|脱敏|已关闭/.test(text)
-        ? "warn"
-        : "info";
-    const id = ++toastSeqRef.current;
-    const now = Date.now();
-    setToasts(current => {
-      const linked = action || current.find(item => item.text === text)?.action;
-      const durationMs = tone === "error" ? 5600 : tone === "warn" ? 3800 : linked ? 4600 : 2600;
-      return [
-        ...current.filter(item => item.text !== text).slice(-2),
-        { id, text, tone, durationMs, expiresAt: now + durationMs, ...(linked ? { action: linked } : {}) }
-      ];
-    });
-  }, []);
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
-    const onToast = (event: Event) => {
-      const detail = (event as CustomEvent<{ text?: unknown; action?: AppToastAction }>).detail;
-      if (typeof detail?.text === "string") showToast(detail.text, detail.action);
-    };
-    window.addEventListener(COCKPIT_TOAST_EVENT, onToast);
-    return () => window.removeEventListener(COCKPIT_TOAST_EVENT, onToast);
-  }, [showToast]);
+  const { toasts, showToast, dismissToast, pauseToastTimers, resumeToastTimers } = useToastQueue();
   useEffect(() => {
     try {
       if (typeof window !== "undefined" && window.localStorage) expireStaleTrendPlans(window.localStorage);
     } catch {
       return;
-    }
-  }, []);
-  useEffect(() => {
-    if (typeof window === "undefined") return undefined;
-    if (!toasts.length) {
-      toastHoverAtRef.current = null;
-      toastTimersRef.current.forEach(t => window.clearTimeout(t));
-      toastTimersRef.current.clear();
-      return undefined;
-    }
-    const activeIds = new Set(toasts.map(item => item.id));
-    for (const [id, timer] of toastTimersRef.current.entries()) {
-      if (!activeIds.has(id)) {
-        window.clearTimeout(timer);
-        toastTimersRef.current.delete(id);
-      }
-    }
-    if (toastHoverAtRef.current !== null) return undefined;
-    const now = Date.now();
-    for (const item of toasts) {
-      if (toastTimersRef.current.has(item.id)) continue;
-      const delay = Math.max(400, item.expiresAt - now);
-      const timer = window.setTimeout(() => {
-        toastTimersRef.current.delete(item.id);
-        setToasts(current => current.filter(entry => entry.id !== item.id));
-      }, delay);
-      toastTimersRef.current.set(item.id, timer);
-    }
-    return undefined;
-  }, [toasts]);
-  useEffect(() => () => {
-    if (typeof window !== "undefined") {
-      toastTimersRef.current.forEach(t => window.clearTimeout(t));
-      toastTimersRef.current.clear();
     }
   }, []);
 
@@ -315,89 +224,18 @@ function App() {
       }
     };
   }, [openSettings]);
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
-    const onGlobalKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (masterLocked) return;
-      const hasModalDialog = typeof document !== "undefined" && Boolean(document.querySelector("dialog[open]"));
-      if (hasModalDialog && !((event.metaKey || event.ctrlKey) && ["=", "+", "-", "_", "0"].includes(event.key))) return;
-      if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key === "/") {
-        const target = event.target as HTMLElement | null;
-        const tag = target?.tagName;
-        if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !target?.isContentEditable) {
-          const searchInput = typeof document !== "undefined" ? document.querySelector<HTMLInputElement>("#global-security-search") : null;
-          if (searchInput) {
-            event.preventDefault();
-            searchInput.focus();
-            searchInput.select?.();
-          }
-        }
-        return;
-      }
-      if (!(event.metaKey || event.ctrlKey)) return;
-      const key = event.key.toLowerCase();
-      if (!event.shiftKey && !event.altKey && /^[1-6]$/.test(key)) {
-        const quickViews: Record<string, View> = {
-          "1": "cockpit",
-          "2": "dashboard",
-          "3": "favorites",
-          "4": "holdings",
-          "5": "signals",
-          "6": "ai-agent"
-        };
-        const nextView = quickViews[key];
-        if (nextView) {
-          event.preventDefault();
-          setView(nextView);
-          return;
-        }
-      }
-      if (key === "k") {
-        event.preventDefault();
-        setPaletteOpen(current => !current);
-        return;
-      }
-      if (key === "=" || key === "+") {
-        event.preventDefault();
-        const currentScale = normalizeUiScale(window.localStorage?.getItem(UI_SCALE_STORAGE_KEY));
-        const nextScale = applyUiScale(stepUiScale(currentScale, 1));
-        try { window.localStorage?.setItem(UI_SCALE_STORAGE_KEY, String(nextScale)); } catch { /* ignore */ }
-        showToast(`界面缩放已调整至 ${nextScale}%`);
-        return;
-      }
-      if (key === "-" || key === "_") {
-        event.preventDefault();
-        const currentScale = normalizeUiScale(window.localStorage?.getItem(UI_SCALE_STORAGE_KEY));
-        const nextScale = applyUiScale(stepUiScale(currentScale, -1));
-        try { window.localStorage?.setItem(UI_SCALE_STORAGE_KEY, String(nextScale)); } catch { /* ignore */ }
-        showToast(`界面缩放已调整至 ${nextScale}%`);
-        return;
-      }
-      if (key === "0") {
-        event.preventDefault();
-        applyUiScale(100);
-        try { window.localStorage?.setItem(UI_SCALE_STORAGE_KEY, "100"); } catch { /* ignore */ }
-        showToast("界面缩放已恢复 100%");
-      }
-    };
-    window.addEventListener("keydown", onGlobalKeyDown);
-    return () => {
-      if (typeof window.removeEventListener === "function") {
-        window.removeEventListener("keydown", onGlobalKeyDown);
-      }
-    };
-  }, [masterLocked, showToast]);
+  useGlobalWorkspaceShortcuts({
+    masterLocked,
+    setView,
+    setPaletteOpen,
+    showToast
+  });
 
   const togglePrivacyMask = useCallback(() => {
     const next = !privacyMaskRef.current;
     privacyMaskRef.current = next;
     setPrivacyMask(next);
-    try {
-      window.localStorage?.setItem(PRIVACY_MASK_STORAGE_KEY, next ? "true" : "false");
-    } catch {
-      // ignore localStorage restrictions
-    }
+    saveSafeLocalString(PRIVACY_MASK_STORAGE_KEY, next ? "true" : "false");
     showToast(next ? "已开启金额隐私脱敏（持仓数与盈亏金额显示为 ***）" : "已关闭隐私脱敏，恢复完整金额显示");
   }, [showToast]);
 
@@ -405,24 +243,13 @@ function App() {
     const next = !sidebarCoreOnlyRef.current;
     sidebarCoreOnlyRef.current = next;
     setSidebarCoreOnly(next);
-    try {
-      window.localStorage?.setItem(SIDEBAR_CORE_ONLY_KEY, next ? "true" : "false");
-    } catch {
-      // ignore localStorage restrictions
-    }
+    saveSafeLocalString(SIDEBAR_CORE_ONLY_KEY, next ? "true" : "false");
     showToast(next ? "侧边栏已精简为核心高频模块（可随时点★恢复全部）" : "侧边栏已恢复显示全部工作区");
   }, [showToast]);
 
   const toggleDefaultCockpit = useCallback((enabled: boolean) => {
     setDefaultCockpit(enabled);
-    try {
-      if (typeof window !== "undefined" && window.localStorage) {
-        if (enabled) window.localStorage.setItem(DEFAULT_VIEW_STORAGE_KEY, "cockpit");
-        else window.localStorage.setItem(DEFAULT_VIEW_STORAGE_KEY, "signals");
-      }
-    } catch {
-      // ignore localStorage restrictions
-    }
+    saveSafeLocalString(DEFAULT_VIEW_STORAGE_KEY, enabled ? "cockpit" : "signals");
     showToast(enabled ? "已将「今日驾驶舱」设为默认启动页" : "已切换默认启动页为「策略选股」");
   }, [showToast]);
 
@@ -804,29 +631,25 @@ function App() {
     }
   }, [view]);
 
-  const compareCandidates = useMemo(() => {
-    const merged = new Map<string, Security>();
-    const add = (item: Record<string, unknown>) => {
-      const code = String(item?.code || "");
-      if (!/^\d{6}$/.test(code) || merged.has(code)) return;
-      merged.set(code, {
-        code,
-        name: String(item?.name || code),
-        secid: String(item?.secid || ""),
-        ...(typeof item?.thscode === "string" ? { thscode: item.thscode } : {}),
-        ...(typeof item?.marketName === "string" ? { marketName: item.marketName } : {}),
-        ...(item?.assetType === "convertibleBond" || item?.assetType === "etf" || item?.assetType === "stock"
-          ? { assetType: item.assetType }
-          : {})
-      });
-    };
-    if (payload?.security) add(payload.security);
-    limitUps.forEach(add);
-    holdings.forEach(add);
-    favoriteItems.forEach(add);
-    observationItems.forEach(add);
-    return [...merged.values()];
-  }, [payload?.security, limitUps, holdings, favoriteItems, observationItems]);
+  const holdingCodeSet = useMemo(() => new Set(holdings.map(h => h.code)), [holdings]);
+  const {
+    recentStocks,
+    compareCodes,
+    compareCandidates,
+    quickPicks,
+    handleBatchCompare,
+    handleAddToCompare
+  } = useCompareAndRecentStocks({
+    payload,
+    limitUps,
+    holdings,
+    favoriteItems,
+    observationItems,
+    holdingCodeSet,
+    favoriteCodes,
+    onNavigateCompare: () => navigateTo("compare"),
+    showToast
+  });
 
   const navItems = useMemo(() => [
     { id: "cockpit" as View, label: "今日驾驶舱", icon: Radar },
@@ -908,129 +731,7 @@ function App() {
     favoriteItems
   };
 
-  useEffect(() => {
-    const code = String(payload?.security?.code || "").trim();
-    if (!/^\d{6}$/.test(code)) return;
-    const resolvedName = String(payload?.quote?.name || payload?.security?.name || code).trim() || code;
-    const entry: Security = {
-      code,
-      name: resolvedName,
-      secid: payload?.security?.secid || inferSecid(code),
-      ...(payload?.security?.assetType ? { assetType: payload.security.assetType } : { assetType: inferAssetType(code) }),
-      ...(payload?.security?.marketName ? { marketName: payload.security.marketName } : {})
-    };
-    setRecentStocks(prev => {
-      if (prev[0]?.code === entry.code && prev[0]?.name === entry.name) return prev;
-      const next = [entry, ...prev.filter(item => item.code !== entry.code)].slice(0, 8);
-      try {
-        saveSafeLocalJson(RECENT_STOCKS_STORAGE_KEY, next, isUsableSecurityCollection);
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  }, [payload?.security?.code, payload?.security?.name, payload?.security?.secid, payload?.security?.assetType, payload?.security?.marketName, payload?.quote?.name]);
-
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
-    const onCompareSync = (event: Event) => {
-      const detail = (event as CustomEvent<Security[]>).detail;
-      if (Array.isArray(detail)) {
-        setCompareSelection(uniqueSecurities(detail).slice(0, 6));
-      }
-    };
-    const onWorkspaceNavigate = (event: Event) => {
-      const detail = (event as CustomEvent<{
-        view?: string;
-        backtestMode?: "single" | "portfolio" | "leaderboard";
-        strategyIds?: string[];
-        strategyName?: string;
-        securities?: Security[];
-        universeSource?: "strategy_current_matches" | "manual";
-      }>).detail;
-      if (!detail || typeof detail !== "object") return;
-      const isBacktestNav = detail.view === "backtest" || (!detail.view && Boolean(detail.backtestMode));
-      const ids = Array.isArray(detail.strategyIds) ? detail.strategyIds.map(String).filter(Boolean) : [];
-      let mergedSecurities: Security[] | undefined = Array.isArray(detail.securities) && detail.securities.length
-        ? detail.securities
-        : undefined;
-      let mergedUniverseSource = detail.universeSource;
-      if (isBacktestNav && (detail.backtestMode || ids.length > 0)) {
-        try {
-          const existingRaw = window.sessionStorage?.getItem(PENDING_BACKTEST_INTENT_KEY);
-          const existing = existingRaw ? (JSON.parse(existingRaw) as Record<string, unknown>) : null;
-          if (!mergedSecurities && Array.isArray(existing?.securities) && existing.securities.length) {
-            mergedSecurities = existing.securities as Security[];
-          }
-          if (!mergedUniverseSource && (existing?.universeSource === "strategy_current_matches" || existing?.universeSource === "manual")) {
-            mergedUniverseSource = existing.universeSource;
-          }
-          window.sessionStorage?.setItem(
-            PENDING_BACKTEST_INTENT_KEY,
-            JSON.stringify({ ...(existing && typeof existing === "object" ? existing : {}), ...detail })
-          );
-        } catch {
-          // ignore sessionStorage restrictions
-        }
-      }
-      if (isBacktestNav) {
-        if (detail.backtestMode === "leaderboard") {
-          navigationRef.current.openLeaderboard();
-          return;
-        }
-        if (ids.length > 0) {
-          const mode = detail.backtestMode === "portfolio" ? "portfolio" : "single";
-          const basket = mergedSecurities && mergedSecurities.length
-            ? mergedSecurities
-            : mode === "portfolio"
-              ? (navigationRef.current.holdings.length ? navigationRef.current.holdings : navigationRef.current.favoriteItems.slice(0, 6))
-              : undefined;
-          navigationRef.current.openBacktest(null, {
-            source: mode === "portfolio" ? "optimized_portfolio" : "single_strategy",
-            strategyEngine: "verified-signal-v2",
-            strategyId: ids[0]!,
-            strategyName: String(detail.strategyName || ids.join(" + ")),
-            strategyIds: ids,
-            minimumVotes: Math.max(1, Math.min(2, ids.length)),
-            ...(mergedUniverseSource ? { universeSource: mergedUniverseSource } : {}),
-            ...(basket && basket.length ? { securities: basket } : {})
-          });
-          navigationRef.current.setBacktestCenterMode(mode);
-          return;
-        }
-        navigationRef.current.openBacktest();
-        if (detail.backtestMode) navigationRef.current.setBacktestCenterMode(detail.backtestMode);
-        return;
-      }
-      if (detail.view && (WORKSPACE_VIEWS as readonly string[]).includes(String(detail.view))) {
-        navigationRef.current.navigateTo(detail.view as View);
-      }
-    };
-    window.addEventListener("a-stock-radar:compare-selection-updated", onCompareSync);
-    window.addEventListener(WORKSPACE_NAVIGATE_EVENT, onWorkspaceNavigate);
-    return () => {
-      if (typeof window.removeEventListener === "function") {
-        window.removeEventListener("a-stock-radar:compare-selection-updated", onCompareSync);
-        window.removeEventListener(WORKSPACE_NAVIGATE_EVENT, onWorkspaceNavigate);
-      }
-    };
-  }, []);
-
-  const holdingCodeSet = useMemo(() => new Set(holdings.map(h => h.code)), [holdings]);
-  const compareCodes = useMemo(() => new Set(compareSelection.map(s => s.code)), [compareSelection]);
-  const quickPicks = useMemo(() => {
-    const out: Array<{ security: Security; badge: string }> = [];
-    const seen = new Set<string>();
-    const push = (sec: Security, badge: string) => {
-      if (!sec?.code || !/^\d{6}$/.test(sec.code) || seen.has(sec.code)) return;
-      seen.add(sec.code);
-      out.push({ security: sec, badge });
-    };
-    recentStocks.forEach(sec => push(sec, holdingCodeSet.has(sec.code) ? "最近·持仓" : favoriteCodes.has(sec.code) ? "最近·自选" : "最近"));
-    holdings.forEach(h => push(h, "持仓"));
-    favoriteItems.forEach(f => push(f, "自选"));
-    return out.slice(0, 7);
-  }, [recentStocks, holdings, favoriteItems, holdingCodeSet, favoriteCodes]);
+  useWorkspaceNavigationEvents(navigationRef);
 
   const portfolioBack = useCallback(() => navigationRef.current.returnFromAnalysis(), []);
   const portfolioOpenSingle = useCallback(() => setBacktestCenterMode("single"), []);
@@ -1039,49 +740,6 @@ function App() {
   const handleNavCollapse = useCallback(() => setNavigationCollapsed(value => !value), []);
   const handleNavSelect = useCallback((id: string) =>
     id === "backtest" ? navigationRef.current.openBacktest() : navigationRef.current.navigateTo(id as View), []);
-
-  const handleBatchCompare = useCallback((securities: Security[]) => {
-    const next = uniqueSecurities(securities).slice(0, 6);
-    if (!next.length) return;
-    setCompareSelection(next);
-    saveSafeLocalJson(COMPARE_SELECTION_STORAGE_KEY, next, isUsableSecurityCollection);
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("a-stock-radar:compare-selection-updated", { detail: next }));
-    }
-    navigateTo("compare");
-    showToast(`已将 ${next.length} 只股票送入多股对比`);
-  }, [showToast]);
-
-  const handleAddToCompare = useCallback((security: Security, openNow = false) => {
-    if (!security?.code || !/^\d{6}$/.test(security.code)) return;
-    const current = uniqueSecurities(loadSafeLocalJson<unknown>(COMPARE_SELECTION_STORAGE_KEY, compareSelection, isUsableSecurityCollection)).slice(0, 6);
-    const exists = current.some(item => item.code === security.code);
-    if (exists && openNow) {
-      navigateTo("compare");
-      return;
-    }
-    if (exists) {
-      const removed = current.filter(item => item.code !== security.code);
-      setCompareSelection(removed);
-      saveSafeLocalJson(COMPARE_SELECTION_STORAGE_KEY, removed, isUsableSecurityCollection);
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("a-stock-radar:compare-selection-updated", { detail: removed }));
-      }
-      showToast(`已将 ${security.name || security.code} 移出多股对比`);
-      return;
-    }
-    const next = uniqueSecurities([security, ...current]).slice(0, 6);
-    setCompareSelection(next);
-    saveSafeLocalJson(COMPARE_SELECTION_STORAGE_KEY, next, isUsableSecurityCollection);
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("a-stock-radar:compare-selection-updated", { detail: next }));
-    }
-    if (openNow) {
-      navigateTo("compare");
-    } else {
-      showToast(`已将 ${security.name || security.code} 加入多股对比（共 ${next.length}/6 只）`, { label: "去看对比", view: "compare" });
-    }
-  }, [compareSelection, showToast]);
 
   const resumeLastAnalysis = useCallback((security: Security) => {
     if (payload?.security?.code === security.code) {
@@ -1505,41 +1163,13 @@ function App() {
           <div className="version">趋势定制版 v{version} · 仅供研究，不构成投资建议</div>
         </footer>
       </main>
-      {toasts.length > 0 && (
-        <div
-          className="toast-stack"
-          onMouseEnter={() => {
-            if (toastHoverAtRef.current === null) toastHoverAtRef.current = Date.now();
-            toastTimersRef.current.forEach(t => window.clearTimeout(t));
-            toastTimersRef.current.clear();
-          }}
-          onMouseLeave={() => {
-            const pausedAt = toastHoverAtRef.current;
-            toastHoverAtRef.current = null;
-            const now = Date.now();
-            setToasts(current =>
-              current.map(item => ({
-                ...item,
-                expiresAt: now + Math.max(900, pausedAt !== null ? Math.min(item.durationMs, item.expiresAt - pausedAt) : 1200)
-              }))
-            );
-          }}
-        >
-          {toasts.map(item => (
-            <div
-              key={item.id}
-              className={`toast is-${item.tone}`}
-              role={item.tone === "error" || item.tone === "warn" ? "alert" : "status"}
-              aria-live={item.tone === "error" ? "assertive" : "polite"}
-            >
-              {item.tone === "error" || item.tone === "warn" ? <CircleAlert size={17} /> : <ShieldCheck size={17} />}
-              <span>{item.text}</span>
-              {item.action && <button type="button" className="toast-action-btn" onClick={() => { dismissToast(item.id); navigateTo(item.action!.view as View); }}>{item.action.label}</button>}
-              <button type="button" className="toast-close-btn" aria-label="关闭提示" onClick={() => dismissToast(item.id)}><X size={14} /></button>
-            </div>
-          ))}
-        </div>
-      )}
+      {renderAppToastStack({
+        toasts,
+        dismissToast,
+        pauseToastTimers,
+        resumeToastTimers,
+        onNavigate: navigateTo
+      })}
       {notes.popupNotes.length > 0 && (
         <WorkspaceErrorBoundary label="随心记提醒" compact>
           <Suspense fallback={null}>

@@ -1,4 +1,6 @@
 import { cnParts, isTradingDay } from "../notes/notesModel";
+import { fmtSignedNumber, toneClassOf } from "../../domain/formatters";
+import { mergeIncomingQuoteFields } from "../../domain/quoteMerge";
 
 /** 驾驶舱指数条的数据类型与展示用纯函数（主进程 electron/index-board.cjs 供数）。 */
 
@@ -43,14 +45,13 @@ export function formatAmount(value: number | null | undefined): string {
 }
 
 export function formatSigned(value: number | null | undefined, digits = 2, suffix = ""): string {
-  if (!finite(value)) return "--";
-  return `${value > 0 ? "+" : ""}${value.toFixed(digits)}${suffix}`;
+  return finite(value) ? fmtSignedNumber(value, digits, { suffix }) : "--";
 }
 
 /** 红涨绿跌：A 股口径。 */
 export function indexTone(value: number | null | undefined): "up" | "down" | "flat" {
   if (!finite(value) || Math.abs(value) < 0.005) return "flat";
-  return value > 0 ? "up" : "down";
+  return toneClassOf(value, "up-down-flat") as "up" | "down" | "flat";
 }
 
 /**
@@ -123,16 +124,13 @@ export function applyIndexTick(snapshot: IndexBoardSnapshot | null, tick: Pick<I
   const indices = snapshot.indices.map(quote => {
     const update = byCode.get(quote.code);
     if (!update) return quote;
-    let rowChanged = false;
-    const next: IndexBoardQuote = { ...quote };
+    const picked: Record<string, unknown> = {};
     for (const key of MERGE_KEYS) {
-      const value = update[key];
-      if (value === null || value === undefined || value === "") continue;
-      if (!Object.is((quote as Record<string, unknown>)[key], value)) {
-        (next as Record<string, unknown>)[key] = value;
-        rowChanged = true;
-      }
+      if (update[key] !== "") picked[key] = update[key];
     }
+    const { merged: mergedFields, changed: fieldsChanged } = mergeIncomingQuoteFields(quote, picked);
+    let rowChanged = fieldsChanged;
+    const next: IndexBoardQuote = fieldsChanged ? mergedFields : { ...quote };
     if (update.date && quote.date && update.date !== quote.date) {
       next.trend = finite(next.latest) ? [next.latest] : [];
       rowChanged = true;

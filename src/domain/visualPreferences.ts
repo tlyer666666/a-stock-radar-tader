@@ -1,4 +1,4 @@
-import { loadSafeLocalJson } from "../safeStorage";
+import { loadSafeLocalJson, loadSafeLocalString } from "../safeStorage";
 
 export const UI_SCALE_STORAGE_KEY = "a-stock-radar:ui-scale:v1";
 export const UI_SCALE_CHANGED_EVENT = "a-stock-radar:ui-scale-changed";
@@ -79,9 +79,9 @@ export function applyUiScale(scale: number): UiScale {
 export function applySavedVisualPreferences(): void {
   if (typeof window === "undefined" || typeof document === "undefined") return;
   try {
-    const rawScale = Number(window.localStorage?.getItem(UI_SCALE_STORAGE_KEY) || "100");
+    const rawScale = Number(loadSafeLocalString(UI_SCALE_STORAGE_KEY, "100") || "100");
     applyUiScale(rawScale);
-    const cvd = window.localStorage?.getItem(COLOR_VISION_STORAGE_KEY) === "cvd" ? "cvd" : "standard";
+    const cvd = loadSafeLocalString(COLOR_VISION_STORAGE_KEY) === "cvd" ? "cvd" : "standard";
     document.documentElement.dataset.colorVision = cvd;
     const density = loadSafeLocalJson<"compact" | "comfortable">(
       DISPLAY_DENSITY_STORAGE_KEY,

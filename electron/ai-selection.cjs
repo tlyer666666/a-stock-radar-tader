@@ -14,6 +14,7 @@
 const customStrategy = require("./custom-strategy.cjs");
 const frameworks = require("./ai-frameworks.cjs");
 const { loadNamedConfig } = require("./config-loader.cjs");
+const { strictFinite: finite, roundStrict: round, yiStrict, clip } = require("./num-utils.cjs");
 const catalog = loadNamedConfig("strategy-custom-conditions");
 
 const MAX_PICKS = 40;
@@ -65,14 +66,6 @@ function isFatalAiError(error) {
 }
 const RATINGS = ["重点关注", "关注", "观望", "回避"];
 const HARD_ACTIONS = ["现在可买", "只等低吸", "只持不加", "坚决回避"];
-const clip = (value, max) => {
-  const text = String(value ?? "").replace(/\s+/g, " ").trim();
-  if (text.length <= max) return text;
-  const chars = [...text];
-  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : text;
-};
-const finite = value => typeof value === "number" && Number.isFinite(value) ? value : null;
-const round = (value, digits = 2) => finite(value) === null ? null : Number(value.toFixed(digits));
 
 /** 渲染进程传来的股票：只保留需要的字段并限长，最多 40 只。 */
 function sanitizePicks(input) {
@@ -85,7 +78,7 @@ function sanitizePicks(input) {
     picks.push({
       code, name: clip(raw?.name || code, 12), industry: clip(raw?.industry || "", 12),
       latest: round(finite(raw?.latest)), changePct: round(finite(raw?.changePct)), turnover: round(finite(raw?.turnover)),
-      amountYi: finite(raw?.amount) === null ? null : round(raw.amount / 1e8),
+      amountYi: yiStrict(raw?.amount),
       limitDate: /^\d{4}-\d{2}-\d{2}$/.test(String(raw?.limitDate || "")) ? raw.limitDate : "",
       daysSinceLimit: Number.isInteger(raw?.daysSinceLimit) ? raw.daysSinceLimit : null,
       consecutiveBoards: Number.isInteger(raw?.consecutiveBoards) ? raw.consecutiveBoards : null,

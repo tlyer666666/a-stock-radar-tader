@@ -11,9 +11,8 @@ const URL_BASE = "https://datacenter-web.eastmoney.com/api/data/v1/get";
 const COLUMNS = "SECURITY_CODE,SECURITY_NAME_ABBR,REPORTDATE,DATATYPE,BASIC_EPS,TOTAL_OPERATE_INCOME,YSTZ,PARENT_NETPROFIT,SJLTZ,WEIGHTAVG_ROE,XSMLL,BPS,MGJYXJJE,NOTICE_DATE";
 const CACHE_MS = 6 * 3600_000;
 
-const { num } = require("./num-utils.cjs");
-const round = (value, digits = 2) => value === null ? null : Number(value.toFixed(digits));
-const yi = value => value === null ? null : round(value / 1e8);
+const { num, round, yi } = require("./num-utils.cjs");
+const { runDeduplicated } = require("./shared-flight.cjs");
 
 function normalizeReport(row) {
   const period = String(row?.REPORTDATE || "").slice(0, 10);
@@ -43,25 +42,6 @@ function createFundamentals({ fetchJson, now = () => Date.now() } = {}) {
   const cache = new Map();
   const inflight = new Map();
 
-  function attachSignal(promise, signal, onCancel) {
-    if (!signal) return promise;
-    if (signal.aborted) {
-      onCancel?.();
-      return Promise.reject(signal.reason || new DOMException("Aborted", "AbortError"));
-    }
-    return new Promise((resolve, reject) => {
-      const onAbort = () => {
-        onCancel?.();
-        reject(signal.reason || new DOMException("Aborted", "AbortError"));
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      promise.then(
-        value => { signal.removeEventListener("abort", onAbort); resolve(value); },
-        error => { signal.removeEventListener("abort", onAbort); reject(error); }
-      );
-    });
-  }
-
   async function load(code, { signal } = {}) {
     const key = String(code || "");
     if (!/^\d{6}$/.test(key)) throw new Error("请给出 6 位股票代码");
@@ -69,45 +49,18 @@ function createFundamentals({ fetchJson, now = () => Date.now() } = {}) {
     const hit = cache.get(key);
     if (hit && hit.expiresAt > now()) return hit.value;
 
-    // 最后一位订阅者走掉时这次请求已被中止，但要等网络层回报才会离开表：这段时间里新来的调用方不能搭上它，否则拿到的是别人的「已取消」。
-    let flight = inflight.get(key);
-    if (flight?.controller.signal.aborted) flight = null;
-    if (!flight) {
-      const controller = new AbortController();
-      const promise = (async () => {
-        const url = `${URL_BASE}?reportName=RPT_LICO_FN_CPD&columns=${COLUMNS}&filter=(SECURITY_CODE%3D%22${key}%22)&pageSize=8&pageNumber=1&sortColumns=REPORTDATE&sortTypes=-1`;
-        const json = await fetchJson(url, { signal: controller.signal, headers: { Referer: "https://data.eastmoney.com/" } }, 8000);
-        const rows = Array.isArray(json?.result?.data) ? json.result.data : [];
-        const reports = rows.map(normalizeReport).filter(Boolean).sort((a, b) => b.period.localeCompare(a.period));
-        const value = { code: key, name: String(rows[0]?.SECURITY_NAME_ABBR || ""), reports, ttmEps: ttmEps(reports), fetchedAt: new Date(now()).toISOString(), source: "东方财富业绩报表" };
-        if (reports.length && !controller.signal.aborted) {
-          cache.set(key, { value, expiresAt: now() + CACHE_MS });
-          while (cache.size > 200) cache.delete(cache.keys().next().value);
-        }
-        return value;
-      })().finally(() => {
-        if (inflight.get(key) === flight) inflight.delete(key);
-      });
-      flight = { promise, controller, waiters: 0 };
-      inflight.set(key, flight);
-    }
-
-    flight.waiters += 1;
-    let released = false;
-    const release = abortIfEmpty => {
-      if (released) return;
-      released = true;
-      flight.waiters -= 1;
-      if (abortIfEmpty && flight.waiters <= 0) flight.controller.abort();
-    };
-    try {
-      const value = await attachSignal(flight.promise, signal, () => release(true));
-      release(false);
+    return runDeduplicated(inflight, key, signal, async sharedSignal => {
+      const url = `${URL_BASE}?reportName=RPT_LICO_FN_CPD&columns=${COLUMNS}&filter=(SECURITY_CODE%3D%22${key}%22)&pageSize=8&pageNumber=1&sortColumns=REPORTDATE&sortTypes=-1`;
+      const json = await fetchJson(url, { signal: sharedSignal, headers: { Referer: "https://data.eastmoney.com/" } }, 8000);
+      const rows = Array.isArray(json?.result?.data) ? json.result.data : [];
+      const reports = rows.map(normalizeReport).filter(Boolean).sort((a, b) => b.period.localeCompare(a.period));
+      const value = { code: key, name: String(rows[0]?.SECURITY_NAME_ABBR || ""), reports, ttmEps: ttmEps(reports), fetchedAt: new Date(now()).toISOString(), source: "东方财富业绩报表" };
+      if (reports.length && !sharedSignal.aborted) {
+        cache.set(key, { value, expiresAt: now() + CACHE_MS });
+        while (cache.size > 200) cache.delete(cache.keys().next().value);
+      }
       return value;
-    } catch (error) {
-      release(false);
-      throw error;
-    }
+    }, { now });
   }
   return { load, clearCache: () => cache.clear() };
 }

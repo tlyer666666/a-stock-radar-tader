@@ -13,7 +13,9 @@
  * - 样本不够或日线取不到时记为「数据不足」，不当成没触发，也不发通知。
  */
 
-const { tradingDateStatus } = require("./market-time-rules.cjs");
+const { tradingDateStatus, beijingParts: cnParts } = require("./market-time-rules.cjs");
+const { num: finite, clipPlain: clip } = require("./num-utils.cjs");
+const { makeAbortError: sharedAbortError, attachFlightSubscriber } = require("./shared-flight.cjs");
 
 const TYPES = Object.freeze({
   ma_cross: { label: "收盘价穿均线", directions: ["above", "below"] },
@@ -28,10 +30,7 @@ const MAX_RULES = 60;
 const MAX_HISTORY = 300;
 const MAX_TARGETS = 100;
 
-const finite = value => { const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN; return Number.isFinite(n) ? n : null; };
 const intIn = (value, low, high, fallback) => { const n = finite(value); return n !== null && Number.isInteger(n) && n >= low && n <= high ? n : fallback; };
-const clip = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
-const cnParts = ms => { const d = new Date(ms + 8 * 3600_000); return { date: d.toISOString().slice(0, 10), minutes: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
 const isTradingDay = date => tradingDateStatus(date) !== false;
 
 // ---------- 指标（纯函数，输入升序的已收盘日线） ----------
@@ -255,50 +254,12 @@ function createAlertRules({ store, loadBars, loadTargets, loadBoard, notify = ()
   };
   let running = null;
 
-  const makeAbortError = sig => sig?.reason ?? Object.assign(new Error("指标预警评估已取消"), { name: "AbortError", code: "JOB_CANCELLED" });
+  const makeAbortError = sig => sharedAbortError(sig, "指标预警评估已取消", "JOB_CANCELLED");
 
   function attachRunSubscriber(flight, callerSignal) {
-    if (callerSignal?.aborted) return Promise.reject(makeAbortError(callerSignal));
-    const token = {};
-    flight.subscribers.add(token);
-    if (!callerSignal) {
-      flight.promise.then(
-        () => { flight.subscribers.delete(token); },
-        () => { flight.subscribers.delete(token); }
-      );
-      return flight.promise;
-    }
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const onAbort = () => {
-        if (settled) return;
-        settled = true;
-        flight.subscribers.delete(token);
-        if (flight.subscribers.size === 0) {
-          if (running === flight) running = null;
-          if (!flight.controller.signal.aborted) {
-            flight.controller.abort(makeAbortError(callerSignal));
-          }
-        }
-        reject(makeAbortError(callerSignal));
-      };
-      callerSignal.addEventListener("abort", onAbort, { once: true });
-      flight.promise.then(
-        value => {
-          if (settled) return;
-          settled = true;
-          callerSignal.removeEventListener("abort", onAbort);
-          flight.subscribers.delete(token);
-          resolve(value);
-        },
-        error => {
-          if (settled) return;
-          settled = true;
-          callerSignal.removeEventListener("abort", onAbort);
-          flight.subscribers.delete(token);
-          reject(error);
-        }
-      );
+    return attachFlightSubscriber(flight, callerSignal, {
+      onEmpty: current => { if (running === current) running = null; },
+      createError: makeAbortError
     });
   }
 

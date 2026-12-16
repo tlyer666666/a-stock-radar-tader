@@ -86,8 +86,9 @@ export type ReviewRecord = {
   /** 保存时的 AI 复盘结论（可选，1.6.39 起）。 */
   ai?: { headline: string; cycle?: string; posture?: string; focus?: string[]; model?: string; generatedAt?: string } | undefined;
   /** 完整 AI 市场复盘存档（可选，打开历史复盘档案时原样恢复）。 */
-  aiReview?: Record<string, unknown> | null | undefined;
+  aiReview?: AiMarketReview | null | undefined;
 };
+export type ReviewArchiveRecord = ReviewRecord;
 const aiSummary = fields({ ...textFields("headline", "cycle", "posture", "model", "generatedAt"), focus: strings }, ["headline"]);
 const aiPrimaryCall = fields({
   ...textFields("verdict", "mainPath", "soleFocus", "soleTrap", "invalidation"),

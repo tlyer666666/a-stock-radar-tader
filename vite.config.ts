@@ -22,6 +22,13 @@ module.exports = defineConfig(({ command }: { command: "serve" | "build" }) => (
     }
   ],
   base: "./",
+  ...(command === "build"
+    ? {
+        css: {
+          transformer: "lightningcss"
+        }
+      }
+    : {}),
   server: {
     port: 5173,
     strictPort: true
@@ -29,6 +36,12 @@ module.exports = defineConfig(({ command }: { command: "serve" | "build" }) => (
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    modulePreload: {
+      polyfill: false
+    },
+    ...(process.env.ASTOCK_DESKTOP_BUILD === "1"
+      ? { target: "chrome128", cssTarget: "chrome128" }
+      : {}),
     rolldownOptions: {
       output: {
         codeSplitting: {
@@ -41,6 +54,7 @@ module.exports = defineConfig(({ command }: { command: "serve" | "build" }) => (
             {
               name: "vendor-icons",
               test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+              minShareCount: 2,
               priority: 15
             }
           ]
