@@ -31,6 +31,7 @@ import QuickPlanModal, { type QuickPlanTarget } from "../../components/QuickPlan
 import type { WorkspaceView } from "../../workspaceView";
 import type { CopilotAlertItem, MarketSessionPhase } from "../../copilotBriefing";
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
+import { priceDecimalsOf } from "../../domain/etfTradingRule";
 import { startVisibleInterval } from "../../visiblePolling";
 import { newsTimeText, shanghaiDateTag } from "../../dateUtils";
 import type { NotesApi } from "../notes/useNotes";
@@ -513,17 +514,19 @@ export default function TodayCockpitView({
       return;
     }
     if (stockMonitors.save(sec.code, cfg)) {
+      const digits = priceDecimalsOf(sec.code);
       const stopCond = cfg.conditions.find(c => c.id === "plan-stop");
       const targetCond = cfg.conditions.find(c => c.id === "plan-target");
       const parts = [
-        stopCond ? `止损 ≤ ${stopCond.value.toFixed(2)}` : "",
-        targetCond ? `目标 ≥ ${targetCond.value.toFixed(2)}` : ""
+        stopCond ? `止损 ≤ ${stopCond.value.toFixed(digits)}` : "",
+        targetCond ? `目标 ≥ ${targetCond.value.toFixed(digits)}` : ""
       ].filter(Boolean);
       onShowToast?.(`${sec.name} 已挂实时盯盘（${parts.join(" / ")}）`);
     }
   }, [stockMonitors, onNavigate, onShowToast]);
   const askAiForPlan = useCallback((plan: SavedTrendPlan) => {
     const sec = plan.candidate.security;
+    const digits = priceDecimalsOf(sec.code);
     const p = plan.candidate.plan;
     const holding = holdings.find(h => h.code === sec.code);
     const targetPrice = plan.reviewDraft?.fields?.targetPrice;
@@ -532,7 +535,7 @@ export default function TodayCockpitView({
       "plan",
       {
         origin: "cockpit",
-        ...(p ? { planStop: p.stop, planEntry: p.minEntry ? `${p.minEntry.toFixed(2)}~${p.maxEntry.toFixed(2)}` : p.maxEntry.toFixed(2) } : {}),
+        ...(p ? { planStop: p.stop, planEntry: p.minEntry ? `${p.minEntry.toFixed(digits)}~${p.maxEntry.toFixed(digits)}` : p.maxEntry.toFixed(digits) } : {}),
         ...(targetPrice ? { planTarget: Number(targetPrice) } : {}),
         ...(holding ? { isHolding: true, ...(holding.costPrice > 0 ? { costPrice: holding.costPrice } : {}) } : {})
       }
@@ -588,12 +591,16 @@ export default function TodayCockpitView({
   );
 
   const sentinelCodes = useMemo(() => {
+    const hasBatchQuotes = typeof window !== "undefined" && (
+      typeof window.stockApi?.getBatchQuotes === "function" ||
+      typeof (window as unknown as { stockRadar?: { market?: { getBatchQuotes?: unknown } } }).stockRadar?.market?.getBatchQuotes === "function"
+    );
     const codes = new Set<string>();
     holdings.forEach(item => /^\d{6}$/.test(item.code) && codes.add(item.code));
     activePlans.forEach(plan => /^\d{6}$/.test(plan.candidate?.security?.code || "") && codes.add(plan.candidate.security.code));
     tAssistant.store.items.forEach(item => /^\d{6}$/.test(item.code) && codes.add(item.code));
-    favorites.slice(0, 18).forEach(item => /^\d{6}$/.test(item.code) && codes.add(item.code));
-    return [...codes].slice(0, 28);
+    favorites.slice(0, hasBatchQuotes ? 120 : 18).forEach(item => /^\d{6}$/.test(item.code) && codes.add(item.code));
+    return [...codes].slice(0, hasBatchQuotes ? 160 : 28);
   }, [holdings, activePlans, tAssistant.store.items, favorites]);
 
   const refreshContextRef = useRef({
@@ -654,8 +661,17 @@ export default function TodayCockpitView({
       } catch {
         // ignore storage restrictions
       }
-      const focusCodes = [...currentCodes].slice(0, 28);
       const api = typeof window !== "undefined" ? window.stockApi : undefined;
+      const radarBatchFn = typeof window !== "undefined"
+        ? (window as unknown as { stockRadar?: { market?: { getBatchQuotes?: NonNullable<typeof api>["getBatchQuotes"] } } }).stockRadar?.market?.getBatchQuotes
+        : undefined;
+      const batchQuotesFn = typeof api?.getBatchQuotes === "function"
+        ? api.getBatchQuotes.bind(api)
+        : typeof radarBatchFn === "function"
+          ? radarBatchFn
+          : undefined;
+      const quoteCap = batchQuotesFn ? 160 : 28;
+      const focusCodes = [...currentCodes].slice(0, quoteCap);
       // 实时驾驶舱只同步快讯与实时报价，不再拉取离线复盘/胜率榜（复盘已独立在「专业复盘」页面）。
       const fetchedAt = dailyFetchRef.current;
       const at = Date.now();
@@ -689,22 +705,22 @@ export default function TodayCockpitView({
         setNewsItems((focused.length ? focused : feedData.items).slice(0, 8));
       }
 
-      if (withQuotes && (api?.getBatchQuotes || api?.getQuoteSnapshot) && focusCodes.length > 0) {
+      if (withQuotes && (batchQuotesFn || api?.getQuoteSnapshot) && focusCodes.length > 0) {
         const todayNow = todayShanghaiDate();
         const toFetch = manual
-          ? focusCodes.slice(0, 28)
+          ? focusCodes.slice(0, quoteCap)
           : focusCodes.filter(code => {
               if (!refreshContextRef.current.monitorConfigs?.[code]?.enabled) return true;
               const existingRaw = refreshContextRef.current.latestQuotes[code];
               if (!existingRaw) return true;
               return isQuoteFromPriorSession(extractCockpitQuote(existingRaw, code), todayNow);
-            }).slice(0, 28);
+            }).slice(0, quoteCap);
         if (toFetch.length > 0) {
           const nextMap: Record<string, CockpitQuote> = {};
           let remaining = toFetch;
-          if (typeof api?.getBatchQuotes === "function") {
+          if (batchQuotesFn) {
             try {
-              const batch = await api.getBatchQuotes(
+              const batch = await batchQuotesFn(
                 toFetch.map(code => ({ code, secid: inferSecid(code), name: code, assetType: inferAssetType(code) }))
               );
               if (generation.current !== requestId) return;
@@ -726,8 +742,9 @@ export default function TodayCockpitView({
             }
           }
           if (remaining.length > 0 && typeof api?.getQuoteSnapshot === "function") {
+            const fallbackCodes = remaining.slice(0, 28);
             const settled = await Promise.allSettled(
-              remaining.map(code => {
+              fallbackCodes.map(code => {
                 const secid = inferSecid(code);
                 return api.getQuoteSnapshot({ code, secid, name: code, assetType: inferAssetType(code) });
               })
@@ -735,7 +752,7 @@ export default function TodayCockpitView({
             if (generation.current !== requestId) return;
             settled.forEach((res, idx) => {
               if (res.status !== "fulfilled" || !res.value) return;
-              const extracted = extractCockpitQuote(res.value, remaining[idx]);
+              const extracted = extractCockpitQuote(res.value, fallbackCodes[idx]);
               if (extracted && extracted.code) nextMap[extracted.code] = extracted;
             });
           }
@@ -1457,7 +1474,7 @@ export default function TodayCockpitView({
                           <b>{holding.name}</b> <small>{holding.code}</small>
                         </button>
                         <span className={changePct === null ? "cockpit-muted" : changePct >= 0 ? "tone-up" : "tone-down"}>
-                          {latest !== null ? latest.toFixed(2) : "--"}{changePct !== null ? ` (${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}%)` : ""}
+                          {latest !== null ? latest.toFixed(priceDecimalsOf(holding.code)) : "--"}{changePct !== null ? ` (${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}%)` : ""}
                         </span>
                         {pnlPct !== null && (
                           <small className={pnlPct >= 0 ? "tone-up" : "tone-down"}>
@@ -1532,7 +1549,7 @@ export default function TodayCockpitView({
                           >
                             <span><b>{item.name}</b> <small>{item.code}</small></span>
                             <span>
-                              可卖 {maskSensitiveText(`${item.config.sellableShares} 股`, privacyMask)} · 成本 {item.config.costPrice > 0 ? item.config.costPrice.toFixed(2) : "未设"}
+                              可卖 {maskSensitiveText(`${item.config.sellableShares} 股`, privacyMask)} · 成本 {item.config.costPrice > 0 ? item.config.costPrice.toFixed(priceDecimalsOf(item.code)) : "未设"}
                               {runtime?.analysis ? ` · 偏离 ${runtime.analysis.deviationPct >= 0 ? "+" : ""}${runtime.analysis.deviationPct.toFixed(2)}%` : ""}
                             </span>
                           </button>
@@ -1598,7 +1615,9 @@ export default function TodayCockpitView({
                     </tr>
                   </thead>
                   <tbody>
-                    {visiblePreopenRows.map(row => (
+                    {visiblePreopenRows.map(row => {
+                      const digits = priceDecimalsOf(row.code);
+                      return (
                       <tr key={row.code} className={row.gapTone === "stop-hit" ? "cockpit-row-danger" : undefined}>
                         <td>
                           <button
@@ -1612,11 +1631,11 @@ export default function TodayCockpitView({
                           {row.hasPlan && planChip(row.code)}
                         </td>
                         <td className={row.changePct === null ? "" : row.changePct >= 0 ? "tone-up" : "tone-down"}>
-                          {row.latestPrice !== null ? row.latestPrice.toFixed(2) : "--"}{" "}
+                          {row.latestPrice !== null ? row.latestPrice.toFixed(digits) : "--"}{" "}
                           <small>{row.changePct !== null ? `${row.changePct >= 0 ? "+" : ""}${row.changePct.toFixed(2)}%` : ""}</small>
                         </td>
                         <td>
-                          {row.planStop ? `止损 ${row.planStop.toFixed(2)}` : row.referencePrice ? `基准 ${row.referencePrice.toFixed(2)}` : "--"}
+                          {row.planStop ? `止损 ${row.planStop.toFixed(digits)}` : row.referencePrice ? `基准 ${row.referencePrice.toFixed(digits)}` : "--"}
                         </td>
                         <td>
                           <span className={`cockpit-chip ${row.gapTone === "stop-hit" || row.gapTone === "weak-alert" ? "danger" : row.gapTone === "chase-warn" ? "warn" : row.gapTone === "in-band" ? "good" : "muted"}`}>
@@ -1646,7 +1665,8 @@ export default function TodayCockpitView({
                           {planActions(row.code)}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
                 {preopenRows.length > 10 && (
@@ -1741,7 +1761,7 @@ export default function TodayCockpitView({
                             </div>
                           </td>
                           <td className={row.changePct === null ? "" : row.changePct >= 0 ? "tone-up" : "tone-down"}>
-                            {row.latestPrice !== null ? row.latestPrice.toFixed(2) : "--"}{" "}
+                            {row.latestPrice !== null ? row.latestPrice.toFixed(priceDecimalsOf(row.code)) : "--"}{" "}
                             <small>{row.changePct !== null ? `${row.changePct >= 0 ? "+" : ""}${row.changePct.toFixed(2)}%` : ""}</small>
                           </td>
                           <td>
@@ -1929,6 +1949,7 @@ export default function TodayCockpitView({
                   <tbody>
                     {planReconciliation.map(item => {
                       const sec = item.plan.candidate.security;
+                      const digits = priceDecimalsOf(sec.code);
                       const p = item.plan.candidate.plan;
                       return (
                         <tr key={item.plan.id} className={item.status === "stop-hit" ? "cockpit-row-danger" : undefined}>
@@ -1941,9 +1962,9 @@ export default function TodayCockpitView({
                               <b>{sec.name}</b> <small>{sec.code}</small>
                             </button>
                           </td>
-                          <td>{p ? `${p.minEntry ? `${p.minEntry.toFixed(2)}~` : ""}${p.maxEntry.toFixed(2)} / 损 ${p.stop.toFixed(2)}${item.targetPrice ? ` / 目标 ${item.targetPrice.toFixed(2)}` : ""}` : "--"}</td>
+                          <td>{p ? `${p.minEntry ? `${p.minEntry.toFixed(digits)}~` : ""}${p.maxEntry.toFixed(digits)} / 损 ${p.stop.toFixed(digits)}${item.targetPrice ? ` / 目标 ${item.targetPrice.toFixed(digits)}` : ""}` : "--"}</td>
                           <td className={item.changePct === null ? "" : item.changePct >= 0 ? "tone-up" : "tone-down"}>
-                            {item.latestPrice !== null ? item.latestPrice.toFixed(2) : "--"}{" "}
+                            {item.latestPrice !== null ? item.latestPrice.toFixed(digits) : "--"}{" "}
                             <small>{item.changePct !== null ? `${item.changePct >= 0 ? "+" : ""}${item.changePct.toFixed(2)}%` : ""}</small>
                           </td>
                           <td>{item.diffFromEntryPct !== null ? `${item.diffFromEntryPct >= 0 ? "+" : ""}${item.diffFromEntryPct.toFixed(1)}%` : "--"}</td>

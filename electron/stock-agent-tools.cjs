@@ -165,6 +165,7 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
   const cached = (key, produce) => runtime.cached(cache, key, CACHE_TTL_MS, produce);
   const fuyao = () => cached("fuyao", async () => { const value = await source("fuyao"); return value?.available ? value : null; });
   const profileOf = security => cached(`profile:${security.code}`, async () => {
+    if (typeof sources.profile !== "function") throw toolError("日线没读到，暂时无法体检");
     const profile = await source("profile", { code: security.code, name: security.name || nameOf(security.code) || security.code });
     if (!profile) throw toolError("日线没读到，暂时无法体检");
     remember(profile.code, profile.name);
@@ -566,9 +567,7 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
       const security = securityArg(args);
       let p = null;
       let bars = null;
-      if (cache.has(`profile:${security.code}`)) {
-        try { p = await profileOf(security); } catch { p = null; }
-      }
+      try { p = await profileOf(security); } catch { p = null; }
       if (!p?.weekly) {
         const rows = await cached(`daily:${security.code}`, () => source("dailyRows", security, 120));
         bars = cleanRows(rows);
@@ -598,9 +597,7 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
       const security = securityArg(args);
       let p = null;
       let bars = null;
-      if (cache.has(`profile:${security.code}`)) {
-        try { p = await profileOf(security); } catch { p = null; }
-      }
+      try { p = await profileOf(security); } catch { p = null; }
       if (!p?.chip || !p?.riskReward) {
         const rows = await cached(`daily:${security.code}`, () => source("dailyRows", security, 120));
         bars = cleanRows(rows);

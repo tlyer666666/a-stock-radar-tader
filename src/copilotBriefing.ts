@@ -53,6 +53,8 @@ export function buildCopilotAlerts(input: {
     done?: boolean;
     remindAt?: string | null;
     firedFor?: string | null;
+    lastFiredAt?: string | null;
+    updatedAt?: string | null;
     conditionHit?: { at: string; detail: string } | null;
     stock?: { code: string; name: string; secid?: string } | null;
   }>;
@@ -68,16 +70,20 @@ export function buildCopilotAlerts(input: {
   } | null;
   sourceNotice?: { key?: string; message?: string; tone?: string } | null;
 }): CopilotAlertItem[] {
-  const items: CopilotAlertItem[] = [];
+  const MAX_ALERTS = 12;
+  const headerItems: CopilotAlertItem[] = [];
+  const noteItems: CopilotAlertItem[] = [];
+  const tSignalItems: CopilotAlertItem[] = [];
+  const monitorItems: CopilotAlertItem[] = [];
   const seen = new Set<string>();
-  const push = (entry: CopilotAlertItem) => {
+  const pushTo = (bucket: CopilotAlertItem[], entry: CopilotAlertItem) => {
     if (seen.has(entry.id)) return;
     seen.add(entry.id);
-    items.push(entry);
+    bucket.push(entry);
   };
 
   if (input.sourceNotice?.tone === "down" && input.sourceNotice.message) {
-    push({
+    pushTo(headerItems, {
       id: `source:${input.sourceNotice.key || "down"}`,
       ackToken: input.sourceNotice.message,
       kind: "source",
@@ -98,7 +104,7 @@ export function buildCopilotAlerts(input: {
     if (Array.isArray(paper.portfolioKillReasons) && paper.portfolioKillReasons.length) {
       reasons.push(String(paper.portfolioKillReasons[0]));
     }
-    push({
+    pushTo(headerItems, {
       id: "risk:paper",
       ackToken: [
         Boolean(paper.dailyStopped),
@@ -114,12 +120,19 @@ export function buildCopilotAlerts(input: {
     });
   }
 
-  for (const note of input.notes || []) {
-    if (note.done) continue;
-    const fired = Boolean(note.conditionHit) || Boolean(note.remindAt && note.firedFor === note.remindAt);
-    if (!fired) continue;
+  const noteTimestamp = (note: NonNullable<typeof input.notes>[number]): number => {
+    const raw = note.lastFiredAt || note.conditionHit?.at || note.firedFor || note.remindAt || note.updatedAt || "";
+    const ms = raw ? Date.parse(raw) : Number.NaN;
+    return Number.isFinite(ms) ? ms : 0;
+  };
+  const firedNotes = (input.notes || [])
+    .filter(note => !note.done && (Boolean(note.conditionHit) || Boolean(note.remindAt && note.firedFor === note.remindAt)))
+    .map((note, index) => ({ note, index, ts: noteTimestamp(note) }))
+    .sort((a, b) => b.ts - a.ts || a.index - b.index);
+
+  for (const { note } of firedNotes) {
     const stock = note.stock && /^\d{6}$/.test(note.stock.code) ? note.stock : undefined;
-    push({
+    pushTo(noteItems, {
       id: `note:${note.id}`,
       ackToken: note.conditionHit?.at || note.firedFor || note.remindAt || note.conditionHit?.detail || "",
       kind: "note",
@@ -135,7 +148,7 @@ export function buildCopilotAlerts(input: {
     const runtime = input.tRuntimes?.[tItem.code];
     const sig = runtime?.analysis?.signal;
     if (!sig || runtime?.signalNote || !isActionable(sig)) continue;
-    push({
+    pushTo(tSignalItems, {
       id: `t:${tItem.code}:${sig.action}`,
       ackToken: sig.strength,
       kind: "t-signal",
@@ -149,7 +162,7 @@ export function buildCopilotAlerts(input: {
 
   for (const alert of (input.monitorAlerts || []).slice(0, 5)) {
     const validStock = /^\d{6}$/.test(alert.code);
-    push({
+    pushTo(monitorItems, {
       id: `monitor:${alert.id}`,
       kind: "monitor",
       tag: "盯盘预警",
@@ -160,5 +173,22 @@ export function buildCopilotAlerts(input: {
     });
   }
 
-  return items.slice(0, 12);
+  // 保留 source -> risk -> note -> t-signal -> monitor 的固定展示顺序，同时为实时做T与盯盘预警预留容量，防止历史未勾除随心记挤掉盘中信号。
+  const remainingSlots = Math.max(0, MAX_ALERTS - headerItems.length);
+  const minNotes = Math.min(noteItems.length, 3);
+  const availableForLive = Math.max(0, remainingSlots - minNotes);
+  let tBudget = Math.min(tSignalItems.length, Math.ceil(availableForLive / 2));
+  let monitorBudget = Math.min(monitorItems.length, availableForLive - tBudget);
+  if (tBudget + monitorBudget < availableForLive) {
+    tBudget = Math.min(tSignalItems.length, availableForLive - monitorBudget);
+    monitorBudget = Math.min(monitorItems.length, availableForLive - tBudget);
+  }
+  const noteBudget = Math.min(noteItems.length, Math.max(0, remainingSlots - tBudget - monitorBudget));
+
+  return [
+    ...headerItems,
+    ...noteItems.slice(0, noteBudget),
+    ...tSignalItems.slice(0, tBudget),
+    ...monitorItems.slice(0, monitorBudget)
+  ].slice(0, MAX_ALERTS);
 }

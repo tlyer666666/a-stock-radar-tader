@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { whenVisible } from "../../visiblePolling";
 import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
-import { QUICK_TASKS, openAgentPage, takeAgentHandoff } from "./agentModel";
+import {
+  QUICK_TASKS,
+  consumePendingAgentConversation,
+  openAgentConversation,
+  takeAgentHandoff
+} from "./agentModel";
+
+export { consumePendingAgentConversation, openAgentConversation };
 
 type AgentApi = NonNullable<NonNullable<Window["stockApi"]["ai"]>["agent"]>;
 const POLL_MS = 800;
@@ -11,10 +18,13 @@ const runningRun = (runId: string, conversationId: string): AgentRun => ({ runId
 // reads runningRunId and resumes progress polling.
 let rememberedConversation: string | null = null;
 let rememberedFocus: AgentFocus | null = null;
-/** 从别的页面（如随心记）打开 AI 问股里的某段对话接着追问。 */
-export function openAgentConversation(id: string) {
-  rememberedConversation = id; rememberedFocus = null;
-  return openAgentPage();
+function pullPendingOrRememberedConversation(): string | null {
+  const pendingId = consumePendingAgentConversation();
+  if (pendingId) {
+    rememberedConversation = pendingId;
+    rememberedFocus = null;
+  }
+  return rememberedConversation;
 }
 
 // Embedded T conversations are isolated from the standalone AI page and other
@@ -51,7 +61,9 @@ export function useAgentConversation(
     : undefined;
   const [state, setStateValue] = useState<AgentState | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [activeId, setActiveId] = useState<string | null>(embeddedCode ? tConversations.get(embeddedCode) || null : rememberedConversation);
+  const [activeId, setActiveId] = useState<string | null>(() => (
+    embeddedCode ? tConversations.get(embeddedCode) || null : pullPendingOrRememberedConversation()
+  ));
   const [thread, setThread] = useState<AgentConversation | null>(null);
   const initialDraft = drafts.get(draftKey(activeId, embeddedCode));
   const [focus, setFocusValue] = useState<AgentFocus | null>(embeddedFocus || (initialDraft ? initialDraft.focus : rememberedFocus));
@@ -270,7 +282,10 @@ export function useAgentConversation(
           setFocus(handoff.focus);
           if (customPrompt || !task.send) setDraft(promptText);
         }
-      } else if (rememberedConversation && value?.conversations.some(item => item.id === rememberedConversation)) void openConversation(rememberedConversation);
+      } else {
+        const remembered = pullPendingOrRememberedConversation();
+        if (remembered && value?.conversations.some(item => item.id === remembered)) void openConversation(remembered);
+      }
     })();
     return () => { cancelled = true; };
     // Entry initialization uses the handlers from this mount. Later selections
@@ -304,8 +319,9 @@ export function useAgentConversation(
         }
         return;
       }
-      if (rememberedConversation && rememberedConversation !== active.current) {
-        void openConversation(rememberedConversation);
+      const remembered = pullPendingOrRememberedConversation();
+      if (remembered && remembered !== active.current) {
+        void openConversation(remembered);
       }
     };
     window.addEventListener("a-stock-radar:agent-navigate", onNavigate);

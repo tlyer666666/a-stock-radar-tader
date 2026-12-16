@@ -32,7 +32,7 @@ import {
   PAPER_SIM_STATE_KEY
 } from "./paperSimulationPersistence";
 import { normalizePaperState } from "./paperSimulationState";
-import { paperDate, paperEffectiveQuoteIso } from "./paperTradingRules";
+import { paperDate, paperEffectiveQuoteIso, paperSessionBlock } from "./paperTradingRules";
 import type { ExecutionDecisionLog, PaperSimulationState } from "./paperSimulationTypes";
 
 type UsePaperTradingOptions = {
@@ -55,6 +55,8 @@ type UsePaperTradingOptions = {
 };
 
 const PAPER_QUOTE_PERSIST_THROTTLE_MS = 30_000;
+const PAPER_AUTO_EXIT_MESSAGE_RE =
+  /(?:止损触发|止盈触发|超时退出|风控熔断|持仓闭环处理|触发(?:止损|移动止盈|止盈|时间退出|日内风控熔断)|\b(?:SL|TP|TIME_EXIT|KILL_SWITCH)\b)/;
 
 const isStructuralPaperMutation = (prev: PaperSimulationState, next: PaperSimulationState): boolean => {
   if (
@@ -89,19 +91,27 @@ const foldPaperPayloads = (
   base: PaperSimulationState,
   payloads: AnalysisPayload[],
   currentSettings: Settings
-): { state: PaperSimulationState; changed: boolean; messages: string[] } => {
+): { state: PaperSimulationState; changed: boolean; messages: string[]; alertMessages: string[] } => {
   let next = base;
   let changed = false;
   const messages: string[] = [];
+  const alertMessages: string[] = [];
   for (const evalPayload of payloads) {
+    const prevClosedCount = (next.closedPositions?.length || 0) + (next.closedArchive?.total.count || 0);
     const res = advancePaperSimulationByQuote(next, evalPayload, currentSettings);
     if (res.changed) {
+      const nextClosedCount = (res.state.closedPositions?.length || 0) + (res.state.closedArchive?.total.count || 0);
       next = res.state;
       changed = true;
-      if (res.message) messages.push(res.message);
+      if (res.message) {
+        messages.push(res.message);
+        if (nextClosedCount > prevClosedCount || PAPER_AUTO_EXIT_MESSAGE_RE.test(res.message)) {
+          alertMessages.push(res.message);
+        }
+      }
     }
   }
-  return { state: next, changed, messages };
+  return { state: next, changed, messages, alertMessages };
 };
 
 export function usePaperTrading({
@@ -524,6 +534,7 @@ export function usePaperTrading({
 
   const openPositionsSignature = paperSummary.normalized.openPositions.map(p => p.code).sort().join(",");
   const paperPollBusyRef = useRef(false);
+  const wasInPaperSessionRef = useRef(false);
   const gapHistoryCheckedRef = useRef<Map<string, string>>(new Map());
 
   const refreshPaperPositions = useCallback(async () => {
@@ -567,7 +578,7 @@ export function usePaperTrading({
       });
       previewBase = preview.state;
       lastObservedState = paperStateRef.current;
-      for (const message of preview.messages) {
+      for (const message of preview.alertMessages) {
         showToast(`模拟持仓巡检：${message}`);
       }
       return preview;
@@ -635,7 +646,17 @@ export function usePaperTrading({
 
   useEffect(() => {
     if (!live || settingsLoadState !== "ready" || !openPositionsSignature || typeof window.stockApi?.getQuoteSnapshot !== "function") return;
-    const pollVisible = whenVisible(() => void refreshPaperPositions());
+    wasInPaperSessionRef.current = paperSessionBlock(new Date()) === "";
+    const pollVisible = whenVisible(() => {
+      const inSession = paperSessionBlock(new Date()) === "";
+      if (inSession) {
+        wasInPaperSessionRef.current = true;
+        void refreshPaperPositions();
+      } else if (wasInPaperSessionRef.current) {
+        wasInPaperSessionRef.current = false;
+        void refreshPaperPositions();
+      }
+    });
     const timer = window.setInterval(pollVisible, Math.max(15, (Number(settings.quoteRefreshSeconds) || 5) * 3) * 1000);
     return () => {
       window.clearInterval(timer);

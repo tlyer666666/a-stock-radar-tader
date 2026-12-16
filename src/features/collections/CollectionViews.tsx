@@ -525,6 +525,7 @@ export function HoldingsView({
   privacyMask = false,
   onTransferToT,
   paperPositions,
+  paperClosedPositions: paperClosedPositionsProp,
   paperMetrics,
   onClosePaperPosition,
   onConfirmPaperSettlement,
@@ -541,6 +542,7 @@ export function HoldingsView({
   privacyMask?: boolean;
   onTransferToT?: ((item: HoldingItem) => void) | undefined;
   paperPositions?: PaperPosition[] | undefined;
+  paperClosedPositions?: PaperClosedPosition[] | undefined;
   paperMetrics?: {
     equity?: number | undefined;
     cash?: number | undefined;
@@ -707,8 +709,9 @@ export function HoldingsView({
   }, []);
 
   useEffect(() => {
+    if (ledgerTab !== "real") return undefined;
     void refreshQuotes();
-    const stop = live && codesKey ? startVisibleInterval(
+    const stop = live && ledgerTab === "real" && Boolean(codesKey) ? startVisibleInterval(
       () => void refreshQuotes(),
       Math.max(5, Number(settings.quoteRefreshSeconds) || 5) * 1000
     ) : undefined;
@@ -717,7 +720,7 @@ export function HoldingsView({
       quoteRefreshRequestId.current += 1;
       quoteRefreshPending.current = null;
     };
-  }, [codesKey, live, settings.quoteRefreshSeconds, refreshQuotes]);
+  }, [codesKey, ledgerTab, live, settings.quoteRefreshSeconds, refreshQuotes]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
@@ -1018,12 +1021,13 @@ export function HoldingsView({
   }, [tradeRecords]);
   const paperClosedPositions = useMemo<PaperClosedPosition[]>(() => {
     if (ledgerTab !== "paper") return [];
+    if (paperClosedPositionsProp !== undefined) return paperClosedPositionsProp.slice(0, 40);
     try {
       return (loadPaperState().closedPositions || []).slice(0, 40);
     } catch {
       return [];
     }
-  }, [ledgerTab, paperPositions, paperMetrics]);
+  }, [ledgerTab, paperClosedPositionsProp]);
 
   const prefillQuickTrade = (item: HoldingItemWithSellable, defaultSide: HoldingTradeSide) => {
     setEntryMode("trade");

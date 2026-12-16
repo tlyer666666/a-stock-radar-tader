@@ -140,9 +140,13 @@ test("让 AI 看看：问题里带原文、股票、条件状态和当前时间"
   assert.match(text, /记于 2026-11-12 09:00/);
 });
 
-test("交易时段：交易日 9:30–11:30、13:00–15:00", () => {
+test("交易时段：交易日 [09:30, 11:30)、[13:00, 15:00)，11:30 与 15:00 整点已休市", () => {
   assert.equal(model.inTradingSession(cn("2026-11-12T10:00:00")), true);
+  assert.equal(model.inTradingSession(cn("2026-11-12T11:29:00")), true);
+  assert.equal(model.inTradingSession(cn("2026-11-12T11:30:00")), false, "11:30 午休整点不触发");
   assert.equal(model.inTradingSession(cn("2026-11-12T12:00:00")), false);
+  assert.equal(model.inTradingSession(cn("2026-11-12T14:59:00")), true);
+  assert.equal(model.inTradingSession(cn("2026-11-12T15:00:00")), false, "15:00 收盘整点不触发");
   assert.equal(model.inTradingSession(cn("2026-11-12T15:30:00")), false);
   assert.equal(model.inTradingSession(cn("2026-11-14T10:00:00")), false, "周六");
 });
@@ -318,7 +322,9 @@ test("下一个盘中时点：盘中原样、午休到 13:00、收盘后和周�
   const next = text => new Date(model.nextSessionMoment(cn(text))).toISOString();
   assert.equal(next("2026-11-12T10:00:00"), iso("2026-11-12T10:00:00"));
   assert.equal(next("2026-11-12T08:10:00"), iso("2026-11-12T09:30:00"));
+  assert.equal(next("2026-11-12T11:30:00"), iso("2026-11-12T13:00:00"), "11:30 lunch boundary → 13:00");
   assert.equal(next("2026-11-12T12:05:00"), iso("2026-11-12T13:00:00"));
+  assert.equal(next("2026-11-12T15:00:00"), iso("2026-11-13T09:30:00"), "15:00 close boundary → next trading day 09:30");
   assert.equal(next("2026-11-12T20:00:00"), iso("2026-11-13T09:30:00"));
   assert.equal(next("2026-11-13T15:30:00"), iso("2026-11-16T09:30:00"), "Friday evening → Monday open");
 });
@@ -334,8 +340,8 @@ test("只在盘中提醒的随心记：盘外到点不提醒而是顺延；按�
   const morning = { ...night, remindAt: iso("2026-11-13T11:15:00") };
   assert.equal(model.dueToFire([morning], cn("2026-11-13T11:15:10")).length, 1, "in session it fires");
   assert.equal(model.markFired(morning, cn("2026-11-13T11:15:10")).remindAt, iso("2026-11-13T13:00:00"), "11:45 falls in the lunch break → 13:00");
-  const close = { ...night, remindAt: iso("2026-11-13T14:50:00") };
-  assert.equal(model.markFired(close, cn("2026-11-13T14:50:05")).remindAt, iso("2026-11-16T09:30:00"), "after the close → next trading day open");
+  const close = { ...night, remindAt: iso("2026-11-13T14:45:00"), intervalMinutes: 15 };
+  assert.equal(model.markFired(close, cn("2026-11-13T14:45:05")).remindAt, iso("2026-11-16T09:30:00"), "14:45 + 15m = 15:00 close → skips 15:00 directly to next trading day open");
   const daily = { ...base, remindAt: iso("2026-11-13T21:00:00"), repeat: "daily", intervalMinutes: null, sessionOnly: true };
   assert.equal(model.markFired(daily, cn("2026-11-13T21:00:05")).remindAt, iso("2026-11-16T09:30:00"));
   // 设在盘中固定钟点（10:30）的每日提醒周五触发后，跨周末顺延到下周一仍保持 10:30，不被重置成 09:30

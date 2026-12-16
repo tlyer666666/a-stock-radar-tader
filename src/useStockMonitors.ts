@@ -3,12 +3,12 @@ import { isTradingDay } from "./features/notes/notesModel";
 import { loadSafeLocalJson, saveSafeLocalJson } from "./safeStorage";
 import { startVisibleInterval, whenVisible } from "./visiblePolling";
 
-function isBeijingTradingSession(now = Date.now()): boolean {
+export function isBeijingTradingSession(now = Date.now()): boolean {
   const cn = new Date(now + 8 * 3600_000);
   const date = cn.toISOString().slice(0, 10);
   if (!isTradingDay(date)) return false;
   const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
-  return (minute >= 9 * 60 + 15 && minute <= 11 * 60 + 30) || (minute >= 13 * 60 && minute <= 15 * 60);
+  return (minute >= 9 * 60 + 25 && minute < 11 * 60 + 30) || (minute >= 13 * 60 && minute < 15 * 60);
 }
 import {
   evaluateStockMonitor,
@@ -169,6 +169,7 @@ export default function useStockMonitors({ items, live, refreshSeconds, trackRef
   const runtimeRef = useRef(runtimes);
   const alertRef = useRef(onAlert);
   alertRef.current = onAlert;
+  const inBgSessionRef = useRef(false);
   const pollerRef = useRef<ReturnType<typeof createStockMonitorPolling> | null>(null);
   // 行情快照按股陆续返回：每只一次 setState 会让 App 根组件（本 hook 挂在根上）每股渲染两次、
   // 4 路并发错开到达无法自动合批。这里只在 ref 上即时更新（评估链的正确性依赖 ref），
@@ -301,22 +302,27 @@ export default function useStockMonitors({ items, live, refreshSeconds, trackRef
 
   useEffect(() => {
     if (!live) return undefined;
+    inBgSessionRef.current = isBeijingTradingSession();
     const intervalMs = Math.max(5, Number(refreshSeconds) || 5) * 1000;
     const stopVisible = startVisibleInterval(
       () => {
         if (typeof navigator !== "undefined" && navigator.onLine === false) return;
         void pollerRef.current?.poll();
       },
-      intervalMs
+      intervalMs,
+      { resumeOnVisible: true }
     );
     // 桌面端盘中最小化或切去券商软件下单时，保持后台降频巡检，防止漏报止损或突破预警。
     const canBackgroundNotify = typeof window !== "undefined" && typeof window.stockApi?.notify === "function";
     const bgTimer = canBackgroundNotify
       ? window.setInterval(() => {
+          const inSession = isBeijingTradingSession();
+          const exitedSession = !inSession && inBgSessionRef.current;
+          inBgSessionRef.current = inSession;
           if (typeof document === "undefined" || !document.hidden) return;
           if (typeof navigator !== "undefined" && navigator.onLine === false) return;
           const hasEnabledRule = Object.values(savedRef.current.configs).some(cfg => cfg?.enabled);
-          if (hasEnabledRule && isBeijingTradingSession()) void pollerRef.current?.poll();
+          if (hasEnabledRule && (inSession || exitedSession)) void pollerRef.current?.poll();
         }, Math.max(15_000, intervalMs))
       : undefined;
     return () => {

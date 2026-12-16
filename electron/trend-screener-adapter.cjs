@@ -1,5 +1,6 @@
 "use strict";
 
+const path = require("node:path");
 const { fetchJsonWithPolicy } = require("./http-client.cjs");
 const { validateDailyBarRows } = require("./daily-bar-validation.cjs");
 const { isBseAshareCode } = require("./price-limit-rules.cjs");
@@ -424,7 +425,7 @@ function createTrendMarketData({ sinaPageRetryDelays = [1500, 4000, 8000], fetch
     return ctx.quotes.get(security.secid);
   }
   /** 同花顺主源；返回 null 表示这只证券改走应急源。 */
-  async function thsHistory(ctx, security, adjustment, stage, signal) {
+  async function thsHistory(ctx, security, adjustment, stage, signal, providedRawRows = null) {
     const nowMs = clock();
     if (!ths) return null;
     if (ctx.ths.pausedUntil > 0 && nowMs >= ctx.ths.pausedUntil) {
@@ -482,7 +483,11 @@ function createTrendMarketData({ sinaPageRetryDelays = [1500, 4000, 8000], fetch
       record(ctx, stage, "ths-free", false, null, new Error(`同花顺未取到，已改用应急源：${error?.message || error}`));
       return null;
     }
-    const raw = adjustment === "front" ? await fetchHistory(security, "none", { signal }) : null;
+    const raw = adjustment === "front"
+      ? (Array.isArray(providedRawRows) && providedRawRows.length
+          ? { rows: providedRawRows, source: "caller-raw" }
+          : await fetchHistory(security, "none", { signal }))
+      : null;
     if (raw) {
       // 与应急路径同口径：前复权只调价格，成交量/额取同一来源的不复权日线。
       const byDate = new Map(raw.rows.map(row => [row.date, row]));
@@ -508,19 +513,47 @@ function createTrendMarketData({ sinaPageRetryDelays = [1500, 4000, 8000], fetch
     record(ctx, stage, source, true, result);
     return result;
   }
-  async function fetchHistory(security, adjustment, { signal } = {}) {
+  async function fetchHistory(security, adjustment, { signal, rawRows = null, clone = true, asOf: perCallAsOf = null } = {}) {
     signal?.throwIfAborted();
     if (!/^\d{6}$/.test(security?.code) || !/^[01]\.\d{6}$/.test(security?.secid) || security.secid.slice(2) !== security.code || !["none", "front"].includes(adjustment)) throw unavailable("趋势扫描证券标识或复权参数无效");
     const ctx = context(signal), stage = adjustment === "none" ? "raw" : "adjusted";
-    const storeDate = adjustment === "none" && dailyStore && typeof asOf === "function" ? asOf() : null;
+    const resolvedAsOf = typeof perCallAsOf === "string" && perCallAsOf
+      ? perCallAsOf
+      : typeof asOf === "function"
+        ? asOf()
+        : typeof asOf === "string" && asOf
+          ? asOf
+          : null;
+    const storeDate = adjustment === "none" && dailyStore ? resolvedAsOf : null;
     const cached = adjustment === "none" && ctx.raw.get(security.secid);
     if (cached) {
       const age = clock() - cached.at;
       if (cached.asOf === storeDate && age >= 0 && age < HISTORY_RETRY_MS) return cached.operation;
       ctx.raw.delete(security.secid);
     }
-    const download = async () => (await thsHistory(ctx, security, adjustment, stage, signal)) || emergencyHistory(ctx, security, adjustment, stage, signal);
-    const operation = storeDate ? dailyStore.history(security, storeDate, download, { bars: historyBars }) : download();
+    const download = async () =>
+      (await thsHistory(ctx, security, adjustment, stage, signal, rawRows))
+      || emergencyHistory(ctx, security, adjustment, stage, signal, rawRows);
+    let operation;
+    if (storeDate && typeof dailyStore?.history === "function") {
+      const storeOptions = clone === false ? { bars: historyBars, clone: false } : { bars: historyBars };
+      operation = dailyStore.history(security, storeDate, download, storeOptions);
+    } else if (storeDate && typeof dailyStore?.readLocal === "function") {
+      operation = (async () => {
+        const local = await dailyStore.readLocal(security.code, clone === false ? { clone: false } : undefined).catch(() => null);
+        if (local?.lastDate === storeDate && Array.isArray(local.rows) && local.rows.length >= historyBars) {
+          return {
+            rows: local.rows,
+            adjustment: "none",
+            source: local.source || "local-store",
+            provenance: { source: local.source || "local-store", amountUnit: "CNY", volumeUnit: "lot", cache: "local" }
+          };
+        }
+        return download();
+      })();
+    } else {
+      operation = download();
+    }
     if (adjustment === "none") {
       ctx.raw.set(security.secid, { operation, at: clock(), asOf: storeDate });
       // Only active workers need raw/front pairing; never retain the whole market's bars.
@@ -529,10 +562,12 @@ function createTrendMarketData({ sinaPageRetryDelays = [1500, 4000, 8000], fetch
     }
     return operation;
   }
-  function emergencyHistory(ctx, security, adjustment, stage, signal) {
+  function emergencyHistory(ctx, security, adjustment, stage, signal, providedRawRows = null) {
     return withFallback(ctx, stage, "push2his.eastmoney.com", signal, () => eastHistory(security, adjustment, { signal }),
       () => adjustment === "none" ? fallbackRaw(security, ctx, signal) : tracked(ctx, "adjusted", "tencent-qfq", signal, async () => {
-        const raw = await fetchHistory(security, "none", { signal });
+        const raw = Array.isArray(providedRawRows) && providedRawRows.length
+          ? { rows: providedRawRows, source: "caller-raw" }
+          : await fetchHistory(security, "none", { signal });
         const frontList = await tencentRows(security, "front", signal);
         const front = new Map(frontList.map(row => [row.date, row]));
         const firstFrontDate = frontList[0]?.date || "";
@@ -578,8 +613,27 @@ function createTrendMarketData({ sinaPageRetryDelays = [1500, 4000, 8000], fetch
     return dailyStore.prepareDay(securities, storeDate);
   }
 
-  return { fetchUniversePage, fetchHistory, fetchBenchmark, prepareHistories,
-    getDiagnostics: ({ signal } = {}) => ({ sources: structuredClone([...context(signal).sources.values()]) }) };
+  const universeCacheFile = dailyStore
+    ? () => {
+        const base = typeof dailyStore.getDirectory === "function"
+          ? dailyStore.getDirectory()
+          : typeof dailyStore.directory === "function"
+            ? dailyStore.directory()
+            : typeof dailyStore.directory === "string"
+              ? dailyStore.directory
+              : null;
+        return base ? path.join(base, "selection-universe.json") : null;
+      }
+    : null;
+
+  return {
+    fetchUniversePage,
+    fetchHistory,
+    fetchBenchmark,
+    prepareHistories,
+    ...(universeCacheFile ? { universeCacheFile } : {}),
+    getDiagnostics: ({ signal } = {}) => ({ sources: structuredClone([...context(signal).sources.values()]) })
+  };
 }
 
 module.exports = { createTrendMarketData, resetSharedTrendBreakerState };

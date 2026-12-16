@@ -117,6 +117,14 @@ export function evaluateStockMonitor(
   if (!snapshot) return result("waiting", "等待获取有效行情");
   const quote = snapshot.quote;
   if (!quote || [snapshot.actualProvider, snapshot.provider, quote.source].some(value => /preview|mock|demo/i.test(String(value || "")))) return result("unavailable", "当前数据不可用于实时提醒");
+  const marketStatusText = String((quote as { marketStatus?: unknown }).marketStatus || "").trim();
+  if (
+    (quote as { suspended?: boolean; tradeStatus?: string })?.suspended === true ||
+    (quote as { tradeStatus?: string })?.tradeStatus === "suspended" ||
+    /停牌|暂停交易|暂停上市/.test(marketStatusText)
+  ) {
+    return result("unavailable", "停牌中，暂停条件判断");
+  }
   // Fetch time is a transport observation; quote time identifies the market sample.
   // Keep legacy adapters compatible while respecting the quoteAt field of public feeds.
   const fetchedAt = Date.parse(String(snapshot.fetchedAt || snapshot.updatedAt || ""));

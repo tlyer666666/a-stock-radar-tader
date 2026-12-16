@@ -22,13 +22,121 @@ function workerFailure(message) {
 function timeoutFailure(message) {
   return Object.assign(new Error(message), { name: 'TimeoutError', code: 'JOB_TIMEOUT' });
 }
-function createWorkerRunner({ WorkerClass = Worker, maxConcurrent = 2, maxQueued = 4, timeoutMs = 120000, now = () => performance.now() } = {}) {
+function createWorkerRunner({
+  WorkerClass = Worker,
+  maxConcurrent = 2,
+  maxQueued = 4,
+  timeoutMs = 120000,
+  idleTtlMs = 30000,
+  now = () => performance.now()
+} = {}) {
   const active = new Set();
   const queue = [];
+  const idlePool = new Set();
+  const terminatingIdle = new Set();
+  const supportsPostMessage = typeof WorkerClass?.prototype?.postMessage === 'function';
   let closed = false;
   let closingReason;
   let shutdownPromise;
   let pumping = false;
+
+  const isReusableJob = job => Boolean(job.reuse === true && supportsPostMessage);
+
+  function takeIdleWorker(filename) {
+    for (const entry of idlePool) {
+      if (entry.filename === filename) {
+        idlePool.delete(entry);
+        if (entry.timer) clearTimeout(entry.timer);
+        entry.detachIdleListeners?.();
+        entry.worker.ref?.();
+        return entry;
+      }
+    }
+    return null;
+  }
+
+  function terminatePhysicalWorker(worker, detachListeners = null) {
+    detachListeners?.();
+    const ignoreError = () => {};
+    worker.on('error', ignoreError);
+    let termPromise;
+    try {
+      termPromise = Promise.resolve(worker.terminate()).then(() => undefined, () => undefined);
+    } catch {
+      termPromise = Promise.resolve();
+    }
+    terminatingIdle.add(termPromise);
+    termPromise.finally(() => {
+      worker.removeListener('error', ignoreError);
+      terminatingIdle.delete(termPromise);
+      if (!closed) pump();
+    });
+    return termPromise;
+  }
+
+  function evictIdleEntry(entry) {
+    if (!idlePool.delete(entry)) return Promise.resolve();
+    if (entry.timer) clearTimeout(entry.timer);
+    return terminatePhysicalWorker(entry.worker, entry.detachIdleListeners);
+  }
+
+  function parkWarmWorker(filename, worker, benchmarkKeys) {
+    if (closed || active.size + idlePool.size + terminatingIdle.size >= maxConcurrent) {
+      terminatePhysicalWorker(worker);
+      return;
+    }
+    const entry = { filename, worker, benchmarkKeys, timer: null, detachIdleListeners: null };
+    const onIdleError = () => {
+      if (idlePool.delete(entry)) {
+        if (entry.timer) clearTimeout(entry.timer);
+        entry.detachIdleListeners?.();
+        if (!closed) pump();
+      }
+    };
+    const onIdleExit = () => {
+      if (idlePool.delete(entry)) {
+        if (entry.timer) clearTimeout(entry.timer);
+        entry.detachIdleListeners?.();
+        if (!closed) pump();
+      }
+    };
+    entry.detachIdleListeners = () => {
+      worker.removeListener('error', onIdleError);
+      worker.removeListener('exit', onIdleExit);
+    };
+    worker.on('error', onIdleError);
+    worker.once('exit', onIdleExit);
+    worker.unref?.();
+    if (Number.isFinite(idleTtlMs) && idleTtlMs > 0) {
+      entry.timer = setTimeout(() => { void evictIdleEntry(entry); }, idleTtlMs);
+      entry.timer?.unref?.();
+    }
+    idlePool.add(entry);
+  }
+
+  function prepareWarmPayload(job, rawPayload) {
+    if (
+      rawPayload
+      && typeof rawPayload === 'object'
+      && typeof rawPayload.benchmarkKey === 'string'
+      && rawPayload.benchmarkKey
+      && Array.isArray(rawPayload.benchmarkRows)
+      && job.benchmarkKeys instanceof Set
+    ) {
+      const key = rawPayload.benchmarkKey;
+      if (job.benchmarkKeys.has(key)) {
+        job.benchmarkKeys.delete(key);
+        job.benchmarkKeys.add(key);
+        const { benchmarkRows: _omitted, ...slimPayload } = rawPayload;
+        return slimPayload;
+      }
+      job.benchmarkKeys.add(key);
+      if (job.benchmarkKeys.size > 2) {
+        job.benchmarkKeys.delete(job.benchmarkKeys.keys().next().value);
+      }
+    }
+    return rawPayload;
+  }
 
   function release(job) {
     if (job.released) return;
@@ -72,6 +180,54 @@ function createWorkerRunner({ WorkerClass = Worker, maxConcurrent = 2, maxQueued
     }
   }
 
+  function dispatchWarmJob(job) {
+    const payload = prepareWarmPayload(job, job.data);
+    job.data = undefined;
+    const warmWorker = job.worker;
+    let onMessage;
+    let onError;
+    let onExit;
+    const detachJobListeners = () => {
+      warmWorker.removeListener('message', onMessage);
+      warmWorker.removeListener('error', onError);
+      warmWorker.removeListener('exit', onExit);
+    };
+    onMessage = message => {
+      if (job.settled || closed || now() >= job.deadlineAt) {
+        finish(job, { error: closed ? closingReason : timeoutFailure(job.timeoutMessage) });
+        return;
+      }
+      detachJobListeners();
+      const outcome = message?.ok ? { value: message.value } : { error: workerFailure(message) };
+      const warmKeys = job.benchmarkKeys;
+      const warmFile = job.filename;
+      job.settled = true;
+      clearTimeout(job.timer);
+      job.signal?.removeEventListener('abort', job.abort);
+      if (Object.hasOwn(outcome, 'error')) job.reject(outcome.error);
+      else job.resolve(outcome.value);
+      job.released = true;
+      job.data = undefined;
+      job.worker = null;
+      active.delete(job);
+      parkWarmWorker(warmFile, warmWorker, warmKeys);
+      job.release();
+      pump();
+    };
+    onError = error => finish(job, { error });
+    onExit = code => finish(job, {
+      error: new Error(`工作线程退出且未返回结果（退出码 ${code}）`)
+    }, true);
+    warmWorker.once('message', onMessage);
+    warmWorker.on('error', onError);
+    warmWorker.once('exit', onExit);
+    try {
+      warmWorker.postMessage(payload);
+    } catch (error) {
+      finish(job, { error });
+    }
+  }
+
   function pump() {
     if (closed || pumping) return;
     pumping = true;
@@ -80,10 +236,50 @@ function createWorkerRunner({ WorkerClass = Worker, maxConcurrent = 2, maxQueued
       // all physical workers are still occupied. finish() must not recurse.
       for (const job of [...queue]) if (now() >= job.deadlineAt) finish(job, { error: timeoutFailure(job.timeoutMessage) });
       while (active.size < maxConcurrent && queue.length) {
+        const candidate = queue[0];
+        if (candidate.settled) {
+          queue.shift();
+          continue;
+        }
+        if (now() >= candidate.deadlineAt) {
+          queue.shift();
+          finish(candidate, { error: timeoutFailure(candidate.timeoutMessage) });
+          continue;
+        }
+        if (isReusableJob(candidate)) {
+          const warm = takeIdleWorker(candidate.filename);
+          if (warm) {
+            const job = queue.shift();
+            active.add(job);
+            job.worker = warm.worker;
+            job.reusable = true;
+            job.benchmarkKeys = warm.benchmarkKeys;
+            dispatchWarmJob(job);
+            continue;
+          }
+        }
+        if (active.size + idlePool.size + terminatingIdle.size >= maxConcurrent) {
+          if (idlePool.size > 0) {
+            const victim = idlePool.values().next().value;
+            void evictIdleEntry(victim);
+          }
+          break;
+        }
         const job = queue.shift();
-        if (job.settled) continue;
-        if (now() >= job.deadlineAt) { finish(job, { error: timeoutFailure(job.timeoutMessage) }); continue; }
         active.add(job);
+        if (isReusableJob(job)) {
+          job.reusable = true;
+          job.benchmarkKeys = new Set();
+          try {
+            job.worker = new WorkerClass(job.filename, { workerData: { __persistentWorker: true } });
+          } catch (error) {
+            job.data = undefined;
+            finish(job, { error });
+            continue;
+          }
+          dispatchWarmJob(job);
+          continue;
+        }
         try {
           job.worker = new WorkerClass(job.filename, { workerData: job.data });
           job.data = undefined;
@@ -107,15 +303,15 @@ function createWorkerRunner({ WorkerClass = Worker, maxConcurrent = 2, maxQueued
   }
 
   return {
-    run(filename, data, { signal, timeoutMs: perJobTimeoutMs, timeoutMessage = '计算超时，已停止任务以保证软件可用' } = {}) {
+    run(filename, data, { signal, timeoutMs: perJobTimeoutMs, timeoutMessage = '计算超时，已停止任务以保证软件可用', reuse = false } = {}) {
       const rejected = error => Object.defineProperty(Promise.reject(error), 'drained', { value: Promise.resolve() });
       if (closed) return rejected(closingReason);
       if (signal?.aborted) return rejected(signal.reason);
       pump();
-      if (active.size >= maxConcurrent && queue.length >= maxQueued) return rejected(busyError());
+      if (active.size + terminatingIdle.size >= maxConcurrent && queue.length >= maxQueued) return rejected(busyError());
       let physicalDrain;
       const result = new Promise((resolve, reject) => {
-        const job = { filename, data, signal, resolve, reject, settled: false, released: false };
+        const job = { filename, data, signal, resolve, reject, reuse: reuse === true, settled: false, released: false };
         job.done = new Promise(release => { job.release = release; });
         physicalDrain = job.done;
         job.abort = () => finish(job, { error: signal.reason });
@@ -141,7 +337,8 @@ function createWorkerRunner({ WorkerClass = Worker, maxConcurrent = 2, maxQueued
       closingReason = reason;
       const jobs = [...queue, ...active];
       for (const job of jobs) finish(job, { error: reason });
-      shutdownPromise = Promise.all(jobs.map(job => job.done)).then(() => undefined);
+      for (const entry of [...idlePool]) void evictIdleEntry(entry);
+      shutdownPromise = Promise.all([...jobs.map(job => job.done), ...terminatingIdle]).then(() => undefined);
       return shutdownPromise;
     }
   };

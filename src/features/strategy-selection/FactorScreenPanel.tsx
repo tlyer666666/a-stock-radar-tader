@@ -6,7 +6,7 @@ import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
 import { mutateWatchlist } from "../collections/watchlistIO";
 import { inferSecid } from "../../domain/securityIdentifiers";
 import { userErrorText } from "../../userErrorText";
-import { CopyCodesButton } from "./StrategySignalsView";
+import { CopyCodesButton } from "./CopyCodesButton";
 import { FACTOR_STRATEGY_OPTIONS, funnelText, weightsText, type FactorPick, type FactorScreenResult } from "./factorScreenModel";
 
 const QUALITY_LABEL = { observed: "观测", inferred: "推断", unknown: "缺数据" } as const;

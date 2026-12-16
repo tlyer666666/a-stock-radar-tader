@@ -147,11 +147,11 @@ function KeepAlivePortfolioBacktest({
     />
   );
 }
-const StrategySignalsView = lazy(() => import("../features/strategy-selection/StrategySignalsView"));
+const StrategySignalsView = lazy(() => import("../features/strategy-selection/StrategySignalsView").then(module => ({ default: memo(module.default) })));
 const SectorExplorerPanel = lazy(() => import("../SectorExplorerPanel"));
 const LazyNewsView = lazy(() => import("../features/information/NewsView").then(module => ({ default: module.NewsView })));
 const SettingsView = lazy(() => import("../features/settings/SettingsView").then(module => ({ default: module.SettingsView })));
-const Dashboard = lazy(() => import("../features/market/MarketWorkspace").then(module => ({ default: module.Dashboard })));
+const Dashboard = lazy(() => import("../features/market/MarketWorkspace").then(module => ({ default: memo(module.Dashboard) })));
 const SectorView = lazy(() => import("../features/sectors/SectorView").then(module => ({ default: module.SectorView })));
 const ConvertibleBondView = lazy(() => import("../features/bonds/ConvertibleBondView"));
 const EtfView = lazy(() => import("../features/etf/EtfView"));
@@ -162,12 +162,47 @@ const TAssistantView = lazy(() => import("../features/t-assistant/TAssistantView
 const NotesView = lazy(() => import("../features/notes/NotesView"));
 const DecisionCenterView = lazy(() => import("../features/decision/DecisionCenterView"));
 const FactorScreenPanel = lazy(() => import("../features/strategy-selection/FactorScreenPanel"));
-const TodayCockpitView = lazy(() => import("../features/cockpit/TodayCockpitView"));
-const LazyFavoritesView = lazy(() => import("../features/collections/CollectionViews").then(module => ({ default: module.FavoritesView })));
-const LazyHoldingsView = lazy(() => import("../features/collections/CollectionViews").then(module => ({ default: module.HoldingsView })));
-const LazyWatchlistView = lazy(() => import("../features/collections/CollectionViews").then(module => ({ default: module.WatchlistView })));
+const TodayCockpitView = lazy(() => import("../features/cockpit/TodayCockpitView").then(module => ({ default: memo(module.default) })));
+const LazyFavoritesView = lazy(() => import("../features/collections/CollectionViews").then(module => ({ default: memo(module.FavoritesView) })));
+const LazyHoldingsView = lazy(() => import("../features/collections/CollectionViews").then(module => ({ default: memo(module.HoldingsView) })));
+const LazyWatchlistView = lazy(() => import("../features/collections/CollectionViews").then(module => ({ default: memo(module.WatchlistView) })));
 const PreviousLimitUpFailedBoards = lazy(() => import("../features/dashboard/PreviousLimitUpFailedBoards"));
 const AiInterpretPanel = lazy(() => import("../features/ai-review/AiInterpretPanel").then(module => ({ default: module.AiInterpretPanel })));
+
+export type StableRouteHandlers = {
+  onReturnToSignals: () => void;
+  onCockpitOpenStock: (stock: Security, label?: string, queue?: Security[]) => void;
+  onCockpitNavigate: (next: View) => void;
+  onDashboardToggleWatch: () => void;
+  onToggleFavoriteSecurity: (stock: Security) => void;
+  onNavigateView: (next: View) => void;
+  onDashboardPrevStock: () => void;
+  onDashboardNextStock: () => void;
+  onDashboardOpen: (security: Security, queue?: Security[]) => void;
+  onAddFavorite: (stock: Security) => void;
+  isFavoriteCode: (code: string) => boolean;
+  onDashboardRetry: () => void;
+  onFavoritesOpen: (item: WatchItem) => void;
+  onClosePaperManual: (code: string) => void;
+  onHoldingsOpenPaper: (security: Security) => void;
+  onHoldingsOpen: (item: HoldingItem) => void;
+  onWatchlistOpen: (item: WatchItem) => void;
+  onBatchAddFavorites: (securities: Security[]) => void;
+  onSignalsOpen: (stock: Security, queue?: Security[]) => void;
+  onOpenAiPicks: () => void;
+  onOpenAiSettings: () => void;
+};
+
+export type PaperMetricsSnapshot = {
+  equity: number;
+  cash: number;
+  openValue: number;
+  openPnl: number;
+  openPnlPercent: number;
+  cumulativeRealizedPnl: number;
+  closedCount: number;
+  winCount: number;
+};
 
 export type AnalysisOrigin = {
   view: View;
@@ -301,6 +336,11 @@ type AppWorkspaceRoutesProps = {
   settingsRequestSeq?: number | undefined;
   sourceHealth?: MarketSourceHealth | null | undefined;
   openSettings?: ((category?: string) => void) | undefined;
+  stableRouteHandlers?: StableRouteHandlers | undefined;
+  paperMetrics?: PaperMetricsSnapshot | undefined;
+  limitUpQueue?: Security[] | undefined;
+  watchlistQuotes?: Record<string, { latest: number | undefined; changePct: number }> | undefined;
+  seqPosition?: { index: number; total: number; prevName?: string | undefined; nextName?: string | undefined } | undefined;
 };
 
 export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
@@ -425,39 +465,52 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
     openSettings
   } = props;
 
+  const stable = props.stableRouteHandlers;
   const currentAnalysisCode = payload?.security?.code || (typeof analysisTarget === "string" ? analysisTarget : analysisTarget?.code) || "";
   const activeNavQueue = analysisQueue && analysisQueue.length > 0 ? analysisQueue : compareCandidates;
-  const seqIndex = currentAnalysisCode ? activeNavQueue.findIndex(item => item.code === currentAnalysisCode) : -1;
+  const seqIndex = view === "dashboard" && currentAnalysisCode ? activeNavQueue.findIndex(item => item.code === currentAnalysisCode) : -1;
   const prevStock = seqIndex > 0 ? activeNavQueue[seqIndex - 1] : undefined;
   const nextStock = seqIndex >= 0 && seqIndex + 1 < activeNavQueue.length ? activeNavQueue[seqIndex + 1] : undefined;
-  const seqPosition = seqIndex >= 0 && activeNavQueue.length > 1
+  const seqPosition = props.seqPosition ?? (seqIndex >= 0 && activeNavQueue.length > 1
     ? {
         index: seqIndex + 1,
         total: activeNavQueue.length,
         prevName: prevStock?.name,
         nextName: nextStock?.name
       }
-    : undefined;
-  const limitUpQueue: Security[] = limitUps.map(row => ({
-    code: String(row.code || ""),
-    name: String(row.name || row.code || ""),
-    secid: String(row.secid || "")
-  })).filter(item => /^\d{6}$/.test(item.code));
-  const handleToggleFavoriteSecurity = (stock: Security) => { void toggleFavorite(stock); };
-  const handleOpenAiSettings = () => (openSettings ? openSettings("ai") : navigateTo("settings"));
-  const returnToSignals = () => navigateTo("signals");
-  const watchlistQuotes = view === "watchlist"
+    : undefined);
+  const limitUpQueue: Security[] = props.limitUpQueue ?? (view === "dashboard"
+    ? limitUps.map(row => ({
+        code: String(row.code || ""),
+        name: String(row.name || row.code || ""),
+        secid: String(row.secid || "")
+      })).filter(item => /^\d{6}$/.test(item.code))
+    : []);
+  const handleToggleFavoriteSecurity = stable?.onToggleFavoriteSecurity ?? ((stock: Security) => { void toggleFavorite(stock); });
+  const handleOpenAiSettings = stable?.onOpenAiSettings ?? (() => (openSettings ? openSettings("ai") : navigateTo("settings")));
+  const returnToSignals = stable?.onReturnToSignals ?? (() => navigateTo("signals"));
+  const watchlistQuotes = props.watchlistQuotes ?? (view === "watchlist"
     ? Object.fromEntries(Object.entries(newsLiveQuotes).map(([code, q]) => [code, { latest: q.price, changePct: q.changePct }]))
-    : {};
+    : {});
+  const resolvedPaperMetrics = props.paperMetrics ?? {
+    equity: paperSummary.equity,
+    cash: paperSummary.normalized.cash,
+    openValue: paperSummary.openValue,
+    openPnl: paperSummary.openPnl,
+    openPnlPercent: paperSummary.openPnlPercent,
+    cumulativeRealizedPnl: paperSummary.cumulativeRealizedPnl,
+    closedCount: paperSummary.closedCount,
+    winCount: paperSummary.winCount
+  };
   // 「选股」页：策略选股 / AI 选股 / 多因子选股 三个页签共用一个页头，切页签即切路由。
   const selectionHub = (active: SelectionHubTab) => (
-    <SelectionHubHeader active={active} onSwitch={tab => navigateTo(tab)} onOpenLeaderboard={openLeaderboard} />
+    <SelectionHubHeader active={active} onSwitch={stable?.onNavigateView ?? (tab => navigateTo(tab))} onOpenLeaderboard={openLeaderboard} />
   );
 
   return (
     <div className={`page ${view === "review" ? "review-page-host" : ""}`}>
       {view === "cockpit" && (
-        <WorkspaceErrorBoundary key={view} label="今日驾驶舱" onReturnHome={() => navigateTo("signals")}>
+        <WorkspaceErrorBoundary key={view} label="今日驾驶舱" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
             <TodayCockpitView
               phase={copilotPhase}
@@ -468,7 +521,6 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               notesApi={notes}
               tAssistant={tAssistant}
               stockMonitors={stockMonitors}
-              paperSummary={paperSummary}
               copilotAlerts={copilotAlerts}
               live={live}
               isDefaultView={defaultCockpit}
@@ -476,14 +528,14 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               onShowToast={showToast}
               onToggleDefaultView={toggleDefaultCockpit}
               onOpenSettings={openSettings}
-              onOpenStock={(stock: Security, label = "返回今日驾驶舱", queue?: Security[]) => openAnalysis(stock, { view: "cockpit", label }, queue)}
-              onNavigate={(next: View) => next === "backtest" ? openBacktest() : navigateTo(next)}
+              onOpenStock={stable?.onCockpitOpenStock ?? ((stock: Security, label = "返回今日驾驶舱", queue?: Security[]) => openAnalysis(stock, { view: "cockpit", label }, queue))}
+              onNavigate={stable?.onCockpitNavigate ?? ((next: View) => next === "backtest" ? openBacktest() : navigateTo(next))}
             />
           </Suspense>
         </WorkspaceErrorBoundary>
       )}
       {view === "dashboard" && (
-        <WorkspaceErrorBoundary key={view} label={dashboardMode === "analysis" ? "个股分析" : "涨停池"} onReturnHome={() => navigateTo("signals")}>
+        <WorkspaceErrorBoundary key={view} label={dashboardMode === "analysis" ? "个股分析" : "涨停池"} onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
             <Dashboard
               live={live}
@@ -491,7 +543,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               loading={loading}
               error={error}
               isWatched={isFavorite}
-              onToggleWatch={() => toggleFavorite()}
+              onToggleWatch={stable?.onDashboardToggleWatch ?? (() => toggleFavorite())}
               notes={notes}
               monitors={stockMonitors}
               privacyMask={privacyMask}
@@ -504,20 +556,20 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               onAddToCompare={onAddToCompare}
               onBatchCompare={onBatchCompare}
               compareCodes={compareCodes}
-              onNavigateView={(next) => navigateTo(next)}
+              onNavigateView={stable?.onNavigateView ?? ((next) => navigateTo(next))}
               seqPosition={seqPosition}
-              onPrevStock={prevStock ? () => openAnalysis(prevStock, analysisOrigin, activeNavQueue) : undefined}
-              onNextStock={nextStock ? () => openAnalysis(nextStock, analysisOrigin, activeNavQueue) : undefined}
+              onPrevStock={prevStock ? (stable?.onDashboardPrevStock ?? (() => openAnalysis(prevStock, analysisOrigin, activeNavQueue))) : undefined}
+              onNextStock={nextStock ? (stable?.onDashboardNextStock ?? (() => openAnalysis(nextStock, analysisOrigin, activeNavQueue))) : undefined}
               onDiscover={discover}
               discovering={discovering}
               limitUps={limitUps}
               limitPoolMeta={limitPoolMeta}
-              onOpen={(security: Security, queue?: Security[]) => openAnalysis(security, { view: "dashboard", label: "返回涨停池" }, queue && queue.length ? queue : limitUpQueue)}
-              onAdd={(stock: Security) => {
+              onOpen={stable?.onDashboardOpen ?? ((security: Security, queue?: Security[]) => openAnalysis(security, { view: "dashboard", label: "返回涨停池" }, queue && queue.length ? queue : limitUpQueue))}
+              onAdd={stable?.onAddFavorite ?? ((stock: Security) => {
                 // 涨停池里的「监控」只加入自选，已在自选的不会被取消。
                 void addFavoriteSecurity(stock);
-              }}
-              isFavorite={(code: string) => favoriteCodes.has(code)}
+              })}
+              isFavorite={stable?.isFavoriteCode ?? ((code: string) => favoriteCodes.has(code))}
               holdings={holdings}
               settings={settings}
               analysisTarget={analysisTarget}
@@ -537,7 +589,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               closePaperTradeForCode={closePaperTradeForCode}
               closeAllPaperTrades={closeAllPaperTrades}
               confirmPaperSettlementForCode={confirmPaperSettlementForCode}
-              onRetry={() => analysisTarget && loadSecurity(analysisTarget, false, true)}
+              onRetry={stable?.onDashboardRetry ?? (() => analysisTarget && loadSecurity(analysisTarget, false, true))}
             />
           </Suspense>
         </WorkspaceErrorBoundary>
@@ -567,23 +619,23 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
         </WorkspaceErrorBoundary>
       )}
       {view === "favorites" && (
-        <WorkspaceErrorBoundary key={view} label="自选监控" onReturnHome={() => navigateTo("signals")}>
+        <WorkspaceErrorBoundary key={view} label="自选监控" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
             <LazyFavoritesView
               items={favoriteItems}
               monitors={stockMonitors}
               live={live}
               quoteRefreshSeconds={settings.quoteRefreshSeconds}
-              onAddFavorite={(stock: Security) => { void addFavoriteSecurity(stock); }}
-              onOpen={(item: WatchItem) => openAnalysis(item, { view: "favorites", label: "返回自选监控" }, favoriteItems)}
+              onAddFavorite={stable?.onAddFavorite ?? ((stock: Security) => { void addFavoriteSecurity(stock); })}
+              onOpen={stable?.onFavoritesOpen ?? ((item: WatchItem) => openAnalysis(item, { view: "favorites", label: "返回自选监控" }, favoriteItems))}
               onRemove={toggleFavorite}
-              onNavigate={navigateTo}
+              onNavigate={stable?.onNavigateView ?? navigateTo}
             />
           </Suspense>
         </WorkspaceErrorBoundary>
       )}
       {view === "holdings" && (
-        <WorkspaceErrorBoundary key={view} label="持仓股" onReturnHome={() => navigateTo("signals")}>
+        <WorkspaceErrorBoundary key={view} label="持仓股" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
             <LazyHoldingsView
               items={holdings}
@@ -593,32 +645,24 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               privacyMask={privacyMask}
               onTransferToT={addNoteToT}
               paperPositions={paperSummary.normalized.openPositions}
-              paperMetrics={{
-                equity: paperSummary.equity,
-                cash: paperSummary.normalized.cash,
-                openValue: paperSummary.openValue,
-                openPnl: paperSummary.openPnl,
-                openPnlPercent: paperSummary.openPnlPercent,
-                cumulativeRealizedPnl: paperSummary.cumulativeRealizedPnl,
-                closedCount: paperSummary.closedCount,
-                winCount: paperSummary.winCount
-              }}
-              onClosePaperPosition={(code) => closePaperTradeForCode(code, "MANUAL")}
+              paperClosedPositions={paperSummary.normalized.closedPositions}
+              paperMetrics={resolvedPaperMetrics}
+              onClosePaperPosition={stable?.onClosePaperManual ?? ((code) => closePaperTradeForCode(code, "MANUAL"))}
               onConfirmPaperSettlement={confirmPaperSettlementForCode}
               onRefreshPaperPositions={refreshPaperPositions}
-              onOpenPaperStock={(security: Security) =>
+              onOpenPaperStock={stable?.onHoldingsOpenPaper ?? ((security: Security) =>
                 openAnalysis(security, { view: "holdings", label: "返回持仓股" })
-              }
+              )}
               onSave={saveHoldings}
-              onOpen={(item: HoldingItem) =>
+              onOpen={stable?.onHoldingsOpen ?? ((item: HoldingItem) =>
                 openAnalysis(item, { view: "holdings", label: "返回持仓股" }, holdings)
-              }
+              )}
             />
           </Suspense>
         </WorkspaceErrorBoundary>
       )}
       {view === "watchlist" && (
-        <WorkspaceErrorBoundary key={view} label="股票池" onReturnHome={() => navigateTo("signals")}>
+        <WorkspaceErrorBoundary key={view} label="股票池" onReturnHome={returnToSignals}>
           <Suspense fallback={<LoadingState />}>
             <LazyWatchlistView
               items={observationItems}
@@ -627,16 +671,16 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               quotes={watchlistQuotes}
               live={live}
               favoriteCodes={favoriteCodes}
-              onAddFavorite={(item) => { void addFavoriteSecurity(item); }}
+              onAddFavorite={stable?.onAddFavorite ?? ((item) => { void addFavoriteSecurity(item); })}
               onToggleFavorite={handleToggleFavoriteSecurity}
               onOpenMonitor={onOpenMonitor}
               onShowToast={showToast}
-              onNavigate={navigateTo}
-              onOpen={(item: WatchItem) => openAnalysis(item, {
+              onNavigate={stable?.onNavigateView ?? navigateTo}
+              onOpen={stable?.onWatchlistOpen ?? ((item: WatchItem) => openAnalysis(item, {
                 view: "watchlist",
                 node: watchlistNode,
                 label: observationReturnLabel(watchlistNode)
-              }, observationItems)}
+              }, observationItems))}
               onRemove={removeObservation}
             />
           </Suspense>
@@ -758,11 +802,11 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               favoriteCodes={favoriteCodes}
               onToggleFavorite={handleToggleFavoriteSecurity}
               onOpenMonitor={onOpenMonitor}
-              onBatchAddFavorites={addFavoriteSecurities ? (secs) => { void addFavoriteSecurities(secs); } : undefined}
+              onBatchAddFavorites={addFavoriteSecurities ? (stable?.onBatchAddFavorites ?? ((secs) => { void addFavoriteSecurities(secs); })) : undefined}
               onBatchCompare={onBatchCompare}
               onShowToast={showToast}
-              onOpen={(stock: Security, queue?: Security[]) => openAnalysis(stock, originForView(view), queue)}
-              onOpenAiPicks={() => navigateTo("ai-picks")}
+              onOpen={stable?.onSignalsOpen ?? ((stock: Security, queue?: Security[]) => openAnalysis(stock, originForView(view), queue))}
+              onOpenAiPicks={stable?.onOpenAiPicks ?? (() => navigateTo("ai-picks"))}
             />
           </Suspense>
         </WorkspaceErrorBoundary>

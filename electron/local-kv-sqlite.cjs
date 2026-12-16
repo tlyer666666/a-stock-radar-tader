@@ -35,7 +35,7 @@ function validateValue(value) {
   if (bytes > MAX_VALUE_BYTES) {
     throw fail(RangeError, "KV_VALUE_TOO_LARGE", "本地键值库单个键值超过 32MB 上限");
   }
-  return value;
+  return { value, bytes };
 }
 
 function safeChmod(targetPath, mode) {
@@ -208,35 +208,46 @@ function createLocalKvStore({
     const instance = new DatabaseSync(resolvedPath);
     try {
       instance.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
-      instance.exec(`
-        CREATE TABLE IF NOT EXISTS kv_store (
-          key TEXT PRIMARY KEY,
-          value TEXT NOT NULL,
-          updated_at INTEGER NOT NULL
-        );
-      `);
       let byteLenExpr = "OCTET_LENGTH(value)";
       try {
         instance.prepare("SELECT OCTET_LENGTH('')").get();
       } catch {
         byteLenExpr = "LENGTH(CAST(value AS BLOB))";
       }
+      instance.exec(`
+        CREATE TABLE IF NOT EXISTS kv_store (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          value_bytes INTEGER
+        );
+      `);
+      const columns = instance.prepare("PRAGMA table_info(kv_store)").all();
+      const hasValueBytes = Array.isArray(columns) && columns.some((col) => col && col.name === "value_bytes");
+      if (!hasValueBytes) {
+        instance.exec("ALTER TABLE kv_store ADD COLUMN value_bytes INTEGER;");
+      }
+      const needsBackfill = instance.prepare("SELECT 1 FROM kv_store WHERE value_bytes IS NULL LIMIT 1").get();
+      if (needsBackfill) {
+        instance.exec(`UPDATE kv_store SET value_bytes = ${byteLenExpr} WHERE value_bytes IS NULL;`);
+      }
       const stmts = {
         stmtGet: instance.prepare("SELECT value FROM kv_store WHERE key = ?"),
-        stmtGetSize: instance.prepare(`SELECT ${byteLenExpr} AS bytes FROM kv_store WHERE key = ?`),
+        stmtGetSize: instance.prepare(`SELECT COALESCE(value_bytes, ${byteLenExpr}) AS bytes FROM kv_store WHERE key = ?`),
         stmtSet: instance.prepare(`
-          INSERT INTO kv_store (key, value, updated_at)
-          VALUES (?, ?, ?)
+          INSERT INTO kv_store (key, value, updated_at, value_bytes)
+          VALUES (?, ?, ?, ?)
           ON CONFLICT(key) DO UPDATE SET
             value = excluded.value,
-            updated_at = excluded.updated_at
+            updated_at = excluded.updated_at,
+            value_bytes = excluded.value_bytes
         `),
         stmtRemove: instance.prepare("DELETE FROM kv_store WHERE key = ?"),
         stmtKeys: instance.prepare("SELECT key FROM kv_store ORDER BY key ASC"),
         stmtEntriesAll: instance.prepare("SELECT key, value FROM kv_store ORDER BY key ASC"),
         stmtEntriesRange: instance.prepare("SELECT key, value FROM kv_store WHERE key >= ? AND key < ? ORDER BY key ASC"),
         stmtStats: instance.prepare(
-          `SELECT COUNT(*) AS count, COALESCE(SUM(${byteLenExpr}), 0) AS totalBytes FROM kv_store`
+          `SELECT COUNT(*) AS count, COALESCE(SUM(COALESCE(value_bytes, ${byteLenExpr})), 0) AS totalBytes FROM kv_store`
         )
       };
       const statsRow = stmts.stmtStats.get() || { count: 0, totalBytes: 0 };
@@ -338,8 +349,7 @@ function createLocalKvStore({
     set(key, value) {
       ensureOpen();
       const validKey = validateKey(key);
-      const validValue = validateValue(value);
-      const valueBytes = Buffer.byteLength(validValue, "utf8");
+      const { value: validValue, bytes: valueBytes } = validateValue(value);
       const existingRow = stmtGetSize.get(validKey);
       const existingBytes = existingRow ? Number(existingRow.bytes) || 0 : 0;
       const nextCount = cachedStats.count + (existingRow ? 0 : 1);
@@ -351,7 +361,7 @@ function createLocalKvStore({
         throw fail(RangeError, "KV_QUOTA_EXCEEDED", "本地键值库总容量超过上限");
       }
       try {
-        stmtSet.run(validKey, validValue, currentTimestamp());
+        stmtSet.run(validKey, validValue, currentTimestamp(), valueBytes);
       } catch (error) {
         refreshCachedStatsBestEffort();
         throw error;
@@ -371,7 +381,8 @@ function createLocalKvStore({
         if (!Array.isArray(entry) || entry.length < 2) {
           throw fail(TypeError, "INVALID_KV_VALUE", "批量写入键值参数格式无效");
         }
-        return [validateKey(entry[0]), validateValue(entry[1])];
+        const { value, bytes } = validateValue(entry[1]);
+        return [validateKey(entry[0]), value, bytes];
       });
       const validRemovals = (Array.isArray(removeKeys) ? removeKeys : []).map((key) => validateKey(key));
       const timestamp = currentTimestamp();
@@ -381,8 +392,8 @@ function createLocalKvStore({
         for (const key of validRemovals) {
           stmtRemove.run(key);
         }
-        for (const [key, value] of validEntries) {
-          stmtSet.run(key, value, timestamp);
+        for (const [key, value, valueBytes] of validEntries) {
+          stmtSet.run(key, value, timestamp, valueBytes);
         }
         nextStats = assertQuotaWithinLimits();
         db.exec("COMMIT");

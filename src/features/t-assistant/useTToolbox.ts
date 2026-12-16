@@ -14,6 +14,7 @@ function useHistoryChart(security: Security, frame: TFrame, adjustment: string, 
   const [snapshot, setSnapshot] = useState<Snapshot>({ key: '', data: null, loading: false, error: '' });
   const [revision, setRevision] = useState(0);
   const force = useRef(false);
+  const wasInSessionRef = useRef(false);
   const refresh = useCallback(() => { force.current = true; setRevision(n => n + 1); }, []);
   useEffect(() => {
     if (!enabled) return;
@@ -51,7 +52,18 @@ function useHistoryChart(security: Security, frame: TFrame, adjustment: string, 
     };
     const manual = force.current; force.current = false;
     if (manual || !cached || Date.now() - cached.at >= 30_000) void load(manual);
-    const tick = whenVisible(() => { if (live && inTradingSession()) void load(); });
+    wasInSessionRef.current = live && inTradingSession();
+    const tick = whenVisible(() => {
+      if (!live) return;
+      const inSession = inTradingSession();
+      if (inSession) {
+        wasInSessionRef.current = true;
+        void load();
+      } else if (wasInSessionRef.current) {
+        wasInSessionRef.current = false;
+        void load();
+      }
+    });
     const interval = live ? window.setInterval(tick, 30_000) : undefined;
     const visible = () => { if (typeof navigator !== 'undefined' && navigator.onLine === false) return; if (!cache.current.has(key)) void load(); else tick(); };
     document.addEventListener('visibilitychange', visible);

@@ -73,8 +73,12 @@ test('交易时段判断按北京时间', () => {
   const open = () => true;
   assert.equal(inTradingSession(cn('2026-11-12T09:30:00'), open), true);
   assert.equal(inTradingSession(cn('2026-11-12T09:29:00'), open), false);
+  assert.equal(inTradingSession(cn('2026-11-12T11:29:00'), open), true);
+  assert.equal(inTradingSession(cn('2026-11-12T11:30:00'), open), false, '11:30 午休已开始，不再发盘中提醒');
   assert.equal(inTradingSession(cn('2026-11-12T12:00:00'), open), false);
+  assert.equal(inTradingSession(cn('2026-11-12T13:00:00'), open), true);
   assert.equal(inTradingSession(cn('2026-11-12T14:59:00'), open), true);
+  assert.equal(inTradingSession(cn('2026-11-12T15:00:00'), open), false, '15:00 已收盘，不再发做T提醒');
   assert.equal(inTradingSession(cn('2026-11-12T10:00:00'), () => false), false);
 });
 
@@ -192,7 +196,9 @@ test("报价请求在途时修改条件，旧报价不会触发新条件", async
 test("session-only minute loops stay silent outside trading hours and resume at the next open", () => {
   const { createIntervalReminderScheduler, nextSessionStart } = require("./note-watch.cjs");
   const weekday = date => { const d = new Date(`${date}T00:00:00Z`).getUTCDay(); return d !== 0 && d !== 6; };
+  assert.equal(nextSessionStart(cn("2026-11-13T15:00:00"), weekday), cn("2026-11-16T09:30:00"), "15:00 收盘整点直接顺延到下一交易日 09:30");
   assert.equal(nextSessionStart(cn("2026-11-13T15:30:00"), weekday), cn("2026-11-16T09:30:00"));
+  assert.equal(nextSessionStart(cn("2026-11-13T11:30:00"), weekday), cn("2026-11-13T13:00:00"), "11:30 午休整点直接顺延到 13:00");
   assert.equal(nextSessionStart(cn("2026-11-13T12:10:00"), weekday), cn("2026-11-13T13:00:00"));
   let now = cn("2026-11-13T20:00:00");
   const notices = [];
@@ -212,11 +218,14 @@ test("session-only minute loops stay silent outside trading hours and resume at 
   assert.equal(notices.length, 1, "Monday open fires");
   now = cn("2026-11-16T11:00:00");
   timer.fn();
-  now = cn("2026-11-16T11:30:00");
+  assert.equal(notices.length, 2, "11:00 fires and immediately skips 11:30 lunch close to 13:00");
+  const lunchHits = scheduler.sync({ items: [{ ...item, at: cn("2026-11-16T09:30:00") }], systemNotify: true });
+  assert.equal(lunchHits[0].nextAt, cn("2026-11-16T13:00:00"), "11:30 is lunch close → 13:00");
+  now = cn("2026-11-16T14:30:00");
   timer.fn();
-  assert.equal(notices.length, 3);
-  const hits = scheduler.sync({ items: [{ ...item, at: cn("2026-11-16T09:30:00") }], systemNotify: true });
-  assert.equal(hits[0].nextAt, cn("2026-11-16T13:00:00"), "12:00 is lunch → 13:00");
+  assert.equal(notices.length, 3, "14:30 fires as last afternoon reminder and skips 15:00 close");
+  const closeHits = scheduler.sync({ items: [{ ...item, at: cn("2026-11-16T13:00:00") }], systemNotify: true });
+  assert.equal(closeHits[0].nextAt, cn("2026-11-17T09:30:00"), "15:00 market close is skipped → next trading day 09:30");
   const plain = createIntervalReminderScheduler({ now: () => cn("2026-11-13T20:00:00"), notify: value => notices.push(value), setTimer: () => null, clearTimer() {} });
   plain.sync({ items: [{ ...item, id: "p", sessionOnly: false }], systemNotify: true });
   assert.equal(notices.length, 4, "a normal minute loop still fires at night");

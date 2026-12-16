@@ -41,7 +41,9 @@ import { createNumberFormatters } from "./domain/formatters";
 import { isPreviewStockApi } from "./runtimeBridge";
 import { AiMarketReviewPanel } from "./features/ai-review/AiMarketReviewPanel";
 import { AiStockReviewPanel } from "./features/ai-picks/AiStockReviewPanel";
-import { readTrendPlans, saveQuickObservationPlan, TREND_PLAN_STORAGE_KEY, writeTrendPlans } from "./trendWorkspace";
+import { readTrendPlans, saveQuickObservationPlan, TREND_PLAN_STORAGE_KEY } from "./trendWorkspace";
+import QuickPlanModal, { type QuickPlanTarget } from "./components/QuickPlanModal";
+import { isConvertibleBondCode, priceDecimalsOf } from "./domain/etfTradingRule";
 import { strategyName } from "./trendStrategyConfig";
 import { reconcilePlansAfterClose, type PlanReconciliationRow } from "./features/cockpit/cockpitModel";
 import { canOpenAgent, openAgentFor, openAgentPage } from "./features/ai-agent/agentModel";
@@ -1767,8 +1769,8 @@ export default function ProfessionalReview({
           onNotify={notify}
           planVersion={planVersion}
           onOpenBacktest={onOpenBacktest}
-          onAskAgent={canOpenAgent() ? (sec: { code: string; name: string }, costPrice?: number | null) =>
-            openAgentFor(sec, "plan", costPrice && costPrice > 0 ? { costPrice } : undefined) : undefined}
+          onAskAgent={canOpenAgent() ? (sec: { code: string; name: string; assetType?: Security["assetType"] | undefined }, costPrice?: number | null) =>
+            openAgentFor(sec, sec.assetType === "etf" ? "etf_buy" : "plan", costPrice && costPrice > 0 ? { costPrice } : undefined) : undefined}
           holdings={effectiveHoldings}
           marketLeaders={market?.leaders}
         />
@@ -2104,7 +2106,7 @@ type StockReviewProps = {
   onNotify?: ((message: string) => void) | undefined;
   planVersion?: number | undefined;
   onOpenBacktest?: ((stock?: { code: string; name: string; secid: string }) => void) | undefined;
-  onAskAgent?: ((stock: { code: string; name: string }, costPrice?: number | null) => void) | undefined;
+  onAskAgent?: ((stock: { code: string; name: string; assetType?: Security["assetType"] | undefined }, costPrice?: number | null) => void) | undefined;
   holdings?: ReviewHoldingRef[] | undefined;
   marketLeaders?: MarketReviewLeaderRow[] | undefined;
 };
@@ -2140,7 +2142,7 @@ function StockReview({
   const stockCode = String(data?.security?.code || "");
   const stockName = String(data?.quote?.name || data?.security?.name || stockCode);
   const stockSecid = String(data?.security?.secid || "");
-  const stockSecurity = stockCode ? { code: stockCode, name: stockName, secid: stockSecid } : null;
+  const stockSecurity = stockCode ? { code: stockCode, name: stockName, secid: stockSecid, ...(data?.security?.assetType ? { assetType: data.security.assetType } : {}) } : null;
   const planRows = useMemo(() => data ? resolveStockReviewPlanRows(data) : [], [data, planVersion]);
   const matchedHolding = data && Array.isArray(holdings)
     ? holdings.find((item) => item?.code === stockCode && Number(item?.shares) > 0)
@@ -2150,9 +2152,14 @@ function StockReview({
   const holdingPnlPct = Number.isFinite(latestPrice) && latestPrice > 0 && Number.isFinite(holdingCost) && holdingCost > 0
     ? ((latestPrice - holdingCost) / holdingCost) * 100
     : null;
-  const isActionableStock = Boolean(/^\d{6}$/.test(stockCode) && !data?.analysis?.isSearchOnlyAsset && (!data?.security?.assetType || data.security.assetType === "stock"));
-  const canQuickPlan = isActionableStock;
+  const canQuickPlan = Boolean(/^\d{6}$/.test(stockCode));
   const canCustomMonitor = /^\d{6}$/.test(stockCode);
+  const canAskAgent = Boolean(
+    /^\d{6}$/.test(stockCode) &&
+    (!data?.security?.assetType || data.security.assetType === "stock" || data.security.assetType === "etf") &&
+    !isConvertibleBondCode(stockCode)
+  );
+  const priceDigits = priceDecimalsOf(stockCode);
 
   const [editingMonitor, setEditingMonitor] = useState(false);
   const [monitorConfigs, setMonitorConfigs] = useState<Record<string, StockMonitorConfig>>(() => {
@@ -2177,141 +2184,39 @@ function StockReview({
       window.removeEventListener("storage", onStorage);
     };
   }, []);
-  const [quickPlanOpen, setQuickPlanOpen] = useState(false);
-  const [planEntryInput, setPlanEntryInput] = useState("");
-  const [planStopInput, setPlanStopInput] = useState("");
-  const [planNoteInput, setPlanNoteInput] = useState("");
-  const [planDialogError, setPlanDialogError] = useState("");
-  const quickPlanDialogRef = useRef<HTMLDialogElement>(null);
+  const [quickPlanTarget, setQuickPlanTarget] = useState<QuickPlanTarget | null>(null);
 
   useEffect(() => {
     setEditingMonitor(false);
-    setQuickPlanOpen(false);
+    setQuickPlanTarget(null);
   }, [stockCode]);
-
-  useEffect(() => {
-    const dialog = quickPlanDialogRef.current;
-    if (!dialog) return undefined;
-    if (quickPlanOpen) {
-      if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
-    } else if (dialog.open && typeof dialog.close === "function") {
-      dialog.close();
-    }
-    return undefined;
-  }, [quickPlanOpen]);
 
   const openQuickPlanDialog = () => {
     if (!stockSecurity) return;
+    const refPrice = Number.isFinite(latestPrice) && latestPrice > 0
+      ? latestPrice
+      : nullableNumber(data?.plan?.trigger ?? data?.quote?.preClose);
     if (onAddQuickPlan) {
-      onAddQuickPlan(stockSecurity, Number.isFinite(latestPrice) && latestPrice > 0 ? latestPrice : null);
+      onAddQuickPlan(stockSecurity, refPrice);
       return;
     }
-    const existingSaved = typeof window !== "undefined" && window.localStorage
-      ? readTrendPlans(window.localStorage).plans.find(p => !p.archivedAt && p.candidate.security.code === stockSecurity.code)
-      : undefined;
-    const savedEntry = existingSaved?.candidate.plan?.maxEntry;
-    const savedStop = existingSaved?.candidate.plan?.stop;
-    const savedNote = existingSaved?.reviewDraft?.fields?.note;
-    const baseEntry = typeof savedEntry === "number" && Number.isFinite(savedEntry) && savedEntry > 0
-      ? savedEntry
-      : Number.isFinite(Number(data?.plan?.trigger)) && Number(data?.plan?.trigger) > 0
-        ? Number(data?.plan?.trigger)
-        : (Number.isFinite(latestPrice) && latestPrice > 0 ? latestPrice : 0);
-    const baseStop = typeof savedStop === "number" && Number.isFinite(savedStop) && savedStop > 0
-      ? savedStop
-      : Number.isFinite(Number(data?.plan?.stop)) && Number(data?.plan?.stop) > 0
-        ? Number(data?.plan?.stop)
-        : (baseEntry > 0 ? Math.max(0.01, Math.round(baseEntry * 0.94 * 100) / 100) : 0);
-    setPlanEntryInput(baseEntry > 0 ? baseEntry.toFixed(2) : "");
-    setPlanStopInput(baseStop > 0 ? baseStop.toFixed(2) : "");
-    setPlanNoteInput(savedNote || data?.decision?.headline || data?.verdict || "专业复盘转入次日观察");
-    setPlanDialogError("");
-    setQuickPlanOpen(true);
-  };
-
-  const submitQuickPlanDialog = (event: FormEvent) => {
-    event.preventDefault();
-    if (!stockSecurity) return;
-    if (typeof window === "undefined" || !window.localStorage) {
-      setPlanDialogError("当前环境不支持保存本地计划");
-      return;
-    }
-    const entry = Number(planEntryInput);
-    const stop = Number(planStopInput);
-    if (!Number.isFinite(entry) || entry <= 0) {
-      setPlanDialogError("请填写有效的参考入场价");
-      return;
-    }
-    if (!Number.isFinite(stop) || stop <= 0 || stop >= entry) {
-      setPlanDialogError("止损价须大于 0 且低于入场价");
-      return;
-    }
-    const round2 = (v: number) => Math.round(v * 100) / 100;
-    const minEntry = round2(Math.max(stop + 0.01, entry * 0.99));
-    const maxEntry = round2(Math.max(minEntry, entry * 1.01));
-    const maxRiskPercent = Math.max(0.5, round2(((maxEntry - stop) / maxEntry) * 100));
-    if (maxRiskPercent > 35) {
-      setPlanDialogError("止损距离超过 35% 上限，请上移止损价后重试");
-      return;
-    }
-    const trimmedNote = planNoteInput.trim().slice(0, 120) || "专业复盘转入次日观察";
-    const stopPercent = Math.max(1.5, Math.min(20, ((entry - stop) / entry) * 100));
-    const res = saveQuickObservationPlan(window.localStorage, {
+    const initialStopPrice = nullableNumber(data?.plan?.stop ?? data?.decision?.levels?.stop);
+    const initialTargetPrice = nullableNumber(data?.plan?.target ?? data?.decision?.levels?.target);
+    const triggerEntry = nullableNumber(data?.plan?.trigger);
+    setQuickPlanTarget({
       code: stockSecurity.code,
       name: stockSecurity.name,
       secid: stockSecurity.secid,
-      referencePrice: round2(entry),
+      assetType: data?.security?.assetType,
+      referencePrice: refPrice,
+      ...(triggerEntry ? { initialBuyLow: triggerEntry, initialBuyHigh: triggerEntry } : {}),
+      initialStopPrice,
+      initialTargetPrice,
       asOf: data?.updatedAt?.slice(0, 10),
-      reason: trimmedNote,
-      stopPercent,
+      planSourceLabel: initialStopPrice || initialTargetPrice || triggerEntry ? "复盘计划价位" : undefined,
+      defaultNote: data?.decision?.headline || data?.verdict || "专业复盘转入次日观察",
       source: "专业复盘"
     });
-    if (!res.ok) {
-      setPlanDialogError(res.error);
-      return;
-    }
-    const read = readTrendPlans(window.localStorage);
-    if (!read.error && read.plans.length > 0) {
-      const updated = read.plans.map(plan => {
-        if (plan.id !== res.plan.id) return plan;
-        const preservedEvidence = (plan.candidate.evidence || []).filter(ev => ev.label !== "驾驶舱观察计划");
-        return {
-          ...plan,
-          candidate: {
-            ...plan.candidate,
-            stage: "signal" as const,
-            evidence: [
-              {
-                label: "驾驶舱观察计划",
-                passed: true,
-                value: trimmedNote.slice(0, 60),
-                rule: `参考入场 ${round2(entry).toFixed(2)} · 止损 ${round2(stop).toFixed(2)}`
-              },
-              ...preservedEvidence
-            ],
-            plan: {
-              entryType: plan.candidate.plan?.entryType || "close-confirmation",
-              stop: round2(stop),
-              minEntry,
-              maxEntry,
-              maxRiskPercent,
-              holdingDays: plan.candidate.plan?.holdingDays || "3~10 个交易日",
-              manualOverride: true
-            }
-          },
-          reviewDraft: {
-            fields: { ...(plan.reviewDraft?.fields || {}), note: trimmedNote },
-            checks: plan.reviewDraft?.checks || {}
-          }
-        };
-      });
-      if (!writeTrendPlans(window.localStorage, updated)) {
-        setPlanDialogError("计划参数保存失败，请检查本机存储空间后重试");
-        return;
-      }
-    }
-    setQuickPlanOpen(false);
-    onPlanSaved?.(res.created ? `${stockSecurity.name} 已加入今日驾驶舱` : `已更新 ${stockSecurity.name} 的驾驶舱计划`);
   };
 
   const quickTargets = useMemo(() => {
@@ -2405,7 +2310,7 @@ function StockReview({
               <p>{data.decision?.stage || "原始详情可查，阶段待重新计算"}</p>
             </div>
             <div className="review-stock-price">
-              <span>最新价</span><b>{nullableNumber(data.quote?.latest) !== null && Number(data.quote?.latest) > 0 ? fmt(data.quote?.latest, 2) : "--"}</b>
+              <span>最新价</span><b>{nullableNumber(data.quote?.latest) !== null && Number(data.quote?.latest) > 0 ? fmt(data.quote?.latest, priceDigits) : "--"}</b>
               {(() => {
                 const validPx = nullableNumber(data.quote?.latest) !== null && Number(data.quote?.latest) > 0;
                 const chg = validPx ? nullableNumber(data.quote?.changePct) : null;
@@ -2455,8 +2360,8 @@ function StockReview({
                   带入历史回测
                 </button>
               )}
-              {onAskAgent && !data.analysis?.isSearchOnlyAsset && (!data.security?.assetType || data.security.assetType === "stock") && (
-                <button type="button" className="review-link-btn" onClick={() => onAskAgent({ code: stockCode, name: stockName }, holdingCost)}>
+              {onAskAgent && canAskAgent && (
+                <button type="button" className="review-link-btn" onClick={() => onAskAgent({ code: stockCode, name: stockName, assetType: data.security?.assetType }, holdingCost)}>
                   AI 问股深入复盘
                 </button>
               )}
@@ -2502,63 +2407,12 @@ function StockReview({
             />
           )}
 
-          <dialog
-            ref={quickPlanDialogRef}
-            className="review-quick-plan-dialog"
-            aria-label={stockSecurity ? `加入今日驾驶舱 · ${stockSecurity.name}` : "加入今日驾驶舱"}
-            onCancel={event => { event.preventDefault(); setQuickPlanOpen(false); }}
-          >
-            {stockSecurity && (
-              <form className="review-quick-plan-form" onSubmit={submitQuickPlanDialog}>
-                <header>
-                  <h3>加入今日驾驶舱 · {stockSecurity.name} <small>{stockSecurity.code}</small></h3>
-                  <button type="button" className="secondary-btn" onClick={() => setQuickPlanOpen(false)} aria-label="关闭弹窗">
-                    <X size={15} />
-                  </button>
-                </header>
-                <div className="review-quick-plan-fields">
-                  <label>
-                    <span>参考入场价</span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      aria-label="入场价"
-                      value={planEntryInput}
-                      onChange={event => { setPlanEntryInput(event.target.value); setPlanDialogError(""); }}
-                    />
-                  </label>
-                  <label>
-                    <span>防守止损价</span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      aria-label="止损价"
-                      value={planStopInput}
-                      onChange={event => { setPlanStopInput(event.target.value); setPlanDialogError(""); }}
-                    />
-                  </label>
-                  <label className="review-quick-plan-note">
-                    <span>次日观察备注</span>
-                    <input
-                      type="text"
-                      maxLength={120}
-                      aria-label="计划备注"
-                      value={planNoteInput}
-                      onChange={event => setPlanNoteInput(event.target.value)}
-                      placeholder="开盘承接条件或止损纪律"
-                    />
-                  </label>
-                </div>
-                {planDialogError && <p className="review-quick-plan-error" role="alert">{planDialogError}</p>}
-                <footer>
-                  <button type="button" className="secondary-btn" onClick={() => setQuickPlanOpen(false)}>取消</button>
-                  <button type="submit" className="primary-btn">保存到驾驶舱</button>
-                </footer>
-              </form>
-            )}
-          </dialog>
+          <QuickPlanModal
+            target={quickPlanTarget}
+            onClose={() => setQuickPlanTarget(null)}
+            onSaved={res => onPlanSaved?.(res.message)}
+            onError={msg => onNotify?.(msg)}
+          />
 
           {(planRows.length > 0 || matchedHolding) && (
             <section className="review-panel review-plan-compare" aria-label="冻结计划与持仓对照">
@@ -2570,7 +2424,7 @@ function StockReview({
                 {matchedHolding && (
                   <div className="review-plan-compare-row">
                     <span>本地持仓</span>
-                    <b>{matchedHolding.shares} 股 · 成本 {fmt(holdingCost, 2)}</b>
+                    <b>{matchedHolding.shares} 股 · 成本 {fmt(holdingCost, priceDigits)}</b>
                     <em className={holdingPnlPct != null && holdingPnlPct >= 0 ? "review-up" : "review-down"}>
                       {holdingPnlPct == null ? "成本待核" : `浮盈亏 ${pct(holdingPnlPct)}`}
                     </em>
@@ -2579,7 +2433,7 @@ function StockReview({
                 {planRows.map((row: StockReviewPlanRow) => (
                   <div key={row.plan.id} className="review-plan-compare-row">
                     <span>{row.plan.candidate?.setup?.label || (row.plan.candidate?.strategy ? strategyName(row.plan.candidate.strategy) : "趋势冻结计划")}</span>
-                    <b>{row.planBaseline ? `基准 ${fmt(row.planBaseline, 2)}` : "--"}{row.plan.candidate?.plan?.stop ? ` · 止损 ${fmt(row.plan.candidate.plan.stop, 2)}` : ""}</b>
+                    <b>{row.planBaseline ? `基准 ${fmt(row.planBaseline, priceDigits)}` : "--"}{row.plan.candidate?.plan?.stop ? ` · 止损 ${fmt(row.plan.candidate.plan.stop, priceDigits)}` : ""}</b>
                     <em className={`tone-${planTone(row.status)}`}>{row.statusLabel}</em>
                     <small>{row.detail}</small>
                   </div>

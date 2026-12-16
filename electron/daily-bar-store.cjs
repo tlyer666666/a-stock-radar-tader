@@ -23,6 +23,8 @@ const STORE_VERSION = 1;
 const MEMORY_ENTRIES = 64;
 const VERIFIED_ENTRIES = 8192;
 const STALE_RETRY_MS = 5 * 60 * 1000;
+const INDEX_FILE_NAME = "daily-bars-index.json";
+const INDEX_FLUSH_DEBOUNCE_MS = 200;
 // 与日线来源返回的字段一致（含涨跌停价、ST、无涨跌幅限制等核验字段），保存后不丢信息。
 const FIELDS = ["date", "open", "high", "low", "close", "volume", "amount", "preClose", "previousClose", "changePct", "change", "amplitude", "turnover",
   "upperLimit", "lowerLimit", "isST", "noPriceLimit", "adjustmentFactor", "adjFactor", "corporateActionUnresolved"];
@@ -94,10 +96,17 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
   if (typeof previousSession !== "function") throw new TypeError("本地日线库需要交易日历");
   const memory = new Map();
   const verified = new Map();
+  const metaIndex = new Map();
   const activeTempFiles = new Set();
   const historyLocks = new Map();
   let writeSequence = 0;
   let ensuredDir = null;
+  let metaIndexDir = null;
+  let metaIndexLoaded = false;
+  let metaIndexLoadPromise = null;
+  let metaIndexDirty = false;
+  let indexFlushTimer = null;
+  let indexFlushChain = Promise.resolve();
   let prepared = { asOf: "", quotes: new Map() };
   let quickCoverageMemo = null;
   let universeCountMemo = null;
@@ -105,6 +114,124 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
 
   const dir = () => (typeof directory === "function" ? directory() : directory) || null;
   const fileFor = code => { const base = dir(); return base ? path.join(base, `${code}.json`) : null; };
+
+  function syncMetaIndexDir() {
+    const currentDir = dir();
+    if (currentDir === metaIndexDir) return currentDir;
+    if (indexFlushTimer) {
+      clearTimeout(indexFlushTimer);
+      indexFlushTimer = null;
+    }
+    metaIndex.clear();
+    metaIndexDir = currentDir;
+    metaIndexLoaded = !currentDir;
+    metaIndexLoadPromise = null;
+    metaIndexDirty = false;
+    return currentDir;
+  }
+
+  async function ensureMetaIndexLoaded() {
+    const base = syncMetaIndexDir();
+    if (!base || metaIndexLoaded) return;
+    if (metaIndexLoadPromise) return metaIndexLoadPromise;
+    const indexFile = path.join(base, INDEX_FILE_NAME);
+    if (!fs.existsSync(indexFile)) {
+      metaIndexLoaded = true;
+      return;
+    }
+    metaIndexLoadPromise = (async () => {
+      try {
+        const raw = await fs.promises.readFile(indexFile, "utf8");
+        const parsed = JSON.parse(raw);
+        const entries = parsed?.v === 1 && parsed.entries && typeof parsed.entries === "object"
+          ? parsed.entries
+          : null;
+        if (entries) {
+          for (const [code, item] of Object.entries(entries)) {
+            if (!safeCode(code) || !item || metaIndex.has(code)) continue;
+            const size = Number(Array.isArray(item) ? item[0] : item.size);
+            const mtimeMs = Number(Array.isArray(item) ? item[1] : item.mtimeMs);
+            const ctimeRaw = Array.isArray(item) ? (item.length > 3 ? item[2] : undefined) : item.ctimeMs;
+            const ctimeMs = Number.isFinite(Number(ctimeRaw)) ? Number(ctimeRaw) : undefined;
+            const lastDateVal = Array.isArray(item)
+              ? (item.length > 3 ? item[3] : item[2])
+              : item.lastDate;
+            if (
+              Number.isFinite(size) && size > 0
+              && Number.isFinite(mtimeMs)
+              && typeof lastDateVal === "string" && /^\d{4}-\d{2}-\d{2}$/.test(lastDateVal)
+            ) {
+              metaIndex.set(code, {
+                size,
+                mtimeMs,
+                ...(ctimeMs !== undefined ? { ctimeMs } : {}),
+                lastDate: lastDateVal
+              });
+            }
+          }
+        }
+      } catch {
+        // Corrupt or unreadable index falls back cleanly to per-file reads.
+      } finally {
+        metaIndexLoaded = true;
+        metaIndexLoadPromise = null;
+      }
+    })();
+    return metaIndexLoadPromise;
+  }
+
+  function scheduleIndexFlush() {
+    const base = syncMetaIndexDir();
+    if (!base) return;
+    metaIndexDirty = true;
+    if (indexFlushTimer) clearTimeout(indexFlushTimer);
+    indexFlushTimer = setTimeout(() => {
+      indexFlushTimer = null;
+      void flushIndex();
+    }, INDEX_FLUSH_DEBOUNCE_MS);
+    indexFlushTimer?.unref?.();
+  }
+
+  function flushIndex() {
+    if (indexFlushTimer) {
+      clearTimeout(indexFlushTimer);
+      indexFlushTimer = null;
+    }
+    const base = syncMetaIndexDir();
+    if (!base || !metaIndexDirty) return indexFlushChain;
+    metaIndexDirty = false;
+    const targetDir = base;
+    const payload = JSON.stringify({
+      v: 1,
+      updatedAt: now(),
+      entries: Object.fromEntries(
+        [...metaIndex.entries()].map(([code, meta]) => [
+          code,
+          {
+            size: meta.size,
+            mtimeMs: meta.mtimeMs,
+            ...(meta.ctimeMs !== undefined ? { ctimeMs: meta.ctimeMs } : {}),
+            lastDate: meta.lastDate
+          }
+        ])
+      )
+    });
+    const run = async () => {
+      const indexFile = path.join(targetDir, INDEX_FILE_NAME);
+      const temp = `${indexFile}.${process.pid}.${++writeSequence}.tmp`;
+      activeTempFiles.add(temp);
+      try {
+        await fs.promises.writeFile(temp, payload, { mode: 0o600 });
+        await renameWithRetryAsync(temp, indexFile);
+      } catch {
+        await fs.promises.rm(temp, { force: true }).catch(() => {});
+      } finally {
+        activeTempFiles.delete(temp);
+      }
+    };
+    indexFlushChain = indexFlushChain.then(run, run);
+    return indexFlushChain;
+  }
 
   // 主进程里运行：全部用异步文件读写，几千只股票也不会卡住界面；内存里只留最近用过的少量股票。
   const remember = (code, entry) => {
@@ -117,11 +244,36 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
     verified.set(code, stamp);
     if (verified.size > VERIFIED_ENTRIES) verified.delete(verified.keys().next().value);
   };
+  const rememberMeta = (code, stamp, { persist = true } = {}) => {
+    syncMetaIndexDir();
+    if (!stamp?.lastDate) {
+      if (metaIndex.delete(code) && persist) scheduleIndexFlush();
+      return;
+    }
+    const prev = metaIndex.get(code);
+    if (
+      prev
+      && prev.size === stamp.size
+      && prev.mtimeMs === stamp.mtimeMs
+      && prev.ctimeMs === stamp.ctimeMs
+      && prev.lastDate === stamp.lastDate
+    ) {
+      return;
+    }
+    metaIndex.set(code, {
+      size: stamp.size,
+      mtimeMs: stamp.mtimeMs,
+      ctimeMs: stamp.ctimeMs,
+      lastDate: stamp.lastDate
+    });
+    if (persist) scheduleIndexFlush();
+  };
 
-  async function read(code) {
+  async function read(code, { persistIndex = true } = {}) {
     if (memory.has(code)) return memory.get(code);
     const file = fileFor(code);
     if (!file) return null;
+    await ensureMetaIndexLoaded();
     try {
       const { stat, text } = await readFileWithStat(file);
       const parsed = JSON.parse(text);
@@ -132,42 +284,54 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
       const rows = storedRows(parsed, { validate: !alreadyVerified });
       if (!rows) {
         verified.delete(code);
+        if (metaIndex.delete(code) && persistIndex) scheduleIndexFlush();
         return null;
       }
+      const nextStamp = {
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        ctimeMs: stat.ctimeMs,
+        lastDate: rows.at(-1)?.date || null
+      };
       if (!alreadyVerified) {
-        rememberVerified(code, {
-          size: stat.size,
-          mtimeMs: stat.mtimeMs,
-          ctimeMs: stat.ctimeMs,
-          lastDate: rows.at(-1)?.date || null
-        });
+        rememberVerified(code, nextStamp);
       }
+      rememberMeta(code, nextStamp, { persist: persistIndex });
       const entry = { rows, source: String(parsed.source || ""), checkedAsOf: String(parsed.checkedAsOf || ""),
         checkedAt: Number.isFinite(parsed.checkedAt) ? parsed.checkedAt : null, requested: Number(parsed.requested) || 0 };
       remember(code, entry);
       return entry;
     } catch {
       verified.delete(code);
+      if (metaIndex.delete(code) && persistIndex) scheduleIndexFlush();
       return null;
     }
   }
 
-  /** 只取最后一根日期：先复核文件印记或调用 read() 一次完成校验，避免同轮扫描对未改文件重复全量校验。 */
+  /** 只取最后一根日期：先复核文件印记或持久化索引（O(1) stat 免读 40KB JSON），文件改动或缺失时回退 read()。 */
   async function lastDate(code) {
     if (memory.has(code)) return memory.get(code).rows.at(-1)?.date || null;
     const file = fileFor(code);
     if (!file) return null;
+    await ensureMetaIndexLoaded();
     const stamp = verified.get(code);
-    if (stamp) {
+    const meta = stamp || metaIndex.get(code);
+    if (meta && typeof meta.lastDate === "string") {
       try {
         const stat = await fs.promises.stat(file);
-        if (stamp.size === stat.size && stamp.mtimeMs === stat.mtimeMs && stamp.ctimeMs === stat.ctimeMs) {
-          return stamp.lastDate;
+        const stampMatches = meta.ctimeMs !== undefined
+          ? meta.size === stat.size && meta.mtimeMs === stat.mtimeMs && meta.ctimeMs === stat.ctimeMs
+          : meta.size === stat.size && Math.abs(stat.mtimeMs - meta.mtimeMs) < 2;
+        if (stampMatches) {
+          return meta.lastDate;
         }
       } catch {
         verified.delete(code);
+        if (metaIndex.delete(code)) scheduleIndexFlush();
         return null;
       }
+      verified.delete(code);
+      metaIndex.delete(code);
     }
     const entry = await read(code);
     return entry?.rows.at(-1)?.date || null;
@@ -179,6 +343,7 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
     quickCoverageMemo = null;
     const file = fileFor(code);
     if (!file) return;
+    await ensureMetaIndexLoaded();
     const temp = `${file}.${process.pid}.${++writeSequence}.tmp`;
     activeTempFiles.add(temp);
     try {
@@ -203,12 +368,14 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
       await renameWithRetryAsync(temp, file);
       const stat = await fs.promises.stat(file).catch(() => null);
       if (stat) {
-        rememberVerified(code, {
+        const nextStamp = {
           size: stat.size,
           mtimeMs: stat.mtimeMs,
           ctimeMs: stat.ctimeMs,
           lastDate: entry.rows.at(-1)?.date || null
-        });
+        };
+        rememberVerified(code, nextStamp);
+        rememberMeta(code, nextStamp, { persist: true });
       }
     } catch {
       ensuredDir = null;
@@ -301,26 +468,26 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
    * 取一只股票截至 asOf 的不复权日线（形如 fetchFull 的返回值）。
    * fetchFull() 完整下载：返回 { rows, adjustment: "none", source, provenance }。
    */
-  async function historyUnlocked(code, asOf, fetchFull, bars) {
+  async function historyUnlocked(code, asOf, fetchFull, bars, clone = true) {
     let stored = await read(code);
     // 当初下载的根数少于这次需要的根数，或本次请求的根数超出缓存上限 maxRows：重新完整下载，避免返回被截断的缓存结果。
     if (stored && bars > 0 && ((stored.requested || 0) < bars || bars > maxRows)) stored = null;
     const lastDate = stored?.rows.at(-1)?.date;
-    if (stored && lastDate === asOf) { stats.hits += 1; return result(stored, "local"); }
+    if (stored && lastDate === asOf) { stats.hits += 1; return result(stored, "local", clone); }
     if (stored && prepared.asOf === asOf && lastDate === previousSession(asOf)) {
       const bar = barFromSnapshot(prepared.quotes.get(code), stored.rows.at(-1), asOf);
       if (bar) {
         const entry = { rows: [...stored.rows, bar].slice(-maxRows), source: stored.source, checkedAsOf: asOf, checkedAt: now(), requested: stored.requested };
         await write(code, entry);
         stats.appended += 1;
-        return result(entry, "local+snapshot");
+        return result(entry, "local+snapshot", clone);
       }
     }
     // 旧 V1 文件只有 checkedAsOf，没有短期检查时间：不能把缺尾误当成整日已确认停牌。
     const checkedAge = stored && Number.isFinite(stored.checkedAt) ? now() - stored.checkedAt : Infinity;
     if (stored && stored.checkedAsOf === asOf && lastDate && lastDate < asOf && checkedAge >= 0 && checkedAge < STALE_RETRY_MS) {
       stats.hits += 1;
-      return result(stored, "local");
+      return result(stored, "local", clone);
     }
     const fresh = await fetchFull();
     stats.downloads += 1;
@@ -336,17 +503,19 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
       source: String(fresh.source || ""), checkedAsOf: asOf, checkedAt: now(), requested: Math.min(maxRows, Math.max(bars, rows.length)) });
     // 下载与之后命中缓存返回同样的日期范围与字段口径（bars <= maxRows 时统一按 maxRows 截尾，bars > maxRows 时绕过缓存返回完整结果），结果不随缓存状态变化。
     if (fresh?.adjustment === "none" && Array.isArray(fresh?.rows)) {
-      const cleanedRows = bars > maxRows ? rows.map(cleanRow) : cachedRows.map(row => ({ ...row }));
+      const cleanedRows = bars > maxRows
+        ? rows.map(cleanRow)
+        : (clone ? cachedRows.map(row => ({ ...row })) : cachedRows.slice());
       return { ...fresh, rows: cleanedRows };
     }
     return fresh;
   }
 
-  async function history(security, asOf, fetchFull, { bars = 0 } = {}) {
+  async function history(security, asOf, fetchFull, { bars = 0, clone = true } = {}) {
     const code = safeCode(security?.code);
     if (!code || !asOf) return fetchFull();
     const prev = historyLocks.get(code) || Promise.resolve();
-    const run = () => historyUnlocked(code, asOf, fetchFull, bars);
+    const run = () => historyUnlocked(code, asOf, fetchFull, bars, clone);
     const next = prev.then(run, run);
     const marker = next.catch(() => {});
     historyLocks.set(code, marker);
@@ -357,8 +526,8 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
     }
   }
 
-  function result(entry, cacheState) {
-    return { rows: entry.rows.map(row => ({ ...row })), adjustment: "none", source: entry.source || "local-store",
+  function result(entry, cacheState, clone = true) {
+    return { rows: clone ? entry.rows.map(row => ({ ...row })) : entry.rows.slice(), adjustment: "none", source: entry.source || "local-store",
       provenance: { source: entry.source || "local-store", amountUnit: "CNY", volumeUnit: "lot", cache: cacheState } };
   }
 
@@ -483,19 +652,30 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
         }
         memory.delete(match[1]);
         verified.delete(match[1]);
+        await ensureMetaIndexLoaded();
+        if (metaIndex.delete(match[1])) metaIndexDirty = true;
         await fs.promises.rm(fullPath, { force: true });
         removedOrphans += 1;
       } catch {
         // Ignore concurrently removed or inaccessible files.
       }
     }
-    if (removedOrphans > 0) quickCoverageMemo = null;
+    if (removedOrphans > 0) {
+      quickCoverageMemo = null;
+      await flushIndex();
+    }
     return { removedTmp, removedOrphans };
   }
 
   async function clearAllBars() {
+    if (indexFlushTimer) {
+      clearTimeout(indexFlushTimer);
+      indexFlushTimer = null;
+    }
     memory.clear();
     verified.clear();
+    metaIndex.clear();
+    metaIndexDirty = false;
     quickCoverageMemo = null;
     ensuredDir = null;
     prepared = { asOf: "", quotes: new Map() };
@@ -505,6 +685,7 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
     stats.writeFailures = 0;
     const base = dir();
     if (!base) return { removedFiles: 0, freedBytes: 0 };
+    await fs.promises.rm(path.join(base, INDEX_FILE_NAME), { force: true }).catch(() => {});
     let entries;
     try {
       entries = await fs.promises.readdir(base, { withFileTypes: true });
@@ -672,6 +853,11 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
       clearTimeout(startupCleanupTimer);
       startupCleanupTimer = null;
     }
+    if (indexFlushTimer) {
+      clearTimeout(indexFlushTimer);
+      indexFlushTimer = null;
+    }
+    if (metaIndexDirty) return flushIndex();
   }
 
   /** 本机已有日线的股票代码（只列目录，不读内容、不联网）。 */
@@ -688,14 +874,37 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
    * 只读本机已存的不复权日线：不联网、不补最新一根、不改文件。读不到或校验不过返回 null。
    * 供「策略实测榜」这类只做历史统计的功能使用，避免为了统计触发全市场下载。
    */
-  async function readLocal(code) {
+  async function readLocal(code, { clone = true } = {}) {
     const safe = safeCode(code);
     if (!safe) return null;
-    const entry = await read(safe);
-    return entry ? { rows: entry.rows.map(row => ({ ...row })), lastDate: entry.rows.at(-1)?.date || null, source: entry.source || "local-store" } : null;
+    const entry = await read(safe, { persistIndex: false });
+    return entry
+      ? {
+          rows: clone ? entry.rows.map(row => ({ ...row })) : entry.rows.slice(),
+          lastDate: entry.rows.at(-1)?.date || null,
+          source: entry.source || "local-store"
+        }
+      : null;
   }
 
-  return { prepareDay, history, peek, listLocalCodes, readLocal, cleanupStaleBars, clearAllBars, getStorageStats, getStorageStatsAsync, getCoverageSummary, getCoverageSummaryAsync, getCoverageQuickAsync, shutdown, stats: () => ({ ...stats }) };
+  return {
+    prepareDay,
+    history,
+    peek,
+    listLocalCodes,
+    readLocal,
+    flush: () => flushIndex(),
+    getDirectory: () => dir(),
+    cleanupStaleBars,
+    clearAllBars,
+    getStorageStats,
+    getStorageStatsAsync,
+    getCoverageSummary,
+    getCoverageSummaryAsync,
+    getCoverageQuickAsync,
+    shutdown,
+    stats: () => ({ ...stats })
+  };
 }
 
 module.exports = { createDailyBarStore, lotsConsistent };

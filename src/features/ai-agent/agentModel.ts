@@ -1,4 +1,5 @@
 /** AI 问股页面的纯逻辑：快捷问题、立场配色、步骤摘要、跨页面带股票过来。 */
+import { inferAssetType } from "../../domain/securityIdentifiers";
 
 export type QuickTaskContext = { costPrice?: number | null | undefined };
 export type FocusKind = "stock" | "etf" | "sector" | "market" | "none";
@@ -148,9 +149,22 @@ function notifyAgentNavigate() {
 }
 /** 只切到 AI 问股页（要打开哪段对话由调用方事先记好）。 */
 export function openAgentPage() { if (!opener) return false; opener(); notifyAgentNavigate(); return true; }
+
+let pendingConversationId: string | null = null;
+/** 从别的页面（如随心记）打开 AI 问股里的某段对话接着追问。 */
+export function openAgentConversation(id: string) {
+  pendingConversationId = id;
+  return openAgentPage();
+}
+export function consumePendingAgentConversation(): string | null {
+  const id = pendingConversationId;
+  pendingConversationId = null;
+  return id;
+}
 export function openAgentFor(security: { code: string; name: string; assetType?: string | undefined }, task = "full", userContext?: Record<string, unknown>) {
   // ETF 详情页带过来的要保留 etf 类型，走 etf_quote 预读和 ETF 快捷问题；其余按个股处理。
-  const focus = focusFromSecurity({ code: security.code, name: security.name, assetType: security.assetType === "etf" ? "etf" : "stock" });
+  const effectiveAssetType = security.assetType ?? inferAssetType(security.code);
+  const focus = focusFromSecurity({ code: security.code, name: security.name, assetType: effectiveAssetType === "etf" ? "etf" : "stock" });
   if (!focus || !opener) return false;
   pending = { focus, task, ...(userContext && Object.keys(userContext).length ? { userContext } : {}) };
   opener();

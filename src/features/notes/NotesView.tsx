@@ -6,7 +6,7 @@ import {
 } from "./notesModel";
 import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
 import type { NotesApi } from "./useNotes";
-import { AiButton, AiResult, NoteReminderStack, securityOf } from "./NoteReminderStack";
+import { AiButton, AiResult, NoteReminderStack, buildPopupSnoozeOptions, securityOf } from "./NoteReminderStack";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
 import type { QuickPlanTarget } from "../../components/QuickPlanModal";
 import { inferSecid } from "../../domain/securityIdentifiers";
@@ -24,13 +24,12 @@ const fromLocalInput = parseNoteClock;
 const stateOf = (note: Note) => note.done ? "done" : isAwaiting(note) ? "awaiting" : note.remindAt || (note.condition && note.stock) ? "scheduled" : "plain";
 const secidOf = inferSecid;
 
-/** 稍后提醒的几个常用选项。 */
-function laterOptions(now = Date.now()) {
+/** 稍后提醒的几个常用选项（与弹窗延后规则同步，自动感知盘前 09:15、午休 13:00 与尾盘 14:45）。 */
+export function laterOptions(now = Date.now(), note?: Pick<Note, "sessionOnly"> | null) {
+  const base = buildPopupSnoozeOptions(now, note);
   const next = nextTradingDay(cnParts(now).date);
   return [
-    { label: "10 分钟后", at: now + 600_000 },
-    { label: "1 小时后", at: now + 3600_000 },
-    { label: "下个交易日开盘前", at: cnTime(next, 9 * 60 + 15) },
+    ...base,
     { label: "下个交易日尾盘", at: cnTime(next, 14 * 60 + 45) }
   ];
 }
@@ -136,6 +135,19 @@ export default function NotesView({
           </button>)}
         </div>
         <label className="notes-search"><Search size={14} /><input value={query} placeholder="搜索内容或股票" aria-label="搜索随心记" onChange={event => setQuery(event.target.value)} /></label>
+        {counts.awaiting > 0 && filter === "awaiting" && (
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => {
+              for (const item of store.notes) {
+                if (stateOf(item) === "awaiting") api.update(item.id, { done: true });
+              }
+            }}
+          >
+            <Check size={13} />全部标为已完成
+          </button>
+        )}
         {counts.done > 0 && filter === "done" && <button type="button" className="link-btn danger" onClick={() => ask({ title: `删除全部 ${counts.done} 条已完成的记录？`, message: "删除后不能恢复。", confirmLabel: "删除", tone: "danger" }, api.clearDone)}>清空已完成</button>}
       </div>
       {!visible.length ? <div className="notes-empty">
@@ -568,7 +580,7 @@ function NoteCard({
         {!note.done && note.conditionHit && <button type="button" className="link-btn" title="价格条件重新开始盯" onClick={() => api.rearm(note.id)}><Crosshair size={13} />重新盯</button>}
         {!note.done && (note.remindAt || note.conditionHit) && note.repeat === "none" && <span ref={laterRef} className="notes-later">
           <button type="button" className="link-btn" aria-expanded={later} onClick={() => setLater(value => !value)}><AlarmClock size={13} />稍后提醒</button>
-          {later && <span className="notes-later-menu">{laterOptions().map(option => <button key={option.label} type="button" onClick={() => { api.later(note.id, option.at); setLater(false); }}>{option.label}</button>)}</span>}
+          {later && <span className="notes-later-menu">{laterOptions(now, note).map(option => <button key={option.label} type="button" onClick={() => { api.later(note.id, option.at); setLater(false); }}>{option.label}</button>)}</span>}
         </span>}
         {!note.done && note.remindAt && !(note.repeat === "none" && timeFired) && <button type="button" className="link-btn" title={note.sessionOnly ? "改为任何时间到点都提醒" : "非交易时段（含午休、收盘后、周末）不提醒，顺延到下一个盘中时点"}
           onClick={() => api.update(note.id, { sessionOnly: !note.sessionOnly })}><CandlestickChart size={13} />{note.sessionOnly ? "改为随时提醒" : "只在盘中提醒"}</button>}

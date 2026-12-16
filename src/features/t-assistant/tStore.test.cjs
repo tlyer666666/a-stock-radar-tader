@@ -45,8 +45,10 @@ test("登记和删除成交：删空后去掉当天记录", () => {
 test("交易时段：北京时间工作日 9:25–11:30、13:00–15:00", () => {
   const at = text => new Date(`${text}+08:00`);
   assert.equal(store.inTradingSession(at("2026-11-09T09:40:00")), true);
+  assert.equal(store.inTradingSession(at("2026-11-09T11:30:00")), false, "11:30 午休已开始");
   assert.equal(store.inTradingSession(at("2026-11-09T12:10:00")), false);
   assert.equal(store.inTradingSession(at("2026-11-09T14:59:00")), true);
+  assert.equal(store.inTradingSession(at("2026-11-09T15:00:00")), false, "15:00 已收盘");
   assert.equal(store.inTradingSession(at("2026-11-08T10:00:00")), false, "周日");
   assert.equal(store.shanghaiClock(at("2026-11-09T09:41:30")), "09:41");
 });

@@ -241,7 +241,8 @@ function writeJsonAtomic(filePath, backupPath, value, validator, onBackupError, 
     }
   };
   try {
-    const serialized = JSON.stringify(value, null, 2);
+    const pretty = options?.pretty !== false;
+    const serialized = pretty ? JSON.stringify(value, null, 2) : JSON.stringify(value);
     let primaryRaw = null;
     try {
       if (fs.existsSync(filePath)) primaryRaw = fs.readFileSync(filePath, "utf8");
@@ -486,7 +487,8 @@ function writeJsonAtomicAsync(filePath, backupPath, value, validator, onBackupEr
   }
   let serialized;
   try {
-    serialized = JSON.stringify(value, null, 2);
+    const pretty = options?.pretty !== false;
+    serialized = pretty ? JSON.stringify(value, null, 2) : JSON.stringify(value);
   } catch (error) {
     return Promise.reject(error);
   }

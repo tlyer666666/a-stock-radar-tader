@@ -5,6 +5,9 @@ import type { TRuntime } from "../t-assistant/useTAssistant";
 import type { MarketSessionPhase } from "../../copilotBriefing";
 import { isTradingDay } from "../notes/notesModel";
 import { inferSecid } from "../../domain/securityIdentifiers";
+import { priceDecimalsOf } from "../../domain/etfTradingRule";
+
+const fmtPrice = (value: number, code: string): string => value.toFixed(priceDecimalsOf(code));
 
 export type CockpitSessionMode = "preopen" | "intraday" | "afterclose";
 
@@ -187,8 +190,8 @@ export function buildUnifiedSentinels(input: {
       : null;
     const parts: string[] = [];
     if (pnlPct !== null) parts.push(`浮盈亏 ${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(1)}%`);
-    if (stop) parts.push(`止损 ${stop.toFixed(2)}`);
-    if (take) parts.push(`止盈 ${take.toFixed(2)}`);
+    if (stop) parts.push(`止损 ${fmtPrice(stop, pos.code)}`);
+    if (take) parts.push(`止盈 ${fmtPrice(take, pos.code)}`);
     row.paperSummary = parts.join(" · ");
     if (row.latestPrice && stop && row.latestPrice <= stop * 1.015) row.priority += 45;
     else row.priority += 25;
@@ -206,8 +209,8 @@ export function buildUnifiedSentinels(input: {
       row.planStop = toNum(p.stop);
       const minE = toNum(p.minEntry);
       const maxE = toNum(p.maxEntry);
-      if (minE && maxE) row.planBandLabel = `${minE.toFixed(2)}~${maxE.toFixed(2)} / 损 ${p.stop.toFixed(2)}`;
-      else if (maxE) row.planBandLabel = `≤${maxE.toFixed(2)} / 损 ${p.stop.toFixed(2)}`;
+      if (minE && maxE) row.planBandLabel = `${fmtPrice(minE, code)}~${fmtPrice(maxE, code)} / 损 ${fmtPrice(p.stop, code)}`;
+      else if (maxE) row.planBandLabel = `≤${fmtPrice(maxE, code)} / 损 ${fmtPrice(p.stop, code)}`;
       if (row.latestPrice && p.stop > 0 && row.latestPrice <= p.stop * 1.02) row.priority += 35;
     }
   }
@@ -220,7 +223,7 @@ export function buildUnifiedSentinels(input: {
     const rt = input.tRuntimes[t.code];
     const sig = rt?.analysis?.signal;
     if (sig && sig.action !== "wait" && !rt?.signalNote) {
-      row.tSummary = `${sig.title} ${sig.shares ? `${sig.shares}股` : ""}@${sig.price.toFixed(2)}`;
+      row.tSummary = `${sig.title} ${sig.shares ? `${sig.shares}股` : ""}@${fmtPrice(sig.price, t.code)}`;
       row.tTone = sig.action === "buy" || sig.action === "buyBack" || sig.action === "closeBuyBack" || sig.action === "stopBuyBack"
         ? "buy"
         : "sell";
@@ -311,7 +314,7 @@ export function reconcilePlansAfterClose(
           diffFromEntryPct,
           status: "stop-hit",
           statusLabel: "触发止损位",
-          detail: `现价 ${latestPrice.toFixed(2)} 已跌破预设止损 ${stop.toFixed(2)}，应核对失效纪律`
+          detail: `现价 ${fmtPrice(latestPrice, code)} 已跌破预设止损 ${fmtPrice(stop, code)}，应核对失效纪律`
         };
       }
       if (targetPrice && latestPrice >= targetPrice) {
@@ -324,7 +327,7 @@ export function reconcilePlansAfterClose(
           diffFromEntryPct,
           status: "target-hit",
           statusLabel: "达成目标位",
-          detail: `现价 ${latestPrice.toFixed(2)} 已触及目标价 ${targetPrice.toFixed(2)}${diffFromEntryPct !== null ? `（较基准 ${diffFromEntryPct >= 0 ? "+" : ""}${diffFromEntryPct.toFixed(1)}%）` : ""}，可核对分批兑现`
+          detail: `现价 ${fmtPrice(latestPrice, code)} 已触及目标价 ${fmtPrice(targetPrice, code)}${diffFromEntryPct !== null ? `（较基准 ${diffFromEntryPct >= 0 ? "+" : ""}${diffFromEntryPct.toFixed(1)}%）` : ""}，可核对分批兑现`
         };
       }
       if (minE && maxE && latestPrice >= minE && latestPrice <= maxE) {
@@ -337,7 +340,7 @@ export function reconcilePlansAfterClose(
           diffFromEntryPct,
           status: "in-band",
           statusLabel: "处于买点区间",
-          detail: `现价落在预设买点区间 ${minE.toFixed(2)}~${maxE.toFixed(2)} 内`
+          detail: `现价落在预设买点区间 ${fmtPrice(minE, code)}~${fmtPrice(maxE, code)} 内`
         };
       }
       if (maxE && latestPrice > maxE) {
@@ -350,7 +353,7 @@ export function reconcilePlansAfterClose(
           diffFromEntryPct,
           status: "above-band",
           statusLabel: "高于上限/已启动",
-          detail: `较买点上限 ${maxE.toFixed(2)} 高出 ${diffFromEntryPct !== null ? `${diffFromEntryPct.toFixed(1)}%` : "--"}`
+          detail: `较买点上限 ${fmtPrice(maxE, code)} 高出 ${diffFromEntryPct !== null ? `${diffFromEntryPct.toFixed(1)}%` : "--"}`
         };
       }
       if (minE && latestPrice < minE) {
@@ -363,7 +366,7 @@ export function reconcilePlansAfterClose(
           diffFromEntryPct,
           status: "below-band",
           statusLabel: "回落接近防守",
-          detail: stop ? `距离止损 ${stop.toFixed(2)} 还有 ${(((latestPrice - stop) / stop) * 100).toFixed(1)}% 缓冲` : "低于计划入场下限"
+          detail: stop ? `距离止损 ${fmtPrice(stop, code)} 还有 ${(((latestPrice - stop) / stop) * 100).toFixed(1)}% 缓冲` : "低于计划入场下限"
         };
       }
       return {
@@ -375,7 +378,7 @@ export function reconcilePlansAfterClose(
         diffFromEntryPct,
         status: "pending",
         statusLabel: "已跟踪",
-        detail: `现价 ${latestPrice.toFixed(2)}`
+        detail: `现价 ${fmtPrice(latestPrice, code)}`
       };
     });
 }
@@ -386,8 +389,8 @@ export function buildReconciliationNoteText(row: PlanReconciliationRow, dateTag:
   const p = row.plan.candidate.plan;
   const parts = [
     `[盘后对账 ${dateTag}] ${sec.name}(${sec.code}) ${row.statusLabel}`,
-    row.latestPrice !== null ? `收盘 ${row.latestPrice.toFixed(2)}${row.changePct !== null ? ` (${row.changePct >= 0 ? "+" : ""}${row.changePct.toFixed(2)}%)` : ""}` : "",
-    p ? `计划 ${p.minEntry ? `${p.minEntry.toFixed(2)}~` : ""}${p.maxEntry.toFixed(2)} / 止损 ${p.stop.toFixed(2)}${row.targetPrice ? ` / 目标 ${row.targetPrice.toFixed(2)}` : ""}` : "",
+    row.latestPrice !== null ? `收盘 ${fmtPrice(row.latestPrice, sec.code)}${row.changePct !== null ? ` (${row.changePct >= 0 ? "+" : ""}${row.changePct.toFixed(2)}%)` : ""}` : "",
+    p ? `计划 ${p.minEntry ? `${fmtPrice(p.minEntry, sec.code)}~` : ""}${fmtPrice(p.maxEntry, sec.code)} / 止损 ${fmtPrice(p.stop, sec.code)}${row.targetPrice ? ` / 目标 ${fmtPrice(row.targetPrice, sec.code)}` : ""}` : "",
     row.detail
   ].filter(Boolean);
   return parts.join(" · ");
@@ -432,7 +435,7 @@ export function buildDailyReconciliationSummaryNote(rows: PlanReconciliationRow[
   const lines = priced.slice(0, 12).map(row => {
     const sec = row.plan.candidate.security;
     const chg = row.changePct !== null ? `${row.changePct >= 0 ? "+" : ""}${row.changePct.toFixed(1)}%` : "";
-    return `- ${sec.name}(${sec.code}) ${row.statusLabel}：收 ${row.latestPrice!.toFixed(2)}${chg ? `(${chg})` : ""} · ${row.detail}`;
+    return `- ${sec.name}(${sec.code}) ${row.statusLabel}：收 ${fmtPrice(row.latestPrice!, sec.code)}${chg ? `(${chg})` : ""} · ${row.detail}`;
   });
   return [header, ...lines].join("\n");
 }
@@ -666,7 +669,7 @@ export function buildMorningPriorities(input: {
       tag: "做T就绪",
       tone: "good",
       title: `${unlockedT.name} T+1 可卖底仓 ${unlockedT.config.sellableShares} 股`,
-      detail: `成本基准 ${unlockedT.config.costPrice > 0 ? unlockedT.config.costPrice.toFixed(2) : "自动跟踪"}，等待冲高/急跌偏离信号`,
+      detail: `成本基准 ${unlockedT.config.costPrice > 0 ? fmtPrice(unlockedT.config.costPrice, unlockedT.code) : "自动跟踪"}，等待冲高/急跌偏离信号`,
       actionLabel: "打开做T",
       actionKind: "navigate",
       targetView: "t-assistant"

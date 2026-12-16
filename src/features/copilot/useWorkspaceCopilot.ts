@@ -2,7 +2,7 @@ import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useStat
 import { buildCopilotAlerts, copilotAlertAckKey, resolveMarketSessionPhase, type CopilotAlertItem } from "../../copilotBriefing";
 import { summarizeTStoreForAgent } from "../t-assistant/tStore";
 import { useTAssistant } from "../t-assistant/useTAssistant";
-import { useNotes } from "../notes/useNotes";
+import { useNotes, type NotesApi } from "../notes/useNotes";
 import type { NoteCondition } from "../notes/notesModel";
 import useStockMonitors, { STOCK_MONITOR_STORAGE_KEY, STOCK_MONITORS_UPDATED_EVENT, loadMonitors } from "../../useStockMonitors";
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
@@ -82,26 +82,52 @@ export function useWorkspaceCopilot({
   const [copilotOpen, setCopilotOpen] = useState(false);
   const copilotRef = useRef<HTMLDivElement>(null);
   const [monitorSyncTick, setMonitorSyncTick] = useState(0);
+  const [planSyncTick, setPlanSyncTick] = useState(0);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
-    const bump = () => setMonitorSyncTick(v => v + 1);
+    const bumpMonitors = () => setMonitorSyncTick(v => v + 1);
+    const bumpPlans = () => setPlanSyncTick(v => v + 1);
     const onStorage = (event: StorageEvent) => {
-      if (event.key === null || event.key === STOCK_MONITOR_STORAGE_KEY || event.key === TREND_PLAN_STORAGE_KEY) {
-        bump();
-      }
+      if (event.key === null || event.key === STOCK_MONITOR_STORAGE_KEY) bumpMonitors();
+      if (event.key === null || event.key === TREND_PLAN_STORAGE_KEY) bumpPlans();
     };
-    window.addEventListener(STOCK_MONITORS_UPDATED_EVENT, bump);
-    window.addEventListener("a-stock-radar:trend-plans-updated", bump);
+    window.addEventListener(STOCK_MONITORS_UPDATED_EVENT, bumpMonitors);
+    window.addEventListener("a-stock-radar:trend-plans-updated", bumpPlans);
     window.addEventListener("storage", onStorage);
     return () => {
       if (typeof window.removeEventListener === "function") {
-        window.removeEventListener(STOCK_MONITORS_UPDATED_EVENT, bump);
-        window.removeEventListener("a-stock-radar:trend-plans-updated", bump);
+        window.removeEventListener(STOCK_MONITORS_UPDATED_EVENT, bumpMonitors);
+        window.removeEventListener("a-stock-radar:trend-plans-updated", bumpPlans);
         window.removeEventListener("storage", onStorage);
       }
     };
   }, []);
+
+  const savedTrendPlans = useMemo(() => {
+    if (typeof window === "undefined" || !window.localStorage) return [];
+    try {
+      return readTrendPlans(window.localStorage).plans;
+    } catch {
+      return [];
+    }
+  }, [planSyncTick]);
+
+  const enabledMonitorCodes = useMemo(() => {
+    if (typeof window === "undefined" || !window.localStorage) return [];
+    try {
+      const monitorDoc = loadMonitors();
+      return Object.entries(monitorDoc.configs || {})
+        .filter(([, cfg]) => Boolean(cfg?.enabled))
+        .map(([code]) => code);
+    } catch {
+      return [];
+    }
+  }, [monitorSyncTick]);
+
+  const openPaperIdentitySig = paperSummary.normalized.openPositions
+    .map(p => `${p.code}|${p.name}`)
+    .join(";");
 
   const monitorItemsRef = useRef<{ sig: string; list: Security[] }>({ sig: "", list: [] });
   const monitorItems = useMemo(() => {
@@ -122,27 +148,24 @@ export function useWorkspaceCopilot({
     };
     favoriteItems.forEach(append);
     holdings.forEach(append);
-    paperSummary.normalized.openPositions.forEach(append);
-    if (typeof window !== "undefined" && window.localStorage) {
-      try {
-        const planRead = readTrendPlans(window.localStorage);
-        for (const p of planRead.plans) {
-          if (!p.archivedAt && p.candidate?.security) append(p.candidate.security);
-        }
-      } catch { /* ignore */ }
-      try {
-        const monitorDoc = loadMonitors();
-        for (const [code, cfg] of Object.entries(monitorDoc.configs || {})) {
-          if (cfg?.enabled) append({ code, name: code });
-        }
-      } catch { /* ignore */ }
+    if (openPaperIdentitySig) {
+      for (const entry of openPaperIdentitySig.split(";")) {
+        const [code, ...nameParts] = entry.split("|");
+        append({ code, name: nameParts.join("|") || code });
+      }
+    }
+    for (const p of savedTrendPlans) {
+      if (!p.archivedAt && p.candidate?.security) append(p.candidate.security);
+    }
+    for (const code of enabledMonitorCodes) {
+      append({ code, name: code });
     }
     const next = [...byCode.values()];
     const sig = next.map(item => `${item.code}|${item.name}|${item.secid}|${item.assetType || ""}`).join(";");
     if (sig === monitorItemsRef.current.sig) return monitorItemsRef.current.list;
     monitorItemsRef.current = { sig, list: next };
     return next;
-  }, [favoriteItems, holdings, paperSummary.normalized.openPositions, monitorSyncTick]);
+  }, [favoriteItems, holdings, openPaperIdentitySig, savedTrendPlans, enabledMonitorCodes]);
 
   const stockMonitors = useStockMonitors({
     items: monitorItems,
@@ -167,8 +190,82 @@ export function useWorkspaceCopilot({
       }
     }
   });
-  const tAssistant = useTAssistant({ live, holdings, privacyMask, onAlert: message => showToast(message) });
-  const notes = useNotes();
+  const rawTAssistant = useTAssistant({ live, holdings, privacyMask, onAlert: message => showToast(message) });
+  const tAssistant = useMemo(
+    () => ({
+      store: rawTAssistant.store,
+      runtimes: rawTAssistant.runtimes,
+      saveError: rawTAssistant.saveError,
+      addStock: rawTAssistant.addStock,
+      removeStock: rawTAssistant.removeStock,
+      updateConfig: rawTAssistant.updateConfig,
+      addTrade: rawTAssistant.addTrade,
+      removeTrade: rawTAssistant.removeTrade,
+      setVoice: rawTAssistant.setVoice,
+      setShowReplay: rawTAssistant.setShowReplay,
+      refresh: rawTAssistant.refresh
+    }),
+    [
+      rawTAssistant.store,
+      rawTAssistant.runtimes,
+      rawTAssistant.saveError,
+      rawTAssistant.addStock,
+      rawTAssistant.removeStock,
+      rawTAssistant.updateConfig,
+      rawTAssistant.addTrade,
+      rawTAssistant.removeTrade,
+      rawTAssistant.setVoice,
+      rawTAssistant.setShowReplay,
+      rawTAssistant.refresh
+    ]
+  );
+  const rawNotes = useNotes();
+  const emptyPopupNotesRef = useRef<NotesApi["popupNotes"]>([]);
+  const popupSig = rawNotes.popupNotes.map(entry => `${entry.note.id}:${entry.kind}:${entry.note.updatedAt}`).join("|");
+  const stablePopupNotes = useMemo(
+    () => (rawNotes.popupNotes.length === 0 ? emptyPopupNotesRef.current : rawNotes.popupNotes),
+    [popupSig, rawNotes.store]
+  );
+  const notes = useMemo<NotesApi>(
+    () => ({
+      store: rawNotes.store,
+      saveError: rawNotes.saveError,
+      popupNotes: stablePopupNotes,
+      awaitingCount: rawNotes.awaitingCount,
+      watch: rawNotes.watch,
+      add: rawNotes.add,
+      update: rawNotes.update,
+      later: rawNotes.later,
+      rearm: rawNotes.rearm,
+      remove: rawNotes.remove,
+      clearDone: rawNotes.clearDone,
+      dismiss: rawNotes.dismiss,
+      setVoice: rawNotes.setVoice,
+      setSystemNotify: rawNotes.setSystemNotify,
+      setAiAuto: rawNotes.setAiAuto,
+      askAi: rawNotes.askAi,
+      clearAi: rawNotes.clearAi
+    }),
+    [
+      rawNotes.store,
+      rawNotes.saveError,
+      stablePopupNotes,
+      rawNotes.awaitingCount,
+      rawNotes.watch,
+      rawNotes.add,
+      rawNotes.update,
+      rawNotes.later,
+      rawNotes.rearm,
+      rawNotes.remove,
+      rawNotes.clearDone,
+      rawNotes.dismiss,
+      rawNotes.setVoice,
+      rawNotes.setSystemNotify,
+      rawNotes.setAiAuto,
+      rawNotes.askAi,
+      rawNotes.clearAi
+    ]
+  );
 
   const toggleNewsVoice = useCallback(async () => {
     const enabled = settingsRef.current.newsVoiceEnabled === false;
@@ -251,25 +348,6 @@ export function useWorkspaceCopilot({
     };
   }, [live, settings.newsRefreshSeconds, settings.newsVoiceEnabled]);
 
-  const [planSyncTick, setPlanSyncTick] = useState(0);
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
-    const onPlansUpdated = () => setPlanSyncTick(t => t + 1);
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === null || event.key === TREND_PLAN_STORAGE_KEY) {
-        onPlansUpdated();
-      }
-    };
-    window.addEventListener("a-stock-radar:trend-plans-updated", onPlansUpdated);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      if (typeof window.removeEventListener === "function") {
-        window.removeEventListener("a-stock-radar:trend-plans-updated", onPlansUpdated);
-        window.removeEventListener("storage", onStorage);
-      }
-    };
-  }, []);
-
   const lastWorkspaceSyncJsonRef = useRef("");
   useEffect(() => {
     if (settingsLoadState !== "ready") return;
@@ -277,8 +355,7 @@ export function useWorkspaceCopilot({
     if (typeof syncWorkspace !== "function") return;
     const timer = window.setTimeout(() => {
       const tItems = summarizeTStoreForAgent(tAssistant.store, tAssistant.runtimes);
-      const savedPlans = typeof window !== "undefined" ? readTrendPlans(window.localStorage).plans : [];
-      const plans = savedPlans.filter(p => !p.archivedAt).slice(0, 20).map(p => {
+      const plans = savedTrendPlans.filter(p => !p.archivedAt).slice(0, 20).map(p => {
         const rawTarget = nullableNumber(p.reviewDraft?.fields?.targetPrice);
         return {
           code: p.candidate.security.code,
@@ -316,7 +393,7 @@ export function useWorkspaceCopilot({
       });
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [settingsLoadState, tAssistant.store, tAssistant.runtimes, notes.store.notes, paperSummary.normalized.openPositions, planSyncTick]);
+  }, [settingsLoadState, tAssistant.store, tAssistant.runtimes, notes.store.notes, paperSummary.normalized.openPositions, savedTrendPlans]);
 
   useEffect(() => {
     if (!copilotOpen) return;
@@ -417,7 +494,27 @@ export function useWorkspaceCopilot({
       );
     }, 30_000, { resumeOnVisible: true });
   }, []);
-  const sourceNotice = settingsLoadState === "ready" ? describeSourceHealth(sourceHealth) : null;
+  const sourceNotice = useMemo(
+    () => (settingsLoadState === "ready" ? describeSourceHealth(sourceHealth) : null),
+    [settingsLoadState, sourceHealth]
+  );
+  const firstKillReason = paperSummary.portfolioKillReasons?.[0] || "";
+  const paperRiskSummary = useMemo(
+    () => ({
+      dailyStopped: paperSummary.dailyStopped,
+      portfolioKill: paperSummary.portfolioKill,
+      portfolioKillWarning: paperSummary.portfolioKillWarning,
+      lossStreakBlocked: paperSummary.lossStreakBlocked,
+      ...(firstKillReason ? { portfolioKillReasons: [firstKillReason] } : {})
+    }),
+    [
+      paperSummary.dailyStopped,
+      paperSummary.portfolioKill,
+      paperSummary.portfolioKillWarning,
+      paperSummary.lossStreakBlocked,
+      firstKillReason
+    ]
+  );
   const [ackedAlertIds, setAckedAlertIds] = useState<Set<string>>(() => new Set());
   const rawCopilotAlerts = useMemo(
     () => buildCopilotAlerts({
@@ -425,10 +522,10 @@ export function useWorkspaceCopilot({
       monitorAlerts: stockMonitors.alerts,
       tItems: tAssistant.store.items,
       tRuntimes: tAssistant.runtimes,
-      paperSummary,
+      paperSummary: paperRiskSummary,
       sourceNotice
     }),
-    [notes.store.notes, stockMonitors.alerts, tAssistant.store.items, tAssistant.runtimes, paperSummary, sourceNotice]
+    [notes.store.notes, stockMonitors.alerts, tAssistant.store.items, tAssistant.runtimes, paperRiskSummary, sourceNotice]
   );
   useEffect(() => {
     setAckedAlertIds(current => {

@@ -14,6 +14,7 @@ const { summarizeStrategyLeaderboard } = require("./strategy-leaderboard.cjs");
 
 const LEADERBOARD_CHUNK_SIZE = 400;
 const LEADERBOARD_READ_CONCURRENCY = 8;
+const LEADERBOARD_CHUNK_CONCURRENCY = 3;
 const MIN_STOCKS = 200;
 
 const idleProgress = () => ({ active: false, processed: 0, total: 0, startedAt: null, etaSeconds: null });
@@ -31,6 +32,7 @@ function createStrategyLeaderboardService({
   now = () => Date.now(),
   chunkSize = LEADERBOARD_CHUNK_SIZE,
   readConcurrency = LEADERBOARD_READ_CONCURRENCY,
+  chunkConcurrency = LEADERBOARD_CHUNK_CONCURRENCY,
   minStocks = MIN_STOCKS
 } = {}) {
   for (const [name, fn] of Object.entries({ listCodes, readRows, runChunk, resolveSignalTo })) {
@@ -108,28 +110,74 @@ function createStrategyLeaderboardService({
       assertActive();
 
       publish(0, candidates.length);
-      const chunks = [];
+      const batchSlices = [];
+      for (let offset = 0; offset < candidates.length; offset += chunkSize) {
+        batchSlices.push(candidates.slice(offset, offset + chunkSize));
+      }
+      const chunkResults = new Array(batchSlices.length).fill(null);
+      const maxChunkConcurrency = Math.max(1, Math.trunc(Number(chunkConcurrency) || LEADERBOARD_CHUNK_CONCURRENCY));
+      const inFlight = new Set();
+      let firstChunkError = null;
       let dataThrough = "";
       let readable = 0;
-      let nextReadPromise = candidates.length > 0 ? readChunk(candidates.slice(0, chunkSize)) : null;
-      for (let offset = 0; offset < candidates.length; offset += chunkSize) {
-        assertActive();
-        const nextOffset = offset + chunkSize;
-        const currentBatch = await nextReadPromise;
-        nextReadPromise = nextOffset < candidates.length
-          ? readChunk(candidates.slice(nextOffset, nextOffset + chunkSize))
-          : null;
-        nextReadPromise?.catch(() => null);
-        const { histories, usable, latest } = currentBatch;
-        if (latest > dataThrough) dataThrough = latest;
-        readable += usable.length;
-        if (usable.length) {
-          const chunk = await runChunk(usable, histories, benchmark, { leaderboard: true, signalTo, ...(Array.isArray(options.strategyIds) ? { strategyIds: options.strategyIds } : {}) });
+      let completedCandidates = 0;
+      let nextReadPromise = batchSlices.length > 0 ? readChunk(batchSlices[0]) : null;
+      try {
+        for (let batchIdx = 0; batchIdx < batchSlices.length; batchIdx += 1) {
+          if (firstChunkError) throw firstChunkError;
           assertActive();
-          chunks.push(chunk);
+          const batchCandidates = batchSlices[batchIdx];
+          let currentBatch = await nextReadPromise;
+          if (firstChunkError) throw firstChunkError;
+          assertActive();
+          nextReadPromise = batchIdx + 1 < batchSlices.length
+            ? readChunk(batchSlices[batchIdx + 1])
+            : null;
+          nextReadPromise?.catch(() => null);
+          const { histories, usable, latest } = currentBatch;
+          currentBatch = null;
+          if (latest > dataThrough) dataThrough = latest;
+          readable += usable.length;
+          if (usable.length) {
+            const replayOpts = {
+              leaderboard: true,
+              signalTo,
+              ...(Array.isArray(options.strategyIds) ? { strategyIds: options.strategyIds } : {})
+            };
+            const chunkIdx = batchIdx;
+            const batchLen = batchCandidates.length;
+            let task;
+            task = Promise.resolve()
+              .then(() => runChunk(usable, histories, benchmark, replayOpts))
+              .then(chunk => {
+                chunkResults[chunkIdx] = chunk;
+                completedCandidates = Math.min(candidates.length, completedCandidates + batchLen);
+                publish(completedCandidates, candidates.length);
+              }, error => {
+                if (!firstChunkError) firstChunkError = error;
+              })
+              .finally(() => {
+                inFlight.delete(task);
+              });
+            inFlight.add(task);
+            if (inFlight.size >= maxChunkConcurrency) {
+              await Promise.race(inFlight);
+              if (firstChunkError) throw firstChunkError;
+              assertActive();
+            }
+          } else {
+            completedCandidates = Math.min(candidates.length, completedCandidates + batchCandidates.length);
+            publish(completedCandidates, candidates.length);
+          }
         }
-        publish(Math.min(candidates.length, offset + chunkSize), candidates.length);
+        if (inFlight.size) await Promise.all(inFlight);
+        if (firstChunkError) throw firstChunkError;
+        assertActive();
+      } finally {
+        if (nextReadPromise) await nextReadPromise.catch(() => null);
+        if (inFlight.size) await Promise.allSettled([...inFlight]);
       }
+      const chunks = chunkResults.filter(Boolean);
       const report = summarizeStrategyLeaderboard(chunks, { generatedAt: new Date(now()).toISOString() });
       if (!report || !report.stockCount) {
         throw Object.assign(new Error("本机日线库里没有足够长的日线可供回放，请先到「策略选股」重新选股以补齐日线。"), { code: "LEADERBOARD_NO_LOCAL_BARS" });

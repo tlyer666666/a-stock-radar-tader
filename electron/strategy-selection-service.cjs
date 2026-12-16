@@ -9,6 +9,7 @@ const SELECTION_HISTORY_BARS=320;
 const MARKET_SESSIONS=120;
 // 全市场选股按批计算：每批的日线读完就交给计算线程，算完即释放，内存与单批耗时都有上限。
 const SELECTION_CHUNK_SIZE=400;
+const SELECTION_ENGINE_CONCURRENCY=3;
 const HISTORY_CONCURRENCY=6;
 const BENCHMARK={code:'000985',secid:'1.000985',assetType:'index'};
 const codeEligible=code=>/^(?:000|001|002|003|600|601|603|605|30[012]|68[89])\d{3}$/.test(code)||isBseAshareCode(code);
@@ -59,7 +60,7 @@ function mergeSelectionReports(reports) {
   :restFirst.dailyPlan;
  return {...restFirst,...(mergedDailyPlan?{dailyPlan:mergedDailyPlan}:{}),dataQuality:quality,strategies,qualifiedCount:new Set(strategies.flatMap(group=>group.stocks.map(stock=>stock.code))).size};
 }
-function createStrategySelectionService({calendar=createTradingCalendar(),now=()=>new Date(),loadUniverse,prepareHistories=null,loadHistory,runEngine,getDiagnostics=()=>({}),assertActive=()=>{},chunkSize=SELECTION_CHUNK_SIZE}={}) {
+function createStrategySelectionService({calendar=createTradingCalendar(),now=()=>new Date(),loadUniverse,prepareHistories=null,loadHistory,runEngine,getDiagnostics=()=>({}),assertActive=()=>{},chunkSize=SELECTION_CHUNK_SIZE,engineConcurrency=SELECTION_ENGINE_CONCURRENCY}={}) {
  function contextFor(activeCalendar){
   const expected=activeCalendar.expectedCloseDate(now());
   const marketDates=expected.date&&activeCalendar.sessionsThrough(expected.date,MARKET_SESSIONS);
@@ -167,7 +168,10 @@ function createStrategySelectionService({calendar=createTradingCalendar(),now=()
   const watchSeen=new Set();
   const watchSecurities=watchStrategies.length?(Array.isArray(options.watchlistSecurities)?options.watchlistSecurities:[]).map(item=>({...item,code:String(item?.code||'')}))
    .filter(item=>codeEligible(item.code)&&!isRiskSecurityName(item.name)&&!watchSeen.has(item.code)&&watchSeen.add(item.code)).slice(0,300):[];
-  const historyFailures=new Map(),historySources=new Set(),reports=[],retained={};let failed=0;const failedNames=[],noBars=[];
+  const historyFailures=new Map(),historySources=new Set(),reports=new Array(chunks.length),retained={};let failed=0;const failedNames=[],noBars=[];
+  const maxEngineConcurrency=Math.max(1,Math.trunc(Number(engineConcurrency)||SELECTION_ENGINE_CONCURRENCY));
+  const inFlight=new Set();
+  let firstEngineError=null;
   const readChunk=chunk=>{const read=mapBounded(chunk,async security=>{try{return await loadHistory(security,bars,options);}finally{if(!isStopped()){fetchedCount=Math.min(totalCandidates,fetchedCount+1);publishProgress(true);}}},assertActive,HISTORY_CONCURRENCY,isStopped);read.catch(()=>{});return read;};
   let pending=chunks.length?readChunk(chunks[0]):null;
   const benchmarkResult=await benchmarkRead;
@@ -175,7 +179,10 @@ function createStrategySelectionService({calendar=createTradingCalendar(),now=()
   assertActive();
   try {
    for(let index=0;index<chunks.length;index++){
-    const results=await pending;assertActive();
+    if(firstEngineError)throw firstEngineError;
+    let results=await pending;
+    if(firstEngineError)throw firstEngineError;
+    assertActive();
     pending=index+1<chunks.length?readChunk(chunks[index+1]):null;
     // 1.6.47：个别股票日线因网络抖动读取失败时，本批计算前再读一次。
     const retryIndexes=results.map((result,offset)=>result?.ok&&Array.isArray(result.value)&&result.value.length?-1:offset).filter(offset=>offset>=0);
@@ -184,7 +191,7 @@ function createStrategySelectionService({calendar=createTradingCalendar(),now=()
      assertActive();
      again.forEach((result,position)=>{if(result?.ok&&Array.isArray(result.value)&&result.value.length)results[retryIndexes[position]]=result;});
     }
-    const historiesByCode={};
+    let historiesByCode={};
     results.forEach((result,offset)=>{
      if(result?.ok)historySources.add(String(result.value?.dataSource||'公开行情'));
      const security=chunks[index][offset];
@@ -198,17 +205,38 @@ function createStrategySelectionService({calendar=createTradingCalendar(),now=()
      const key=failure.category,previous=historyFailures.get(key);
      historyFailures.set(key,{...failure,count:(previous?.count||0)+failure.count});
     }
-    const chunkReport=await runEngine(chunks[index],historiesByCode,benchmark,engineOptions);
-    reports.push(chunkReport);
-    processedCount=Math.min(totalCandidates,processedCount+chunks[index].length);
-    for(const group of Array.isArray(chunkReport?.strategies)?chunkReport.strategies:[]){
-     for(const stock of Array.isArray(group?.stocks)?group.stocks:[])if(stock?.code)hitCodes.add(String(stock.code));
-    }
-    publishProgress(true);
-    assertActive();
     // 只为自选/持仓第二轮保留它们自己的日线，不保留全市场日线。
     for(const code of watchSeen)if(historiesByCode[code])retained[code]=historiesByCode[code];
+    const chunkIndex=index;
+    const chunkCandidates=chunks[chunkIndex];
+    const engineInput=historiesByCode;
+    historiesByCode=null;
+    results=null;
+    let task;
+    task=Promise.resolve().then(()=>runEngine(chunkCandidates,engineInput,benchmark,engineOptions)).then(chunkReport=>{
+     reports[chunkIndex]=chunkReport;
+     if(!isStopped()){
+      processedCount=Math.min(totalCandidates,processedCount+chunkCandidates.length);
+      for(const group of Array.isArray(chunkReport?.strategies)?chunkReport.strategies:[]){
+       for(const stock of Array.isArray(group?.stocks)?group.stocks:[])if(stock?.code)hitCodes.add(String(stock.code));
+      }
+      publishProgress(true);
+     }
+    },error=>{
+     if(!firstEngineError)firstEngineError=error;
+    }).finally(()=>{
+     inFlight.delete(task);
+    });
+    inFlight.add(task);
+    if(inFlight.size>=maxEngineConcurrency){
+     await Promise.race(inFlight);
+     if(firstEngineError)throw firstEngineError;
+     assertActive();
+    }
    }
+   if(inFlight.size)await Promise.all(inFlight);
+   if(firstEngineError)throw firstEngineError;
+   assertActive();
   } catch (chunkError) {
    unwinding=true;
    throw chunkError;
@@ -216,6 +244,10 @@ function createStrategySelectionService({calendar=createTradingCalendar(),now=()
    if(pending){
     unwinding=true;
     await pending.catch(()=>null);
+   }
+   if(inFlight.size){
+    unwinding=true;
+    await Promise.allSettled([...inFlight]);
    }
   }
   processedCount=totalCandidates;

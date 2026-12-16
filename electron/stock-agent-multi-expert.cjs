@@ -306,15 +306,23 @@ function clipForStage4Extraction(text, maxChars = 6500) {
   return `${head}\n\n…[中间明细表格已省略，保留首尾核心结论与关键价位]…\n\n${tail}`;
 }
   // Stage 4: 轻量结构化元数据提取（立场、把握、追问、交易计划、打法结论与风控自查）
+  const contrarianReport = !isMarketOrSector
+    ? expertReports.find(item => item.id === "contrarian_risk_plan" && item.ok && item.content)
+    : null;
+  const contrarianSummary = contrarianReport ? clip(contrarianReport.content, 1800) : "";
   let meta = {};
   try {
-    const metaSystem = `你是结构化交易决策提取器。根据下方首席投资官（CIO）的分析正文，忠实提取结构化 JSON（绝不改写原观点，绝不编造正文未出现过的价位）。
-立场与动作映射：如果正文主张现价可买/积极看多 → stance="偏多", plan.action="buy"；如果认为方向偏多但现价不宜追高、应等回踩低吸 → stance="偏多"或"中性", plan.action="watch"（并在 entryLow/entryHigh 填入等待低吸区）；如果建议持有观望、没仓暂不碰 → stance="中性", plan.action="hold"或"watch"；如果明确看空或建议回避/离场 → stance="回避"或"偏空", plan.action="avoid"或"sell"。
+    const metaSystem = `你是结构化交易决策提取器。根据下方首席投资官（CIO）的分析正文${contrarianSummary ? "以及逆向排雷官的独立风控摘要" : ""}，忠实提取结构化 JSON（绝不改写原观点，绝不编造正文未出现过的价位）。
+立场与动作映射：如果正文主张现价可买/积极看多 → stance="偏多", plan.action="buy"；如果认为方向偏多但现价不宜追高、应等回踩低吸 → stance="偏多"或"中性", plan.action="watch"（并在 entryLow/entryHigh 填入等待低吸区）；如果建议持有观望、没仓暂不碰 → stance="中性", plan.action="hold"或"watch"；如果明确看空或建议回避/离场 → stance="回避"或"偏空", plan.action="avoid"或"sell"。${contrarianSummary ? "\n风控融合：若下方附有「逆向排雷与主矛盾裁判官」独立排雷摘要，请将其指出的财务/筹码/赔率硬伤与反对理由提炼进 riskReview（无硬伤填 pass；存在明显瑕疵或需降级把握填 downgrade；存在致命硬伤或风险显著大于收益填 veto，reasons 保留带具体数字的要点）。" : ""}
 只输出 JSON：{"stance":"偏多|中性|偏空|回避|不适用","confidence":"高|中|低","focus":${focus ? JSON.stringify(focus) : "null"},"followUps":["追问1(≤20字)","追问2","追问3"],"memoryCandidates":[],"plan":${focus && (!focus.kind || focus.kind === "stock" || focus.kind === "etf") ? '{"action":"buy|add|hold|reduce|sell|watch|avoid","horizon":"1d|3d|5d|10d|swing","entryLow":0,"entryHigh":0,"stopLoss":0,"targetPrice":0,"invalidation":"失效条件","watch":["监控条件"],"reason":"一句话核心依据"}' : "null"},"riskReview":{"verdict":"pass|downgrade|veto","reasons":["风险点"]}${skills.length ? `,"skillVerdicts":[{"skill":"打法名称","verdict":"符合|接近|不符合|不适用","reason":"≤50字依据"}]` : ""}}。
 注意：plan 里的价格若正文未明确给出具体数字则填 null；大盘/板块时 plan 填 null。`;
     const extracted = await ai.chat({
       system: metaSystem,
-      user: `用户问题：${question}\n关注对象：${JSON.stringify(focus || null)}${skills.length ? `\n指定打法：${skills.map(s => s.name).join("、")}` : ""}\n\nCIO 综合分析：\n${clipForStage4Extraction(editorSynthesis, 6500)}`,
+      user: [
+        `用户问题：${question}\n关注对象：${JSON.stringify(focus || null)}${skills.length ? `\n指定打法：${skills.map(s => s.name).join("、")}` : ""}`,
+        `CIO 综合分析：\n${clipForStage4Extraction(editorSynthesis, 6500)}`,
+        ...(contrarianSummary ? [`逆向排雷与主矛盾裁判官独立排雷摘要：\n${contrarianSummary}`] : [])
+      ].join("\n\n"),
       json: true,
       temperature: 0.1,
       maxTokens: 900,
@@ -323,6 +331,25 @@ function clipForStage4Extraction(text, maxChars = 6500) {
     if (isRecord(extracted)) meta = extracted;
   } catch (error) {
     if (signal?.aborted || error?.name === "AbortError") throw error;
+  }
+
+  let resolvedRiskReview = isRecord(meta.riskReview) ? meta.riskReview : null;
+  if (contrarianSummary) {
+    if (resolvedRiskReview && ["pass", "downgrade", "veto"].includes(resolvedRiskReview.verdict)) {
+      resolvedRiskReview = { ...resolvedRiskReview, independent: true };
+    } else if (isRecord(meta.plan) && ["buy", "add"].includes(meta.plan.action)) {
+      const fallbackVerdict = /一票否决|坚决回避|严禁买入|致命硬伤/.test(contrarianSummary)
+        ? "veto"
+        : /不宜追高|谨防|隐患|背离|风险|压力|减持|亏损/.test(contrarianSummary)
+          ? "downgrade"
+          : "pass";
+      const reasonLine = oneLine(contrarianSummary.replace(/^#+\s*/gm, ""), 50);
+      resolvedRiskReview = {
+        verdict: fallbackVerdict,
+        reasons: fallbackVerdict === "pass" || !reasonLine ? [] : [reasonLine],
+        independent: true
+      };
+    }
   }
 
   return {
@@ -340,7 +367,8 @@ function clipForStage4Extraction(text, maxChars = 6500) {
     followUps: Array.isArray(meta.followUps) ? meta.followUps : [],
     memoryCandidates: Array.isArray(meta.memoryCandidates) ? meta.memoryCandidates : [],
     plan: isRecord(meta.plan) ? meta.plan : null,
-    riskReview: isRecord(meta.riskReview) ? meta.riskReview : null,
+    riskReview: resolvedRiskReview,
+    contrarianRiskReviewed: Boolean(contrarianSummary),
     skillVerdicts: Array.isArray(meta.skillVerdicts) ? meta.skillVerdicts : []
   };
 }

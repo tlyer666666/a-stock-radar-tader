@@ -92,12 +92,12 @@ export function withTrades(store: TStore, day: string, code: string, update: (tr
   return normalizeTStore({ ...store, trades });
 }
 
-/** 北京时间是否在连续竞价时段（交易日 9:25–11:30、13:00–15:00，跳过法定节假日与周末）。 */
+/** 北京时间是否在连续竞价时段（交易日 [09:25, 11:30)、[13:00, 15:00)，跳过法定节假日与周末；11:30 午休与 15:00 收盘整点不再发实时信号）。 */
 export function inTradingSession(now = new Date()): boolean {
   const cn = new Date(now.getTime() + 8 * 3600_000);
   const date = cn.toISOString().slice(0, 10);
   const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
-  return isTradingDay(date) && ((minute >= 9 * 60 + 25 && minute <= 11 * 60 + 30) || (minute >= 13 * 60 && minute <= 15 * 60));
+  return isTradingDay(date) && ((minute >= 9 * 60 + 25 && minute < 11 * 60 + 30) || (minute >= 13 * 60 && minute < 15 * 60));
 }
 
 /** 北京时间 HH:MM。 */

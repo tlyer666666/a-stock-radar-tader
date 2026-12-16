@@ -35,6 +35,8 @@ export type Note = {
   ai: NoteAi | null;
   /** 只在盘中提醒：交易日 9:30–11:30、13:00–15:00 以外到点的提醒顺延到下一个盘中时点（分钟循环跳过休市和午休）。 */
   sessionOnly: boolean;
+  /** 用户手动选了盘外「稍后提醒」时间点（ISO）：该次到期准点提醒一次，不破坏原有 sessionOnly 设置。 */
+  snoozedFor?: string | null | undefined;
 };
 export type NotesStore = { notes: Note[]; voice: boolean; systemNotify: boolean; aiAuto: boolean };
 
@@ -102,6 +104,12 @@ export function tradingDayOnOrAfter(date: string): string {
   return day;
 }
 export const nextTradingDay = (date: string) => tradingDayOnOrAfter(addDays(date, 1));
+
+/** 下一次集合竞价（09:15）所在的交易日：交易日 09:15 之前取当天，否则取下一交易日。 */
+export function nextOpenPreMarketDay(now = Date.now()): string {
+  const { date, minutes } = cnParts(now);
+  return isTradingDay(date) && minutes < 9 * 60 + 15 ? date : nextTradingDay(date);
+}
 
 /** 重复提醒的下一次：严格晚于 after。 */
 export function nextOccurrence(remindAt: number, repeat: NoteRepeat, after: number, intervalMinutes?: number | null): number | null {
@@ -425,6 +433,7 @@ export function presetTimes(now = Date.now()): Array<{ id: string; label: string
   const tradeToday = isTradingDay(today.date);
   const next = nextTradingDay(today.date);
   const list: Array<{ id: string; label: string; at: number }> = [{ id: "1h", label: "1 小时后", at: now + 3600_000 }];
+  if (tradeToday && today.minutes < 9 * 60 + 15) list.push({ id: "today-auction", label: "今天竞价 09:15", at: cnTime(today.date, 9 * 60 + 15) });
   if (tradeToday && today.minutes < 14 * 60 + 45) list.push({ id: "tail", label: "今天尾盘 14:45", at: cnTime(today.date, 14 * 60 + 45) });
   if (tradeToday && today.minutes < 15 * 60 + 5) list.push({ id: "close", label: "今天收盘后 15:05", at: cnTime(today.date, 15 * 60 + 5) });
   if (today.minutes < 20 * 60) list.push({ id: "tonight", label: "今晚 20:00", at: cnTime(today.date, 20 * 60) });
@@ -450,6 +459,7 @@ export function normalizeNote(value: unknown): Note | null {
     : null;
   const createdAt = iso(value.createdAt) || new Date(0).toISOString();
   const remindAt = iso(value.remindAt);
+  const snoozedFor = iso(value.snoozedFor);
   return {
     id: String(value.id || createdAt).slice(0, 40), text, createdAt, updatedAt: iso(value.updatedAt) || createdAt,
     remindAt, repeat: remindAt ? repeat : "none", intervalMinutes: remindAt ? intervalMinutes : null, stock, done: value.done === true, firedFor: iso(value.firedFor),
@@ -458,7 +468,8 @@ export function normalizeNote(value: unknown): Note | null {
     conditionHit: isRecord(value.conditionHit) && iso(value.conditionHit.at) ? { at: iso(value.conditionHit.at)!, detail: String(value.conditionHit.detail || "").slice(0, 120) } : null,
     ai: normalizeAi(value.ai),
     // 老数据没有这个字段：按文字判断（「盘中做T注意…」这类自动改为只在盘中提醒）。
-    sessionOnly: typeof value.sessionOnly === "boolean" ? value.sessionOnly : isIntradayText(text)
+    sessionOnly: typeof value.sessionOnly === "boolean" ? value.sessionOnly : isIntradayText(text),
+    ...(remindAt && snoozedFor === remindAt ? { snoozedFor } : {})
   };
 }
 
@@ -482,14 +493,14 @@ export function normalizeNotes(value: unknown): NotesStore {
   return { notes, voice: value.voice !== false, systemNotify: value.systemNotify !== false, aiAuto: value.aiAuto === true };
 }
 
-/** 到期且还没提醒过的。「只在盘中提醒」的在盘外不算到期（由 deferOutOfSession 顺延）。 */
+/** 到期且还没提醒过的。「只在盘中提醒」的在盘外不算到期（由 deferOutOfSession 顺延；用户显式延后到盘外该时点的准点提醒一次）。 */
 export function dueToFire(notes: Note[], now: number): Note[] {
   return notes.filter(note => !note.done && note.remindAt && Date.parse(note.remindAt) <= now && note.firedFor !== note.remindAt
-    && !(note.sessionOnly && !inTradingSession(now)));
+    && !(note.sessionOnly && !inTradingSession(now) && note.snoozedFor !== note.remindAt));
 }
 
 function inSessionClockMinutes(minutes: number): boolean {
-  return (minutes >= 9 * 60 + 30 && minutes <= 11 * 60 + 30) || (minutes >= 13 * 60 && minutes <= 15 * 60);
+  return (minutes >= 9 * 60 + 30 && minutes < 11 * 60 + 30) || (minutes >= 13 * 60 && minutes < 15 * 60);
 }
 
 function nextSessionPreservingClock(ms: number): number {
@@ -510,7 +521,7 @@ export function deferOutOfSession(notes: Note[], now: number): Array<{ id: strin
   if (inTradingSession(now)) return [];
   const defaultNext = new Date(nextSessionMoment(now)).toISOString();
   return notes
-    .filter(note => note.sessionOnly && !note.done && note.remindAt && Date.parse(note.remindAt) <= now && note.firedFor !== note.remindAt)
+    .filter(note => note.sessionOnly && !note.done && note.remindAt && note.snoozedFor !== note.remindAt && Date.parse(note.remindAt) <= now && note.firedFor !== note.remindAt)
     .map(note => {
       const targetAt = Date.parse(note.remindAt!);
       if (note.repeat !== "none" && note.repeat !== "interval" && inSessionClockMinutes(cnParts(targetAt).minutes)) {
@@ -534,25 +545,28 @@ export function isAwaiting(note: Note): boolean {
 /** 提醒发出后：不重复的停在「已提醒、待处理」；重复的直接排到下一次，并保留本次触发时间 lastFiredAt。 */
 export function markFired(note: Note, now: number): Note {
   if (!note.remindAt) return note;
-  if (note.repeat !== "none") {
-    const raw = nextOccurrence(Date.parse(note.remindAt), note.repeat, now, note.intervalMinutes);
+  const { snoozedFor: _snoozedFor, ...base } = note;
+  if (base.repeat !== "none") {
+    const raw = nextOccurrence(Date.parse(base.remindAt!), base.repeat, now, base.intervalMinutes);
     // 只在盘中提醒的：下一次落在盘外就挪到下一个盘中时点；固定盘中钟点的日/周提醒遇休市日顺延到下一交易日同一钟点。
-    const next = raw !== null && note.sessionOnly
-      ? (note.repeat === "interval" ? nextSessionMoment(raw) : nextSessionPreservingClock(raw))
+    const next = raw !== null && base.sessionOnly
+      ? (base.repeat === "interval" ? nextSessionMoment(raw) : nextSessionPreservingClock(raw))
       : raw;
-    return { ...note, remindAt: next ? new Date(next).toISOString() : null, firedFor: null, lastFiredAt: note.remindAt };
+    return { ...base, remindAt: next ? new Date(next).toISOString() : null, firedFor: null, lastFiredAt: base.remindAt };
   }
-  return { ...note, firedFor: note.remindAt, lastFiredAt: note.remindAt };
+  return { ...base, firedFor: base.remindAt, lastFiredAt: base.remindAt };
 }
 
 export function snooze(note: Note, at: number): Note {
+  const { snoozedFor: _prevSnoozedFor, ...base } = note;
+  const remindAt = new Date(at).toISOString();
   return {
-    ...note,
-    remindAt: new Date(at).toISOString(),
+    ...base,
+    remindAt,
     firedFor: null,
     lastFiredAt: null,
     done: false,
-    ...(note.sessionOnly && !inTradingSession(at) ? { sessionOnly: false } : {}),
+    ...(base.sessionOnly && !inTradingSession(at) ? { snoozedFor: remindAt } : {}),
     updatedAt: new Date().toISOString()
   };
 }
@@ -580,10 +594,10 @@ export function aiQuestion(note: Note, now = Date.now()): string {
   return lines.join("\n");
 }
 
-/** A 股连续竞价时段（交易日 9:30–11:30、13:00–15:00）。 */
+/** A 股连续竞价时段（交易日 [09:30, 11:30)、[13:00, 15:00)；11:30 午休与 15:00 收盘整点已休市）。 */
 export function inTradingSession(now = Date.now()): boolean {
   const { date, minutes } = cnParts(now);
-  return isTradingDay(date) && ((minutes >= 9 * 60 + 30 && minutes <= 11 * 60 + 30) || (minutes >= 13 * 60 && minutes <= 15 * 60));
+  return isTradingDay(date) && ((minutes >= 9 * 60 + 30 && minutes < 11 * 60 + 30) || (minutes >= 13 * 60 && minutes < 15 * 60));
 }
 
 /** ms 在盘中就原样返回；否则返回下一个盘中开始时刻（当天 9:30 / 13:00，或下一个交易日 9:30）。 */
@@ -592,7 +606,7 @@ export function nextSessionMoment(ms: number): number {
   const { date, minutes } = cnParts(ms);
   if (isTradingDay(date)) {
     if (minutes < 9 * 60 + 30) return cnTime(date, 9 * 60 + 30);
-    if (minutes > 11 * 60 + 30 && minutes < 13 * 60) return cnTime(date, 13 * 60);
+    if (minutes >= 11 * 60 + 30 && minutes < 13 * 60) return cnTime(date, 13 * 60);
   }
   return cnTime(nextTradingDay(date), 9 * 60 + 30);
 }

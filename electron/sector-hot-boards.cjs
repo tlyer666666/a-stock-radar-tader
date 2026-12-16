@@ -837,6 +837,7 @@ function createHotSectorBoards({
   const generations = new Map();
   let limitUpCache = null;
   let limitUpInflight = null;
+  let limitUpInflightAt = 0;
   let limitUpGeneration = 0;
 
   const readJson = async (url, options = {}, timeoutMs = 6000) => {
@@ -862,10 +863,11 @@ function createHotSectorBoards({
     if (!forceRefresh && limitUpCache && now() - limitUpCache.at < CACHE_TTL_MS) {
       return limitUpCache.value;
     }
-    if (!forceRefresh && limitUpInflight) {
+    if (limitUpInflight && (!forceRefresh || now() - limitUpInflightAt < 5_000)) {
       return attachSignal(limitUpInflight, signal);
     }
     const gen = ++limitUpGeneration;
+    limitUpInflightAt = now();
     const job = (async () => {
       try {
         const json = await readJson(THS_LIMIT_UP_POOL_URL, { headers: thsHeaders(THS_LIMIT_REFERER, true) }, 6000);
@@ -1448,8 +1450,9 @@ function createHotSectorBoards({
     }
 
     // 最后一位订阅者走掉时这次请求已被中止，但要等网络层回报才会离开表：这段时间里新来的调用方不能搭上它，否则拿到的是别人的「已取消」。
-    let flight = !forceRefresh ? inflight.get(cacheKey) : null;
+    let flight = inflight.get(cacheKey) || null;
     if (flight?.controller.signal.aborted) flight = null;
+    if (flight && forceRefresh && now() - flight.startedAt >= 5_000) flight = null;
     if (!flight) {
       const generation = (generations.get(cacheKey) || 0) + 1;
       generations.delete(cacheKey);
@@ -1493,7 +1496,7 @@ function createHotSectorBoards({
           inflight.delete(cacheKey);
         }
       });
-      flight = { promise, controller, waiters: 0, generation };
+      flight = { promise, controller, waiters: 0, generation, startedAt: now() };
       inflight.set(cacheKey, flight);
     }
 
