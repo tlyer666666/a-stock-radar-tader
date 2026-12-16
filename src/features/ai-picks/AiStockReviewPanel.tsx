@@ -1,4 +1,3 @@
-import "../../styles/routes/ai-review-shared.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, ListPlus, LoaderCircle, MessagesSquare, RefreshCw, Sparkles, Target } from "lucide-react";
 import { useCockpitAdd } from "../../components/CockpitAddButton";

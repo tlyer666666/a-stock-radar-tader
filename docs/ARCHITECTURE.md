@@ -1,4 +1,4 @@
-# 项目架构与维护边界（v1.9.0）
+# 项目架构与维护边界（v1.9.1）
 
 本项目是基于 **Electron 44 + React 19 + TypeScript 5.9 + Vite 8** 的本地优先跨平台 A 股研究桌面工作台。整体架构遵循 **渲染层只做视图与交互、主进程掌管安全与状态持久化、服务层负责多源行情编排、工作线程承担密集计算** 的严格分层原则，主进程保持 **零运行时第三方 npm 依赖**（由 `qa/audit-guards.test.cjs` 的 `DEP-4` 守卫强制校验）。
 
@@ -101,7 +101,6 @@ flowchart TB
 ### 2.5 前端功能模块层（`src/`）
 
 - `src/domain/`、`src/hooks/` & `src/dateUtils.ts`：不依赖 React 的领域模型、统一行情增量合并（`quoteMerge.ts`）、数值格式化、全局快捷键/导航/对比队列 Hook（`src/hooks/*`）与固定 `Asia/Shanghai` 交易日计算（严禁用本地/UTC 时区替代北京时间）。
-- `src/styles/`：基于 `@layer mod-base, modules` 层叠锁定的模块化样式架构——首屏仅同步加载精简核心壳层与主题令牌，各业务路由通过 `src/styles/routes/*.css` 与懒加载视图分包按需并行加载。
 - `src/features/`（23 个独立业务域目录，侧栏按「盯盘 / 选股决策 / 复盘与品种」三分区组织）：`cockpit`（今日驾驶舱与十大指数实时条）、`copilot`（全局副驾驶提醒、状态协调与随心记转做T/盯盘）、`dashboard`（涨停监控、实时封单面板与炸板观察）、`market`（个股分析与多股同列）、`sectors`（板块强度与北交所）、`bonds`（可转债）、`etf`（场内 ETF 专区与双动量轮动面板）、`hsgt`（沪深港通与个股桥接）、`decision`（决策中心：AI 建议 / 指标预警 / 多因子选股 / ETF 轮动 / 资讯源 5 页签保活工作台）、`strategy-selection`（全市场策略选股、我的策略与多因子选股面板）、`trend`（趋势筛选、冻结计划与趋势研究）、`t-assistant`（做T助手、多周期画线工具箱与做T AI 追问）、`ai-picks`（AI 选股与我的股票）、`ai-agent`（AI 问股、34 种内置打法管理、AI 建议与资讯源面板）、`ai-review`（AI 复盘与解读面板）、`notes`（随心记、盘中时段提醒与价格条件盯盘）、`paper-simulation`（模拟交易）、`backtest`（单股/组合回测中心与策略实测榜）、`collections`（自选监控、十日涨停跟踪、持仓账本、六维持仓风险看板与指标预警面板）、`information`（资讯与公告中心）、`review`（专业复盘协同组件）、`settings`（系统设置与安全主密码）、`backup`（网盘加密备份与本机存储治理）。
 
 ---

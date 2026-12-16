@@ -1,4 +1,3 @@
-import "../../styles/routes/factor-screen-theme.css";
 import { useCallback, useEffect, useState } from "react";
 import { Bookmark, BookmarkCheck, Filter, MessagesSquare, Play } from "lucide-react";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";

@@ -1,5 +1,3 @@
-import "../../styles/routes/ai-picks-theme.css";
-import "../../styles/routes/ai-review-shared.css";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Award, Bookmark, BookmarkCheck, Bot, ChevronRight, CircleAlert, History, ListChecks, LoaderCircle, MessagesSquare, RefreshCw, Settings, Sparkles, Target, Wand2 } from "lucide-react";
 import { AiCustomBoard } from "./AiCustomBoard";

@@ -1,5 +1,3 @@
-import "../../styles/modules/portfolio-backtest.css";
-import "../../styles/routes/backtest-route.css";
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronLeft, Download, LineChart, LoaderCircle, Search, Target } from "lucide-react";
 import { ErrorState, PanelTitle } from "../../components/terminal/TerminalPrimitives";

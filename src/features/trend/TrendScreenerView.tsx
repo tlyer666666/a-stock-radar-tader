@@ -1,6 +1,3 @@
-import "../../styles/modules/research-workspace.css";
-import "../../styles/modules/trend-screener.css";
-import "../../styles/routes/strategy-selection-theme.css";
 import { SelectionKline } from "../strategy-selection/SelectionKline";
 import { AlertTriangle, ArrowDownRight, ArrowRight, Bookmark, BookmarkCheck, Calculator, Check, ChevronDown, ChevronRight, CircleHelp, ClipboardCheck, Download, Layers3, ListFilter, LoaderCircle, MessagesSquare, Play, RefreshCw, Search, ShieldCheck, Square, Target, Trash2, TrendingUp, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";

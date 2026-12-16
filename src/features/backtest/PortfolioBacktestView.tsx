@@ -1,6 +1,3 @@
-import "../../styles/modules/portfolio-backtest.css";
-import "../../styles/routes/portfolio-analysis.css";
-import "../../styles/routes/backtest-route.css";
 import "../../styles/theme/portfolio-audit.css";
 import {
   ArrowLeft,

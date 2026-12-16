@@ -1,4 +1,3 @@
-import "../../styles/routes/news-theme.css";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, CircleAlert, ExternalLink, FileText, Filter, Gauge, MessagesSquare, Newspaper, Pin, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Wifi, Zap } from "lucide-react";
 import { PageHeading, PanelTitle, LoadingState } from "../../components/terminal/TerminalPrimitives";

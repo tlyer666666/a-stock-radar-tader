@@ -1,4 +1,3 @@
-import "../../styles/routes/etf-theme.css";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, ChevronRight, CircleAlert, Layers, MessagesSquare, RefreshCw, Repeat, Search, X } from "lucide-react";
 import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";

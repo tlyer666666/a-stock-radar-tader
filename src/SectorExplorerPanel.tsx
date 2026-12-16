@@ -1,5 +1,3 @@
-import "./styles/modules/sector-explorer.css";
-import "./styles/routes/sectors-theme.css";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronRight, Layers3, RefreshCw, Search, X } from 'lucide-react';
 import type { SectorExplorerApi, SectorExplorerCatalog, SectorExplorerDetail, SectorExplorerEntry, SectorExplorerMember, SectorExplorerQuote, SectorExplorerQuotes, SectorExplorerTrend } from './sectorExplorerTypes';

@@ -1,4 +1,3 @@
-import "../../styles/modules/stock-chart.css";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { CheckCircle2, CircleAlert, LineChart } from "lucide-react";
 import { PanelTitle } from "../../components/terminal/TerminalPrimitives";

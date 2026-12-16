@@ -1,6 +1,3 @@
-import "../../styles/modules/terminal-research.css";
-import "../../styles/modules/research-workspace.css";
-import "../../styles/routes/strategy-selection-theme.css";
 import { useSelectionQuotes } from "./useSelectionQuotes";
 import { SelectionQuotePrice, SelectionQuoteLiquidity, SelectionQuoteControls } from "./SelectionQuoteCells";
 import { SelectionKline } from "./SelectionKline";

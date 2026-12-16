@@ -11,7 +11,10 @@
 const { num, round, yi, wan, clip, take } = require("./num-utils.cjs");
 const { beijingDate } = require("./market-time-rules.cjs");
 const { isExchangeFundCode, securityExchangeFromCode } = require("./price-limit-rules.cjs");
-const { runDeduplicated } = require("./shared-flight.cjs");
+const sharedFlight = require("./shared-flight.cjs");
+// Original f10 semantics: an Error reason is rethrown as-is, anything else becomes DOMException AbortError.
+const runDeduplicated = (map, key, signal, factory, options = {}) =>
+  sharedFlight.runDeduplicated(map, key, signal, factory, { createError: sig => sharedFlight.errorReasonOrAbort(sig?.reason), ...options });
 
 const EM_HEADERS = {
   Referer: "https://emweb.securities.eastmoney.com/",

@@ -1,5 +1,3 @@
-@layer mod-base, modules;
-@layer modules {
 /* Research pages: result-first terminal layout. No selectors escape these views. */
 html .terminal-shell :is(.trend-screener, .strategy-signals-view) {
   min-width: 0;
@@ -157,5 +155,4 @@ html .terminal-shell .strategy-signals-view .strategy-method-note { margin-top: 
   html .terminal-shell .strategy-signals-view > .page-heading { flex-direction: row; flex-wrap: wrap; align-items: center; }
   html .terminal-shell .strategy-signals-view .strategy-signal-tab-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   html .terminal-shell .strategy-signals-view .strategy-signal-group-copy { grid-template-columns: minmax(0, 1fr); }
-}
 }

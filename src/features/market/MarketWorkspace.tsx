@@ -1,11 +1,3 @@
-import "../../styles/modules/watch-ladder.css";
-import "../../styles/modules/stock-chart.css";
-import "../../styles/theme/watch-desk.css";
-import "../../styles/routes/market-theme.css";
-import "../../styles/routes/ai-review-shared.css";
-import "../../styles/routes/backtest-route.css";
-import "../../styles/routes/sectors-theme.css";
-import "../../styles/routes/news-theme.css";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import {
   Activity, ArrowLeftRight, BarChart3, Bell, Bookmark, BookmarkCheck, CheckCircle2, ChevronLeft, ChevronRight,

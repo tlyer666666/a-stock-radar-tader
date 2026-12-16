@@ -7,7 +7,10 @@
  */
 const { num: finite } = require("./num-utils.cjs");
 const { CN_OFFSET_MS, beijingDate, beijingParts, inTradingSession } = require("./market-time-rules.cjs");
-const { eastSecid: defaultSecid, isExchangeFundCode, isConvertibleBondCode } = require("./price-limit-rules.cjs");
+const { eastSecid: defaultSecid, isConvertibleBondCode } = require("./price-limit-rules.cjs");
+
+// Note price watches keep their original ETF set (5xxxxx + 159xxx); LOF/REIT codes stay on the stock quote route.
+const ETF_CODE_PATTERN = /^(?:5\d{5}|159\d{3})$/;
 
 const MAX_ITEMS = 30;
 const MAX_HITS = 50;
@@ -18,7 +21,7 @@ function inferAssetType(code, rawAssetType) {
     return rawAssetType;
   }
   if (rawAssetType === "bond") return "convertibleBond";
-  if (isExchangeFundCode(code)) return "etf";
+  if (ETF_CODE_PATTERN.test(code)) return "etf";
   if (isConvertibleBondCode(code)) return "convertibleBond";
   return "stock";
 }

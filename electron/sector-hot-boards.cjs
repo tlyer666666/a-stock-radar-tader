@@ -18,7 +18,14 @@
 
 const { num, round2 } = require("./num-utils.cjs");
 const { beijingParts } = require("./market-time-rules.cjs");
-const { makeAbortError, attachSignal, runDeduplicated } = require("./shared-flight.cjs");
+const sharedFlight = require("./shared-flight.cjs");
+// Keep this module's original abort semantics: an Error reason is rethrown as-is, anything else
+// becomes a DOMException("Aborted", "AbortError").
+const abortError = sharedFlight.errorReasonOrAbort;
+const abortFromSignal = sig => abortError(sig?.reason);
+const attachSignal = (promise, signal, onCancel) => sharedFlight.attachSignal(promise, signal, onCancel, abortFromSignal);
+const runDeduplicated = (map, key, signal, factory, options = {}) =>
+  sharedFlight.runDeduplicated(map, key, signal, factory, { createError: abortFromSignal, ...options });
 
 const CATEGORIES = Object.freeze(["industry", "concept", "style", "region", "index", "stock"]);
 const SORTS = Object.freeze(["desc", "speed", "volumeRatio", "limitUp", "inflow", "amount", "turnoverRate", "asc"]);
@@ -789,7 +796,6 @@ function summarizeHotBoard(items, { complete = false, limitUpTotal = null } = {}
   };
 }
 
-const abortError = reason => makeAbortError({ reason });
 
 async function runBatched(items, batchSize, worker, signal = null) {
   const results = [];

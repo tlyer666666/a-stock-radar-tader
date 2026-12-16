@@ -1,4 +1,3 @@
-import "../../styles/routes/ai-review-shared.css";
 import { useEffect, useRef, useState } from "react";
 import { Bot, LoaderCircle, MessagesSquare, RefreshCw, Sparkles } from "lucide-react";
 import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";

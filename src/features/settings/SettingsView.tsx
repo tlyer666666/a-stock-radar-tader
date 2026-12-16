@@ -1,5 +1,3 @@
-import "../../styles/routes/settings-theme.css";
-import "../../styles/routes/ai-review-shared.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, Database, Gauge, KeyRound, LoaderCircle, Lock, RotateCcw, ShieldAlert, ShieldCheck, SlidersHorizontal, Target, Wifi } from "lucide-react";
 import { PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";

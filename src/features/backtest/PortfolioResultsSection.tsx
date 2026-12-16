@@ -38,6 +38,17 @@ import {
   type TradeRow
 } from "./portfolioBacktestModel";
 
+type PortfolioResultsPagingState = {
+  signalTimelineExpanded: boolean;
+  setSignalTimelineExpanded: (value: boolean | ((current: boolean) => boolean)) => void;
+  signalTimelinePage: number;
+  setSignalTimelinePage: (value: number) => void;
+  contributionPage: number;
+  setContributionPage: (value: number) => void;
+  tradePage: number;
+  setTradePage: (value: number) => void;
+};
+
 type PortfolioResultsSectionProps = {
   result: PortfolioBacktestResult;
   basketLength: number;
@@ -61,20 +72,23 @@ export function PortfolioResultsSection({
   trades,
   signalTimeline,
   signalDateGroups,
-  onOpenSecurity
-}: PortfolioResultsSectionProps) {
-  const [signalTimelineExpanded, setSignalTimelineExpanded] = useState(true);
-  const [signalTimelinePage, setSignalTimelinePage] = useState(1);
-  const [contributionPage, setContributionPage] = useState(1);
-  const [tradePage, setTradePage] = useState(1);
-
-  useEffect(() => {
-    setSignalTimelinePage(1);
-    setSignalTimelineExpanded(true);
-    setContributionPage(1);
-    setTradePage(1);
-  }, [result]);
-
+  onOpenSecurity,
+  ...pagingProps
+}: PortfolioResultsSectionProps & Partial<PortfolioResultsPagingState>) {
+  // Standalone renders (tests, previews) fall back to local state; the workspace pane passes its
+  // own always-mounted state so paging survives re-runs.
+  const [localExpanded, setLocalExpanded] = useState(true);
+  const [localSignalPage, setLocalSignalPage] = useState(1);
+  const [localContributionPage, setLocalContributionPage] = useState(1);
+  const [localTradePage, setLocalTradePage] = useState(1);
+  const signalTimelineExpanded = pagingProps.signalTimelineExpanded ?? localExpanded;
+  const setSignalTimelineExpanded = pagingProps.setSignalTimelineExpanded ?? setLocalExpanded;
+  const signalTimelinePage = pagingProps.signalTimelinePage ?? localSignalPage;
+  const setSignalTimelinePage = pagingProps.setSignalTimelinePage ?? setLocalSignalPage;
+  const contributionPage = pagingProps.contributionPage ?? localContributionPage;
+  const setContributionPage = pagingProps.setContributionPage ?? setLocalContributionPage;
+  const tradePage = pagingProps.tradePage ?? localTradePage;
+  const setTradePage = pagingProps.setTradePage ?? setLocalTradePage;
   const metrics = result.metrics || {};
   const signalTimelinePages = Math.max(1, Math.ceil(signalDateGroups.length / SIGNAL_DATES_PER_PAGE));
   const safeSignalTimelinePage = Math.min(signalTimelinePage, signalTimelinePages);
@@ -454,6 +468,28 @@ export function PortfolioWorkspaceResultPane({
   result: PortfolioBacktestResult | null;
   onRetry: () => void;
 }) {
+  // Paging/expansion state lives in the always-mounted pane (as it did in the original view)
+  // so it survives the results section unmounting while a run is in flight; pages reset only
+  // when a new result arrives and the timeline expansion is kept.
+  const [signalTimelineExpanded, setSignalTimelineExpanded] = useState(true);
+  const [signalTimelinePage, setSignalTimelinePage] = useState(1);
+  const [contributionPage, setContributionPage] = useState(1);
+  const [tradePage, setTradePage] = useState(1);
+  useEffect(() => {
+    setSignalTimelinePage(1);
+    setContributionPage(1);
+    setTradePage(1);
+  }, [result]);
+  const paging: PortfolioResultsPagingState = {
+    signalTimelineExpanded,
+    setSignalTimelineExpanded,
+    signalTimelinePage,
+    setSignalTimelinePage,
+    contributionPage,
+    setContributionPage,
+    tradePage,
+    setTradePage
+  };
   return (
     <section className="pbt-workspace-result" aria-label="回测结果">
       {error && (
@@ -475,7 +511,7 @@ export function PortfolioWorkspaceResultPane({
           <div><b>配置完成后执行策略回测</b><p>结果将展示账户权益、每个信号日期命中的股票、成交状态和交易明细。</p></div>
         </div>
       )}
-      {result && !running && <PortfolioResultsSection result={result} {...resultsProps} />}
+      {result && !running && <PortfolioResultsSection result={result} {...resultsProps} {...paging} />}
     </section>
   );
 }
