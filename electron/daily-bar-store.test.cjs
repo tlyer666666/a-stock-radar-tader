@@ -276,6 +276,11 @@ test('prepareDay + history avoids double full validation in the same scan even p
   for (const item of codes) {
     await seedStore.history(item, '2026-10-20', async () => initial, { bars: 320 });
   }
+  // Drain seedStore's debounced 250ms index flush timer and remove daily-bars-index.json so
+  // slower Windows runners never race a partial persisted index against cold-boot validation.
+  await seedStore.flush();
+  await seedStore.shutdown();
+  fs.rmSync(path.join(dir, 'daily-bars-index.json'), { force: true });
 
   const validationMod = require('./daily-bar-validation.cjs');
   const origValidate = validationMod.validateDailyBarRows;
@@ -298,6 +303,7 @@ test('prepareDay + history avoids double full validation in the same scan even p
     nextSession: date => calendar.nextSession(date),
     snapshot: async () => new Map()
   });
+  t.after(() => day.shutdown());
 
   await day.prepareDay(codes, '2026-10-21');
   assert.equal(validateCalls, 70);
