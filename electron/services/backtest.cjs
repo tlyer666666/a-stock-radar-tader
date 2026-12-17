@@ -1,7 +1,7 @@
 "use strict";
 // 回测与走步统计引擎（行情检索/报价/日K线通道已提取到 ./market-providers.cjs）。
 const thsFreeMarket = require("../ths-free-market.cjs");
-const { fuyaoThscode, isIndexSecurity } = require("../fuyao-client.cjs");
+const { fuyaoHistorySupports } = require("../fuyao-client.cjs");
 const { shanghaiClock, createTradingCalendar } = require("../trend-trading-calendar.cjs");
 const { workerScriptPath } = require("../worker-runner.cjs");
 const { DEFAULT_OPERATION_TIMEOUTS } = require("../job-lifecycle.cjs");
@@ -9,10 +9,9 @@ const { semanticKey } = require("../service-runtime.cjs");
 const { roundTripBps, DEFAULT_COSTS } = require("../backtest-costs.cjs");
 const { loadNamedConfig } = require("../config-loader.cjs");
 const _runtime = require("./runtime.cjs");
-const { serviceRuntime, workerRunner } = _runtime;
+const { serviceRuntime, workerRunner, fuyao } = _runtime;
 function trackServiceRequest(...args) { return _runtime.trackServiceRequest(...args); }
 function serviceSignal(...args) { return _runtime.serviceSignal(...args); }
-function isAStockCode(...args) { return _runtime.isAStockCode(...args); }
 
 const _providers = require("./market-providers.cjs");
 const {
@@ -519,9 +518,10 @@ async function loadBacktestHistory(
     eastMoneyHistory(target, bars, 0));
   const loadPublic = loaders.public || ((target, bars) =>
     eastHistoryCached(target, bars, 0, 20 * 60 * 1000));
-  // 回测原价日线：同花顺扶摇（有 Key）→ 同花顺免费日线；都取不到才走东方财富等应急源。
+  // 回测原价日线：同花顺扶摇（有 Key 且收录该品种）→ 同花顺免费日线；都取不到才走东方财富等应急源。
   const loadThsPublic = loaders.thsPublic || (async (target, bars) => {
-    if (fuyaoUsable() && fuyaoThscode(target) && (isIndexSecurity(target) || isAStockCode(target.code))) {
+    const supported = typeof fuyao.supportsHistory === "function" ? fuyao.supportsHistory(target) : fuyaoHistorySupports(target);
+    if (fuyaoUsable() && supported) {
       try { return await fuyaoHistoryStep(target, bars, 0); }
       catch { serviceRuntime.checkpoint(); }
     }

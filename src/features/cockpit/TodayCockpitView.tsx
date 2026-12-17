@@ -11,6 +11,7 @@ import { startVisibleInterval } from "../../visiblePolling";
 import type { WorkspaceView } from "../../workspaceView";
 import { canOpenAgent, openAgentFor, openAgentForMarket, openAgentWithPrompt } from "../ai-agent/agentModel";
 import { buildStopLossMonitorConfig } from "../collections/holdingsLedger";
+import DailyLossGuardBar from "../collections/DailyLossGuardBar";
 import type { NotesApi } from "../notes/useNotes";
 import type { usePaperTrading } from "../paper-simulation/usePaperTrading";
 import { settleTrades } from "../t-assistant/tEngine";
@@ -62,6 +63,7 @@ export interface TodayCockpitProps {
   live: boolean;
   isDefaultView: boolean;
   privacyMask?: boolean;
+  settings?: Settings | undefined;
   onShowToast?: ((msg: string) => void) | undefined;
   onToggleDefaultView: (enabled: boolean) => void;
   onOpenStock: (security: Security, originLabel?: string, queue?: Security[]) => void;
@@ -235,6 +237,7 @@ export default function TodayCockpitView({
   live,
   isDefaultView,
   privacyMask = false,
+  settings,
   onShowToast,
   onToggleDefaultView,
   onOpenStock,
@@ -901,6 +904,7 @@ export default function TodayCockpitView({
         stockMonitors,
         onNavigate
       })}
+      <DailyLossGuardBar limitYuan={settings?.realDailyLossLimitYuan} unrealizedDayPnl={realHoldingsSummary?.dayPricedCount ? realHoldingsSummary.dayPnl : null} masked={privacyMask} />
 
       <CockpitIndexBoardSection
         live={live}

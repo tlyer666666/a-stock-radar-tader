@@ -7695,3 +7695,94 @@ html .terminal-shell .member-row.no-funds {
 .decision-tab-hint { margin: 0; font-size: var(--fs-xs); color: var(--ink-3); }
 .decision-center [role="tabpanel"][hidden] { display: none; }
 .decision-center .alert-rules, .decision-center .factor-screen { margin-bottom: 0; }
+
+/* ── 单日最大亏损上限 / 打法标签与战绩（仅追加，新前缀类名） ── */
+.loss-guard-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+.loss-guard-bar.loss-guard-warn {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+.loss-guard-bar.loss-guard-breached {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--ink-1);
+}
+.loss-guard-label {
+  font-weight: var(--fw-semibold);
+  color: var(--ink-1);
+  white-space: nowrap;
+}
+.loss-guard-warn .loss-guard-label { color: var(--warn); }
+.loss-guard-breached .loss-guard-label { color: var(--danger); }
+.loss-guard-progress {
+  flex: 0 0 120px;
+  width: 120px;
+  height: 6px;
+  border: 0;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  appearance: none;
+  -webkit-appearance: none;
+  background: var(--line-2);
+}
+.loss-guard-progress::-webkit-progress-bar {
+  background: var(--line-2);
+  border-radius: var(--radius-full);
+}
+.loss-guard-progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: var(--radius-full);
+}
+.loss-guard-warn .loss-guard-progress::-webkit-progress-value { background: var(--warn); }
+.loss-guard-breached .loss-guard-progress::-webkit-progress-value { background: var(--danger); }
+.loss-guard-text {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.cockpit-view > .loss-guard-bar { margin-top: 0; }
+.setup-tag-badge {
+  display: inline-block;
+  margin-left: var(--space-xs);
+  padding: 0 6px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-full);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.setup-stats-table .setup-tag-badge { margin-left: 0; }
+.setup-stats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin: var(--space-sm) 0;
+}
+.setup-stats-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  font-size: var(--fs-sm);
+  color: var(--ink-1);
+}
+.setup-stats-title small,
+.setup-stats-empty {
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+.setup-stats-empty { margin: 0; }

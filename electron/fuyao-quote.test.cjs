@@ -132,3 +132,96 @@ test("batch response timestamp does not masquerade as per-stock trade lag or tra
   assert.equal(quote.quoteAtIsTradeTime, false);
   assert.equal(quote.lagSeconds, null);
 });
+
+test("pre-open and call-auction snapshots: 08:55 falls back to preClose, 09:20 uses live auctionSnapshot, and 10:05 intraday still rejects null last_price", async () => {
+  // 1) 08:55 pre-open: last_price is null, prev_price is 1514.02 -> returns clean pre-open quote at preClose
+  const clock0855 = at("2026-12-17T08:55:00");
+  const client0855 = createFuyaoClient({
+    getApiKey: () => "sk-fuyao-quote_fixture_0000000000",
+    now: () => clock0855,
+    fetchJson: async () => ({
+      code: 0,
+      data: {
+        timestamp: clock0855,
+        item: [{ thscode: "600519.SH", ticker: "600519", last_price: null, prev_price: 1514.02, volume: 0, turnover: 0 }]
+      }
+    })
+  });
+  const source0855 = createFuyaoQuoteSource({ fuyao: client0855, now: () => clock0855, batchWindowMs: 1 });
+  const preQuote = await source0855.quote({ code: "600519", name: "贵州茅台", assetType: "stock" });
+  assert.equal(preQuote.latest, 1514.02);
+  assert.equal(preQuote.preClose, 1514.02);
+  assert.equal(preQuote.change, 0);
+  assert.equal(preQuote.changePct, 0);
+  assert.equal(preQuote.open, null);
+  assert.equal(preQuote.marketStatus, "未开盘");
+  assert.equal(preQuote.suspended, false);
+
+  // 2) 09:20 call auction: prices/snapshot still has last_price: null, auction/snapshot(stage=live) has live matched price
+  const clock0920 = at("2026-12-17T09:20:00");
+  const seenPaths = [];
+  const client0920 = createFuyaoClient({
+    getApiKey: () => "sk-fuyao-quote_fixture_0000000000",
+    now: () => clock0920,
+    fetchJson: async (url) => {
+      const u = new URL(String(url));
+      seenPaths.push(`${u.pathname}?stage=${u.searchParams.get("stage") || ""}`);
+      if (u.pathname === "/api/a-share/prices/snapshot") {
+        return {
+          code: 0,
+          data: {
+            timestamp: clock0920,
+            item: [{ thscode: "600519.SH", ticker: "600519", last_price: null, prev_price: 1500, volume: 0, turnover: 0 }]
+          }
+        };
+      }
+      return {
+        code: 0,
+        data: {
+          timestamp: clock0920,
+          auction_phase: "live",
+          data_status: "ready",
+          total: 1,
+          item: [{
+            thscode: "600519.SH",
+            ticker: "600519",
+            name: "贵州茅台",
+            auction_price: 1515,
+            auction_pct: 1,
+            auction_volume: 12000,
+            auction_amount: 18180000,
+            auction_volume_ratio: 1.35,
+            pre_close_price: 1500,
+            float_market_cap: 1890000000000
+          }]
+        }
+      };
+    }
+  });
+  const source0920 = createFuyaoQuoteSource({ fuyao: client0920, now: () => clock0920, batchWindowMs: 1 });
+  const aucQuote = await source0920.quote({ code: "600519", assetType: "stock" });
+  assert.deepEqual(seenPaths, ["/api/a-share/prices/snapshot?stage=", "/api/a-share/auction/snapshot?stage=live"]);
+  assert.equal(aucQuote.name, "贵州茅台");
+  assert.equal(aucQuote.latest, 1515);
+  assert.equal(aucQuote.changePct, 1);
+  assert.equal(aucQuote.volume, 120, "12000 股 -> 120 手");
+  assert.equal(aucQuote.amount, 18180000);
+  assert.equal(aucQuote.floatMarketCap, 1890000000000);
+  assert.equal(aucQuote.marketStatus, "集合竞价");
+
+  // 3) 10:05 intraday: null last_price still rejects with FUYAO_EMPTY so backup source relays immediately
+  const clock1005 = at("2026-12-17T10:05:00");
+  const client1005 = createFuyaoClient({
+    getApiKey: () => "sk-fuyao-quote_fixture_0000000000",
+    now: () => clock1005,
+    fetchJson: async () => ({
+      code: 0,
+      data: {
+        timestamp: clock1005,
+        item: [{ thscode: "600519.SH", ticker: "600519", last_price: null, prev_price: 1500 }]
+      }
+    })
+  });
+  const source1005 = createFuyaoQuoteSource({ fuyao: client1005, now: () => clock1005, batchWindowMs: 1 });
+  await assert.rejects(() => source1005.quote({ code: "600519", assetType: "stock" }), { code: "FUYAO_EMPTY" });
+});

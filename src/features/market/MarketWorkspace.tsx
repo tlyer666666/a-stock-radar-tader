@@ -22,6 +22,7 @@ import { canOpenAgent, openAgentFor } from "../ai-agent/agentModel";
 import { AiStockReviewPanel } from "../ai-picks/AiStockReviewPanel";
 import type { BacktestHistoryRecord } from "../backtest/backtestTypes";
 import { buildStopLossMonitorConfig, computeHoldingTradeSharePresets, computeMonitorStopPrice, maskSensitiveText } from "../collections/holdingsLedger";
+import { confirmBuyDespiteDailyLoss } from "../collections/dailyLossGuardRuntime";
 import LimitSealPanel from "../dashboard/LimitSealPanel";
 import type { LimitUpStock } from "../dashboard/limitUpPoolModel";
 import QuickNote from "../notes/QuickNote";
@@ -609,6 +610,7 @@ export function Dashboard({
         const submitQuickTrade = async (event: FormEvent) => {
           event.preventDefault();
           if (!onQuickHoldingTrade || quickTradeSubmitting) return;
+          if (!confirmBuyDespiteDailyLoss({ side: quickTradeSide, limitYuan: settings.realDailyLossLimitYuan })) return;
           setQuickTradeSubmitting(true);
           try {
             const ok = await onQuickHoldingTrade({

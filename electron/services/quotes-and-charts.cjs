@@ -10,6 +10,7 @@ const { BoundedCache, credentialFingerprint } = require("../bounded-cache.cjs");
 const { buildQuoteConsensus, collectAuxiliarySources, tencentQuote } = require("../data-federation.cjs");
 const { semanticKey } = require("../service-runtime.cjs");
 const { shanghaiClock } = require("../trend-trading-calendar.cjs");
+const { inTradingSession } = require("../market-time-rules.cjs");
 const { createFuyaoClient } = require("../fuyao-client.cjs");
 const _backtest = require("./backtest.cjs");
 const { marketSourceHealth, EAST_HISTORY, THS_BASE, QUOTE_SOURCE_LABELS, dailyBarCalendar } = _backtest;
@@ -1007,8 +1008,11 @@ async function testProvider(settings = {}) {
     ...(fuyaoKey ? [lane("fuyao", "同花顺扶摇接口", async () => {
       const client = createFuyaoClient({ getApiKey: () => fuyaoKey });
       const quote = (await client.snapshot([security], { signal: sig })).get("600000.SH");
-      if (!quote || !(quote.latest > 0)) throw new Error("扶摇快照没有返回有效价格");
-      return { latest: quote.latest, name: "浦发银行" };
+      if (quote && quote.latest > 0) return { latest: quote.latest, name: "浦发银行" };
+      if (quote && quote.preClose > 0 && !inTradingSession(Date.now())) {
+        return { latest: quote.preClose, name: "浦发银行（昨收·待开盘）" };
+      }
+      throw new Error("扶摇快照没有返回有效价格");
     })] : []),
     lane("ths_free", "同花顺免费行情", () => trackedThsFreeQuote(security)),
     lane("eastmoney", "东方财富", () => eastQuote(security, 6000)),
@@ -1018,14 +1022,18 @@ async function testProvider(settings = {}) {
   const working = lanes.filter((item) => item.ok);
   const first = working[0];
   const summary = lanes.map((item) => `${item.label}${item.ok ? ` ✓ ${item.latency}ms` : " ✗"}`).join(" · ");
+  const fuyaoLane = lanes.find((item) => item.id === "fuyao");
   const thsFree = lanes.find((item) => item.id === "ths_free");
+  const primaryOkLabel = fuyaoLane
+    ? (fuyaoLane.ok ? "同花顺扶摇行情可用" : "同花顺扶摇接口不可用，已有接力线路")
+    : (thsFree?.ok ? "同花顺免费行情可用" : "同花顺免费行情不可用，已有接力线路");
   return {
     ok: working.length > 0,
     provider: settings.provider,
     latency: Date.now() - started,
     lanes,
     message: working.length
-      ? `${thsFree?.ok ? "同花顺免费行情可用" : "同花顺免费行情不可用，已有接力线路"}：${first.name || "浦发银行"} ${first.latest}。${summary}`
+      ? `${primaryOkLabel}：${first.name || "浦发银行"} ${first.latest}。${summary}`
       : `三路行情均不可用，请检查网络。${lanes.map((item) => `${item.label}：${item.message}`).join("；")}`
   };
 }

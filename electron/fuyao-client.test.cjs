@@ -2,7 +2,7 @@
 // 同花顺扶摇接口客户端：字段口径取自官方文档 https://fuyao.aicubes.cn/docs/api-reference/overview/
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createFuyaoClient, fuyaoThscode, isIndexSecurity, isFuyaoKey } = require('./fuyao-client.cjs');
+const { createFuyaoClient, fuyaoThscode, isIndexSecurity, fuyaoHistorySupports, isFuyaoKey } = require('./fuyao-client.cjs');
 
 const KEY = 'sk-fuyao-test_key_000000000000';
 const NOW = Date.parse('2026-10-23T07:30:00Z'); // 北京时间 15:30
@@ -315,4 +315,154 @@ test('cross-day & post-close: dragonTiger drops mismatched trade_date sub-boards
   assert.equal(review0928.limitUp.count, 0, '09:28 missing required pagination becomes clean 0-row pre-open pool');
   assert.deepEqual([...review0928.warnings], [], '09:28 pre-open empty pools must not emit warning banners');
   assert.equal(review0928.dragonTiger.date, '2026-12-08', 'empty undated dragon-tiger falls back to previous session');
+});
+
+test('v1.9.2 Fuyao fixes: pre-open probe/testProvider accept prev_price, error codes map cleanly, 000985 skips fuyao_history, and code=3002 pre-open anomalies emit 0 warnings', async t => {
+  const { isProviderFault, humanizeSourceError } = require('./market-source-health.cjs');
+
+  // 1) fuyaoHistorySupports excludes legacy 43/83 BSE codes, ETFs, and bonds while supportsHistory caches Unknown thscode (e.g. 000985.SH) for 12h
+  assert.equal(fuyaoHistorySupports({ code: '000985', secid: '1.000985', assetType: 'index' }), true);
+  assert.equal(fuyaoHistorySupports({ code: '000300', secid: '1.000300', assetType: 'index' }), true);
+  assert.equal(fuyaoHistorySupports({ code: '399006', secid: '0.399006', assetType: 'index' }), true);
+  assert.equal(fuyaoHistorySupports({ code: '899050', thscode: '899050.BJ', assetType: 'index' }), true);
+  assert.equal(fuyaoHistorySupports({ code: '881121', thscode: '881121.TI', assetType: 'index' }), true);
+  assert.equal(fuyaoHistorySupports({ code: '600519', secid: '1.600519', assetType: 'stock' }), true);
+  assert.equal(fuyaoHistorySupports({ code: '920001', secid: '0.920001', assetType: 'stock' }), true);
+  assert.equal(fuyaoHistorySupports({ code: '835185', secid: '0.835185', assetType: 'stock' }), false);
+  assert.equal(fuyaoHistorySupports({ code: '510300', secid: '1.510300', assetType: 'etf' }), false);
+  assert.equal(fuyaoHistorySupports({ code: '113050', secid: '1.113050', assetType: 'convertibleBond' }), false);
+
+  // 2) Official Fuyao error codes map to distinct provider/data fault categories
+  for (const [code, expectedKind, providerFault] of [
+    [1002, 'FUYAO_BAD_REQUEST', false],
+    [2001, 'FUYAO_AUTH', true],
+    [3001, 'FUYAO_NOT_FOUND', false],
+    [3002, 'FUYAO_NOT_READY', false],
+    [3004, 'FUYAO_UNSUPPORTED', false],
+    [4001, 'FUYAO_RATE_LIMITED', true],
+    [5002, 'FUYAO_TIMEOUT', true],
+    [5003, 'FUYAO_UPSTREAM', true]
+  ]) {
+    let caught = null;
+    try {
+      await client({ '/api/a-share/prices/snapshot': { code, message: `err-${code}` } }).snapshot([{ code: '600519', secid: '1.600519' }]);
+    } catch (err) {
+      caught = err;
+    }
+    assert.equal(caught?.code, expectedKind);
+    assert.equal(isProviderFault(caught), providerFault, `code=${code} (${expectedKind}) isProviderFault`);
+  }
+  assert.match(humanizeSourceError({ code: 'FUYAO_AUTH', message: 'invalid' }), /API Key 无效/);
+  assert.match(humanizeSourceError({ code: 'FUYAO_RATE_LIMITED', message: 'limit' }), /频率限制/);
+
+  // 3) Pre-open 08:55 probe() passes when last_price is null and prev_price > 0, but rejects at 10:05 intraday
+  const preOpenSnapRoute = {
+    '/api/a-share/prices/snapshot': {
+      code: 0,
+      data: {
+        timestamp: Date.parse('2026-12-17T00:55:00.000Z'),
+        item: [{ thscode: '600519.SH', ticker: '600519', last_price: null, prev_price: 1514.02 }]
+      }
+    }
+  };
+  const preOpenClient = createFuyaoClient({
+    getApiKey: () => KEY,
+    now: () => Date.parse('2026-12-17T00:55:00.000Z'), // 08:55 Beijing Thursday
+    fetchJson: async () => preOpenSnapRoute['/api/a-share/prices/snapshot']
+  });
+  const probeOk = await preOpenClient.probe();
+  assert.equal(probeOk.ok, true);
+  assert.match(probeOk.sample, /1514\.02（昨收·待开盘）/);
+
+  const intradayClient = createFuyaoClient({
+    getApiKey: () => KEY,
+    now: () => Date.parse('2026-12-17T02:05:00.000Z'), // 10:05 Beijing Thursday
+    fetchJson: async () => preOpenSnapRoute['/api/a-share/prices/snapshot']
+  });
+  await assert.rejects(() => intradayClient.probe(), { code: 'FUYAO_EMPTY' });
+
+  // 4) Pre-open 08:55 services: testProvider passes on prev_price, code=3002 anomalies emit 0 warnings,
+  //    hotLists fall back to preClose, and trendThsLane.benchmark('000985') skips Fuyao with 0 failures
+  const { loadServices } = require('../qa/service-fixture.cjs');
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-17T00:55:00.000Z') }); // 08:55+08:00 Thursday
+  const path = require('node:path');
+  const nestedAppends = new Map([
+    [path.join(__dirname, 'services', 'backtest.cjs'), '\nmodule.exports.__fuyaoBenchHooks = { trendThsLane };']
+  ]);
+  const s = loadServices(
+    'module.exports.probe = { fuyao: _runtime.fuyao, bench: _backtest.__fuyaoBenchHooks.trendThsLane };',
+    { Date },
+    {
+      './fuyao-client.cjs': {
+        ...require('./fuyao-client.cjs'),
+        createFuyaoClient: ({ getApiKey }) => createFuyaoClient({
+          getApiKey,
+          now: () => Date.now(),
+          fetchJson: async (url) => {
+            const u = new URL(String(url));
+            if (u.pathname === '/api/a-share/prices/snapshot') {
+              return {
+                code: 0,
+                data: {
+                  timestamp: Date.now(),
+                  item: [{ thscode: '600000.SH', ticker: '600000', last_price: null, prev_price: 10.28 }]
+                }
+              };
+            }
+            if (u.pathname === '/api/a-share-index/prices/historical' && u.searchParams.get('thscode') === '000985.SH') {
+              return { code: 1002, message: 'Unknown thscode: 000985.SH' };
+            }
+            throw new Error(`offline: ${url}`);
+          }
+        })
+      },
+      './http-client.cjs': {
+        fetchWithPolicy: async () => { throw new Error('offline'); },
+        fetchJsonWithPolicy: async (url) => { throw new Error(`offline: ${url}`); },
+        fetchArrayBufferWithPolicy: async () => { throw new Error('offline'); }
+      }
+    },
+    { nestedAppends }
+  );
+  t.after(() => s.shutdownServiceResources());
+  s.configureFuyao({ getApiKey: () => KEY });
+
+  let hist000985Calls = 0;
+  const origDailyHistory = s.probe.fuyao.dailyHistory.bind(s.probe.fuyao);
+  s.probe.fuyao.dailyHistory = async (...args) => {
+    hist000985Calls += 1;
+    return origDailyHistory(...args);
+  };
+  t.after(() => { s.probe.fuyao.dailyHistory = origDailyHistory; });
+
+  const bench000985First = await s.probe.bench.benchmark({ code: '000985', secid: '1.000985' }, { limit: 120 });
+  assert.equal(bench000985First, null);
+  assert.equal(hist000985Calls, 1, 'first call probes Fuyao once');
+  assert.equal(s.getMarketSourceHealth().history.find(x => x.id === 'fuyao_history')?.failureCount, 0, 'code=1002 Unknown thscode must not count as provider failure');
+  const bench000985Second = await s.probe.bench.benchmark({ code: '000985', secid: '1.000985' }, { limit: 120 });
+  assert.equal(bench000985Second, null);
+  assert.equal(hist000985Calls, 1, 'subsequent 000985 calls skip Fuyao via 12h unsupported cache');
+
+  const tp = await s.testProvider({ provider: 'ths', fuyaoApiKey: KEY });
+  const fyLane = tp.lanes.find(l => l.id === 'fuyao');
+  assert.equal(fyLane?.ok, true);
+  assert.equal(fyLane?.latest, 10.28);
+
+  const fc = s.probe.fuyao;
+  const endpointNames = ['limitUpPool', 'limitBreakPool', 'limitDownPool', 'limitUpLadder', 'hotStocks', 'skyrocket', 'dragonTiger', 'anomalies', 'snapshot'];
+  const originals = Object.fromEntries(endpointNames.map(name => [name, fc[name]]));
+  t.after(() => Object.assign(fc, originals));
+  fc.limitUpPool = async () => ({ rows: [], total: 0, fetchedAt: '' });
+  fc.limitBreakPool = async () => ({ rows: [], total: 0, fetchedAt: '' });
+  fc.limitDownPool = async () => ({ rows: [], total: 0, fetchedAt: '' });
+  fc.limitUpLadder = async () => ({ days: [] });
+  fc.hotStocks = async () => [{ thscode: '600519.SH', code: '600519', name: '贵州茅台', rank: 1, heat: 100000, heatText: '10万', rankChange: 0 }];
+  fc.skyrocket = async () => [];
+  fc.dragonTiger = async ({ date } = {}) => ({ date: date || '2026-12-16', count: 1, stocks: [{ code: '600519', name: '贵州茅台', net: 1e8, desks: [] }], desks: [] });
+  fc.anomalies = async () => { throw Object.assign(new Error('同花顺扶摇接口返回 code=3002：数据未就绪'), { code: 'FUYAO_NOT_READY', providerCode: 3002 }); };
+  fc.snapshot = async () => new Map([['600519.SH', { thscode: '600519.SH', code: '600519', latest: null, preClose: 1514.02, changePct: null }]]);
+
+  const reviewPreOpen = await s.getFuyaoReviewData({ forceRefresh: true });
+  assert.deepEqual([...reviewPreOpen.warnings], [], 'code=3002 anomalies before 09:35 must not emit warnings');
+  assert.equal(reviewPreOpen.hotLists.day.hot[0].latest, 1514.02, 'pre-open hot list falls back to valid preClose');
 });

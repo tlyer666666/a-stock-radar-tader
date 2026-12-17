@@ -262,6 +262,7 @@ export function SettingsView({
     minQuoteAmount: clampNumber(draft.minQuoteAmount, 0, 1_000_000_000, 1200000),
     maxQuoteAgeSeconds: clampNumber(draft.maxQuoteAgeSeconds, 30, 1800, 480),
     maxDailyTrades: Math.round(clampNumber(draft.maxDailyTrades, 1, 200, 12)),
+    realDailyLossLimitYuan: Math.round(clampNumber(draft.realDailyLossLimitYuan, 0, 10_000_000, 0)),
     timeDecayPerBarPercent: clampNumber(draft.timeDecayPerBarPercent, 0, 1, 0.11),
     maxOpenPositions: Math.round(clampNumber(draft.maxOpenPositions, 1, 10, 2)),
     strictGate: Boolean(draft.strictGate),
@@ -466,7 +467,7 @@ export function SettingsView({
           <label className="field">
             <span>同花顺扶摇 API Key <b>推荐</b></span>
             <input type="password" value={draft.fuyaoApiKey || ""} onChange={(e) => setDraft({ ...draft, fuyaoApiKey: e.target.value })} placeholder="sk-fuyao-…（在 fuyao.aicubes.cn 用同花顺账号免费创建）" autoComplete="off" />
-            <small>同花顺官方数据接口：填写后沪深A股实时报价和日K线（含中证全指等指数）优先走扶摇，失败、限流或盘中陈旧时自动回到同花顺免费网页接口；分时和分钟K线扶摇不提供，仍走同花顺免费接口。{laneDetail("fuyao_history", draft.fuyaoApiKey ? "已配置" : "未配置")}。仅加密保存在本机。</small>
+            <small>同花顺官方数据接口：填写后沪深A股实时报价和日K线（含上证、沪深300、创业板等主流指数）优先走扶摇，失败、限流或盘中陈旧时自动回到同花顺免费网页接口；分时和分钟K线扶摇不提供，仍走同花顺免费接口。{laneDetail("fuyao_history", draft.fuyaoApiKey ? "已配置" : "未配置")}。仅加密保存在本机。</small>
           </label>
           {(draft.provider === "ths" || draft.multiSourceEnabled) && (
             <label className="field">
@@ -736,6 +737,11 @@ export function SettingsView({
             <span>日内最大交易 <b>{draft.maxDailyTrades ?? 12}</b></span>
             <input type="range" min="1" max="200" step="1" value={draft.maxDailyTrades ?? 12} onChange={(e) => setDraft({ ...draft, maxDailyTrades: Number(e.target.value) })} />
             <small>今日达到上限后拒绝新开仓，限制高频交易失控。</small>
+          </label>
+          <label className="field">
+            <span>单日最大亏损（元，0=不限）</span>
+            <input type="number" min="0" max="10000000" step="100" inputMode="numeric" aria-label="单日最大亏损（元，0=不限）" value={draft.realDailyLossLimitYuan ?? 0} onChange={(e) => setDraft({ ...draft, realDailyLossLimitYuan: Number(e.target.value) })} />
+            <small>实盘今日浮动盈亏 + 今日已实现盈亏 触及后提示停止开新仓</small>
           </label>
           <label className="field">
             <span>单笔风险上限 <b>{draft.maxRiskPerTradePercent}%</b></span>

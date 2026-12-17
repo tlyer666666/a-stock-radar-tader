@@ -11,6 +11,7 @@ import {
   type parseHoldingsPaste
 } from "./holdingsLedger";
 import type { HoldingQuoteEntry } from "./useHoldingsQuotes";
+import { TRADE_SETUP_PRESETS } from "./tradeSetups";
 
 type HoldingTradeOutcome = HoldingTradeResult;
 type HoldingTradeSharePreset = ReturnType<typeof computeHoldingTradeSharePresets>[number];
@@ -57,6 +58,8 @@ export function renderHoldingsEntrySection({
   setTradeDiluteCost,
   tradeNote,
   setTradeNote,
+  tradeSetup,
+  setTradeSetup,
   selectedTradeHolding,
   tradeSharePresets,
   tradePreview,
@@ -104,6 +107,8 @@ export function renderHoldingsEntrySection({
   setTradeDiluteCost: (val: boolean) => void;
   tradeNote: string;
   setTradeNote: (val: string) => void;
+  tradeSetup: string;
+  setTradeSetup: (val: string) => void;
   selectedTradeHolding: HoldingItemWithSellable | undefined;
   tradeSharePresets: HoldingTradeSharePreset[];
   tradePreview: HoldingTradeOutcome | null;
@@ -231,6 +236,14 @@ export function renderHoldingsEntrySection({
               </div>
             );
           })()}
+          <div className="holdings-lot-pills setup-tag-row" role="group" aria-label="打法">
+            <span className="holdings-lot-pills-label">打法：</span>
+            {TRADE_SETUP_PRESETS.map(tag => (
+              <button key={tag} type="button" aria-pressed={tradeSetup === tag} className={`holdings-lot-pill${tradeSetup === tag ? " active" : ""}`} onClick={() => setTradeSetup(tradeSetup === tag ? "" : tag)}>
+                {tag}
+              </button>
+            ))}
+          </div>
           <input aria-label="交易备注" value={tradeNote} onChange={e => setTradeNote(e.target.value)} placeholder="交易原因/计划备注（可选）" maxLength={160} />
           {tradeSide === "sell" && (
             <label className="holdings-dilute-check">

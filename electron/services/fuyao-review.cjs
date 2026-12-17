@@ -33,11 +33,19 @@ function fuyaoClock(now = Date.now()) {
 }
 
 /**
- * 扶摇在每天约 9:00 清空各池、连续竞价开盘前对空池返回 code=5003「missing required pagination」（2026-11-06 实测：
- * 08:57 正常，09:00 起跌停池报这个错，涨停池同时返回 0 只；09:25–09:30 竞价撮合后仍未进入连续竞价）。
- * 9:30 之前当日池子按定义就是空的，按空池处理、不报警。
+ * 扶摇在每天约 9:00 清空各池、连续竞价开盘前对空池返回 code=5003「missing required pagination」或 code=3002「数据未就绪」
+ * （2026-11-06 实测 09:00 起跌停池报 5003，涨停池返回 0 只；官方契约当日异动解读未就绪时返回 code=3002）。
+ * 9:35 之前当日池子与异动数据尚未就绪属正常盘前状态，按空池处理、不报警。
  */
-const isPreOpenEmptyPool = (reason, now = Date.now()) => /missing required pagination/i.test(String(reason?.message || reason || "")) && fuyaoClock(now).minute < 9 * 60 + 30;
+const isPreOpenEmptyPool = (reason, now = Date.now()) => {
+  const minute = fuyaoClock(now).minute;
+  const msg = String(reason?.message || reason || "");
+  if (/missing required pagination/i.test(msg)) return minute < 9 * 60 + 30;
+  if (reason?.code === "FUYAO_NOT_READY" || Number(reason?.providerCode) === 3002 || /\bcode=3002\b/.test(msg)) {
+    return minute < 9 * 60 + 35;
+  }
+  return false;
+};
 
 /** 各分块最近一次成功的数据（同一天内）：某块单次刷新失败时沿用，并在提示里写明时间，不让整块消失。 */
 const fuyaoLastGood = new Map();
@@ -128,6 +136,7 @@ async function getFuyaoReviewSnapshot(options = {}) {
       const result = settled[index];
       if (result.status === "fulfilled") { value[name] = result.value; fuyaoLastGood.set(name, { value: result.value, date: clock.date, hhmm: clock.hhmm, live }); return; }
       if (["limitUp", "limitBreak", "limitDown"].includes(name) && isPreOpenEmptyPool(result.reason)) { value[name] = { rows: [], total: 0, fetchedAt: "" }; return; }
+      if (name === "anomalies" && isPreOpenEmptyPool(result.reason)) { value[name] = { rows: [], fetchedAt: "" }; return; }
       const reason = String(result.reason?.message || result.reason).slice(0, 80);
       const last = fuyaoLastGood.get(name);
       if (last && last.date !== clock.date) fuyaoLastGood.delete(name);
@@ -211,11 +220,17 @@ async function fuyaoHotLists(value, signal) {
       quotes = new Map();
     }
   }
+  const { inTradingSession } = require("../market-time-rules.cjs");
+  const offSession = !inTradingSession(Date.now());
   const withQuote = rows => Array.isArray(rows) ? rows.slice(0, 30).map(row => {
     const code = String(row.code || "").trim();
     const thscode = String(row.thscode || (code ? `${code}.${/^6/.test(code) ? "SH" : /^(?:4|8|92)/.test(code) ? "BJ" : "SZ"}` : "")).trim().toUpperCase();
     const quote = quotes.get(thscode) || quotes.get(code);
-    return { ...row, latest: finiteOrNull(quote?.latest), changePct: finiteOrNull(quote?.changePct) };
+    const liveLatest = finiteOrNull(quote?.latest);
+    const latest = liveLatest !== null && liveLatest > 0
+      ? liveLatest
+      : (offSession && Number(quote?.preClose) > 0 ? finiteOrNull(quote.preClose) : liveLatest);
+    return { ...row, latest, changePct: finiteOrNull(quote?.changePct) };
   }) : null;
   const pack = period => (lists[period].hot || lists[period].skyrocket) ? { hot: withQuote(lists[period].hot), skyrocket: withQuote(lists[period].skyrocket) } : null;
   const hour = pack("hour"), day = pack("day");

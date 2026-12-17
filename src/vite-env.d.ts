@@ -101,6 +101,8 @@ type Settings = {
   minExpectancyPoints?: number;
   maxConsecutiveLossesForStop?: number;
   maxDailyTrades?: number;
+  /** 实盘单日最大亏损（元），0 = 不限。 */
+  realDailyLossLimitYuan?: number;
   lossStreakStepPercent?: number;
   lossStreakFloorPercent?: number;
   minPaperWinRatePercent?: number;

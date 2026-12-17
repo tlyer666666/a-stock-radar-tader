@@ -525,6 +525,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
               live={live}
               isDefaultView={defaultCockpit}
               privacyMask={privacyMask}
+              settings={settings}
               onShowToast={showToast}
               onToggleDefaultView={toggleDefaultCockpit}
               onOpenSettings={openSettings}
