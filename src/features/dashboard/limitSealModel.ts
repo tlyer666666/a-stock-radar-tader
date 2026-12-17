@@ -1,4 +1,5 @@
 /** 涨停封单实时推送的类型与展示用纯函数（主进程 electron/limit-seal-stream.cjs 供数）。 */
+import { isFiniteNumber as finite } from "../../numericValue";
 
 export type LimitSealStatus = "sealed" | "contested" | "broken" | "downSealed" | "open";
 export type BookLevel = { price: number; volumeLots: number };
@@ -35,8 +36,6 @@ export type LimitSealRecord = {
 };
 
 export type LimitSealTick = { atMs: number; at: string; items: LimitSealRecord[] };
-
-const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
 /** 封单额：≥1 亿写「x.xx亿」，否则写「xxxx万」。 */
 export function formatSealAmount(value: number | null | undefined): string {

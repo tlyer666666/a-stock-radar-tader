@@ -118,7 +118,7 @@ tbody tr:hover {
    仅 .suggestions option 与 role=tab 使用 aria-selected，不匹配本选择器）。
    规格按简报 §3 定为软底 + 左侧 2px --accent 指示条（box-shadow inset 实现）。 */
 :where(tbody tr)[aria-selected="true"],
-:where(.table .tr, .pbt-tr, .strategy-stock-row)[aria-selected="true"] {
+:where(.table .tr, .pbt-tr)[aria-selected="true"] {
   background-color: var(--selected-bg);
   box-shadow: inset 2px 0 0 var(--accent);
 }
@@ -296,29 +296,6 @@ tbody tr:hover {
 }
 
 /* ---- 3.9 策略快捷下拉触发钮（.strategy-quick-trigger） ---- */
-.strategy-quick-trigger {
-  border-color: var(--line-2);
-  background-color: var(--surface-2);
-  color: var(--ink-2);
-}
-
-.strategy-quick-trigger:hover,
-.strategy-quick.open .strategy-quick-trigger {
-  border-color: var(--accent);
-  background-color: var(--accent-soft);
-  color: var(--ink-1);
-}
-
-[data-theme="light"] .strategy-quick-trigger {
-  border-color: var(--line-2);
-  background-color: var(--surface-2);
-  color: var(--ink-2);
-}
-
-[data-theme="light"] .strategy-quick.open .strategy-quick-trigger,
-[data-theme="light"] .strategy-quick-trigger:hover {
-  color: var(--accent);
-}
 
 /* ---- 3.10 表格行内小按钮（.table-action：「分析」「监控」等） ---- */
 .table-action {
@@ -606,7 +583,6 @@ tbody tr:hover {
  * ============================================================ */
 
 .suggestions,
-.strategy-quick-menu,
 .sector-suggestions {
   border-color: var(--line-2);
   background-color: var(--surface-1);
@@ -622,7 +598,6 @@ tbody tr:hover {
 }
 
 [data-theme="light"] .suggestions,
-[data-theme="light"] .strategy-quick-menu,
 [data-theme="light"] .sector-suggestions {
   border-color: var(--line-2);
   background-color: var(--surface-1);

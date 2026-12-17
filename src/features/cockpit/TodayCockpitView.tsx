@@ -1,6 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, BellRing, Flame, MessagesSquare, X } from "lucide-react";
-import QuickPlanModal, { type QuickPlanTarget } from "../../components/QuickPlanModal";
+import type { QuickPlanTarget } from "../../components/quickPlanModel";
 import type { CopilotAlertItem, MarketSessionPhase } from "../../copilotBriefing";
 import { shanghaiDateTag } from "../../dateUtils";
 import { priceDecimalsOf } from "../../domain/etfTradingRule";
@@ -9,7 +9,7 @@ import { loadSafeLocalString, saveSafeLocalString } from "../../safeStorage";
 import { archiveTrendPlan, PLAN_COCKPIT_TRADING_DAYS, readTrendPlans, type SavedTrendPlan } from "../../trendWorkspace";
 import { startVisibleInterval } from "../../visiblePolling";
 import type { WorkspaceView } from "../../workspaceView";
-import { canOpenAgent, openAgentFor, openAgentForMarket, openAgentWithPrompt } from "../ai-agent/agentModel";
+import { canOpenAgent, openAgentFor, openAgentForMarket, openAgentWithPrompt } from "../ai-agent/agentBridge";
 import { buildStopLossMonitorConfig } from "../collections/holdingsLedger";
 import DailyLossGuardBar from "../collections/DailyLossGuardBar";
 import type { NotesApi } from "../notes/useNotes";
@@ -17,6 +17,8 @@ import type { usePaperTrading } from "../paper-simulation/usePaperTrading";
 import { settleTrades } from "../t-assistant/tEngine";
 import type { TAssistantApi } from "../t-assistant/useTAssistant";
 import HotSectorBoardCard from "./HotSectorBoardCard";
+
+const LazyQuickPlanModal = lazy(() => import("../../components/QuickPlanModal"));
 import IndexBoard from "./IndexBoard";
 import { MemoMarketAnomalyRadar as MarketAnomalyRadar } from "./MarketAnomalyRadar";
 import MarketFundFlowCard from "./MarketFundFlowCard";
@@ -1050,12 +1052,16 @@ export default function TodayCockpitView({
           {personalDeskSection}
         </div>
       )}
-      <QuickPlanModal
-        target={adjustTarget}
-        onClose={() => setAdjustTarget(null)}
-        onSaved={res => { if (typeof window !== "undefined") setPlans(readTrendPlans(window.localStorage).plans); onShowToast?.(res.message); }}
-        onError={msg => onShowToast?.(msg)}
-      />
+      {adjustTarget !== null && (
+        <Suspense fallback={null}>
+          <LazyQuickPlanModal
+            target={adjustTarget}
+            onClose={() => setAdjustTarget(null)}
+            onSaved={res => { if (typeof window !== "undefined") setPlans(readTrendPlans(window.localStorage).plans); onShowToast?.(res.message); }}
+            onError={msg => onShowToast?.(msg)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

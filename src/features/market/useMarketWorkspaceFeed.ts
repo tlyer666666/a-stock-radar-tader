@@ -1,12 +1,10 @@
 import { FormEvent, type MutableRefObject, useCallback, useEffect, useRef, useState } from "react";
 import { shanghaiClockParts, shanghaiDateTag } from "../../dateUtils";
-import { enrichAnalysisWithExecution } from "../../domain/executionProjection";
 import { mergeIncomingQuoteFields } from "../../domain/quoteMerge";
 import { nullableNumber } from "../../numericValue";
 import type { FailedBoardCache, FailedBoardViewState } from "../dashboard/PreviousLimitUpFailedBoards";
 import type { AnalysisPayload } from "./analysisTypes";
-import { limitPoolProviderLabel } from "./marketLabels";
-import { LIMIT_POOL_REFRESH_EVENT } from "../dashboard/limitUpPoolModel";
+import { LIMIT_POOL_REFRESH_EVENT, limitPoolProviderLabel } from "./marketLabels";
 import type { WorkspaceView as View } from "../../workspaceView";
 import { isTradingDay } from "../notes/notesModel";
 import { startVisibleInterval } from "../../visiblePolling";
@@ -254,7 +252,10 @@ export function useMarketWorkspaceFeed({
       setSearchComplete(false);
     }
     try {
-      const next = await window.stockApi.analyze(security, { forceRefresh });
+      const [next, { enrichAnalysisWithExecution }] = await Promise.all([
+        window.stockApi.analyze(security, { forceRefresh }),
+        import("../../domain/enrichAnalysisExecution")
+      ]);
       if (requestId !== analysisRequestId.current) return;
       const nextPayload = enrichAnalysisWithExecution(next, settingsRef.current);
       // analyze 管道耗时数秒：完成时它开头的报价可能比轮询到的旧——
@@ -453,6 +454,8 @@ export function useMarketWorkspaceFeed({
         const nextProvider = snapshot?.actualProvider || current.actualProvider;
         const providerChanged = nextProvider !== current.actualProvider;
         if (!quoteChanged && !providerChanged) return;
+        const { enrichAnalysisWithExecution } = await import("../../domain/enrichAnalysisExecution");
+        if (!active || latestAnalysis.current !== current) return;
         const next = enrichAnalysisWithExecution({
           ...current,
           quote: mergedQuote,

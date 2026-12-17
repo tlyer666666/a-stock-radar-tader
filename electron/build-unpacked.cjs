@@ -185,7 +185,11 @@ function buildUnpacked(options = {}) {
           const full = path.join(dir, entry.name);
           if (entry.isDirectory()) {
             pruneConfigDir(full);
-          } else if (entry.name === "fuyao-seed.json" || !entry.name.endsWith(".json")) {
+          } else if (
+            entry.name === "fuyao-seed.json" ||
+            entry.name === "strategy-signal-catalog.json" ||
+            !entry.name.endsWith(".json")
+          ) {
             fsImpl.rmSync(full, { force: true });
           }
         }
@@ -199,7 +203,8 @@ function buildUnpacked(options = {}) {
         "deploy-formal.cjs",
         "after-pack-fuses.cjs",
         "deploy-single-app.cjs",
-        "build-runtime-fuses.cjs"
+        "build-runtime-fuses.cjs",
+        "trend-research-protocol.cjs"
       ]);
       // 与 package.json build.files 一致：递归清理非 .cjs（如测试快照 .json）、*.test.cjs 及构建脚本。
       const pruneElectronDir = (dir, isTopLevel) => {

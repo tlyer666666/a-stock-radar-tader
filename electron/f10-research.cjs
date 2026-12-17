@@ -420,7 +420,7 @@ function createF10Research({ fetchJson, now = () => Date.now() } = {}) {
     return { ...core, margin };
   }
 
-  return { load, loadF10Core, loadMargin };
+  return { load, loadF10Core };
 }
 
 module.exports = {

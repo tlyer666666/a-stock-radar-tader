@@ -7,18 +7,6 @@ function numericField(bar: PriceBar | undefined, field: string): number {
   return Number.isFinite(num) && num > 0 ? num : Number.NaN;
 }
 
-export function averageAt(data: readonly PriceBar[], days: number, index: number, field = "close") {
-  if (index + 1 < days) return Number.NaN;
-  const slice = data.slice(Math.max(0, index - days + 1), index + 1);
-  let sum = 0;
-  for (const item of slice) {
-    const val = numericField(item, field);
-    if (!Number.isFinite(val)) return Number.NaN;
-    sum += val;
-  }
-  return sum / days;
-}
-
 export function rollingAverageSeries(data: readonly PriceBar[], days: number, field = "close"): number[] {
   const len = data.length;
   const out = new Array<number>(len).fill(Number.NaN);

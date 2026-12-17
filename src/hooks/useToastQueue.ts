@@ -1,7 +1,9 @@
 import { createElement, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { CircleAlert, ShieldCheck, X } from "lucide-react";
-import { COCKPIT_TOAST_EVENT, type AppToastAction } from "../features/cockpit/cockpitAdd";
 import type { WorkspaceView } from "../workspaceView";
+
+export const COCKPIT_TOAST_EVENT = "a-stock-radar:toast";
+export type AppToastAction = { label: string; view: string };
 
 export type ToastTone = "info" | "warn" | "error";
 

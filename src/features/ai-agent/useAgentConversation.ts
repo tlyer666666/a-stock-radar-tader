@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { whenVisible } from "../../visiblePolling";
-import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
+import { errorText } from "./aiErrorText";
 import {
   QUICK_TASKS,
   consumePendingAgentConversation,
@@ -12,7 +12,6 @@ export { consumePendingAgentConversation, openAgentConversation };
 
 type AgentApi = NonNullable<NonNullable<Window["stockApi"]["ai"]>["agent"]>;
 const POLL_MS = 800;
-const errorText = (reason: unknown) => aiErrorMessage(reason).replace(/^\[[A-Z_]+\]\s*/, "").replace(/（可重试）$/, "");
 const runningRun = (runId: string, conversationId: string): AgentRun => ({ runId, conversationId, status: "running", steps: [], startedAt: "", elapsedMs: 0, model: "" });
 // Route changes keep service runs alive. Reopening the selected conversation
 // reads runningRunId and resumes progress polling.
@@ -499,5 +498,5 @@ export function useAgentConversation(
   }, [analysisMode, api]);
 
   return { state, setState, loadError, refreshState, activeId, thread, focus, setFocus, draft, setDraft, hasDraft, run, error, setError, sending, saving, persistenceError, retryPersistence,
-    confirmDelete, skillIds, setSkillIds, analysisMode, setAnalysisMode, chooseAnalysisMode, openConversation, send, stop, remove, running: run?.status === "running" };
+    confirmDelete, skillIds, setSkillIds, analysisMode, chooseAnalysisMode, openConversation, send, stop, remove, running: run?.status === "running" };
 }

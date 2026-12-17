@@ -1,6 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
-import SelectionHubHeader, { type SelectionHubTab } from "../features/strategy-selection/SelectionHubHeader";
-import BacktestCenterHeader from "../features/backtest/BacktestCenterHeader";
+import type { SelectionHubTab } from "../features/strategy-selection/SelectionHubHeader";
 import { openDecisionTab } from "../features/decision/decisionTabs";
 import { LoadingState } from "./terminal/TerminalPrimitives";
 import { WorkspaceErrorBoundary } from "./AppErrorBoundary";
@@ -8,8 +7,7 @@ import type { FailedBoardCache, FailedBoardViewState } from "../features/dashboa
 import { resolveInformationCenterRoute, type InformationTab } from "../features/information/informationModel";
 import { sectorsForAi, type LimitPoolMeta, type LimitPoolRowRecord, type SectorStrengthExtra } from "../features/market/useMarketWorkspaceFeed";
 import type { AnalysisPayload } from "../features/market/analysisTypes";
-import type { BacktestStrategyProfile, BacktestViewProps } from "../features/backtest/backtestTypes";
-import { buildBacktestExecutionPlan, buildBacktestProfileDiff, evaluateBacktestExecutionReadiness, toBacktestStrategyProfile } from "../features/backtest/executionGovernance";
+import type { BacktestHistoryRecord, BacktestViewProps } from "../features/backtest/backtestTypes";
 import type { NotesApi } from "../features/notes/useNotes";
 import type { NoteCondition } from "../features/notes/notesModel";
 import type { TAssistantApi } from "../features/t-assistant/useTAssistant";
@@ -17,15 +15,17 @@ import type useStockMonitors from "../useStockMonitors";
 import type { StockMonitorConfig } from "../stockMonitorRules";
 import type { CopilotAlertItem, resolveMarketSessionPhase } from "../copilotBriefing";
 import type { WorkspaceView as View } from "../workspaceView";
-import type { ExecutionDecisionLog, PaperSimulationState } from "../features/paper-simulation/paperSimulationTypes";
 import type { PaperClosedPosition } from "../domain/paperSimulationTypes";
+import type { ExecutionDecisionLog, PaperSimulationState } from "../features/paper-simulation/paperSimulationTypes";
 import { inferSecid, inferSecurityMeta } from "../domain/securityIdentifiers";
 import { detectT0 } from "../domain/etfTradingRule";
 import { shanghaiDateTag } from "../dateUtils";
-import { clampHoldingCostPrice } from "../features/collections/holdingsLedger";
+import { clampHoldingCostPrice } from "../features/collections/holdingsCore";
 import type { useWorkspaceCollections } from "../features/collections/useWorkspaceCollections";
 import type { usePaperTrading } from "../features/paper-simulation/usePaperTrading";
-import type { BacktestHistoryRecord } from "../features/backtest/backtestTypes";
+
+const SelectionHubHeader = lazy(() => import("../features/strategy-selection/SelectionHubHeader"));
+const BacktestCenterHeader = lazy(() => import("../features/backtest/BacktestCenterHeader"));
 
 const MultiStockCompareView = lazy(() => import("../features/market/MultiStockCompareView"));
 // 两个常驻（hidden keep-alive）的大视图用 memo：根组件每次行情轮询更新时，props 未变就不重渲染。
@@ -504,7 +504,9 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
   };
   // 「选股」页：策略选股 / AI 选股 / 多因子选股 三个页签共用一个页头，切页签即切路由。
   const selectionHub = (active: SelectionHubTab) => (
-    <SelectionHubHeader active={active} onSwitch={stable?.onNavigateView ?? (tab => navigateTo(tab))} onOpenLeaderboard={openLeaderboard} />
+    <Suspense fallback={<header className="selection-hub-head"><h1>选股</h1><span>{active === "ai-picks" ? "AI 选股" : active === "factors" ? "多因子选股" : "策略选股"}</span></header>}>
+      <SelectionHubHeader active={active} onSwitch={stable?.onNavigateView ?? (tab => navigateTo(tab))} onOpenLeaderboard={openLeaderboard} />
+    </Suspense>
   );
 
   return (
@@ -977,7 +979,11 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
           </WorkspaceErrorBoundary>
         </div>
       )}
-      {view === "backtest" && <BacktestCenterHeader active={backtestCenterMode} onSwitch={setBacktestCenterMode} />}
+      {view === "backtest" && (
+        <Suspense fallback={<header className="selection-hub-head backtest-center-head"><h1>回测验证</h1></header>}>
+          <BacktestCenterHeader active={backtestCenterMode} onSwitch={setBacktestCenterMode} />
+        </Suspense>
+      )}
       {(portfolioActive || portfolioMounted) && (
         <div hidden={!portfolioActive}>
           <WorkspaceErrorBoundary key="portfolio" label="组合回测" onReturnHome={() => navigateTo("signals")}>
@@ -1032,10 +1038,6 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
                 entryContext={backtestEntryContext}
                 onTargetChange={updateBacktestTargetContext}
                 currentSettings={settings}
-                executionProfile={toBacktestStrategyProfile(settings)}
-                profileDiff={(source: BacktestStrategyProfile) => buildBacktestProfileDiff(source, toBacktestStrategyProfile(settings))}
-                evaluateBacktestExecutionReadiness={evaluateBacktestExecutionReadiness}
-                buildBacktestExecutionPlan={buildBacktestExecutionPlan}
                 onOpenPortfolio={() => setBacktestCenterMode("portfolio")}
                 onOpenLeaderboard={openLeaderboard}
               />
@@ -1069,8 +1071,4 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
       )}
     </div>
   );
-}
-
-export function AppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
-  return renderAppWorkspaceRoutes(props);
 }

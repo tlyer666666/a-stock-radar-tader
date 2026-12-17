@@ -243,13 +243,6 @@ export function useHoldingsQuotes({
     };
   }, [rows]);
 
-  const quoteProgress = useMemo(() => ({
-    total: items.length,
-    priced: quoteSummary.pricedCount,
-    reference: quoteSummary.referenceCount,
-    refreshing
-  }), [items.length, quoteSummary.pricedCount, quoteSummary.referenceCount, refreshing]);
-
   const riskQuotes = useMemo(
     () => Object.fromEntries(items.map(item => {
       const entry = quotes[item.code];
@@ -265,7 +258,6 @@ export function useHoldingsQuotes({
     todayDate,
     rows,
     quoteSummary,
-    quoteProgress,
     riskQuotes,
     refreshQuotes
   };

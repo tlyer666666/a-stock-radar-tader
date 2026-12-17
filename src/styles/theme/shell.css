@@ -162,10 +162,6 @@ html body {
   transition: height var(--dur-base) var(--ease-out);
 }
 
-:root .app-shell.terminal-shell .workspace-navigation .nav-item.active::before {
-  height: 16px;
-}
-
 :root .app-shell.terminal-shell .workspace-navigation .nav-item em {
   min-width: 20px;
   height: 18px;

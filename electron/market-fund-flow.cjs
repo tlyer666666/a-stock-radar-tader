@@ -19,16 +19,19 @@
  */
 
 const { num, round2 } = require("./num-utils.cjs");
-const { parseChineseMoney } = require("./sector-hot-boards.cjs");
+const {
+  parseChineseMoney,
+  abortError,
+  attachSignal,
+  runDeduplicated,
+  stripTags,
+  parsePct,
+  parseYiToYuan,
+  parseNonNegInt,
+  parsePositive,
+  extractTbodyRows
+} = require("./sector-hot-boards.cjs");
 const { tradingDateStatus, beijingParts } = require("./market-time-rules.cjs");
-const sharedFlight = require("./shared-flight.cjs");
-// Keep this module's original abort semantics: an Error reason is rethrown as-is, anything else
-// becomes a DOMException("Aborted", "AbortError").
-const abortError = sharedFlight.errorReasonOrAbort;
-const abortFromSignal = sig => abortError(sig?.reason);
-const attachSignal = (promise, signal, onCancel) => sharedFlight.attachSignal(promise, signal, onCancel, abortFromSignal);
-const runDeduplicated = (map, key, signal, factory, options = {}) =>
-  sharedFlight.runDeduplicated(map, key, signal, factory, { createError: abortFromSignal, ...options });
 
 const SCOPES = Object.freeze(["industry", "concept", "stock"]);
 const CACHE_TTL_MS = 30_000;
@@ -44,56 +47,6 @@ const THS_STOCKPAGE_REFERER = "https://stockpage.10jqka.com.cn/";
 function normalizeScope(value) {
   const key = String(value || "").trim().toLowerCase();
   return SCOPES.includes(key) ? key : "industry";
-}
-
-function decodeHtmlEntities(text) {
-  return String(text || "")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'");
-}
-
-function stripTags(html) {
-  return decodeHtmlEntities(String(html || "").replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
-}
-
-function parsePct(raw) {
-  const clean = stripTags(raw).replace(/%/g, "").replace(/^\+/, "").trim();
-  return round2(num(clean));
-}
-
-function parseYiToYuan(raw) {
-  const n = num(stripTags(raw));
-  return n === null ? null : Math.round(n * 1e8);
-}
-
-function parseNonNegInt(raw) {
-  const n = num(stripTags(raw));
-  return n !== null && n >= 0 ? Math.round(n) : null;
-}
-
-function parsePositive(raw) {
-  const n = num(stripTags(raw));
-  return n !== null && n > 0 ? Math.round(n * 1000) / 1000 : null;
-}
-
-function extractTbodyRows(html) {
-  const tbodyMatch = String(html || "").match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i);
-  if (!tbodyMatch) return [];
-  const rows = [];
-  const rowRe = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
-  let m;
-  while ((m = rowRe.exec(tbodyMatch[1])) !== null) {
-    const cells = [];
-    const tdRe = /<td[^>]*>([\s\S]*?)<\/td>/gi;
-    let c;
-    while ((c = tdRe.exec(m[1])) !== null) cells.push(c[1]);
-    if (cells.length) rows.push(cells);
-  }
-  return rows;
 }
 
 function makeTier(id, label, inflowRaw, outflowRaw, netRaw = null) {

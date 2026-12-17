@@ -6,6 +6,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const { performance: clock } = require("node:perf_hooks");
 const { BoundedCache } = require("./bounded-cache.cjs");
 const { createTradingCalendar, validDate } = require("./trend-trading-calendar.cjs");
+const { beijingDate } = require("./market-time-rules.cjs");
 const { isBseAshareCode } = require("./price-limit-rules.cjs");
 
 const BOARDS = Object.freeze([
@@ -348,15 +349,6 @@ function createTrendScreenerService(deps) {
     return typeof target === "string" && target ? target : null;
   }
 
-  function shanghaiDateText(dateVal = now()) {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Shanghai",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    }).format(new Date(dateVal));
-  }
-
   async function readUniverseCache() {
     const file = resolveUniverseCacheFile();
     if (!file) return null;
@@ -401,7 +393,7 @@ function createTrendScreenerService(deps) {
     const payload = {
       v: 1,
       savedAt: currentTime.getTime(),
-      savedDate: shanghaiDateText(currentTime),
+      savedDate: beijingDate(currentTime.getTime()),
       boards: Object.fromEntries(boardEntries.map(entry => [entry.label, entry.rows.map(keepRow)]))
     };
     const run = async () => {

@@ -10,13 +10,13 @@ import { startVisibleInterval } from "../../visiblePolling";
 import { userErrorText } from "../../userErrorText";
 import { fmtSignedPercent, toneClassOf } from "../../domain/formatters";
 import { formatShanghaiTime } from "../../dateUtils";
+import { isFiniteNumber as isFiniteNum } from "../../numericValue";
 import { ETF_CATEGORY_FILTERS, countByFilter, etfSecurity, isT0Etf, premiumWarning, selectEtfs, t0ActiveEtfs, toggleEtfSort, type EtfCategoryFilter, type EtfSort, type EtfSortColumn } from "./etfModel";
 import type { EtfItem, EtfMarketSnapshot } from "./etfTypes";
 
 const LazyEtfRotationPanel = lazy(() => import("./EtfRotationPanel"));
 
 const PAGE = 60;
-const isFiniteNum = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const price = (value: number | null | undefined) => !isFiniteNum(value) ? "--" : value.toFixed(3);
 const signed = (value: number | null | undefined, digits = 2) => !isFiniteNum(value) ? "--" : fmtSignedPercent(value, digits);
 const tone = (value: number | null | undefined) => !isFiniteNum(value) ? "" : toneClassOf(value, "rise-fall");

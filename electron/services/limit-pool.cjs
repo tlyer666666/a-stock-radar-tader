@@ -4,23 +4,23 @@
 // 对 services.cjs 的反向依赖。
 // 同花顺免费网关的个股报价与日K线（不需要 QuantAPI Token），以及三路行情的健康度/熔断。
 const thsFreeMarket = require("../ths-free-market.cjs");
+const {
+  tradingDateStatus } = require("../market-time-rules.cjs");
 const { decorateLimitPoolItem } = require("../strategy-intelligence.cjs");
 const { BoundedCache } = require("../bounded-cache.cjs");
 const _runtime = require("./runtime.cjs");
-const { serviceRuntime, historyCache, fuyao, topicPoolCache, ladderPoolsCaches } = _runtime;
-function trackServiceRequest(...args) { return _runtime.trackServiceRequest(...args); }
-function serviceSignal(...args) { return _runtime.serviceSignal(...args); }
-function isAStockCode(...args) { return _runtime.isAStockCode(...args); }
+const { serviceRuntime,
+  historyCache, fuyao, topicPoolCache, ladderPoolsCaches, trackServiceRequest, serviceSignal,
+  isAStockCode
+} = _runtime;
 function fetchJson(...args) { return _runtime.fetchJson(...args); }
 const _backtest = require("./backtest.cjs");
+const { displayDate, isRiskStockName, todayInShanghai } = _backtest;
 function eastHistoryCached(...args) { return _backtest.eastHistoryCached(...args); }
-function displayDate(...args) { return _backtest.displayDate(...args); }
-function isRiskStockName(...args) { return _backtest.isRiskStockName(...args); }
-function todayInShanghai(...args) { return _backtest.todayInShanghai(...args); }
 const _strategy_scan = require("./strategy-scan.cjs");
-function industryFromIndex(...args) { return _strategy_scan.industryFromIndex(...args); }
+const { industryFromIndex } = _strategy_scan;
 const _fuyao_review = require("./fuyao-review.cjs");
-function fuyaoDataMayChange(...args) { return _fuyao_review.fuyaoDataMayChange(...args); }
+const { fuyaoDataMayChange } = _fuyao_review;
 
 /** 同花顺指数不复权日线；当日K线由同花顺实时快照补齐。 */
 async function thsIndexHistory(index, limit = 20, options = {}) {
@@ -45,7 +45,7 @@ function shanghaiClock(nowMs = Date.now()) {
 
 function isPreOpenShanghai(targetDate, nowMs = Date.now()) {
   const { date, hm } = shanghaiClock(nowMs);
-  return Boolean(date && displayDate(targetDate) === date && isTradingDayCn(date) && hm < "09:30");
+  return Boolean(date && displayDate(targetDate) === date && tradingDateStatus(date) !== false && hm < "09:30");
 }
 
 async function recentTradingDates(count = 10) {
@@ -636,13 +636,6 @@ async function discoverLimitUps(options = {}) {
   };
 }
 
-function isTradingDayCn(dateStr) {
-  const session = _backtest.dailyBarCalendar?.isSession?.(dateStr);
-  if (typeof session === "boolean") return session;
-  const day = new Date(`${dateStr}T00:00:00Z`).getUTCDay();
-  return day !== 0 && day !== 6;
-}
-
 async function discoverRecentLimitUpSnapshot(days = 10, options = {}) {
   const count = Math.max(1, Math.min(20, Number(days) || 10));
   const pools = typeof options?.loadPools === "function"
@@ -662,7 +655,7 @@ async function discoverRecentLimitUpSnapshot(days = 10, options = {}) {
   // 北京时间今天（不能用 UTC 日期：盘后 15:00-24:00 会差一天）；池日期已是 YYYY-MM-DD 或 YYYYMMDD，统一归一。
   const todayCn = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
   const latestPoolDate = displayDate(pools[0]?.date || "");
-  const todayUnconfirmed = Boolean(latestPoolDate && latestPoolDate < todayCn && isTradingDayCn(todayCn));
+  const todayUnconfirmed = Boolean(latestPoolDate && latestPoolDate < todayCn && tradingDateStatus(todayCn) !== false);
   const unique = new Map();
   for (const [poolIndex, day] of pools.entries()) {
     // 优先用独立交易日历精确计算距今交易日间隔（避免某日空池或缺失导致后续天数的 T+N 整体前移），
@@ -718,7 +711,6 @@ module.exports = {
   recentLimitUpPools,
   currentLadderPools,
   conceptRootName,
-  isTradingDayCn,
   isPreOpenShanghai,
   discoverLimitUps,
   discoverRecentLimitUpSnapshot,

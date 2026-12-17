@@ -35,7 +35,13 @@ import {
   normalizeBacktestStrategyProfile
 } from "./backtestModel";
 import { collectQuickBacktestStocks, normalizeVerifiedStrategyDefinitions } from "./backtestQuickTargets";
-import type { BacktestDraft, BacktestHistoryRecord, BacktestViewProps } from "./backtestTypes";
+import type { BacktestDraft, BacktestHistoryRecord, BacktestStrategyProfile, BacktestViewProps } from "./backtestTypes";
+import {
+  buildBacktestExecutionPlan as defaultBuildBacktestExecutionPlan,
+  buildBacktestProfileDiff,
+  evaluateBacktestExecutionReadiness as defaultEvaluateBacktestExecutionReadiness,
+  toBacktestStrategyProfile
+} from "./executionGovernance";
 
 export function BacktestView({
   draft,
@@ -61,12 +67,14 @@ export function BacktestView({
   entryContext,
   onTargetChange,
   currentSettings,
-  executionProfile,
-  profileDiff,
-  evaluateBacktestExecutionReadiness,
-  buildBacktestExecutionPlan,
+  executionProfile: executionProfileProp,
+  profileDiff: profileDiffProp,
+  evaluateBacktestExecutionReadiness = defaultEvaluateBacktestExecutionReadiness,
+  buildBacktestExecutionPlan = defaultBuildBacktestExecutionPlan,
   onOpenPortfolio
 }: BacktestViewProps & { runRecord?: BacktestHistoryRecord | null }) {
+  const executionProfile = executionProfileProp ?? toBacktestStrategyProfile(currentSettings);
+  const profileDiff = profileDiffProp ?? ((source: BacktestStrategyProfile) => buildBacktestProfileDiff(source, executionProfile));
   const resultDraft = runRecord?.draft || draft;
   const latestDraft = useRef(draft);
   latestDraft.current = draft;

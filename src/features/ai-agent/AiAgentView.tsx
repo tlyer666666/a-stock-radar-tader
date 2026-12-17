@@ -7,7 +7,7 @@ import { SkillBar, SkillTags, SkillVerdicts } from "./AgentSkills";
 import { DecisionCard, isCockpitEligibleAction, quickPlanFromDecision } from "./DecisionSignalsPanel";
 import { PageHeading } from "../../components/terminal/TerminalPrimitives";
 import { startVisibleInterval } from "../../visiblePolling";
-import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
+import { errorText } from "./aiErrorText";
 import { useAgentConversation } from "./useAgentConversation";
 import { AgentMarkdown } from "./AnswerMarkdown";
 import { markdownToPlainText } from "./agentMarkdown";
@@ -51,7 +51,6 @@ function readActivePlanTargets(): Array<{ code: string; name: string; assetType?
   }
 }
 
-const errorText = (reason: unknown) => aiErrorMessage(reason).replace(/^\[[A-Z_]+\]\s*/, "").replace(/（可重试）$/, "");
 const secidFor = inferSecid;
 const toSecurity = (focus: AgentFocus): Security => ({ code: focus.code, name: focus.name, secid: secidFor(focus.code), assetType: focus.kind === "etf" ? "etf" : "stock" });
 

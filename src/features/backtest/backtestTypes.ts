@@ -168,18 +168,18 @@ export type BacktestViewProps = {
   entryContext: BacktestEntryContext | null;
   onTargetChange: (security: Security, sourceLabel: string) => void;
   currentSettings: Settings;
-  executionProfile: BacktestStrategyProfile;
-  profileDiff: (source: BacktestStrategyProfile) => Array<{ label: string; sourceValue: string; targetValue: string }>;
-  evaluateBacktestExecutionReadiness: (
+  executionProfile?: BacktestStrategyProfile | undefined;
+  profileDiff?: ((source: BacktestStrategyProfile) => Array<{ label: string; sourceValue: string; targetValue: string }>) | undefined;
+  evaluateBacktestExecutionReadiness?: ((
     metrics: Record<string, unknown> | null,
     profileDiffs: Array<{ label: string; sourceValue: string; targetValue: string }>,
     executionReadinessInput?: unknown
-  ) => BacktestExecutionReadiness;
-  buildBacktestExecutionPlan: (
+  ) => BacktestExecutionReadiness) | undefined;
+  buildBacktestExecutionPlan?: ((
     metrics: Record<string, unknown> | null,
     readiness: BacktestExecutionReadiness,
     profile: BacktestStrategyProfile
-  ) => BacktestExecutionPlan;
+  ) => BacktestExecutionPlan) | undefined;
   onOpenPortfolio: () => void;
   /** 打开「策略实测榜」（全市场回放，主进程长任务）。页签已在「回测验证」页头提供，这里保留给调用方按需使用。 */
   onOpenLeaderboard?: (() => void) | undefined;

@@ -114,6 +114,12 @@ function isAStockCode(code = "") {
   return /^(?:00[0-3]|30[012]|60[0135]|68[89])\d{3}$/.test(value) || isBseAshareCode(value);
 }
 
+/** ST / 退市风险证券简称统一判定：名称含 ST 或含「退」即风险证券。 */
+function isRiskSecurityName(name = "") {
+  const normalized = String(name).replace(/\s+/g, "").toUpperCase();
+  return normalized.includes("ST") || normalized.includes("退");
+}
+
 function securityExchangeFromCode(code = "", assetType = "stock") {
   const normalizedCode = String(code ?? "");
   if (assetType === "stock") {
@@ -281,6 +287,7 @@ module.exports = {
   CHINEXT_RATE_EFFECTIVE,
   mainBoardStRateEffective,
   isAStockCode,
+  isRiskSecurityName,
   isBseAshareCode,
   isConvertibleBondCode,
   isExchangeFundCode,

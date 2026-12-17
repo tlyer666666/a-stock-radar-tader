@@ -26,12 +26,11 @@ html .terminal-shell .topbar { min-height:48px; height:auto; padding:7px 14px; g
 html .terminal-shell .search-box { flex:0 1 320px; width:320px; min-width:200px; min-height:32px; height:32px; border-radius: var(--radius-xs); background:var(--terminal-panel); padding:0 10px; }
 html .terminal-shell .search-box input { font-size: var(--fs-sm); }
 html .terminal-shell .top-actions { gap:6px; }
-html .terminal-shell :is(.theme-switch,.strategy-quick-trigger,.live-toggle,.icon-button) { height:30px; min-height:30px; border-radius: var(--radius-xs); font-size: var(--fs-xs); }
+html .terminal-shell :is(.theme-switch,.live-toggle,.icon-button) { height:30px; min-height:30px; border-radius: var(--radius-xs); font-size: var(--fs-xs); }
 html .terminal-shell .theme-switch { padding:2px; background:transparent; }
 html .terminal-shell .theme-switch button { height:24px; padding:3px 6px; gap:4px; font-size: var(--fs-xs); border-radius: var(--radius-2xs); }
 html .terminal-shell .icon-button { width:30px; padding:0; }
 html .terminal-shell .icon-button svg { width:16px; height:16px; }
-html .terminal-shell .strategy-quick-trigger { padding:0 8px; gap:5px; }
 html .terminal-shell .trend-header-rule { font-size: var(--fs-xs); }
 html .terminal-shell .main > .page { padding:12px; background:var(--terminal-bg); }
 html .terminal-shell .terminal-statusbar { min-height:26px; padding:4px 12px; gap:6px 12px; background:var(--terminal-sidebar); }
@@ -47,17 +46,17 @@ html .terminal-shell .page-heading-help p { margin:5px 0 0; font-size: var(--fs-
 html .terminal-shell .heading-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 html .terminal-shell :is(.primary-btn,.secondary-btn) { min-height:30px; padding:5px 9px; border-radius: var(--radius-xs); font-size: var(--fs-sm); line-height:18px; font-weight:400; }
 html .terminal-shell .primary-btn { background:var(--terminal-action); border-color:var(--terminal-action); }
-html .terminal-shell :is(.panel,.settings-card,.watch-card,.favorite-card) { border-radius: var(--radius-xs); box-shadow:none; background:var(--terminal-panel); }
+html .terminal-shell :is(.panel,.settings-card) { border-radius: var(--radius-xs); box-shadow:none; background:var(--terminal-panel); }
 html .terminal-shell .panel-title { margin-bottom:10px; gap:8px; }
 html .terminal-shell .panel-title-icon { display:none; }
 html .terminal-shell .panel-title h3 { font-size: var(--fs-base); font-weight:600; }
 html .terminal-shell .panel-title p { font-size: var(--fs-xs); line-height:1.5; }
-html .terminal-shell :is(.field input,.field select,.backtest-field input,.backtest-field select) { min-height:32px; border-radius: var(--radius-xs); font-size: var(--fs-sm); }
+html .terminal-shell :is(.field input,.field select) { min-height:32px; border-radius: var(--radius-xs); font-size: var(--fs-sm); }
 html .terminal-shell :is(.field > span,.field small) { font-size: var(--fs-xs); }
-html .terminal-shell :is(.table .tr,.stock-cell,.table-action,.news-copy b,.news-list-large b) { font-size: var(--fs-sm); }
-html .terminal-shell :is(.warning-banner,.risk-strip,.quality-warning,.backtest-context-note) { border-radius: var(--radius-xs); font-size: var(--fs-xs); padding:8px 10px; }
-html .terminal-shell :is(.table,.stock-table,.holding-table) { font-variant-numeric:tabular-nums; }
-html .terminal-shell :is(.toast,.strategy-quick-menu,.suggestions) { border-radius: var(--radius-xs); }
+html .terminal-shell :is(.table .tr,.stock-cell,.table-action,.news-copy b) { font-size: var(--fs-sm); }
+html .terminal-shell :is(.warning-banner,.risk-strip,.backtest-context-note) { border-radius: var(--radius-xs); font-size: var(--fs-xs); padding:8px 10px; }
+html .terminal-shell :is(.table) { font-variant-numeric:tabular-nums; }
+html .terminal-shell :is(.toast,.suggestions) { border-radius: var(--radius-xs); }
 @media(max-width:1400px) {
   html .terminal-shell .theme-switch button span { display:none; }
   html .terminal-shell .theme-switch button { width:27px; padding:3px; justify-content:center; }

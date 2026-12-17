@@ -1,30 +1,30 @@
 "use strict";
 // 行情检索、三路实时报价接力、历史日K线多源容灾通道（从 services/backtest.cjs 提取）。
-const { sharedMarketSourceHealth } = require("../market-source-health.cjs");
+const {
+  sharedMarketSourceHealth } = require("../market-source-health.cjs");
 const { fetchArrayBufferWithPolicy } = require("../http-client.cjs");
 const thsOfficial = require("../ths-quote.cjs");
-const { BoundedCache, credentialFingerprint } = require("../bounded-cache.cjs");
+const { BoundedCache,
+  credentialFingerprint } = require("../bounded-cache.cjs");
 const thsFreeMarket = require("../ths-free-market.cjs");
 const { createFuyaoQuoteSource } = require("../fuyao-quote.cjs");
 const { tencentQuote } = require("../data-federation.cjs");
-const { fuyaoThscode, isIndexSecurity, fuyaoHistorySupports } = require("../fuyao-client.cjs");
-const { shanghaiClock, validDate, createTradingCalendar } = require("../trend-trading-calendar.cjs");
+const { fuyaoThscode,
+  isIndexSecurity, fuyaoHistorySupports } = require("../fuyao-client.cjs");
+const { shanghaiClock,
+  validDate,
+  createTradingCalendar } = require("../trend-trading-calendar.cjs");
 const { beijingCompactDate } = require("../market-time-rules.cjs");
 const { isBseAshareCode } = require("../price-limit-rules.cjs");
-const { withThsAccessToken, thsProviderError } = require("../ths-token-manager.cjs");
+const { withThsAccessToken,
+  thsProviderError } = require("../ths-token-manager.cjs");
 const _runtime = require("./runtime.cjs");
-const { serviceController, serviceRuntime, securitySearchCache, fuyao, historyCache } = _runtime;
-function isConvertibleBondCode(...args) { return _runtime.isConvertibleBondCode(...args); }
-function canonicalSecurityIdentifiers(...args) { return _runtime.canonicalSecurityIdentifiers(...args); }
-function hasIdentifierValue(...args) { return _runtime.hasIdentifierValue(...args); }
-function matchesCanonicalIdentifier(...args) { return _runtime.matchesCanonicalIdentifier(...args); }
-function trackServiceRequest(...args) { return _runtime.trackServiceRequest(...args); }
-function serviceSignal(...args) { return _runtime.serviceSignal(...args); }
-function isAStockCode(...args) { return _runtime.isAStockCode(...args); }
+const { serviceController,
+  serviceRuntime, securitySearchCache, fuyao, historyCache, isConvertibleBondCode,
+  canonicalSecurityIdentifiers, hasIdentifierValue, matchesCanonicalIdentifier, trackServiceRequest,
+  serviceSignal, isAStockCode, isRiskStockName, toSecurity, fetchJsonWithCurl, curlFallbackEnabled
+} = _runtime;
 function fetchJson(...args) { return _runtime.fetchJson(...args); }
-function toSecurity(...args) { return _runtime.toSecurity(...args); }
-function fetchJsonWithCurl(...args) { return _runtime.fetchJsonWithCurl(...args); }
-function curlFallbackEnabled(...args) { return _runtime.curlFallbackEnabled(...args); }
 
 const THS_BASE = "https://quantapi.51ifind.com/api/v1";
 const EAST_QUOTE = "https://push2.eastmoney.com/api/qt";
@@ -121,11 +121,6 @@ async function directSearchAsset(code) {
   const { quote } = await publicQuoteWithFallback(security, 5000);
   if (!quote?.name || String(quote.name) === code) return null;
   return { ...security, name: quote.name };
-}
-
-function isRiskStockName(name = "") {
-  const normalized = String(name).replace(/\s+/g, "").toUpperCase();
-  return normalized.includes("ST") || normalized.includes("退");
 }
 
 async function searchSecurities(query) {
@@ -343,35 +338,7 @@ const EAST_MARKET_STATUS_MAP = Object.freeze({
   10: { marketStatus: "盘前交易", suspended: false },
   11: { marketStatus: "盘后交易", suspended: false }
 });
-
-function parseExplicitSuspendedStatus(status) {
-  if (typeof status === "boolean") return status;
-  const text = String(status || "").trim();
-  if (!text) return null;
-  if (/^(?:suspended|delisted|halted)$/i.test(text) || /停牌|暂停交易|暂停上市/.test(text)) return true;
-  if (/^(?:trading|open|closed|normal)$/i.test(text) || /交易|竞价|盘中|闭市|收盘|休市|午间|午休|未开盘|盘后|正常|开市/.test(text)) return false;
-  return null;
-}
-
-function normalizeQuoteIsoTimestamp(value) {
-  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    return new Date(value < 1e12 ? value * 1000 : value).toISOString();
-  }
-  const text = String(value || "").trim();
-  if (!text) return "";
-  if (/^\d{14}$/.test(text)) {
-    return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}T${text.slice(8, 10)}:${text.slice(10, 12)}:${text.slice(12, 14)}+08:00`;
-  }
-  const localMatch = text.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)$/);
-  if (localMatch) {
-    const timePart = localMatch[2].length === 5 ? `${localMatch[2]}:00` : localMatch[2];
-    return `${localMatch[1]}T${timePart}+08:00`;
-  }
-  if (/(?:Z|[+-]\d{2}:\d{2})$/.test(text) && Number.isFinite(Date.parse(text))) {
-    return text;
-  }
-  return "";
-}
+const { parseSuspendedStatus, normalizeQuoteIsoTimestamp } = thsOfficial;
 
 async function eastQuote(security, timeoutMs = 12000) {
   const fields =
@@ -411,7 +378,7 @@ async function eastQuote(security, timeoutMs = 12000) {
     ? d.suspended
     : mappedStatus
       ? mappedStatus.suspended
-      : parseExplicitSuspendedStatus(d.tradeStatus ?? d.marketStatus);
+      : parseSuspendedStatus(d.tradeStatus ?? d.marketStatus);
   const marketStatus = mappedStatus
     ? mappedStatus.marketStatus
     : String(d.marketStatus || "");
@@ -475,7 +442,7 @@ function normalizeTencentQuote(security, quote = {}) {
   const quoteAt = normalizeQuoteIsoTimestamp(quote.quoteAt ?? quote.updatedAt);
   const suspended = typeof quote.suspended === "boolean"
     ? quote.suspended
-    : parseExplicitSuspendedStatus(quote.tradeStatus ?? quote.marketStatus);
+    : parseSuspendedStatus(quote.tradeStatus ?? quote.marketStatus);
   const normalized = {
     code: String(quote.securityCode || security.code),
     name: String(quote.securityName || security.name || security.code),

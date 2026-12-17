@@ -4,12 +4,12 @@ import { SelectionKline } from "./SelectionKline";
 import { Activity, Bot, Check, ChevronRight, CircleAlert, Clock3, Copy, Database, Layers, Layers3, LineChart, LoaderCircle, Pencil, Plus, RefreshCw, Target, Trash2 } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog, type ConfirmDialogRequest } from "../../components/terminal/ConfirmDialog";
-import QuickPlanModal, { parseEntryZone, type QuickPlanTarget } from "../../components/QuickPlanModal";
+import { parseEntryZone, usePlannedCodes, type QuickPlanTarget } from "../../components/quickPlanModel";
 import DailyPlanCard from "./DailyPlanCard";
 import { cockpitBatchMessage, emitAppToast, COCKPIT_TOAST_ACTION } from "../cockpit/cockpitAdd";
 import StockRowActions from "../../components/StockRowActions";
-import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
-import { CustomStrategyEditor } from "./CustomStrategyEditor";
+import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentBridge";
+import type { CustomStrategyEditor as CustomStrategyEditorComponent } from "./CustomStrategyEditor";
 import { CUSTOM_CATALOG, copyCustomStrategy, describeCustomStrategy, emptyCustomStrategy, ipcMessage, type CustomStrategy, type PatternOption } from "./customStrategyModel";
 import { TREND_STRATEGY_CHOICES } from "../../trendStrategyConfig";
 import type { TrendStrategyId } from "../../trendScreenerTypes";
@@ -27,18 +27,16 @@ import {
   takePendingStrategyText
 } from "./selectionReportStore";
 import { inferSecid } from "../../domain/securityIdentifiers";
-import { TREND_PLAN_STORAGE_KEY, readTrendPlans, saveQuickObservationPlansBatch } from "../../trendWorkspace";
+import { saveQuickObservationPlansBatch } from "../../trendWorkspace";
 import {
   normalizeSignalReport,
   defaultStrategyId,
   filterSignalGroups,
   strategyStockDisplayModel,
   summarizeStocksAcrossStrategies,
-  type StrategyBacktestRequest,
   type StrategySignalStock,
   type StrategySignalGroup,
-  type StrategySignalReport,
-  type StockSummaryRow
+  type StrategySignalReport
 } from "../../domain/strategySelectionReport";
 import { userErrorText } from "../../userErrorText";
 import { mutateWatchlist } from "../collections/watchlistIO";
@@ -47,12 +45,7 @@ export {
   defaultStrategyId,
   filterSignalGroups,
   strategyStockDisplayModel,
-  summarizeStocksAcrossStrategies,
-  type StrategyBacktestRequest,
-  type StrategySignalStock,
-  type StrategySignalGroup,
-  type StrategySignalReport,
-  type StockSummaryRow
+  summarizeStocksAcrossStrategies
 };
 
 const composite = (group: StrategySignalGroup) => group.type === "composite" || Boolean(group.components?.length);
@@ -573,6 +566,25 @@ export function CustomStrategyRules({ strategy, group, patterns }: { strategy: C
 }
 
 const TrendScreenerView = lazy(() => import("../trend/TrendScreenerView"));
+const LazyQuickPlanModal = lazy(() => import("../../components/QuickPlanModal"));
+const LazyCustomStrategyEditor = lazy(() =>
+  import("./CustomStrategyEditor").then(module => ({ default: module.CustomStrategyEditor }))
+);
+declare const require:
+  | (((id: string) => unknown) & {
+      cache?: Record<string, { exports?: { CustomStrategyEditor?: typeof CustomStrategyEditorComponent } }>;
+    })
+  | undefined;
+function resolveCustomStrategyEditor(): typeof CustomStrategyEditorComponent | typeof LazyCustomStrategyEditor {
+  if (typeof require === "function" && require.cache) {
+    for (const [id, mod] of Object.entries(require.cache)) {
+      if (id.endsWith("CustomStrategyEditor.tsx") && typeof mod?.exports?.CustomStrategyEditor === "function") {
+        return mod.exports.CustomStrategyEditor;
+      }
+    }
+  }
+  return LazyCustomStrategyEditor;
+}
 type Focus = { kind: "pattern" | "custom" | "trend"; id: string };
 let rememberedFocus: Focus | null = null;
 
@@ -646,14 +658,7 @@ export default function StrategySignalsView({
     onToggleFavorite || onOpenMonitor || onAddQuickPlan || onBatchAddFavorites || onBatchCompare || onShowToast || onOpenAiPicks
   );
   const [localFavCodes, setLocalFavCodes] = useState<Set<string>>(() => new Set());
-  const [plannedCodes, setPlannedCodes] = useState<Set<string>>(() => {
-    try {
-      if (typeof window === "undefined" || !window.localStorage) return new Set();
-      return new Set(readTrendPlans(window.localStorage).plans.filter(p => !p.archivedAt).map(p => p.candidate.security.code));
-    } catch {
-      return new Set();
-    }
-  });
+  const [plannedCodes, setPlannedCodes] = usePlannedCodes(workspaceQuickEnabled);
   useEffect(() => {
     if (!workspaceQuickEnabled || favoriteCodes !== undefined) return;
     if (typeof window === "undefined" || typeof window.stockApi?.getWatchlist !== "function") return;
@@ -664,30 +669,6 @@ export default function StrategySignalsView({
     }).catch(() => undefined);
     return () => { active = false; };
   }, [workspaceQuickEnabled, favoriteCodes]);
-  useEffect(() => {
-    if (!workspaceQuickEnabled || typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
-    const syncPlans = (event?: Event) => {
-      if (event && "key" in event) {
-        const se = event as StorageEvent;
-        if (se.key !== null && se.key !== TREND_PLAN_STORAGE_KEY) return;
-      }
-      try {
-        if (window.localStorage) {
-          setPlannedCodes(new Set(readTrendPlans(window.localStorage).plans.filter(p => !p.archivedAt).map(p => p.candidate.security.code)));
-        }
-      } catch {
-        // ignore storage restrictions
-      }
-    };
-    window.addEventListener("storage", syncPlans);
-    window.addEventListener("a-stock-radar:trend-plans-updated", syncPlans);
-    return () => {
-      if (typeof window.removeEventListener === "function") {
-        window.removeEventListener("storage", syncPlans);
-        window.removeEventListener("a-stock-radar:trend-plans-updated", syncPlans);
-      }
-    };
-  }, [workspaceQuickEnabled]);
   const effectiveFavoriteCodes = favoriteCodes ?? localFavCodes;
   const emitFeedback = useCallback((message: string) => {
     if (onShowToast) onShowToast(message);
@@ -1185,8 +1166,15 @@ export default function StrategySignalsView({
       }
     : {};
   const renderMain = () => {
-    if (editor) return <CustomStrategyEditor key={`${editor.id || "new"}:${editorSession}`} initial={editor} initialAiText={editorAiText} patterns={patterns} others={customStrategies} saving={saving} error={editorError}
-      onSave={strategy => void saveStrategy(strategy)} onCancel={() => { setEditor(null); setEditorError(""); }} onImportSettings={editor.id ? undefined : () => void importSettings()} />;
+    if (editor) {
+      const EditorComponent = resolveCustomStrategyEditor();
+      return (
+        <Suspense fallback={null}>
+          <EditorComponent key={`${editor.id || "new"}:${editorSession}`} initial={editor} initialAiText={editorAiText} patterns={patterns} others={customStrategies} saving={saving} error={editorError}
+            onSave={strategy => void saveStrategy(strategy)} onCancel={() => { setEditor(null); setEditorError(""); }} onImportSettings={editor.id ? undefined : () => void importSettings()} />
+        </Suspense>
+      );
+    }
     if (mode === "stock" && report) return <StrategyStockSummaryPanel live={live} quoteRefreshSeconds={quoteRefreshSeconds} groups={strategies} onOpen={onOpen} onStrategy={activate} dataState={summaryDataState} aiScores={aiScores} {...quickActionProps} />;
     if (focused.kind === "trend") return <Suspense fallback={<div className="panel strategy-stock-empty"><LoaderCircle className="spin" size={24} /><b>正在载入趋势模型…</b></div>}>
       <TrendScreenerView embedded focusStrategyId={focused.id as TrendStrategyId} onOpen={security => onOpen?.(security)} /></Suspense>;
@@ -1299,18 +1287,22 @@ export default function StrategySignalsView({
     </section></div></div>
     {report && focused.kind !== "trend" && <StrategySelectionCoverage report={report} previous={previous} />}
     <ConfirmDialog request={deleteRequest?.request || null} onResolve={confirmed => void resolveDelete(confirmed)} />
-    <QuickPlanModal
-      target={planTarget}
-      onClose={() => setPlanTarget(null)}
-      onSaved={res => {
-        setPlannedCodes(prev => {
-          const next = new Set(prev);
-          next.add(res.code);
-          return next;
-        });
-        emitFeedback(res.message);
-      }}
-      onError={emitFeedback}
-    />
+    {planTarget !== null && (
+      <Suspense fallback={null}>
+        <LazyQuickPlanModal
+          target={planTarget}
+          onClose={() => setPlanTarget(null)}
+          onSaved={res => {
+            setPlannedCodes(prev => {
+              const next = new Set(prev);
+              next.add(res.code);
+              return next;
+            });
+            emitFeedback(res.message);
+          }}
+          onError={emitFeedback}
+        />
+      </Suspense>
+    )}
   </div>;
 }

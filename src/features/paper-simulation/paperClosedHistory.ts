@@ -1,4 +1,5 @@
 import type { PaperClosedPosition } from "../../domain/paperSimulationTypes";
+import { isFiniteNumber as finite } from "../../numericValue";
 import { paperDate } from "./paperTradingRules";
 
 export const CLOSED_DETAIL_LIMIT = 500;
@@ -18,7 +19,6 @@ export type ClosedArchive = {
 export function isClosedArchive(value: unknown): value is ClosedArchive {
   if (!value || typeof value !== "object") return false;
   const archive = value as Partial<ClosedArchive>;
-  const finite = (v: unknown) => typeof v === "number" && Number.isFinite(v);
   const whole = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
   const validStats = (stats?: CloseStats) => !!stats && whole(stats.count) && whole(stats.wins)
     && stats.wins <= stats.count && whole(stats.streak) && stats.streak <= stats.count
@@ -31,7 +31,7 @@ export function isClosedArchive(value: unknown): value is ClosedArchive {
     && archive.strategies.every(pair => Array.isArray(pair) && typeof pair[0] === "string" && validStats(pair[1]))
     && !!day && typeof day.date === "string" && [day.opens, day.closes, day.wins, day.streak].every(whole);
 }
-const numeric = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? v : 0;
+const numeric = (v: unknown) => finite(v) ? v : 0;
 
 function readStats(value?: CloseStats): CloseStats {
   const result = emptyStats();

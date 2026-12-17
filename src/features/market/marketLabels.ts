@@ -1,5 +1,7 @@
 export { tradeSignalLabel } from "../../domain/executionLabels";
 
+export const LIMIT_POOL_REFRESH_EVENT = "a-stock-radar:limit-pool-refresh";
+
 export const limitPoolProviderLabel = (providers: string[] = []) => {
   const hasThs = providers.some((item) => String(item).startsWith("ths"));
   const hasEastmoney = providers.some((item) => String(item).startsWith("eastmoney"));

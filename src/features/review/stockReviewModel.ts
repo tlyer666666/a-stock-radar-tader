@@ -4,13 +4,13 @@ import type {
   AnalysisQuote,
   AnalysisSummaryData
 } from "../market/analysisTypes";
-import type { QuickPlanTarget } from "../../components/QuickPlanModal";
+import type { QuickPlanTarget } from "../../components/quickPlanModel";
 import { reconcilePlansAfterClose } from "../cockpit/cockpitModel";
 import { buildStockReviewDecision } from "../../reviewDecision";
 import { nullableNumber } from "../../numericValue";
 import { saveSafeLocalJson } from "../../safeStorage";
 import type { StockMonitorConfig } from "../../stockMonitorRules";
-import { readTrendPlans, saveQuickObservationPlan } from "../../trendWorkspace";
+import { readTrendPlans } from "../../trendPlanStorage";
 import {
   isUsableMonitorStorage,
   loadMonitors,
@@ -911,38 +911,6 @@ export function buildStockQuickPlanModalTarget(
     defaultNote: data?.decision?.headline || data?.verdict || "专业复盘转入次日观察",
     source: "专业复盘"
   };
-}
-
-export function saveFallbackStockQuickPlan(
-  stock: StockReviewSnapshot | null,
-  sec: { code: string; name: string; secid: string },
-  latestPrice?: number | null
-): { ok: true; message: string } | { ok: false; message: string } {
-  if (typeof window === "undefined" || !window.localStorage) {
-    return { ok: false, message: "当前环境不支持保存本地计划" };
-  }
-  const refPrice = typeof latestPrice === "number" && Number.isFinite(latestPrice) && latestPrice > 0 ? latestPrice : null;
-  const planStop =
-    stock?.security?.code === sec.code && typeof stock?.plan?.stop === "number" && Number.isFinite(stock.plan.stop) && stock.plan.stop > 0
-      ? stock.plan.stop
-      : null;
-  const derivedStopPct =
-    refPrice !== null && planStop !== null && refPrice > planStop
-      ? Math.round(((refPrice - planStop) / refPrice) * 10000) / 100
-      : null;
-  const stopPercent = derivedStopPct !== null && derivedStopPct >= 1 && derivedStopPct <= 20 ? derivedStopPct : undefined;
-  const res = saveQuickObservationPlan(window.localStorage, {
-    code: sec.code,
-    name: sec.name,
-    secid: sec.secid,
-    referencePrice: refPrice,
-    ...(stopPercent !== undefined ? { stopPercent } : {}),
-    asOf: stock?.updatedAt?.slice(0, 10),
-    reason: stock?.decision?.headline || stock?.verdict || "专业复盘转入次日观察",
-    source: "专业复盘"
-  });
-  if (!res.ok) return { ok: false, message: `加入驾驶舱失败：${res.error}` };
-  return { ok: true, message: res.created ? "已加入今日驾驶舱" : "该股票已在今日驾驶舱" };
 }
 
 export function persistLocalStockMonitor(

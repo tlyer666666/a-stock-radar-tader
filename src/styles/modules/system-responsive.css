@@ -99,22 +99,8 @@ body {
 @media (max-width: 1280px) {
   /* 隐藏装饰性文本：分组标题 / 导航文字 / 计数徽标 / 「工作台」标题 / 遗留品牌副标题
      （导航按钮保留 title 与 aria-label，可访问名称不丢失） */
-  :root .app-shell.terminal-shell[data-nav-collapsed="true"] .workspace-navigation :is(
-      .nav-caption,
-      .nav-item span,
-      .nav-item em,
-      .workspace-nav-top > span,
-      .sidebar-focus-toggle small,
-      .brand span
-    ) {
-    display: none;
-  }
 
   /* 图标居中：覆盖 A 层基础态的左对齐 padding（本规则 (0,4,0) 靠后胜出） */
-  :root .app-shell.terminal-shell[data-nav-collapsed="true"] .workspace-navigation .nav-item {
-    justify-content: center;
-    padding: var(--space-2xs);
-  }
 
   :root .app-shell.terminal-shell[data-nav-collapsed="true"] .workspace-navigation .workspace-nav-top {
     justify-content: center;
@@ -154,7 +140,7 @@ body {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  :root .app-shell.terminal-shell :is(.discover-table, .sector-member-table) {
+  :root .app-shell.terminal-shell :is(.sector-member-table) {
     overflow-x: auto;
   }
 }

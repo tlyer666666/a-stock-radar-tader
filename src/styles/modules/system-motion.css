@@ -65,28 +65,8 @@ textarea {
  * ============================================================ */
 
 /* 进场：淡入 + 8px 上浮（与既有 slide-in 的位移量一致，延续动效语汇） */
-@keyframes fade-in-up {
-  from {
-    opacity: 0;
-    transform: translateY(var(--space-sm));
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
 
 /* 骨架屏：高光横扫（供 theme/states.css .skeleton 引用）。起点/终点均在画布外且渐变对称 → 循环首尾无缝 */
-@keyframes skeleton-shimmer {
-  from {
-    background-position: 200% 0;
-  }
-
-  to {
-    background-position: -200% 0;
-  }
-}
 
 @keyframes spin {
   to {

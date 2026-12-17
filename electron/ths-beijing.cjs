@@ -3,8 +3,11 @@ const { fetchArrayBufferWithPolicy } = require("./http-client.cjs");
 const { thsHeaders, unwrapJsonp, normalizeRealhead } = require("./ths-quote.cjs");
 const { getHexinToken } = require("./ths-hexin-v.cjs");
 const { isBseAshareCode, isLimitUpPrice, upperLimitPrice } = require("./price-limit-rules.cjs");
+const { shanghaiDateTime } = require("./market-time-rules.cjs");
+const { createProgressiveSingleFlight } = require("./shared-flight.cjs");
 const { loadBeijingUniverse, normalizeListing, MAX_STOCKS } = require("./beijing-universe.cjs");
-const bundledRoster = require("./beijing-roster.cjs");
+let _bundledRoster;
+const getBundledRoster = () => (_bundledRoster ||= require("./beijing-roster.cjs"));
 const BEIJING_BOARD = Object.freeze({ code: "THS:BJ", name: "北交所", secid: "", type: "交易所", boardType: "exchange",
   displayCode: "北交所 · 逐股行情", sourceUrl: "https://stockpage.10jqka.com.cn/" });
 function isBeijingSector(input) {
@@ -79,20 +82,11 @@ function snapshotFor(roster, members, rosterError, isPending, now) {
       ...summary, warning: warnings.join("。") };
 }
 
-function beijingDateTime(iso) {
-  const ms = Date.parse(String(iso || ""));
-  if (!Number.isFinite(ms)) return "";
-  return new Date(ms + 8 * 3600 * 1000).toISOString().slice(0, 19).replace("T", " ");
-}
-
-function createBeijingSectorSource({ readUniverse = loadBeijingUniverse, readQuote = readThsQuote, readBatch = null,
-  fallbackRoster = bundledRoster, now = () => Date.now(), concurrency = 4, timeoutMs = 90000 } = {}) {
-  let cached = null;
-  let pending = null;
-  let pendingForced = false;
+function createBeijingSectorSource(options = {}) {
+  const { readUniverse = loadBeijingUniverse, readQuote = readThsQuote, readBatch = null,
+    now = () => Date.now(), concurrency = 4, timeoutMs = 90000 } = options;
+  const hasCustomFallback = Object.prototype.hasOwnProperty.call(options, "fallbackRoster") && options.fallbackRoster !== undefined;
   let lastRoster = null;
-  let progress = null;
-  let ready;
   async function fetchSnapshot(signal, callerSignal, publish) {
     let roster;
     let rosterError = "";
@@ -103,7 +97,7 @@ function createBeijingSectorSource({ readUniverse = loadBeijingUniverse, readQuo
     } catch (error) {
       if (callerSignal?.aborted) throw callerSignal.reason || error;
       rosterError = String(error.message || error);
-      const fallback = lastRoster || fallbackRoster;
+      const fallback = lastRoster || (hasCustomFallback ? options.fallbackRoster : getBundledRoster());
       if (!fallback) throw error;
       roster = { ...validateRoster(fallback), complete: false };
     }
@@ -128,7 +122,7 @@ function createBeijingSectorSource({ readUniverse = loadBeijingUniverse, readQuo
             floatMarketCap: batchQuote.floatMarketCap ?? null, totalMarketCap: batchQuote.totalMarketCap ?? null,
             volume: batchQuote.volumeLots !== null ? batchQuote.volumeLots * 100 : null,
             preClose: batchQuote.preClose, open: batchQuote.open, high: batchQuote.high, low: batchQuote.low, change: batchQuote.change,
-            quoteAsOf: beijingDateTime(batchQuote.quoteAt), quoteSource: "腾讯行情", quoteStatus: "ready", tradeStatus: batchQuote.tradeStatus,
+            quoteAsOf: shanghaiDateTime(batchQuote.quoteAt ?? ""), quoteSource: "腾讯行情", quoteStatus: "ready", tradeStatus: batchQuote.tradeStatus,
             limitPrice, isLimitUp: limitPrice !== null && isLimitUpPrice(batchQuote.latest, limitPrice), limitStatusKnown: limitPrice !== null };
           applied = true;
         }
@@ -169,94 +163,11 @@ function createBeijingSectorSource({ readUniverse = loadBeijingUniverse, readQuo
     if (callerSignal?.aborted) throw callerSignal.reason;
     return snapshotFor(roster, members, rosterError, false, now);
   }
-  let activeRun = null;
-
-  function attachCallerSignal(promise, signal, run, { keepBackgroundOnResolve = false } = {}) {
-    const targetRun = run;
-    if (!signal) {
-      const token = {};
-      targetRun?.waiters.add(token);
-      return promise.then(
-        (value) => {
-          if (keepBackgroundOnResolve && targetRun) targetRun.detachedBackground = true;
-          targetRun?.waiters.delete(token);
-          return value;
-        },
-        (error) => {
-          targetRun?.waiters.delete(token);
-          throw error;
-        }
-      );
-    }
-    signal.throwIfAborted();
-    return new Promise((resolve, reject) => {
-      const token = {};
-      targetRun?.waiters.add(token);
-      const cleanup = () => {
-        targetRun?.waiters.delete(token);
-        signal.removeEventListener("abort", onAbort);
-      };
-      const onAbort = () => {
-        cleanup();
-        if (targetRun && targetRun.waiters.size === 0 && !targetRun.detachedBackground) {
-          if (activeRun === targetRun) {
-            pending = null;
-            pendingForced = false;
-            activeRun = null;
-          }
-          targetRun.controller.abort(signal.reason);
-        }
-        reject(signal.reason || new DOMException("Aborted", "AbortError"));
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      promise.then(
-        (value) => {
-          if (keepBackgroundOnResolve && targetRun) targetRun.detachedBackground = true;
-          cleanup();
-          resolve(value);
-        },
-        (error) => { cleanup(); reject(error); }
-      );
-    });
-  }
-
-  async function load({ forceRefresh = false, signal, waitForQuotes = true } = {}) {
-    signal?.throwIfAborted();
-    if (pending && !activeRun?.controller.signal.aborted) {
-      if (forceRefresh && !pendingForced) {
-        try { await attachCallerSignal(pending, signal, activeRun); } catch { signal?.throwIfAborted(); }
-        cached = null;
-        return load({ forceRefresh: true, signal, waitForQuotes });
-      }
-      return attachCallerSignal(waitForQuotes ? pending : progress ? Promise.resolve(progress) : ready, signal, activeRun, { keepBackgroundOnResolve: !waitForQuotes });
-    }
-    if (!forceRefresh && cached && cached.expiresAt > now()) return cached.value;
-    const run = { controller: new AbortController(), waiters: new Set(), detachedBackground: false };
-    activeRun = run;
-    const boundedSignal = AbortSignal.any([run.controller.signal, AbortSignal.timeout(timeoutMs)]);
-    progress = null;
-    let resolveReady, rejectReady;
-    ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
-    ready.catch(() => {});
-    const request = fetchSnapshot(boundedSignal, run.controller.signal, value => {
-      if (activeRun === run) progress = value;
-      resolveReady(value);
-    }).then(value => {
-      if (!run.controller.signal.aborted) {
-        cached = { value, expiresAt: now() + (value.complete && value.quoteCoverage.complete ? 60000 : 15000) };
-        if (activeRun === run) progress = value;
-      }
-      return value;
-    }, error => { rejectReady(error); throw error; });
-    pending = request;
-    pendingForced = Boolean(forceRefresh);
-    request.then(
-      () => { if (pending === request) { pending = null; pendingForced = false; activeRun = null; } },
-      () => { if (pending === request) { pending = null; pendingForced = false; activeRun = null; } }
-    );
-    return attachCallerSignal(waitForQuotes ? request : progress ? Promise.resolve(progress) : ready, signal, run, { keepBackgroundOnResolve: !waitForQuotes });
-  }
-
-  return { load };
+  return createProgressiveSingleFlight({
+    now,
+    timeoutMs,
+    ttlMs: value => (value.complete && value.quoteCoverage.complete ? 60000 : 15000),
+    run: ({ signal, controllerSignal, publish }) => fetchSnapshot(signal, controllerSignal, publish)
+  });
 }
 module.exports = { BEIJING_BOARD, isBeijingSector, summarize, createBeijingSectorSource };

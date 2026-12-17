@@ -24,7 +24,7 @@ import {
 } from "../../domain/visualPreferences";
 import { userErrorText } from "../../userErrorText";
 
-export { applySavedVisualPreferences, COLOR_VISION_STORAGE_KEY, UI_SCALE_STORAGE_KEY };
+export { applySavedVisualPreferences };
 
 const cleanSecurityError = (error: unknown) =>
   (userErrorText(error))

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Award, Bookmark, BookmarkCheck, Bot, ChevronRight, CircleAlert, History, ListChecks, LoaderCircle, MessagesSquare, RefreshCw, Settings, Sparkles, Target, Wand2 } from "lucide-react";
 import { AiCustomBoard } from "./AiCustomBoard";
 import { buildAiAgentContext, buildAiQuickPlanTarget, profileFacts } from "./aiCustomModel";
@@ -9,9 +9,9 @@ import { normalizeSignalReport, summarizeStocksAcrossStrategies, type StockSumma
 import { createServiceJobScope } from "../../serviceJobClient";
 import { selectionSummaryDataState } from "../../domain/strategySelectionDataState";
 import { startVisibleInterval } from "../../visiblePolling";
-import { canOpenAgent, openAgentFor } from "../ai-agent/agentModel";
-import { readTrendPlans, saveQuickObservationPlansBatch, TREND_PLAN_STORAGE_KEY } from "../../trendWorkspace";
-import QuickPlanModal, { type QuickPlanTarget } from "../../components/QuickPlanModal";
+import { canOpenAgent, openAgentFor } from "../ai-agent/agentBridge";
+import { saveQuickObservationPlansBatch } from "../../trendWorkspace";
+import { usePlannedCodes, type QuickPlanTarget } from "../../components/quickPlanModel";
 import { cockpitBatchMessage, emitAppToast, COCKPIT_TOAST_ACTION } from "../cockpit/cockpitAdd";
 import { useSelectionQuotes } from "../strategy-selection/useSelectionQuotes";
 import { SelectionQuoteControls, SelectionQuotePrice } from "../strategy-selection/SelectionQuoteCells";
@@ -22,6 +22,7 @@ import { AI_MAX_PICKS, aiErrorMessage, buildAiBoardRows, buildAiPicks, formatAiS
 import { getSelectionReport, setPendingStrategyText, setSelectionReport, subscribeSelectionReport } from "../strategy-selection/selectionReportStore";
 
 const RATING_FILTERS = ["全部", "重点关注", "关注", "观望", "回避"] as const;
+const LazyQuickPlanModal = lazy(() => import("../../components/QuickPlanModal"));
 const PAGE_SIZE = 20;
 const formatOutcomeStat = (stat: AiOutcomeBucket) => stat ? `${stat.winRatePct}% / ${stat.avgPct >= 0 ? "+" : ""}${stat.avgPct}% (${stat.count})` : "—";
 type HistoryDay = { asOfDate: string; rankModels: string[]; customModels?: string[] | undefined; hasSummary: boolean; savedAt: string };
@@ -73,40 +74,7 @@ export default function AiPicksView({
 }) {
   const api = typeof window === "undefined" ? undefined : window.stockApi?.ai;
   const [planTarget, setPlanTarget] = useState<QuickPlanTarget | null>(null);
-  const [plannedCodes, setPlannedCodes] = useState<Set<string>>(() => {
-    try {
-      if (typeof window === "undefined" || !window.localStorage) return new Set();
-      return new Set(readTrendPlans(window.localStorage).plans.filter(p => !p.archivedAt).map(p => p.candidate.security.code));
-    } catch {
-      return new Set();
-    }
-  });
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.addEventListener !== "function" || !window.localStorage) return;
-    const syncPlanned = (event?: Event) => {
-      if (event && "key" in event) {
-        const storageEvent = event as StorageEvent;
-        if (storageEvent.key !== null && storageEvent.key !== TREND_PLAN_STORAGE_KEY) return;
-      }
-      try {
-        const nextCodes = new Set(readTrendPlans(window.localStorage).plans.filter(p => !p.archivedAt).map(p => p.candidate.security.code));
-        setPlannedCodes(prev => {
-          if (prev.size === nextCodes.size && [...prev].every(code => nextCodes.has(code))) return prev;
-          return nextCodes;
-        });
-      } catch {
-        // ignore storage read error
-      }
-    };
-    window.addEventListener("focus", syncPlanned);
-    window.addEventListener("storage", syncPlanned);
-    window.addEventListener("a-stock-radar:trend-plans-updated", syncPlanned);
-    return () => {
-      window.removeEventListener("focus", syncPlanned);
-      window.removeEventListener("storage", syncPlanned);
-      window.removeEventListener("a-stock-radar:trend-plans-updated", syncPlanned);
-    };
-  }, []);
+  const [plannedCodes, setPlannedCodes] = usePlannedCodes(true);
   const [report, setReport] = useState<StrategySignalReport | null>(() => getSelectionReport<StrategySignalReport>());
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState("");
@@ -662,11 +630,15 @@ export default function AiPicksView({
     </section>}
 
     <p className="ai-selection-note">AI 根据规则给出的数据判断，可能出错，仅供参考，不构成投资建议；股票是否入选仍由规则决定。</p>
-    <QuickPlanModal
-      target={planTarget}
-      onClose={() => setPlanTarget(null)}
-      onSaved={res => { setPlannedCodes(prev => new Set(prev).add(res.code)); onShowToast?.(res.message); }}
-      onError={msg => onShowToast?.(msg)}
-    />
+    {planTarget !== null && (
+      <Suspense fallback={null}>
+        <LazyQuickPlanModal
+          target={planTarget}
+          onClose={() => setPlanTarget(null)}
+          onSaved={res => { setPlannedCodes(prev => new Set(prev).add(res.code)); onShowToast?.(res.message); }}
+          onError={msg => onShowToast?.(msg)}
+        />
+      </Suspense>
+    )}
   </div>;
 }

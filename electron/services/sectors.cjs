@@ -1,57 +1,42 @@
 "use strict";
 // 板块强度计算、板块深度研判与涨停/行业/概念排行榜（上游源抓取已提取到 ./sector-providers.cjs）。
 const { createHash } = require("node:crypto");
-const { isBeijingSector, BEIJING_BOARD } = require("../ths-beijing.cjs");
-const { BoundedCache, credentialFingerprint } = require("../bounded-cache.cjs");
+const {
+  isBeijingSector, BEIJING_BOARD } = require("../ths-beijing.cjs");
+const { BoundedCache,
+  credentialFingerprint } = require("../bounded-cache.cjs");
 const { fetchWithPolicy } = require("../http-client.cjs");
 const thsFreeMarket = require("../ths-free-market.cjs");
-const { priceLimitRate, isLimitUpPrice, upperLimitPrice } = require("../price-limit-rules.cjs");
+const { priceLimitRate,
+  isLimitUpPrice,
+  upperLimitPrice } = require("../price-limit-rules.cjs");
 const { buildSectorLadder } = require("../strategy-intelligence.cjs");
 const thsOfficial = require("../ths-quote.cjs");
 const { semanticKey } = require("../service-runtime.cjs");
 const _runtime = require("./runtime.cjs");
-const { serviceRuntime, fuyao, sectorStrengthCache, sectorFundFlows, sectorLimitCounts, sectorExplorer, stockIndustryIndex } = _runtime;
-function serviceSignal(...args) { return _runtime.serviceSignal(...args); }
-function isAStockCode(...args) { return _runtime.isAStockCode(...args); }
-function canonicalSecurityIdentifiers(...args) { return _runtime.canonicalSecurityIdentifiers(...args); }
+const { serviceRuntime,
+  fuyao, sectorStrengthCache, sectorFundFlows, sectorLimitCounts, sectorExplorer, stockIndustryIndex,
+  serviceSignal, isAStockCode, canonicalSecurityIdentifiers
+} = _runtime;
 const _limit_pool = require("./limit-pool.cjs");
 function currentLadderPools(...args) { return _limit_pool.currentLadderPools(...args); }
 function discoverLimitUps(...args) { return _limit_pool.discoverLimitUps(...args); }
 const _backtest = require("./backtest.cjs");
+const { finiteOrNull, isRiskStockName, average, clamp, roundPrice } = _backtest;
 function eastHistoryCached(...args) { return _backtest.eastHistoryCached(...args); }
-function finiteOrNull(...args) { return _backtest.finiteOrNull(...args); }
-function isRiskStockName(...args) { return _backtest.isRiskStockName(...args); }
-function average(...args) { return _backtest.average(...args); }
-function clamp(...args) { return _backtest.clamp(...args); }
-function roundPrice(...args) { return _backtest.roundPrice(...args); }
 const _fuyao_review = require("./fuyao-review.cjs");
-function getFuyaoReviewSnapshot(...args) { return _fuyao_review.getFuyaoReviewSnapshot(...args); }
+const { getFuyaoReviewSnapshot } = _fuyao_review;
 
 const _sectorProviders = require("./sector-providers.cjs");
-const { beijingSectorSource, sectorProviderHealth, SECTOR_PROVIDER_PRIORITY } = _sectorProviders;
-function returnWindow(...args) { return _sectorProviders.returnWindow(...args); }
-function returnFor(...args) { return _sectorProviders.returnFor(...args); }
-function marketProxyHistory(...args) { return _sectorProviders.marketProxyHistory(...args); }
-function hs300History(...args) { return _sectorProviders.hs300History(...args); }
-function withSingleFlightCache(...args) { return _sectorProviders.withSingleFlightCache(...args); }
+const {
+  beijingSectorSource, sectorProviderHealth, SECTOR_PROVIDER_PRIORITY, returnWindow, returnFor,
+  marketProxyHistory, hs300History, withSingleFlightCache, findSector, searchSectors,
+  extractThsConceptRows, buildFreeConceptGroups, getConceptChain, providerCircuitOpen,
+  recordSectorProviderResult, normalizeEastSectorMembers, parseSinaSectorCatalog, matchSinaSector,
+  normalizeSinaSectorMembers, extractThsSectorMembers, loadSinaSector, parseThsPublicSectorTable,
+  loadThsPublicSectorTable, loadThsSectorMembers, loadEastSectorMembers
+} = _sectorProviders;
 function wholeMarketSnapshot(...args) { return _sectorProviders.wholeMarketSnapshot(...args); }
-function findSector(...args) { return _sectorProviders.findSector(...args); }
-function searchSectors(...args) { return _sectorProviders.searchSectors(...args); }
-function extractThsConceptRows(...args) { return _sectorProviders.extractThsConceptRows(...args); }
-function buildFreeConceptGroups(...args) { return _sectorProviders.buildFreeConceptGroups(...args); }
-function getConceptChain(...args) { return _sectorProviders.getConceptChain(...args); }
-function providerCircuitOpen(...args) { return _sectorProviders.providerCircuitOpen(...args); }
-function recordSectorProviderResult(...args) { return _sectorProviders.recordSectorProviderResult(...args); }
-function normalizeEastSectorMembers(...args) { return _sectorProviders.normalizeEastSectorMembers(...args); }
-function parseSinaSectorCatalog(...args) { return _sectorProviders.parseSinaSectorCatalog(...args); }
-function matchSinaSector(...args) { return _sectorProviders.matchSinaSector(...args); }
-function normalizeSinaSectorMembers(...args) { return _sectorProviders.normalizeSinaSectorMembers(...args); }
-function extractThsSectorMembers(...args) { return _sectorProviders.extractThsSectorMembers(...args); }
-function loadSinaSector(...args) { return _sectorProviders.loadSinaSector(...args); }
-function parseThsPublicSectorTable(...args) { return _sectorProviders.parseThsPublicSectorTable(...args); }
-function loadThsPublicSectorTable(...args) { return _sectorProviders.loadThsPublicSectorTable(...args); }
-function loadThsSectorMembers(...args) { return _sectorProviders.loadThsSectorMembers(...args); }
-function loadEastSectorMembers(...args) { return _sectorProviders.loadEastSectorMembers(...args); }
 _sectorProviders.bindAnalyzeSector((...args) => analyzeSector(...args));
 
 // 板块榜单缓存：榜单是「板块强度」页的主体视图，必须有保底 ——

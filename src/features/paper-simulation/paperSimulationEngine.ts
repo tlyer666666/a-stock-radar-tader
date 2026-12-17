@@ -20,6 +20,40 @@ const PAPER_SIM_COOLDOWN_MINUTES = 4;
 const PAPER_SIM_COOLDOWN_MS = PAPER_SIM_COOLDOWN_MINUTES * 60 * 1000;
 const todayTag = shanghaiDateTag;
 
+function computePaperStopTakeLevels(
+  tradePlan: NonNullable<AnalysisPayload["analysis"]>["tradePlan"] | undefined,
+  safe: Settings,
+  latest: number,
+  executionEntryPrice: number
+) {
+  const stopDistancePercent = clampNumber(
+    clampNumber(tradePlan?.stopLossDistancePercent, 0.5, 25, safe.stopLossATRMultiple * 1.3),
+    0.2,
+    25,
+    2.8
+  );
+  const stopPriceCandidate = clampNumber(tradePlan?.stopLossPrice, 0.01, Number.MAX_SAFE_INTEGER, latest * (1 - stopDistancePercent / 100));
+  const takeDistancePercent = clampNumber(
+    clampNumber(tradePlan?.takeProfitDistancePercent, Math.max(stopDistancePercent * 1.15, 1), 50, 4),
+    1,
+    50,
+    4
+  );
+  const takePriceCandidate = clampNumber(tradePlan?.takeProfitPrice, 0.01, Number.MAX_SAFE_INTEGER, latest * (1 + takeDistancePercent / 100));
+  const finalStop = Math.min(stopPriceCandidate, executionEntryPrice * (1 - stopDistancePercent / 100), executionEntryPrice * 0.99);
+  const finalTake = Math.max(takePriceCandidate, executionEntryPrice * (1 + takeDistancePercent / 100), executionEntryPrice + 0.01);
+  return { finalStop, finalTake, valid: finalTake > finalStop && finalStop > 0 };
+}
+
+function evaluatePaperCooldown(lastOpenAt: string | null | undefined, nowMs = Date.now()) {
+  if (!lastOpenAt) return null;
+  const lastTs = Date.parse(lastOpenAt);
+  if (!Number.isFinite(lastTs)) return null;
+  const elapsed = nowMs - lastTs;
+  if (elapsed < 0 || elapsed >= PAPER_SIM_COOLDOWN_MS) return null;
+  return { remainMinutes: Math.max(1, Math.ceil((PAPER_SIM_COOLDOWN_MS - elapsed) / 60000)), lastOpenAt };
+}
+
 type PaperKillSignal = {
   triggered: boolean;
   hardTriggered: boolean;
@@ -678,12 +712,6 @@ export const evaluatePaperExecutionReadinessLocal = (
     softReasonList.push(`风险收益比 ${projectedRiskReward.toFixed(2)} < 阈值 ${minPaperRiskRewardRatio}`);
   }
 
-  const stopDistancePercent = clampNumber(
-    clampNumber(tradePlan.stopLossDistancePercent, 0.5, 25, safe.stopLossATRMultiple * 1.3),
-    0.2,
-    25,
-    2.8
-  );
   const executionEntryPrice = clampNumber(
     latest * (1 + (Math.min(executionModel.executionSlipBps, safe.slippageBps * 2) || 0) / 10000),
     0.01, Number.MAX_SAFE_INTEGER, latest
@@ -707,17 +735,8 @@ export const evaluatePaperExecutionReadinessLocal = (
       canExecute: false
     };
   }
-  const stopPriceCandidate = clampNumber(tradePlan.stopLossPrice, 0.01, Number.MAX_SAFE_INTEGER, latest * (1 - stopDistancePercent / 100));
-  const takeDistancePercent = clampNumber(
-    clampNumber(tradePlan.takeProfitDistancePercent, Math.max(stopDistancePercent * 1.15, 1), 50, 4),
-    1,
-    50,
-    4
-  );
-  const takePriceCandidate = clampNumber(tradePlan.takeProfitPrice, 0.01, Number.MAX_SAFE_INTEGER, latest * (1 + takeDistancePercent / 100));
-  const finalStop = Math.min(stopPriceCandidate, executionEntryPrice * (1 - stopDistancePercent / 100), executionEntryPrice * 0.99);
-  const finalTake = Math.max(takePriceCandidate, executionEntryPrice * (1 + takeDistancePercent / 100), executionEntryPrice + 0.01);
-  if (!(finalTake > finalStop && finalStop > 0)) {
+  const { finalStop, valid: validStopTake } = computePaperStopTakeLevels(tradePlan, safe, latest, executionEntryPrice);
+  if (!validStopTake) {
     return {
       score: 28,
       level: "block",
@@ -729,24 +748,17 @@ export const evaluatePaperExecutionReadinessLocal = (
     };
   }
 
-  const lastOpenAt = normalized.lastOpenAt;
-  if (lastOpenAt) {
-    const lastTs = Date.parse(lastOpenAt);
-    if (Number.isFinite(lastTs)) {
-      const elapsed = Date.now() - lastTs;
-      if (elapsed >= 0 && elapsed < PAPER_SIM_COOLDOWN_MS) {
-        const remainMinutes = Math.max(1, Math.ceil((PAPER_SIM_COOLDOWN_MS - elapsed) / 60000));
-        return {
-          score: 38,
-          level: "block",
-          status: "BLOCK",
-          summary: "触发纸面下单频率限制",
-          recommendation: `请等待 ${remainMinutes} 分钟后继续尝试。`,
-          reasons: [`最近一次开仓在 ${new Date(lastOpenAt).toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}`],
-          canExecute: false
-        };
-      }
-    }
+  const readinessCooldown = evaluatePaperCooldown(normalized.lastOpenAt);
+  if (readinessCooldown) {
+    return {
+      score: 38,
+      level: "block",
+      status: "BLOCK",
+      summary: "触发纸面下单频率限制",
+      recommendation: `请等待 ${readinessCooldown.remainMinutes} 分钟后继续尝试。`,
+      reasons: [`最近一次开仓在 ${new Date(readinessCooldown.lastOpenAt).toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })}`],
+      canExecute: false
+    };
   }
 
   const preOpenKill = evaluatePaperKillSwitch(normalized, safe);
@@ -995,20 +1007,13 @@ export const openPaperPositionFromSignal = (
   }
   const isBuySignal = tradePlan.signal === "BUY" || tradePlan.signal === "BUY_AGGRESSIVE";
   const todayLossStreak = getPaperLossStreakState(normalized, safe);
-  const lastOpenAt = normalized.lastOpenAt;
-  if (lastOpenAt) {
-    const lastTs = Date.parse(lastOpenAt);
-    if (Number.isFinite(lastTs)) {
-      const elapsed = now.getTime() - lastTs;
-      if (elapsed >= 0 && elapsed < PAPER_SIM_COOLDOWN_MS) {
-        const remainMinutes = Math.max(1, Math.ceil((PAPER_SIM_COOLDOWN_MS - elapsed) / 60000));
-        return {
-          state: normalized,
-          changed: false,
-          message: `纸面开仓限频：请再等 ${remainMinutes} 分钟（冷却 ${PAPER_SIM_COOLDOWN_MINUTES} 分钟）后再试`
-        };
-      }
-    }
+  const openCooldown = evaluatePaperCooldown(normalized.lastOpenAt, now.getTime());
+  if (openCooldown) {
+    return {
+      state: normalized,
+      changed: false,
+      message: `纸面开仓限频：请再等 ${openCooldown.remainMinutes} 分钟（冷却 ${PAPER_SIM_COOLDOWN_MINUTES} 分钟）后再试`
+    };
   }
 
   if (!code || latest <= 0) return { state: normalized, message: "当前标的无有效价格", changed: false };
@@ -1126,24 +1131,9 @@ export const openPaperPositionFromSignal = (
     5,
     0.09
   );
-  const stopDistancePercent = clampNumber(
-    clampNumber(tradePlan.stopLossDistancePercent, 0.5, 25, safe.stopLossATRMultiple * 1.3),
-    0.2,
-    25,
-    2.8
-  );
-  const stopPriceCandidate = clampNumber(tradePlan.stopLossPrice, 0.01, Number.MAX_SAFE_INTEGER, latest * (1 - stopDistancePercent / 100));
-  const takeDistancePercent = clampNumber(
-    clampNumber(tradePlan.takeProfitDistancePercent, Math.max(stopDistancePercent * 1.15, 1), 50, 4),
-    1,
-    50,
-    4
-  );
-  const takePriceCandidate = clampNumber(tradePlan.takeProfitPrice, 0.01, Number.MAX_SAFE_INTEGER, latest * (1 + takeDistancePercent / 100));
-  const finalStop = Math.min(stopPriceCandidate, executionEntryPrice * (1 - stopDistancePercent / 100), executionEntryPrice * 0.99);
-  const finalTake = Math.max(takePriceCandidate, executionEntryPrice * (1 + takeDistancePercent / 100), executionEntryPrice + 0.01);
+  const { finalStop, finalTake, valid: validStopTake } = computePaperStopTakeLevels(tradePlan, safe, latest, executionEntryPrice);
 
-  if (!(finalTake > finalStop && finalStop > 0)) {
+  if (!validStopTake) {
     return { state: normalized, message: "止盈/止损参数异常，暂不下单", changed: false };
   }
 

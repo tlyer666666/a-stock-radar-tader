@@ -1,5 +1,8 @@
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
+import { COCKPIT_TOAST_EVENT, type AppToastAction } from "../../hooks/useToastQueue";
 import { readTrendPlans, saveQuickObservationPlan, writeTrendPlans } from "../../trendWorkspace";
+
+export { COCKPIT_TOAST_EVENT, type AppToastAction };
 
 type PlanStorage = Pick<Storage, "getItem" | "setItem">;
 
@@ -20,9 +23,6 @@ export type CockpitAddTarget = {
 };
 
 export type CockpitAddResult = { ok: boolean; created: boolean; message: string };
-
-export const COCKPIT_TOAST_EVENT = "a-stock-radar:toast";
-export type AppToastAction = { label: string; view: string };
 
 export function emitAppToast(text: string, action?: AppToastAction): boolean {
   if (typeof window === "undefined" || typeof window.dispatchEvent !== "function" || typeof CustomEvent !== "function") return false;

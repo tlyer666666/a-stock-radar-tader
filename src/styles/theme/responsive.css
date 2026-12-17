@@ -224,8 +224,7 @@
     line-height: 24px;
   }
 
-  :root .app-shell.terminal-shell .page-heading > :last-child:not(:first-child),
-  :root .app-shell.terminal-shell .page-actions {
+  :root .app-shell.terminal-shell .page-heading > :last-child:not(:first-child) {
     flex-wrap: wrap;
     justify-content: flex-start;
   }

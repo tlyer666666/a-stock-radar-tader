@@ -130,12 +130,11 @@ html .terminal-shell .sector-explorer h2 svg { width:18px; }
 html .terminal-shell .sector-explorer-toolbar { padding:0 14px 10px; gap:10px; }
 html .terminal-shell .sector-explorer-toolbar > label { padding:5px 9px; border-radius: var(--radius-xs); }
 html .terminal-shell .sector-explorer-discover { margin:0; padding:10px 14px; background:var(--terminal-soft); border-top:1px solid var(--terminal-line); }
-html .terminal-shell .sector-explorer-layout { grid-template-columns:230px minmax(0,1fr); min-height:400px; }
-html .terminal-shell .sector-explorer-directory { background:var(--terminal-panel); max-height:640px; }
+html .terminal-shell .sector-explorer-layout { min-height:400px; }
+html .terminal-shell .sector-explorer-directory { background:var(--terminal-panel); }
 html .terminal-shell .sector-explorer-entry { min-height:34px; padding:7px 12px; font-size: var(--fs-sm); }
 html .terminal-shell .sector-explorer-entry strong { font-size: var(--fs-sm); font-weight:400; }
 html .terminal-shell .sector-explorer-detail { padding:0 14px 14px; }
-html .terminal-shell .sector-explorer-detail-refresh { padding:10px 14px; }
 html .terminal-shell .sector-explorer-metrics { padding:10px; gap:10px; border-radius: var(--radius-xs); background:var(--terminal-soft); }
 html .terminal-shell .sector-explorer-metrics > div { gap:3px; }
 html .terminal-shell .sector-explorer-metrics strong { font-size: var(--fs-terminal-heading); }

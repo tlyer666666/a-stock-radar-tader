@@ -62,7 +62,8 @@ export function actionTone(action: SignalAction): "up" | "down" | "muted" {
   return "muted";
 }
 
-const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+import { isFiniteNumber as finite } from "../../numericValue";
+
 const price = (value: number | null) => !finite(value) ? "--" : String(Number(value.toFixed(value < 10 ? 3 : 2)));
 
 /** 区分「CIO 明确挂低吸位的等待（等低吸）」与「无买点或因风控护栏降级的普通观望」。 */

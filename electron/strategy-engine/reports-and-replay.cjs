@@ -1391,15 +1391,10 @@ function buildSelectedStrategyPortfolioReplay(
 }
 
 module.exports = {
-  stockSignal,
   resolvedOptions,
-  derivedGeneratedAt,
-  HISTORICAL_REVIEW_DEFAULTS,
-  reviewVerdict,
   buildSelectionHistoricalReview,
   LEADERBOARD_HORIZONS,
   buildStrategyLeaderboardChunk,
-  selectionInvalidation,
   DAILY_PLAN_RULE,
   equalWeightMarketTrend,
   buildDailyPlanFromAggregates,
@@ -1407,8 +1402,6 @@ module.exports = {
   selectionExecutionNotes,
   buildStrategySelectionReport,
   buildStrategySignalReport,
-  benchmarkReplayContext,
-  stockReplayContext,
   buildSelectedStrategyReplayBundle,
   buildSelectedStrategyReplay,
   buildSelectedStrategyPortfolioReplay

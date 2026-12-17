@@ -31,10 +31,6 @@
  * ============================================================ */
 .panel { min-width: 0; }
 .table,
-.stock-table,
-.holding-table,
-.discover-table,
-.table-panel,
 .trend-candidate-list { min-width: 0; }
 
 /* ============================================================
@@ -49,15 +45,7 @@
   grid-template-rows: var(--titlebar-h) minmax(0, 1fr);
 }
 
-:root .app-shell.terminal-shell {
-  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
-  grid-template-rows: var(--titlebar-h) minmax(0, 1fr);
-}
-
 /* 用户手动折叠（WorkspaceNavigation 的收起按钮，任意窗宽可用）；≤1100px 的自动折叠由专项 E 衔接 */
-:root .app-shell.terminal-shell[data-nav-collapsed="true"] {
-  grid-template-columns: var(--sidebar-w-compact) minmax(0, 1fr);
-}
 
 /* ============================================================
  * 2. 窗口标题栏（拖拽区）
@@ -78,15 +66,8 @@
  *          全部由主题令牌合成（深色：深蓝黑微渐变；亮色：纸白微渐变），双主题自动成立。
  *          留白与导航节奏全部落到 --space-*：顶部标题行 36px、分组间距 16px、导航项最小高 36px。
  * ============================================================ */
-:root .app-shell.terminal-shell .workspace-navigation {
-  background: color-mix(in srgb, var(--sidebar) 94%, var(--surface-3));
-  padding: var(--space-sm) var(--space-sm) var(--space-md);
-}
 
 /* 分组间距：nav 纵向 gap 18px → --space-lg（16px），回归 4px 基准网格 */
-:root .app-shell.terminal-shell .workspace-navigation nav {
-  gap: var(--space-lg);
-}
 
 /* 侧栏头部（「工作台」+ 折叠按钮）：min-height 36px，底部分隔线留白节奏化 */
 :root .app-shell.terminal-shell .workspace-nav-top {
@@ -96,32 +77,14 @@
 }
 
 /* 分组标题：与导航项文字左缘对齐（导航项水平内边距 --space-sm） */
-:root .app-shell.terminal-shell .workspace-navigation .nav-caption {
-  margin: 0 var(--space-sm) var(--space-2xs);
-}
 
 /* 导航项：高 34px→最小高 36px（--space-3xl + --space-2xs），padding/gap/margin 全部节奏化；
    height 放开为 auto，交由 min-height + 行高决定，避免长文案被裁切 */
-:root .app-shell.terminal-shell .workspace-navigation .nav-item {
-  min-height: calc(var(--space-3xl) + var(--space-2xs));
-  height: auto;
-  margin: var(--space-3xs) 0;
-  padding: var(--space-2xs) var(--space-sm);
-  gap: var(--space-sm);
-}
 
 /* 底部固定区（数据源设置）：与上部分隔留白节奏化 */
-:root .app-shell.terminal-shell .workspace-nav-bottom {
-  padding-top: var(--space-sm);
-  margin-top: var(--space-md);
-}
 
 /* 品牌区（.brand 系列为遗留标记，当前导航组件未渲染；保留令牌化规则以备复用）：
    图标 40px→36px（--space-4xl - --space-md），与侧栏头部行高一致 */
-.brand {
-  gap: var(--space-sm);
-  padding: 0 var(--space-xs) var(--space-lg);
-}
 
 /* ============================================================
  * 4. 顶栏（.topbar）：sticky 置顶 + 毛玻璃
@@ -167,36 +130,23 @@
 }
 
 /* 顶栏右侧动作区：gap 6px → --space-xs（节奏化，数值不变） */
-:root .app-shell.terminal-shell .top-actions {
-  gap: var(--space-xs);
-}
 
 /* 面包屑位置文字与搜索框之间的分隔留白节奏化（数值不变 12px） */
-:root .app-shell.terminal-shell .workspace-location {
-  padding-right: var(--space-md);
-}
 
 /* 顶栏控件统一高度：30–32px → 36px（= --topbar-h - --space-xl），
    使 56px 顶栏内上下留白各 10px，控件比例与新版整体密度匹配 */
-:root .app-shell.terminal-shell :is(.search-box, .strategy-quick-trigger, .theme-switch, .live-toggle, .icon-button) {
+:root .app-shell.terminal-shell :is(.search-box, .theme-switch, .live-toggle, .icon-button) {
   height: calc(var(--topbar-h) - var(--space-xl));
   min-height: calc(var(--topbar-h) - var(--space-xl));
 }
 
 /* 图标按钮保持正方形（宽随高） */
-:root .app-shell.terminal-shell .icon-button {
-  width: calc(var(--topbar-h) - var(--space-xl));
-  padding: 0;
-}
 
 /* ============================================================
  * 5. 内容区（.main > .page 为唯一滚动容器）
  *    旧值：padding 27px 30px 60px → terminal-ui 24px 24px 32px → terminal-layout 12px（各断点再变）。
  *    新值：统一 var(--content-pad) 16px，双主题背景沿用既有令牌变量（配色归 B/F，不在本层改动）。
  * ============================================================ */
-:root .app-shell.terminal-shell .main > .page {
-  padding: var(--content-pad);
-}
 
 /* 页头：最小高 36px、下间距/分隔留白统一 --space-md（原 10–12px 字面量收敛） */
 :root .app-shell.terminal-shell .page-heading {
@@ -279,11 +229,6 @@
  *          padding 8px 20px → 4px 12px。
  *    新值：min-height var(--statusbar-h) 26px、padding/gap 全部节奏化（数值与现行生效值一致，纯令牌化）。
  * ============================================================ */
-:root .app-shell.terminal-shell .terminal-statusbar {
-  min-height: var(--statusbar-h);
-  padding: var(--space-2xs) var(--space-md);
-  gap: var(--space-xs) var(--space-md);
-}
 
 /* 配额进度线：3px→--space-3xs（2px），上下留白 12/7px→12/6px 节奏化 */
 
@@ -294,8 +239,7 @@
  *    横向工具条型面板（如 .sector-search-panel）不设上限，避免破坏其多列工具栏布局。
  * ============================================================ */
 .backtest-setup-panel,
-.trend-strategy-settings,
-.signal-stock-tester {
+.trend-strategy-settings {
   max-width: var(--form-max-w);
 }
 

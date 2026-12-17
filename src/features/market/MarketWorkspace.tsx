@@ -14,11 +14,10 @@ import { paperCloseReasonLabel, type PaperClosedPosition, type PaperPosition } f
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
 import { formatShanghaiDateTime, formatShanghaiTime } from "../../dateUtils";
 import { WorkspaceErrorBoundary } from "../../components/AppErrorBoundary";
-import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
-import StockMonitorEditor from "../../components/StockMonitorEditor";
+import { usePlannedCodes, type QuickPlanTarget } from "../../components/quickPlanModel";
 import { Fact, LoadingState, Metric, PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";
 import type useStockMonitors from "../../useStockMonitors";
-import { canOpenAgent, openAgentFor } from "../ai-agent/agentModel";
+import { canOpenAgent, openAgentFor } from "../ai-agent/agentBridge";
 import { AiStockReviewPanel } from "../ai-picks/AiStockReviewPanel";
 import type { BacktestHistoryRecord } from "../backtest/backtestTypes";
 import { buildStopLossMonitorConfig, computeHoldingTradeSharePresets, computeMonitorStopPrice, maskSensitiveText } from "../collections/holdingsLedger";
@@ -57,6 +56,9 @@ import {
   type DashboardPaperSummary
 } from "./marketWorkspaceModel";
 import type { LimitPoolMeta, LimitPoolRowRecord } from "./useMarketWorkspaceFeed";
+
+const LazyQuickPlanModal = lazy(() => import("../../components/QuickPlanModal"));
+const LazyStockMonitorEditor = lazy(() => import("../../components/StockMonitorEditor"));
 
 export { computeStockLimitPrices, ema, isSealWatchRelevant, resolvePaperCloseAllHandler };
 
@@ -554,16 +556,34 @@ export function Dashboard({
         const activeCode = String(quote.code || security.code || "");
         const activeName = String(quote.name || security.name || activeCode);
         const resolvedAssetType = security.assetType || inferAssetType(activeCode);
-        const isConvertibleBond = resolvedAssetType === "convertibleBond" || isConvertibleBondCode(activeCode);
-        const isT0Asset = isConvertibleBond || detectT0(activeCode, activeName);
-        const priceDigits = priceDecimalsOf(activeCode);
-        const priceTick = priceTickOf(activeCode);
         const matchedHoldingItem: HoldingItem | null = Array.isArray(holdings)
           ? (holdings.find((item) => item?.code === activeCode) || null)
           : null;
         const matchedHolding = Boolean(matchedHoldingItem);
         const liveLatestNum = Number(quote.latest);
         const hasLivePrice = Number.isFinite(liveLatestNum) && liveLatestNum > 0;
+        const topHighlight = Array.isArray(a.highlights) && a.highlights.length
+          ? String(a.highlights[0])
+          : String(a.trendLabel || "结构观察中");
+        const topRisk = Array.isArray(a.risks) && a.risks.length
+          ? String(a.risks[0])
+          : (!assetLabel && !hasTradePlan && killReasonsText ? killReasonsText : "暂未发现显著风控风险");
+        const agentContext = {
+          origin: "market_workspace",
+          grade: a.grade,
+          mrs: a.mrs,
+          signal,
+          watched: Boolean(isWatched),
+          holding: matchedHolding,
+          ...(hasLivePrice ? { latestPrice: liveLatestNum } : {}),
+          ...(matchedHoldingItem ? { costPrice: matchedHoldingItem.costPrice, holdingShares: matchedHoldingItem.shares } : {}),
+          topHighlight,
+          topRisk
+        };
+        const isConvertibleBond = resolvedAssetType === "convertibleBond" || isConvertibleBondCode(activeCode);
+        const isT0Asset = isConvertibleBond || detectT0(activeCode, activeName);
+        const priceDigits = priceDecimalsOf(activeCode);
+        const priceTick = priceTickOf(activeCode);
         const holdingCost = matchedHoldingItem ? Number(matchedHoldingItem.costPrice) : 0;
         const holdingShares = matchedHoldingItem ? Number(matchedHoldingItem.shares) : 0;
         const sellableShares = matchedHoldingItem
@@ -629,12 +649,6 @@ export function Dashboard({
           }
         };
 
-        const topHighlight = Array.isArray(a.highlights) && a.highlights.length
-          ? String(a.highlights[0])
-          : String(a.trendLabel || "结构观察中");
-        const topRisk = Array.isArray(a.risks) && a.risks.length
-          ? String(a.risks[0])
-          : (!assetLabel && !hasTradePlan && killReasonsText ? killReasonsText : "暂未发现显著风控风险");
         const stopText = tradePlan.stopLossPrice ? fmt(tradePlan.stopLossPrice, priceDigits) : "按关键支撑";
         const targetText = tradePlan.takeProfitPrice ? fmt(tradePlan.takeProfitPrice, priceDigits) : "动态跟踪";
         const humanVerdict = assetLabel
@@ -642,18 +656,6 @@ export function Dashboard({
           : hasTradePlan
             ? `可按计划执行（${signal}），建议仓位 ${tradePlan.positionSizePercent ?? "--"}%，止损 ${stopText} / 止盈 ${targetText}；最大约束：${topRisk}`
             : `当前以观望等待为主（${killReasonsText || "尚未同时满足全部入场门槛"}）；核心关注：${topHighlight}`;
-        const agentContext = {
-          origin: "market_workspace",
-          grade: a.grade,
-          mrs: a.mrs,
-          signal,
-          watched: Boolean(isWatched),
-          holding: matchedHolding,
-          ...(hasLivePrice ? { latestPrice: liveLatestNum } : {}),
-          ...(matchedHoldingItem ? { costPrice: matchedHoldingItem.costPrice, holdingShares: matchedHoldingItem.shares } : {}),
-          topHighlight,
-          topRisk
-        };
         return (
           <>
             <section className="panel mw-action-bar" aria-label="交易联动工具栏">
@@ -820,30 +822,36 @@ export function Dashboard({
               </div>
             </section>
 
-            <QuickPlanModal
-              target={quickPlanTarget}
-              onClose={() => setQuickPlanTarget(null)}
-              onSaved={res => onShowToast?.(res.message)}
-              onError={msg => onShowToast?.(msg)}
-            />
+            {quickPlanTarget !== null && (
+              <Suspense fallback={null}>
+                <LazyQuickPlanModal
+                  target={quickPlanTarget}
+                  onClose={() => setQuickPlanTarget(null)}
+                  onSaved={res => onShowToast?.(res.message)}
+                  onError={msg => onShowToast?.(msg)}
+                />
+              </Suspense>
+            )}
 
             {monitorEditorOpen && monitors?.save && (
               <div className="panel mw-quick-monitor-panel">
-                <StockMonitorEditor
-                  key={activeCode}
-                  stock={{ code: activeCode, name: activeName }}
-                  config={activeMonitorConfig ?? undefined}
-                  onSave={nextConfig => {
-                    const ok = monitors.save(activeCode, nextConfig);
-                    if (ok) {
-                      if (!isWatched) onAdd({ code: activeCode, name: activeName, secid: security.secid });
-                      setMonitorEditorOpen(false);
-                      onShowToast?.(`已保存 ${activeName} 自定义盯盘条件`);
-                    }
-                    return ok;
-                  }}
-                  onCancel={() => setMonitorEditorOpen(false)}
-                />
+                <Suspense fallback={null}>
+                  <LazyStockMonitorEditor
+                    key={activeCode}
+                    stock={{ code: activeCode, name: activeName }}
+                    config={activeMonitorConfig ?? undefined}
+                    onSave={nextConfig => {
+                      const ok = monitors.save(activeCode, nextConfig);
+                      if (ok) {
+                        if (!isWatched) onAdd({ code: activeCode, name: activeName, secid: security.secid });
+                        setMonitorEditorOpen(false);
+                        onShowToast?.(`已保存 ${activeName} 自定义盯盘条件`);
+                      }
+                      return ok;
+                    }}
+                    onCancel={() => setMonitorEditorOpen(false)}
+                  />
+                </Suspense>
               </div>
             )}
 
@@ -991,99 +999,83 @@ export function Dashboard({
                 </div>
               </aside>
             )}
+
+            <section className="content-grid">
+              <TrendChartPanel
+                live={live}
+                security={security}
+                dailyHistory={history}
+                eventDate={a.limitEvent?.date}
+                support={a.limitEvent?.low}
+                trendLabel={a.trendLabel}
+              />
+
+              <div className="panel node-panel">
+                <PanelTitle
+                  title={assetLabel ? "行情结构" : isGeneralStock ? "通用行情结构" : "事件观察窗"}
+                  subtitle={assetLabel
+                    ? "主动搜索专属，不进入涨停观察池"
+                    : isGeneralStock
+                      ? "手工搜索、自选、持仓与多股对比均可分析"
+                      : "按交易日计算"}
+                  icon={Target}
+                />
+                {assetLabel ? (
+                  <div className="asset-search-scope-note">
+                    <b>{assetLabel} 行情已接入</b>
+                    <span>支持实时价格、分时与多周期 K 线；涨停日、T+节点和连板数据不适用于该标的。</span>
+                  </div>
+                ) : isGeneralStock ? (
+                  <div className="asset-search-scope-note">
+                    <b>普通 A 股行情与技术分析已接入</b>
+                    <span>近期没有涨停事件，因此不生成 T+ 节点和封板质量；实时行情、趋势、量价、板块比较与回测仍可正常使用。</span>
+                  </div>
+                ) : (
+                  <>
+                    <Timeline daysSince={a.daysSince ?? null} />
+                    <div className="event-facts">
+                      <Fact label="涨停日期" value={a.limitEvent?.date || "未识别"} />
+                      <Fact label="关键支撑" value={a.limitEvent ? `¥ ${fmt(a.limitEvent.low)}` : "--"} />
+                      <Fact label="距支撑位" value={`${(a.supportDistance ?? 0) >= 0 ? "+" : ""}${fmt(a.supportDistance)}%`} tone={a.heldSupport ? "good" : "risk"} />
+                      <Fact label="锚定均价" value={a.avwap ? `¥ ${fmt(a.avwap)}` : "--"} />
+                    </div>
+                  </>
+                )}
+              </div>
+            </section>
+
+            {!assetLabel ? <LimitSealPanel code={activeCode} enabled={live && sealWatchRelevant} /> : null}
+
+            {security.assetType !== "convertibleBond" ? (
+              <StockTapePanel code={activeCode} live={live} digits={security.assetType === "etf" ? 3 : 2} />
+            ) : null}
+
+            {security.assetType !== "convertibleBond" ? <DsaScorePanel history={history} /> : null}
+
+            {!assetLabel ? <StockDragonTigerPanel code={activeCode} /> : null}
+
+            {!assetLabel && payload.sector && /^\d{6}$/.test(String(payload.sector.code || "")) ? (
+              <StockPeersPanel
+                code={activeCode}
+                selfName={activeName}
+                sectorCode={String(payload.sector.code)}
+                sectorName={payload.sector.name}
+                live={live}
+                compareCodes={compareCodes}
+                onAddToCompare={onAddToCompare}
+                onBatchCompare={onBatchCompare}
+                onOpen={onOpen}
+              />
+            ) : null}
+
+            {!assetLabel && (
+              <AiStockReviewPanel
+                security={{ code: quote.code || security.code, name: quote.name || security.name, assetType: security.assetType }}
+                agentContext={agentContext}
+              />
+            )}
           </>
         );
-      })()}
-
-      <section className="content-grid">
-        <TrendChartPanel
-          live={live}
-          security={security}
-          dailyHistory={history}
-          eventDate={a.limitEvent?.date}
-          support={a.limitEvent?.low}
-          trendLabel={a.trendLabel}
-        />
-
-        <div className="panel node-panel">
-          <PanelTitle
-            title={assetLabel ? "行情结构" : isGeneralStock ? "通用行情结构" : "事件观察窗"}
-            subtitle={assetLabel
-              ? "主动搜索专属，不进入涨停观察池"
-              : isGeneralStock
-                ? "手工搜索、自选、持仓与多股对比均可分析"
-                : "按交易日计算"}
-            icon={Target}
-          />
-          {assetLabel ? (
-            <div className="asset-search-scope-note">
-              <b>{assetLabel} 行情已接入</b>
-              <span>支持实时价格、分时与多周期 K 线；涨停日、T+节点和连板数据不适用于该标的。</span>
-            </div>
-          ) : isGeneralStock ? (
-            <div className="asset-search-scope-note">
-              <b>普通 A 股行情与技术分析已接入</b>
-              <span>近期没有涨停事件，因此不生成 T+ 节点和封板质量；实时行情、趋势、量价、板块比较与回测仍可正常使用。</span>
-            </div>
-          ) : (
-            <>
-              <Timeline daysSince={a.daysSince ?? null} />
-              <div className="event-facts">
-                <Fact label="涨停日期" value={a.limitEvent?.date || "未识别"} />
-                <Fact label="关键支撑" value={a.limitEvent ? `¥ ${fmt(a.limitEvent.low)}` : "--"} />
-                <Fact label="距支撑位" value={`${(a.supportDistance ?? 0) >= 0 ? "+" : ""}${fmt(a.supportDistance)}%`} tone={a.heldSupport ? "good" : "risk"} />
-                <Fact label="锚定均价" value={a.avwap ? `¥ ${fmt(a.avwap)}` : "--"} />
-              </div>
-            </>
-          )}
-        </div>
-      </section>
-
-      {!assetLabel ? <LimitSealPanel code={String(quote.code || security.code || "")} enabled={live && sealWatchRelevant} /> : null}
-
-      {security.assetType !== "convertibleBond" ? (
-        <StockTapePanel code={String(quote.code || security.code || "")} live={live} digits={security.assetType === "etf" ? 3 : 2} />
-      ) : null}
-
-      {security.assetType !== "convertibleBond" ? <DsaScorePanel history={history} /> : null}
-
-      {!assetLabel ? <StockDragonTigerPanel code={String(quote.code || security.code || "")} /> : null}
-
-      {!assetLabel && payload.sector && /^\d{6}$/.test(String(payload.sector.code || "")) ? (
-        <StockPeersPanel
-          code={String(quote.code || security.code || "")}
-          selfName={String(quote.name || security.name || "")}
-          sectorCode={String(payload.sector.code)}
-          sectorName={payload.sector.name}
-          live={live}
-          compareCodes={compareCodes}
-          onAddToCompare={onAddToCompare}
-          onBatchCompare={onBatchCompare}
-          onOpen={onOpen}
-        />
-      ) : null}
-
-      {!assetLabel && (() => {
-        const activeCode = quote.code || security.code;
-        const activeName = quote.name || security.name;
-        const matchedHoldingItem = Array.isArray(holdings) ? (holdings.find((item) => item?.code === activeCode) || null) : null;
-        const liveLatestNum = Number(quote.latest);
-        const hasLivePrice = Number.isFinite(liveLatestNum) && liveLatestNum > 0;
-        const topHighlight = Array.isArray(a.highlights) && a.highlights.length ? String(a.highlights[0]) : String(a.trendLabel || "结构观察中");
-        const topRisk = Array.isArray(a.risks) && a.risks.length ? String(a.risks[0]) : (!hasTradePlan && killReasonsText ? killReasonsText : "暂未发现显著风控风险");
-        const reviewAgentContext = {
-          origin: "market_workspace",
-          grade: a.grade,
-          mrs: a.mrs,
-          signal,
-          watched: Boolean(isWatched),
-          holding: Boolean(matchedHoldingItem),
-          ...(hasLivePrice ? { latestPrice: liveLatestNum } : {}),
-          ...(matchedHoldingItem ? { costPrice: matchedHoldingItem.costPrice, holdingShares: matchedHoldingItem.shares } : {}),
-          topHighlight,
-          topRisk
-        };
-        return <AiStockReviewPanel security={{ code: activeCode, name: activeName, assetType: security.assetType }} agentContext={reviewAgentContext} />;
       })()}
 
       <MarketDataStatusPanel

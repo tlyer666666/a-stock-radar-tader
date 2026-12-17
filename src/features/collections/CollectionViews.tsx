@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import HoldingsRiskBoard from "./HoldingsRiskBoard";
 import {
   ArrowLeftRight,
@@ -15,10 +15,9 @@ import {
 } from "lucide-react";
 import { PageHeading, PanelTitle, Fact } from "../../components/terminal/TerminalPrimitives";
 import { ConfirmDialog, type ConfirmDialogRequest } from "../../components/terminal/ConfirmDialog";
-import StockMonitorEditor from "../../components/StockMonitorEditor";
 import { emitAppToast } from "../cockpit/cockpitAdd";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
-import { canOpenAgent, openAgentFor } from "../ai-agent/agentModel";
+import { canOpenAgent, openAgentFor } from "../ai-agent/agentBridge";
 import type useStockMonitors from "../../useStockMonitors";
 import { fmt, fmtMoney } from "../../domain/formatters";
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
@@ -55,8 +54,10 @@ import DailyLossGuardBar from "./DailyLossGuardBar";
 import TradeSetupStats from "./TradeSetupStats";
 import { confirmBuyDespiteDailyLoss } from "./dailyLossGuardRuntime";
 
-export { FavoritesView, buildQuickVolatilityMonitorConfig, sortFavoriteItems, type FavoriteSort } from "./FavoritesView";
+export { FavoritesView, buildQuickVolatilityMonitorConfig, sortFavoriteItems } from "./FavoritesView";
 export { WatchlistView } from "./WatchlistView";
+
+const LazyStockMonitorEditor = lazy(() => import("../../components/StockMonitorEditor"));
 
 export function HoldingsView({
   items,
@@ -886,23 +887,27 @@ export function HoldingsView({
                     const target = items.find(entry => entry.code === editingMonitorCode);
                     if (!target) return null;
                     const targetRow = rows.find(r => r.item.code === target.code);
-                    return <StockMonitorEditor
-                      key={target.code}
-                      stock={target}
-                      config={monitors.configs[target.code]}
-                      context={{
-                        referencePrice: targetRow?.quoteAvailable ? targetRow.latest : null,
-                        changePct: targetRow && Number.isFinite(targetRow.changePct) ? targetRow.changePct : null,
-                        costPrice: target.costPrice,
-                        shares: target.shares
-                      }}
-                      onCancel={() => setEditingMonitorCode(null)}
-                      onSave={next => {
-                        const ok = monitors.save(target.code, next);
-                        if (ok) setEditingMonitorCode(null);
-                        return ok;
-                      }}
-                    />;
+                    return (
+                      <Suspense fallback={null}>
+                        <LazyStockMonitorEditor
+                          key={target.code}
+                          stock={target}
+                          config={monitors.configs[target.code]}
+                          context={{
+                            referencePrice: targetRow?.quoteAvailable ? targetRow.latest : null,
+                            changePct: targetRow && Number.isFinite(targetRow.changePct) ? targetRow.changePct : null,
+                            costPrice: target.costPrice,
+                            shares: target.shares
+                          }}
+                          onCancel={() => setEditingMonitorCode(null)}
+                          onSave={next => {
+                            const ok = monitors.save(target.code, next);
+                            if (ok) setEditingMonitorCode(null);
+                            return ok;
+                          }}
+                        />
+                      </Suspense>
+                    );
                   })()}
                 </>
               ) : (

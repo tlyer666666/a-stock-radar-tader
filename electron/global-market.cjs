@@ -12,6 +12,8 @@
  * 缺失的数字保持 null，绝不当成 0。
  */
 
+const { attachSignal } = require("./shared-flight.cjs");
+
 const EAST_ULIST = "https://push2.eastmoney.com/api/qt/ulist.np/get";
 const FAST_NEWS_URL = "https://np-weblist.eastmoney.com/comm/web/getFastNewsList";
 const CLS_TELEGRAPH_URL = "https://www.cls.cn/api/cache";
@@ -241,19 +243,6 @@ function selectGlobalNews(items, { nowMs = Date.now(), hours = 18, limit = 30 } 
   };
 }
 
-function waitWithSignal(promise, signal) {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason || new DOMException("Aborted", "AbortError"));
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason || new DOMException("Aborted", "AbortError"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    Promise.resolve(promise).then(
-      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
-      error => { signal.removeEventListener("abort", onAbort); reject(error); }
-    );
-  });
-}
-
 function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now() } = {}) {
   if (typeof fetchJson !== "function") throw new TypeError("fetchJson is required");
   let quoteCache = null;
@@ -342,7 +331,7 @@ function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now(
   async function loadMarkets({ forceRefresh = false, signal } = {}) {
     signal?.throwIfAborted?.();
     if (!forceRefresh && quoteCache && quoteCache.expiresAt > now()) return quoteCache.value;
-    if (!forceRefresh && quotePending) return waitWithSignal(quotePending, signal);
+    if (!forceRefresh && quotePending) return attachSignal(quotePending, signal);
     const generation = ++quoteGeneration;
     const skipEastmoney = !forceRefresh && eastmoneyDownUntil > now();
     const flight = fetchQuotes(undefined, { skipEastmoney }).then(value => {
@@ -354,7 +343,7 @@ function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now(
       if (quotePending === flight) quotePending = null;
     });
     quotePending = flight;
-    return waitWithSignal(flight, signal);
+    return attachSignal(flight, signal);
   }
 
   async function fetchNewsRaw(signal) {
@@ -403,7 +392,7 @@ function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now(
     signal?.throwIfAborted?.();
     let raw;
     if (!forceRefresh && newsCache && newsCache.expiresAt > now()) raw = newsCache.value;
-    else if (!forceRefresh && newsPending) raw = await waitWithSignal(newsPending, signal);
+    else if (!forceRefresh && newsPending) raw = await attachSignal(newsPending, signal);
     else {
       const generation = ++newsGeneration;
       const flight = fetchNewsRaw().then(value => {
@@ -413,7 +402,7 @@ function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now(
         if (newsPending === flight) newsPending = null;
       });
       newsPending = flight;
-      raw = await waitWithSignal(flight, signal);
+      raw = await attachSignal(flight, signal);
     }
     const selected = selectGlobalNews(raw.items, { nowMs: now(), hours, limit });
     return {

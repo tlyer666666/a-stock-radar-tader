@@ -4,41 +4,9 @@ import App from "./App";
 import { HsgtOverlayProvider } from "./features/hsgt/overlayContext";
 import AppErrorBoundary from "./components/AppErrorBoundary";
 import "./styles/index.css";
-import { DataBridgeFailure, initializeStockApi, redactRendererErrorText } from "./runtimeBridge";
+import { DataBridgeFailure, initializeStockApi, installGlobalErrorHandlers } from "./runtimeBridge";
 import { allowPreviewRuntime } from "./runtimePreview";
 
-let globalErrorHandlersInstalled = false;
-function reportGlobalRendererError(source: string, message: unknown, stack?: unknown) {
-  try {
-    const reporter = window.stockApi?.reportRendererError;
-    if (typeof reporter !== "function") return;
-    const stackText = stack ? redactRendererErrorText(stack, 2000) : "";
-    const maybePromise = reporter({
-      source,
-      message: redactRendererErrorText(message || "Unknown renderer error", 500),
-      ...(stackText ? { stack: stackText } : {})
-    });
-    if (maybePromise && typeof maybePromise.catch === "function") {
-      void maybePromise.catch(() => undefined);
-    }
-  } catch {
-    // Never throw from global error reporting.
-  }
-}
-function installGlobalErrorHandlers() {
-  if (globalErrorHandlersInstalled || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
-  globalErrorHandlersInstalled = true;
-  window.addEventListener("error", (event) => {
-    const err = event.error as Error | undefined;
-    reportGlobalRendererError("window:error", err?.message || event.message, err?.stack);
-  });
-  window.addEventListener("unhandledrejection", (event) => {
-    const reason = event.reason as Error | unknown;
-    const message = reason instanceof Error ? reason.message : String(reason || "Unhandled rejection");
-    const stack = reason instanceof Error ? reason.stack : undefined;
-    reportGlobalRendererError("window:unhandledrejection", message, stack);
-  });
-}
 installGlobalErrorHandlers();
 
 // A production bridge failure must remain visible; only development and

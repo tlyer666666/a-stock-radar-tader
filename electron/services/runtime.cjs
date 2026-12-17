@@ -7,12 +7,13 @@ const { createWorkerRunner } = require("../worker-runner.cjs");
 const { createServiceRuntime } = require("../service-runtime.cjs");
 const { BoundedCache } = require("../bounded-cache.cjs");
 // 同花顺官方免费行情网关（d.10jqka.com.cn）：实时快照 / 日K线 / 板块成分
-const thsOfficial = require("../ths-quote.cjs");;
+const thsOfficial = require("../ths-quote.cjs");
 const { fetchWithPolicy, runWithTransportSlot, fetchJsonWithPolicy } = require("../http-client.cjs");
 const { shutdownNewsService } = require("../news-service.cjs");
 const { shutdownDataFederation } = require("../data-federation.cjs");
 const { execFile } = require("node:child_process");
 const _priceLimitRules = require("../price-limit-rules.cjs");
+const { isRiskSecurityName: isRiskStockName } = _priceLimitRules;
 const { createStockIndustryIndex } = require("../stock-industry-index.cjs");
 
 let fuyaoApiKeyProvider = () => "";
@@ -88,11 +89,6 @@ let dailyBarStore = null;
 function bindShutdownResources(resources = {}) {
   if (resources.fuyaoQuoteSource) fuyaoQuoteSource = resources.fuyaoQuoteSource;
   if (resources.dailyBarStore) dailyBarStore = resources.dailyBarStore;
-}
-
-function isRiskStockName(name = "") {
-  const normalized = String(name).replace(/\s+/g, "").toUpperCase();
-  return normalized.includes("ST") || normalized.includes("退");
 }
 
 function serviceSignal(signal) {
@@ -482,6 +478,7 @@ module.exports = {
   matchesCanonicalIdentifier,
   toSecurity,
   isAStockCode,
+  isRiskStockName,
   configureFuyao,
   stockIndustryIndex,
   createStockIndustryIndexWith,

@@ -4,7 +4,7 @@ import {
   MAX_INTERVAL_MINUTES, REPEAT_LABELS, cnParts, inTradingSession, isIntradayText, cnTime, describeCondition, formatRemind, inspectReminder, isAwaiting, mentionedStockCodes, nextTradingDay, normalizeCondition, normalizeIntervalMinutes, parseConditions, parseNoteClock, presetTimes, repeatLabel, sortNotes,
   tradingDayOnOrAfter, type Note, type NoteCondition, type NoteRepeat, type NoteStock
 } from "./notesModel";
-import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
+import { errorText } from "../ai-agent/aiErrorText";
 import type { NotesApi } from "./useNotes";
 import { AiButton, AiResult, NoteReminderStack, buildPopupSnoozeOptions, securityOf } from "./NoteReminderStack";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
@@ -199,7 +199,6 @@ function aiClock(now: number) {
   for (let i = 0; i < 10; i += 1) { days.push(day); day = nextTradingDay(day); }
   return { now: `${date} ${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")} ${WEEKDAYS[weekday]}`, tradingDays: days };
 }
-const errorText = (reason: unknown) => aiErrorMessage(reason).replace(/^\[[A-Z_]+\]\s*/, "").replace(/（可重试）$/, "");
 const AI_SETTINGS_ERROR_RE = /Key|密钥|鉴权|401|402|403|404|余额|模型|配置/i;
 
 function RepeatFields({ repeat, interval, onRepeat, onInterval }: {

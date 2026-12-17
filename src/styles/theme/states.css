@@ -96,7 +96,7 @@
   font-size: var(--fs-xs);
 }
 
-:root .terminal-shell :is(.strategy-signal-loading, .review-loading) {
+:root .terminal-shell :is(.review-loading) {
   position: relative;
   overflow: hidden;
   display: flex;
@@ -109,7 +109,7 @@
   text-align: center;
 }
 
-:root .terminal-shell :is(.strategy-signal-loading, .review-loading)::after,
+:root .terminal-shell :is(.review-loading)::after,
 :root .terminal-shell .chart-loading::after {
   content: "";
   position: absolute;
@@ -147,11 +147,11 @@
 @media (prefers-reduced-motion: reduce) {
   :root .app-shell.terminal-shell .main > .page > *,
   :root .terminal-shell details[open] > :not(summary),
-  :root .terminal-shell :is(.suggestions, .strategy-quick-menu, .toast, .spin, .review-spin, .trend-spin, .skeleton) {
+  :root .terminal-shell :is(.suggestions, .toast, .spin, .review-spin, .trend-spin) {
     animation: none;
   }
 
-  :root .terminal-shell :is(.strategy-signal-loading, .review-loading, .chart-loading)::after {
+  :root .terminal-shell :is(.review-loading, .chart-loading)::after {
     animation: none;
     width: 100%;
     opacity: .5;

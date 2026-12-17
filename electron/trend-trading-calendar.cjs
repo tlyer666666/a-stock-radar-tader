@@ -203,6 +203,6 @@ function createTradingCalendar(data = bundled, { observedSessions = [] } = {}) {
   };
   const withObservedSessions = dates => createTradingCalendar(data, { observedSessions: [...observed, ...(Array.isArray(dates) ? dates : [])] });
   return { isSession, previousSession, nextSession, expectedCloseDate, executionWindow, tradingSessionsBetween, sessionsThrough, coverageNotice, withObservedSessions,
-    version, coveredFrom: data.coveredFrom, coveredTo: effectiveTo, bundledCoveredTo: data.coveredTo };
+    version, coveredFrom: data.coveredFrom, coveredTo: effectiveTo };
 }
 module.exports = { createTradingCalendar, shanghaiClock, validDate };

@@ -2,42 +2,40 @@
 // 从 electron/services.cjs 提取（2026-11-15 审核 P0-2b 拆分）。
 // services.cjs 通过顶部解构回本模块并继续按原契约 re-export，勿在这里引入
 // 对 services.cjs 的反向依赖。
-const { priceLimitRate, upperLimitPrice, isLimitUpBar } = require("../price-limit-rules.cjs");
+const {
+  priceLimitRate, upperLimitPrice,
+  isLimitUpBar } = require("../price-limit-rules.cjs");
 const { tradingDateStatus } = require("../market-time-rules.cjs");
 const { priceBasisIssueAt } = require("../quant-history-safety.cjs");
-const { DEFAULT_COSTS, roundTripBps } = require("../backtest-costs.cjs");
+const { DEFAULT_COSTS,
+  roundTripBps } = require("../backtest-costs.cjs");
 const { anchoredVwap } = require("../market-history-rules.cjs");
-const { computePatternStrategies, scoreFirstBoardQuality, computeRegimeWeightProfile } = require("../strategy-intelligence.cjs");
+const { computePatternStrategies,
+  scoreFirstBoardQuality,
+  computeRegimeWeightProfile } = require("../strategy-intelligence.cjs");
 const { buildQuoteConsensus } = require("../data-federation.cjs");
 const { evaluateAnalysisPresetRequirements } = require("../analysis-selection-policy.cjs");
-const { measuredFactorSnapshot, OVERHEAT, LOW_FIRST_BOARD, DEEP_BASE } = require("../strategy-field-rules.cjs");
+const { measuredFactorSnapshot,
+  OVERHEAT, LOW_FIRST_BOARD,
+  DEEP_BASE } = require("../strategy-field-rules.cjs");
 const _backtest = require("./backtest.cjs");
-const { marketSourceHealth, QUOTE_SOURCE_LABELS } = _backtest;
-function clamp(...args) { return _backtest.clamp(...args); }
-function average(...args) { return _backtest.average(...args); }
-function roundPrice(...args) { return _backtest.roundPrice(...args); }
-function finiteOrNull(...args) { return _backtest.finiteOrNull(...args); }
-function publicQuoteWithFallback(...args) { return _backtest.publicQuoteWithFallback(...args); }
+const { marketSourceHealth,
+  QUOTE_SOURCE_LABELS, clamp, average, roundPrice, finiteOrNull, publicQuoteWithFallback, eastQuote,
+  rememberIndustry, marketQuoteChain, thsHistoryCached, isRiskStockName,
+  buildHistoricalStrategyStatsInWorker
+} = _backtest;
 function eastHistoryCached(...args) { return _backtest.eastHistoryCached(...args); }
-function eastQuote(...args) { return _backtest.eastQuote(...args); }
-function rememberIndustry(...args) { return _backtest.rememberIndustry(...args); }
-function marketQuoteChain(...args) { return _backtest.marketQuoteChain(...args); }
-function thsHistoryCached(...args) { return _backtest.thsHistoryCached(...args); }
-function isRiskStockName(...args) { return _backtest.isRiskStockName(...args); }
-function buildHistoricalStrategyStatsInWorker(...args) { return _backtest.buildHistoricalStrategyStatsInWorker(...args); }
 const _sectors = require("./sectors.cjs");
-function returnWindow(...args) { return _sectors.returnWindow(...args); }
+const { returnWindow } = _sectors;
 function wholeMarketSnapshot(...args) { return _sectors.wholeMarketSnapshot(...args); }
 function sectorStrength(...args) { return _sectors.sectorStrength(...args); }
 const _runtime = require("./runtime.cjs");
-function toSecurity(...args) { return _runtime.toSecurity(...args); }
+const { toSecurity } = _runtime;
 const _quotes_and_charts = require("./quotes-and-charts.cjs");
-function thsQuote(...args) { return _quotes_and_charts.thsQuote(...args); }
+const { thsQuote, quoteProviderMeta, sourceFromQuote } = _quotes_and_charts;
 function announcements(...args) { return _quotes_and_charts.announcements(...args); }
 function marketEmotionSnapshot(...args) { return _quotes_and_charts.marketEmotionSnapshot(...args); }
 function quoteFederation(...args) { return _quotes_and_charts.quoteFederation(...args); }
-function quoteProviderMeta(...args) { return _quotes_and_charts.quoteProviderMeta(...args); }
-function sourceFromQuote(...args) { return _quotes_and_charts.sourceFromQuote(...args); }
 const _limit_pool = require("./limit-pool.cjs");
 function currentLadderPools(...args) { return _limit_pool.currentLadderPools(...args); }
 function topicPoolForDate(...args) { return _limit_pool.topicPoolForDate(...args); }

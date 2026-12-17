@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { registerTypeScript } = require('../qa/register-typescript.cjs');
 const restore = registerTypeScript();
-const { computeExecutionProjection } = require('./App.tsx');
+const { computeExecutionProjection } = require('./domain/executionProjection.ts');
 const { normalizeSettings } = require('./domain/settings.ts');
 
 const settings = normalizeSettings({ strictGate: true });

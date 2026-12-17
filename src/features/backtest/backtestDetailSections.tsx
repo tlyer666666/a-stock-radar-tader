@@ -47,8 +47,8 @@ export function buildVerifiedStrategyContext(
 
 export function buildSortedComparisonRows(
   profileComparisons: BacktestProfileComparisonReport | null,
-  profileDiff: BacktestViewProps["profileDiff"],
-  evaluateBacktestExecutionReadiness: BacktestViewProps["evaluateBacktestExecutionReadiness"]
+  profileDiff: NonNullable<BacktestViewProps["profileDiff"]>,
+  evaluateBacktestExecutionReadiness: NonNullable<BacktestViewProps["evaluateBacktestExecutionReadiness"]>
 ): BacktestComparisonRow[] {
   const readinessPriority = (level?: BacktestExecutionReadiness["level"]) =>
     level === "pass" ? 3 : level === "wait" ? 2 : level === "block" ? 1 : 0;
@@ -705,8 +705,8 @@ export function renderBacktestHistoryPanel({
   history: BacktestHistoryRecord[];
   emptySampleBadge: string;
   detailSummaryLabel: string;
-  profileDiff: BacktestViewProps["profileDiff"];
-  evaluateBacktestExecutionReadiness: BacktestViewProps["evaluateBacktestExecutionReadiness"];
+  profileDiff: NonNullable<BacktestViewProps["profileDiff"]>;
+  evaluateBacktestExecutionReadiness: NonNullable<BacktestViewProps["evaluateBacktestExecutionReadiness"]>;
   onLoadHistory: BacktestViewProps["onLoadHistory"];
   onExportHistory: BacktestViewProps["onExportHistory"];
   onApplyHistory: BacktestViewProps["onApplyHistory"];

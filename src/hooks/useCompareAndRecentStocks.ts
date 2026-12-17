@@ -232,7 +232,6 @@ export function useCompareAndRecentStocks({
 
   return {
     recentStocks,
-    compareSelection,
     compareCodes,
     compareCandidates,
     quickPicks,

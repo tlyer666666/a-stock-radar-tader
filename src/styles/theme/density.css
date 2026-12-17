@@ -17,11 +17,11 @@
 :root .app-shell.terminal-shell .holdings-table .holdings-row-actions .table-action.danger { color: var(--danger); }
 :root .terminal-shell :is(.suggestions, .limit-columns-panel, .page-heading-help > div, [role="listbox"], [role="menu"]) { border: 1px solid var(--line-2); box-shadow: var(--shadow-3); }
 
-:root .app-shell.terminal-shell :is(.watch-stock-table, .trend-result-table, .sector-explorer-table, .pbt-stock-table) :is(th, td) { height: var(--terminal-row-h); padding: 2px 8px; font-variant-numeric: tabular-nums; }
-:root .app-shell.terminal-shell :is(.watch-stock-table, .trend-result-table, .sector-explorer-table, .pbt-stock-table) tbody tr:not(.trend-result-details):nth-child(even),
-:root .terminal-shell :is(.limit-analysis-row:not(.limit-analysis-head), .holdings-table .tr:not(.th), .strategy-stock-row:not(.head)):nth-child(odd) { background: var(--table-stripe); }
-:root .app-shell.terminal-shell :is(.watch-stock-table, .trend-result-table, .sector-explorer-table, .pbt-stock-table) tbody tr:not(.trend-result-details):hover,
-:root .terminal-shell :is(.limit-analysis-row:not(.limit-analysis-head), .holdings-table .tr:not(.th), .strategy-stock-row:not(.head)):hover { background: var(--hover-bg); }
+:root .app-shell.terminal-shell :is(.watch-stock-table, .trend-result-table) :is(th, td) { height: var(--terminal-row-h); padding: 2px 8px; font-variant-numeric: tabular-nums; }
+:root .app-shell.terminal-shell :is(.watch-stock-table, .trend-result-table) tbody tr:not(.trend-result-details):nth-child(even),
+:root .terminal-shell :is(.limit-analysis-row:not(.limit-analysis-head), .holdings-table .tr:not(.th)):nth-child(odd) { background: var(--table-stripe); }
+:root .app-shell.terminal-shell :is(.watch-stock-table, .trend-result-table) tbody tr:not(.trend-result-details):hover,
+:root .terminal-shell :is(.limit-analysis-row:not(.limit-analysis-head), .holdings-table .tr:not(.th)):hover { background: var(--hover-bg); }
 :root .terminal-shell .limit-analysis-row[aria-selected="true"] { background: var(--selected-bg); box-shadow: inset 2px 0 var(--accent); }
 :root .app-shell.terminal-shell .compact-limit-pool .compact-limit-grid .limit-analysis-row[aria-selected="true"] { background: var(--selected-bg); box-shadow: inset 2px 0 var(--accent); }
 :root .terminal-shell .trend-result-table .trend-result-details > td { height: auto; padding: 0; }
@@ -48,7 +48,7 @@
 :root .terminal-shell .compact-limit-pool .limit-columns-panel > label > input { width: 14px; min-width: 14px; max-width: 14px; height: 14px; margin: 0; padding: 0; flex: 0 0 14px; }
 :root .terminal-shell .limit-columns-panel > button { grid-column: 1 / -1; }
 :root .terminal-shell .limit-grid-scroll { flex: 1; min-height: 0; width: 100%; overflow: auto; scrollbar-gutter: stable; border: 1px solid var(--line-1); }
-:root .terminal-shell .compact-limit-grid { width: max-content; min-width: 100%; outline-offset: -2px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+:root .terminal-shell .compact-limit-grid { min-width: 100%; outline-offset: -2px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 :root .terminal-shell .limit-analysis-row { display: grid; align-items: center; height: var(--terminal-row-h); min-height: var(--terminal-row-h); border-bottom: 1px solid var(--line-1); }
 /* Grid rows can skip offscreen paint. Native table rows keep their shared
    column layout: per-row containment can misalign cells after scrolling. */
@@ -103,9 +103,7 @@
 :root .terminal-shell .multi-compare-view .compare-cell .compare-essential-metric { overflow: visible; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
 :root .terminal-shell .multi-compare-view .compare-primary-value .up { color: var(--up); }
 :root .terminal-shell .multi-compare-view .compare-primary-value .down { color: var(--down); }
-:root .app-shell.terminal-shell .strategy-stock-row .strategy-stock-name > em,
-:root .app-shell.terminal-shell .strategy-stock-quote > small,
-:root .app-shell.terminal-shell .strategy-stock-score > em { display: none; }
+:root .app-shell.terminal-shell .strategy-stock-quote > small { display: none; }
 :root .terminal-shell .strategy-stock-pagination { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; padding: 6px 8px; border-top: 1px solid var(--line-1); font-size: var(--fs-xs); }
 :root .terminal-shell .strategy-stock-pagination > span { margin-right: auto; color: var(--ink-2); }
 :root .terminal-shell .strategy-stock-pagination > button { min-height: 26px; font-size: var(--fs-xs); }

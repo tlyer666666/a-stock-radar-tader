@@ -1,4 +1,4 @@
-import { parseEntryZone, type QuickPlanTarget } from "../../components/QuickPlanModal";
+import { parseEntryZone, type QuickPlanTarget } from "../../components/quickPlanModel";
 
 /** 「我的股票」AI 打分：清单整理和体检数据的文字展示。 */
 export const AI_CUSTOM_MAX = 40;
@@ -59,8 +59,6 @@ export function profileFacts(profile: Partial<AiStockProfile> | undefined): stri
   }
   return facts;
 }
-
-export { signed as signedPercent };
 
 /**
  * 把新股票并进清单：去重、只收 6 位代码、总数不超过 40。

@@ -27,7 +27,7 @@
  */
 
 const { fetchArrayBufferWithPolicy } = require("./http-client.cjs");
-const { thsHeaders, unwrapJsonp, num } = require("./ths-quote.cjs");
+const { thsHeaders, unwrapJsonp, num, parseSuspendedStatus } = require("./ths-quote.cjs");
 const { getHexinToken } = require("./ths-hexin-v.cjs");
 const { beijingDate, inTradingSession: isActiveTradingSession, tradingSessionLagSeconds } = require("./market-time-rules.cjs");
 
@@ -141,16 +141,6 @@ function isTradingStatus(status) {
   const text = String(status || "");
   if (!text || /闭市|收盘|休市|停牌|午间|未开盘|盘后|退市/.test(text)) return false;
   return /交易|竞价|盘中/.test(text);
-}
-
-/** 仅根据源端明确给出的状态文本/字段判定是否停牌；状态缺失或未知时保持 null，绝不猜测 false。 */
-function parseSuspendedStatus(status) {
-  if (typeof status === "boolean") return status;
-  const text = String(status || "").trim();
-  if (!text) return null;
-  if (/^(?:suspended|delisted|halted)$/i.test(text) || /停牌|暂停交易|暂停上市/.test(text)) return true;
-  if (/^(?:trading|open|closed|normal)$/i.test(text) || /交易|竞价|盘中|闭市|收盘|休市|午间|午休|未开盘|盘后|正常|开市/.test(text)) return false;
-  return null;
 }
 
 function decimalsOf(text) {

@@ -222,19 +222,16 @@ export function useTAssistant({ live, holdings, onAlert, privacyMask = false }: 
   useEffect(() => {
     if (!live || !codes) return;
     const bumpClock = () => setClockTick(current => Math.floor(Date.now() / 30_000) === Math.floor(current / 30_000) ? current : Date.now());
-    const stopVisible = startVisibleInterval(() => {
+    const pollSessionShares = () => {
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       const inSession = inTradingSession();
-      if (inSession) {
-        inSessionRef.current = true;
-        bumpClock();
-        void loadAll(true);
-      } else if (inSessionRef.current) {
-        inSessionRef.current = false;
+      if (inSession || inSessionRef.current) {
+        inSessionRef.current = inSession;
         bumpClock();
         void loadAll(true);
       }
-    }, REFRESH_MS);
+    };
+    const stopVisible = startVisibleInterval(pollSessionShares, REFRESH_MS);
     const canBgPoll =
       typeof window !== "undefined" &&
       typeof window.setInterval === "function" &&
@@ -244,17 +241,7 @@ export function useTAssistant({ live, holdings, onAlert, privacyMask = false }: 
       ? window.setInterval(() => {
           if (!window.stockApi?.notify && !storeRef.current.voice) return;
           if (typeof document === "undefined" || !document.hidden) return;
-          if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-          const inSession = inTradingSession();
-          if (inSession) {
-            inSessionRef.current = true;
-            bumpClock();
-            void loadAll(true);
-          } else if (inSessionRef.current) {
-            inSessionRef.current = false;
-            bumpClock();
-            void loadAll(true);
-          }
+          pollSessionShares();
         }, 20_000)
       : undefined;
     return () => {

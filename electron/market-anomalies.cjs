@@ -10,6 +10,7 @@
  */
 
 const { num } = require("./num-utils.cjs");
+const { attachSignal } = require("./shared-flight.cjs");
 
 const CHANGES_URL = "https://push2ex.eastmoney.com/getAllStockChanges";
 const CHANGES_UT = "7eea3edcaed734bea9cbfc24409ed989";
@@ -238,19 +239,6 @@ function normalizeCategory(raw) {
   return Object.prototype.hasOwnProperty.call(CATEGORY_TYPES, key) ? key : "all";
 }
 
-function waitWithSignal(promise, signal) {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason || new DOMException("Aborted", "AbortError"));
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason || new DOMException("Aborted", "AbortError"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    Promise.resolve(promise).then(
-      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
-      error => { signal.removeEventListener("abort", onAbort); reject(error); }
-    );
-  });
-}
-
 function createMarketAnomalies({ fetchJson, now = () => Date.now() } = {}) {
   if (typeof fetchJson !== "function") throw new TypeError("fetchJson is required");
   const cache = new Map();
@@ -307,7 +295,7 @@ function createMarketAnomalies({ fetchJson, now = () => Date.now() } = {}) {
         });
       cache.set(key, { ...hit, pending });
     }
-    return waitWithSignal(pending, signal);
+    return attachSignal(pending, signal);
   }
 
   return { load, clearCache: () => cache.clear() };

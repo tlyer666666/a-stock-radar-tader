@@ -26,11 +26,9 @@ function serviceSignal(...args) {
   }
   return cached;
 }
-function trackServiceRequest(...args) { return _runtime.trackServiceRequest(...args); }
-function toSecurity(...args) { return _runtime.toSecurity(...args); }
+const { trackServiceRequest, toSecurity } = _runtime;
 const _backtest = require("./backtest.cjs");
-const { dailyBarCalendar, trendThsLane } = _backtest;
-function knownIndustry(...args) { return _backtest.knownIndustry(...args); }
+const { dailyBarCalendar, trendThsLane, knownIndustry } = _backtest;
 
 // Only active loaders own generations; finally removes them without retaining query keys.
 const strategySignalLoads = new Map();

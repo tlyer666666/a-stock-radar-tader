@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { hydrateFromNativeKv, loadSafeLocalJson, mirrorToNativeKv, saveSafeLocalJson } from "../../safeStorage";
 import { startVisibleInterval } from "../../visiblePolling";
-import { aiErrorMessage } from "../strategy-selection/aiSelectionModel";
+import { errorText } from "../ai-agent/aiErrorText";
 import {
   EMPTY_NOTES, MAX_NOTES, MAX_NOTE_LENGTH, NOTES_KEY, aiQuestion, awaiting, deferOutOfSession, dueToFire, inTradingSession, isIntradayText, markFired, normalizeIntervalMinutes, normalizeNotes, snooze, watchingConditions,
   type Note, type NoteCondition, type NoteRepeat, type NoteStock, type NotesStore
@@ -15,7 +15,6 @@ const AI_POLL_MS = 1500;
 const isStore = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 const brief = (text: string, max = 60) => text.replace(/\s+/g, " ").slice(0, max);
-const errorText = (reason: unknown) => aiErrorMessage(reason).replace(/^\[[A-Z_]+\]\s*/, "").replace(/（可重试）$/, "");
 /** AI 回答的第一句结论（给系统通知用）。 */
 const headline = (answer: string) => brief(answer.replace(/[#>*`_]/g, "").split(/\n+/).map(line => line.trim()).find(Boolean) || "", 90);
 

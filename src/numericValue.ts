@@ -1,3 +1,8 @@
+/** Strict finite number type guard (`typeof value === "number" && Number.isFinite(value)`). */
+export function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
 /** Read a data-source numeric value without turning absent or structured data into zero. */
 export function nullableNumber(value: unknown): number | null {
   if (typeof value !== "number" && typeof value !== "string") return null;

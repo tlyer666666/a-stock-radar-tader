@@ -1,6 +1,8 @@
-import { cnParts, isTradingDay } from "../notes/notesModel";
 import { fmtSignedNumber, toneClassOf } from "../../domain/formatters";
 import { mergeIncomingQuoteFields } from "../../domain/quoteMerge";
+import { isFiniteNumber } from "../../numericValue";
+
+export { inMarketStreamWindow } from "./marketStreamWindow";
 
 /** 驾驶舱指数条的数据类型与展示用纯函数（主进程 electron/index-board.cjs 供数）。 */
 
@@ -34,7 +36,7 @@ export type IndexBoardSnapshot = {
   source: string;
 };
 
-const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const finite = isFiniteNumber;
 
 /** 成交额：≥1 万亿写「x.xx万亿」，否则写「xxxx亿」。 */
 export function formatAmount(value: number | null | undefined): string {
@@ -100,12 +102,6 @@ export type IndexTick = { at: string; atMs: number; quotes: IndexTickQuote[] };
 export type IndexStreamStatus = { active: boolean; connected: number; polling?: boolean; total: number; lastTickAt: string; quotes: IndexTickQuote[] };
 
 const MERGE_KEYS = ["latest", "change", "changePct", "open", "high", "low", "preClose", "amount", "up", "down", "flat", "date", "time"] as const;
-
-/** 与主进程 marketStreamLive 同口径：交易日 09:15–11:35、12:55–15:05（含集合竞价与收盘前后缓冲）。 */
-export function inMarketStreamWindow(now = Date.now()): boolean {
-  const { date, minutes } = cnParts(now);
-  return isTradingDay(date) && ((minutes >= 9 * 60 + 15 && minutes <= 11 * 60 + 35) || (minutes >= 12 * 60 + 55 && minutes <= 15 * 60 + 5));
-}
 
 /** 统一补齐到 HH:mm:ss，保证同分钟内的 SSE 秒级推送与 HTTP 分钟级快照可准确比较新旧。 */
 export function normalizeIndexTime(value: string | null | undefined): string {

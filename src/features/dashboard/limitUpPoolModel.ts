@@ -95,4 +95,4 @@ export function limitPoolWindow(count: number, top: number, height: number, rowH
   return {start: Math.max(0, first - 6), end: Math.min(count, first + visibleCount + 6)};
 }
 
-export const LIMIT_POOL_REFRESH_EVENT = "a-stock-radar:limit-pool-refresh";
+export { LIMIT_POOL_REFRESH_EVENT } from "../market/marketLabels";

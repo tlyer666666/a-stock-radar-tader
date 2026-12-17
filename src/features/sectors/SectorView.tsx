@@ -1,7 +1,7 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Activity, CircleAlert, Database, Flame, Layers3, LayoutDashboard, LoaderCircle, MessagesSquare, Radar, RefreshCw, Search, Target } from "lucide-react";
-import QuickPlanModal, { usePlannedCodes, type QuickPlanTarget } from "../../components/QuickPlanModal";
-import { canOpenAgent, openAgentForSector } from "../ai-agent/agentModel";
+import { usePlannedCodes, type QuickPlanTarget } from "../../components/quickPlanModel";
+import { canOpenAgent, openAgentForSector } from "../ai-agent/agentBridge";
 import StockRowActions from "../../components/StockRowActions";
 import { useVirtualWindow } from "../../components/useVirtualWindow";
 import { EmptyInline, Metric, PageHeading, PanelTitle } from "../../components/terminal/TerminalPrimitives";
@@ -14,6 +14,8 @@ import { startVisibleInterval } from "../../visiblePolling";
 import { ariaSortOf, sortButtonLabel, sortGlyph, sortRowsBy, toggleColumnSort, type ColumnSort } from "../../domain/columnSort";
 import { consumePendingSector, OPEN_SECTOR_EVENT, type OpenSectorDetail } from "./sectorNavigation";
 import "./sector-workflow.css";
+
+const LazyQuickPlanModal = lazy(() => import("../../components/QuickPlanModal"));
 
 /** 市场平均收益的基准名：同花顺全A为主，应急时为中证全指；没有就写“全A基准”。 */
 const marketReturnLabel = (snapshot: unknown) => {
@@ -1132,9 +1134,8 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
     return () => { stopped = true; stopTimer(); };
   }, [live, dedicatedSector, customSector?.quoteCoverage?.pending]);
 
-  const selectedSector = customSector || boardRows.find((item) => item.name === selectedName) || normalizedRows.find((item) => item.name === selectedName) || boardRows[0] || normalizedRows[0];
-  // B-10：缓存归一化结果，成员列表的 useMemo 才能保持引用稳定（否则每次渲染都换新数组 → 全量重排）。
-  const sector = useMemo(() => (selectedSector ? normalizeSectorViewRow(selectedSector) : null), [selectedSector]);
+  // B-10：customSector / boardRows / normalizedRows 已完成 normalizeSectorViewRow 归一化，直接复用稳定引用。
+  const sector = customSector || boardRows.find((item) => item.name === selectedName) || normalizedRows.find((item) => item.name === selectedName) || boardRows[0] || normalizedRows[0] || null;
 
   const refreshSectorBoard = async () => {
     if (loading) return;
@@ -1302,21 +1303,23 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
     </section>
   );
 
-  const quickPlanModal = (
-    <QuickPlanModal
-      target={planTarget}
-      onClose={() => setPlanTarget(null)}
-      onSaved={res => {
-        setPlannedCodes(prev => {
-          const next = new Set(prev);
-          next.add(res.code);
-          return next;
-        });
-        onShowToast?.(res.message);
-      }}
-      onError={msg => onShowToast?.(msg)}
-    />
-  );
+  const quickPlanModal = planTarget !== null ? (
+    <Suspense fallback={null}>
+      <LazyQuickPlanModal
+        target={planTarget}
+        onClose={() => setPlanTarget(null)}
+        onSaved={res => {
+          setPlannedCodes(prev => {
+            const next = new Set(prev);
+            next.add(res.code);
+            return next;
+          });
+          onShowToast?.(res.message);
+        }}
+        onError={msg => onShowToast?.(msg)}
+      />
+    </Suspense>
+  ) : null;
 
   if (dedicatedSector) {
     return (
@@ -1471,11 +1474,12 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
                 />
               </div>
               <div className="ladder-levels">
-                {(sector.ladder.levels || []).map((level: SectorLadderLevel) => {
-                  const ladderQueue: Security[] = (sector.ladder?.levels || [])
+                {(() => {
+                  const levels = sector.ladder.levels || [];
+                  const ladderQueue: Security[] = levels
                     .flatMap(l => l.stocks)
                     .map(s => ({ code: s.code, name: s.name, secid: s.secid || inferSecid(s.code), assetType: "stock" as const }));
-                  return (
+                  return levels.map((level: SectorLadderLevel) => (
                     <div key={level.height}>
                       <b>{level.label}</b>
                       <span>
@@ -1486,8 +1490,8 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
                         ))}
                       </span>
                     </div>
-                  );
-                })}
+                  ));
+                })()}
                 {!sector.ladder.levels?.length && <EmptyInline text="当前板块暂无涨停梯队" />}
               </div>
               <div className="ladder-explain">

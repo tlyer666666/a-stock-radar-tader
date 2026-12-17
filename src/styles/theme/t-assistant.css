@@ -199,7 +199,7 @@
 .toolbox-quote b { color: var(--ink-1); }
 .t-toolbox-window > span, .toolbox-drawing-list > span { color: var(--ink-3); font-size: var(--fs-2xs); }
 .t-toolbox-chart-wrap { min-width: 0; }
-.t-toolbox-chart { display: block; width: 100%; height: auto; overflow: hidden; touch-action: pan-y; cursor: crosshair; }
+.t-toolbox-chart { display: block; width: 100%; height: auto; overflow: hidden; cursor: crosshair; }
 .t-toolbox-chart text { fill: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
 .toolbox-grid { stroke: var(--line-1); stroke-width: 1; }
 .toolbox-candle.is-up { fill: var(--surface-1); stroke: var(--up); stroke-width: 1.25; }

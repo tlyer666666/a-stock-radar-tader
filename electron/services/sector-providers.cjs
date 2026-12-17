@@ -1,31 +1,27 @@
 "use strict";
 // 全市场广度、板块目录检索、概念链提取及多源板块成分抓取（从 services/sectors.cjs 提取）。
-const { createBeijingSectorSource, isBeijingSector, BEIJING_BOARD } = require("../ths-beijing.cjs");
+const {
+  createBeijingSectorSource, isBeijingSector,
+  BEIJING_BOARD } = require("../ths-beijing.cjs");
 const { readTencentBatchQuotes } = require("../tencent-batch-quote.cjs");
 const { credentialFingerprint } = require("../bounded-cache.cjs");
 const { fetchArrayBufferWithPolicy } = require("../http-client.cjs");
 const thsFreeMarket = require("../ths-free-market.cjs");
 const { thsProviderError } = require("../ths-token-manager.cjs");
-const { isLimitUpPrice, upperLimitPrice } = require("../price-limit-rules.cjs");
+const { isLimitUpPrice,
+  upperLimitPrice } = require("../price-limit-rules.cjs");
 const _runtime = require("./runtime.cjs");
-const { serviceRuntime, sectorLookupCache, conceptChainCache, sectorExplorer } = _runtime;
-function trackServiceRequest(...args) { return _runtime.trackServiceRequest(...args); }
-function serviceSignal(...args) { return _runtime.serviceSignal(...args); }
+const { serviceRuntime,
+  sectorLookupCache, conceptChainCache, sectorExplorer, trackServiceRequest, serviceSignal,
+  toSecurity, isAStockCode, canonicalSecurityIdentifiers
+} = _runtime;
 function fetchJson(...args) { return _runtime.fetchJson(...args); }
-function toSecurity(...args) { return _runtime.toSecurity(...args); }
-function isAStockCode(...args) { return _runtime.isAStockCode(...args); }
-function canonicalSecurityIdentifiers(...args) { return _runtime.canonicalSecurityIdentifiers(...args); }
 const _limit_pool = require("./limit-pool.cjs");
-function thsAllAHistory(...args) { return _limit_pool.thsAllAHistory(...args); }
-function thsIndexHistory(...args) { return _limit_pool.thsIndexHistory(...args); }
-function conceptRootName(...args) { return _limit_pool.conceptRootName(...args); }
+const { thsAllAHistory, thsIndexHistory, conceptRootName } = _limit_pool;
 const _backtest = require("./backtest.cjs");
-const { EAST_QUOTE, THS_BASE } = _backtest;
+const { EAST_QUOTE, THS_BASE, finiteOrNull, eastQuote, isRiskStockName } = _backtest;
 function eastHistoryCached(...args) { return _backtest.eastHistoryCached(...args); }
-function finiteOrNull(...args) { return _backtest.finiteOrNull(...args); }
-function eastQuote(...args) { return _backtest.eastQuote(...args); }
 function withThsToken(...args) { return _backtest.withThsToken(...args); }
-function isRiskStockName(...args) { return _backtest.isRiskStockName(...args); }
 
 let analyzeSectorHandler = null;
 function bindAnalyzeSector(fn) { analyzeSectorHandler = fn; }
@@ -1045,14 +1041,12 @@ module.exports = {
   sectorProviderHealth,
   SECTOR_PROVIDER_PRIORITY,
   bindAnalyzeSector,
-  fetchDecodedText,
   returnWindow,
   returnFor,
   marketProxyHistory,
   hs300History,
   withSingleFlightCache,
   wholeMarketSnapshot,
-  loadSectorCatalogEntries,
   findSector,
   searchSectors,
   extractThsConceptRows,
@@ -1062,11 +1056,9 @@ module.exports = {
   recordSectorProviderResult,
   normalizeEastSectorMembers,
   parseSinaSectorCatalog,
-  normalizedSectorName,
   matchSinaSector,
   normalizeSinaSectorMembers,
   extractThsSectorMembers,
-  getSinaSectorCatalog,
   loadSinaSector,
   parseThsPublicSectorTable,
   loadThsPublicSectorTable,

@@ -1449,27 +1449,16 @@ function buildOptimizedPortfolio(strategyRows, regimeState, options) {
 
 module.exports = {
   wilsonInterval,
-  sequenceMaxDrawdown,
   summarizeSamples,
-  benchmarkCoverageForSummary,
-  matchedStrategyIdsForReplay,
-  replaySignalBase,
   replayStrategy,
   temporalSplit,
   validationHurdles,
   buildStabilityAudit,
   buildWalkForward,
-  confidenceLevel,
   buildValidation,
   marketRegimeState,
   buildRegimeEvidence,
-  sampleKey,
-  pearsonCorrelation,
   strategyDependence,
   robustStrategyScore,
-  terminalSplitDate,
-  splitForTerminalHoldout,
-  consensusSamples,
-  terminalHoldoutAudit,
   buildOptimizedPortfolio
 };

@@ -2,13 +2,14 @@
 // 从 electron/services.cjs 提取（2026-11-15 审核 P0-2b 拆分）。
 // services.cjs 通过顶部解构回本模块并继续按原契约 re-export，勿在这里引入
 // 对 services.cjs 的反向依赖。
-const { BoundedCache } = require("../bounded-cache.cjs");
+const {
+  BoundedCache } = require("../bounded-cache.cjs");
 const _runtime = require("./runtime.cjs");
-const { fuyao, serviceRuntime } = _runtime;
-function serviceSignal(...args) { return _runtime.serviceSignal(...args); }
-function trackServiceRequest(...args) { return _runtime.trackServiceRequest(...args); }
+const { fuyao,
+  serviceRuntime, serviceSignal, trackServiceRequest
+} = _runtime;
 const _backtest = require("./backtest.cjs");
-function finiteOrNull(...args) { return _backtest.finiteOrNull(...args); }
+const { finiteOrNull } = _backtest;
 
 const fuyaoReviewCache = new BoundedCache({ maxEntries: 4, maxBytes: 2 * 1024 * 1024, staleTtlMs: 0, now: () => Date.now() });
 

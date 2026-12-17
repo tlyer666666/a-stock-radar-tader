@@ -4,51 +4,17 @@ import AppErrorBoundary from "./components/AppErrorBoundary";
 import ProfessionalReview from "./ProfessionalReview";
 import { applySavedVisualPreferences } from "./domain/visualPreferences";
 import { loadSafeLocalJson } from "./safeStorage";
-import { DataBridgeFailure, initializeStockApi, redactRendererErrorText } from "./runtimeBridge";
+import { DataBridgeFailure, initializeStockApi, installGlobalErrorHandlers } from "./runtimeBridge";
 import { allowPreviewRuntime } from "./runtimePreview";
 import "./styles/review-index.css";
 
 let mountedRoot: Root | null = null;
-let globalErrorHandlersInstalled = false;
-
-function reportGlobalRendererError(source: string, message: unknown, stack?: unknown) {
-  try {
-    const reporter = window.stockApi?.reportRendererError;
-    if (typeof reporter !== "function") return;
-    const stackText = stack ? redactRendererErrorText(stack, 2000) : "";
-    const maybePromise = reporter({
-      source,
-      message: redactRendererErrorText(message || "Unknown renderer error", 500),
-      ...(stackText ? { stack: stackText } : {})
-    });
-    if (maybePromise && typeof maybePromise.catch === "function") {
-      void maybePromise.catch(() => undefined);
-    }
-  } catch {
-    // Never throw from global error reporting.
-  }
-}
-
-function installGlobalErrorHandlers() {
-  if (globalErrorHandlersInstalled || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
-  globalErrorHandlersInstalled = true;
-  window.addEventListener("error", (event) => {
-    const err = event.error as Error | undefined;
-    reportGlobalRendererError("review:window:error", err?.message || event.message, err?.stack);
-  });
-  window.addEventListener("unhandledrejection", (event) => {
-    const reason = event.reason as Error | unknown;
-    const message = reason instanceof Error ? reason.message : String(reason || "Unhandled rejection");
-    const stack = reason instanceof Error ? reason.stack : undefined;
-    reportGlobalRendererError("review:window:unhandledrejection", message, stack);
-  });
-}
 
 export function mountProfessionalReview(container: Element): () => void {
   if (mountedRoot) {
     throw new Error("专业复盘模块已经挂载；请先卸载再重新挂载。");
   }
-  installGlobalErrorHandlers();
+  installGlobalErrorHandlers?.("review");
   const root = createRoot(container);
   mountedRoot = root;
   let disposed = false;

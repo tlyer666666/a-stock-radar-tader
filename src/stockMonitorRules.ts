@@ -1,5 +1,5 @@
 import { formatShanghaiDate, shanghaiClockParts } from "./dateUtils";
-import { isPlainRecord } from "./numericValue";
+import { isFiniteNumber as finiteNumber, isPlainRecord } from "./numericValue";
 
 export type StockMonitorField = "latest" | "changePct" | "turnover" | "amount";
 type StockMonitorCondition = {
@@ -44,7 +44,6 @@ export const stockMonitorFields: { value: StockMonitorField; label: string; unit
 export const MAX_MONITOR_CONDITIONS = 6;
 
 const isRecord = isPlainRecord;
-const finiteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
 export function normalizeStockMonitorConfig(input: unknown): StockMonitorConfig | null {
   if (!isRecord(input) || typeof input.enabled !== "boolean" || (input.mode !== "all" && input.mode !== "any")) return null;

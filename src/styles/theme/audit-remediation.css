@@ -57,7 +57,7 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
 :root .terminal-shell .display-density-toggle { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; white-space: nowrap; }
 :root .terminal-shell .display-density-control > small { position: absolute; right: 0; top: 100%; z-index: var(--z-pop); width: 220px; padding: var(--space-sm); background: var(--surface-2); color: var(--warn); border: 1px solid var(--warn-border); }
 :root[data-density="comfortable"] { --terminal-row-h: 42px; --control-h-sm: 32px; }
-:root[data-density="comfortable"] .app-shell.terminal-shell :is(.watch-stock-table, .trend-result-table, .sector-explorer-table, .pbt-stock-table) :is(th, td) { font-size: var(--fs-sm); padding-top: 5px; padding-bottom: 5px; }
+:root[data-density="comfortable"] .app-shell.terminal-shell :is(.watch-stock-table, .trend-result-table) :is(th, td) { font-size: var(--fs-sm); padding-top: 5px; padding-bottom: 5px; }
 :root[data-density="comfortable"] .app-shell.terminal-shell :is(.trend-text-button, .watch-stock-open, .watch-row-actions button, .limit-row-actions .table-action, .holdings-row-actions button, .strategy-security-link, .strategy-hit-chip, .puf-action-button) { min-height: 32px; height: auto; padding-top: var(--space-2xs); padding-bottom: var(--space-2xs); font-size: var(--fs-sm); }
 :root[data-density="comfortable"] .app-shell.terminal-shell :is(.limit-row-actions, .watch-row-actions, .holdings-row-actions, .strategy-hit-chips) { gap: var(--space-sm); }
 :root[data-density="comfortable"] .terminal-shell .strategy-result-table :is(th, td) { font-size: var(--fs-sm); padding-top: 10px; padding-bottom: 10px; }
@@ -72,7 +72,7 @@ dialog.confirm-dialog::backdrop { background: var(--overlay); }
 :root .terminal-shell .strategy-selection-diagnostics p { line-height: 1.7; }
 
 /* The compact grid retains 28px rows and provides at least a 24px click target. */
-:root .app-shell.terminal-shell :is(.limit-row-actions .table-action, .holdings-row-actions button, .watch-row-actions button, .strategy-stock-row-actions button) {
+:root .app-shell.terminal-shell :is(.limit-row-actions .table-action, .holdings-row-actions button, .watch-row-actions button) {
   min-height: var(--space-2xl);
 }
 :root .terminal-shell dialog.confirm-dialog .danger-btn { background-color: var(--danger-soft); }

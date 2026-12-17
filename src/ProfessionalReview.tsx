@@ -4,7 +4,7 @@ import QuickPlanModal, { type QuickPlanTarget } from "./components/QuickPlanModa
 import StockMonitorEditor from "./components/StockMonitorEditor";
 import { shanghaiDateTag, shanghaiDateTagFrom } from "./dateUtils";
 import { isConvertibleBondCode, priceDecimalsOf } from "./domain/etfTradingRule";
-import { canOpenAgent, openAgentFor, openAgentPage } from "./features/ai-agent/agentModel";
+import { canOpenAgent, openAgentFor, openAgentPage } from "./features/ai-agent/agentBridge";
 import { AiStockReviewPanel } from "./features/ai-picks/AiStockReviewPanel";
 import { AiMarketReviewPanel } from "./features/ai-review/AiMarketReviewPanel";
 import { ArchiveView } from "./features/review/ArchiveView";
@@ -53,7 +53,6 @@ import {
   resolveReviewStockTarget,
   resolveStockReviewPlanRows,
   restoreStockReviewSnapshot,
-  saveFallbackStockQuickPlan,
   stockReviewContext,
   stockReviewFromPayload
 } from "./features/review/stockReviewModel";
@@ -61,7 +60,7 @@ import { nullableNumber } from "./numericValue";
 import { buildStockReviewDecision, legacyReviewDecision } from "./reviewDecision";
 import { isPreviewStockApi } from "./runtimeBridge";
 import { normalizeStockMonitorConfig, type StockMonitorConfig } from "./stockMonitorRules";
-import { TREND_PLAN_STORAGE_KEY } from "./trendWorkspace";
+import { TREND_PLAN_STORAGE_KEY } from "./trendPlanStorage";
 import { userErrorText } from "./userErrorText";
 import {
   loadMonitors,
@@ -231,15 +230,10 @@ export function ProfessionalReview({
   };
 
   const handleAddQuickPlan = (sec: { code: string; name: string; secid: string }, latestPrice?: number | null) => {
-    if (onAddQuickPlan) {
-      onAddQuickPlan(sec, latestPrice);
-      setPlanVersion((v) => v + 1);
-      notify(`${sec.name} 已加入今日驾驶舱`);
-      return;
-    }
-    const res = saveFallbackStockQuickPlan(stock, sec, latestPrice);
-    if (res.ok) setPlanVersion((v) => v + 1);
-    notify(res.message);
+    if (!onAddQuickPlan) return;
+    onAddQuickPlan(sec, latestPrice);
+    setPlanVersion((v) => v + 1);
+    notify(`${sec.name} 已加入今日驾驶舱`);
   };
 
   const loadMarket = async (refresh = false) => {

@@ -28,13 +28,6 @@
   font-size: var(--fs-sm);
 }
 
-:root .app-shell.terminal-shell .eyebrow {
-  color: var(--accent);
-  font-size: var(--fs-2xs);
-  font-weight: var(--fw-semibold);
-  letter-spacing: .1em;
-}
-
 :root .terminal-shell :is(.primary-btn, .secondary-btn, .ghost-btn, .danger-btn) {
   min-height: var(--control-h);
   height: auto;
@@ -122,7 +115,7 @@
   box-shadow: none;
 }
 
-:root .terminal-shell :is(.search-box input, .signal-test-input input, .ai-custom-search input, .quick-palette-head input, .compare-selector-head input, .limit-pool-search input):focus-visible {
+:root .terminal-shell :is(.search-box input, .ai-custom-search input, .quick-palette-head input, .compare-selector-head input, .limit-pool-search input):focus-visible {
   outline: none;
 }
 
@@ -130,9 +123,6 @@
   .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.backtest-security-search *),
   .field select,
   .field textarea,
-  .backtest-field input:not([type="checkbox"]):not([type="radio"]),
-  .backtest-field select,
-  .backtest-field textarea,
   select
 ) {
   min-height: var(--control-h);
@@ -144,12 +134,12 @@
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 
-:root .terminal-shell :is(.field, .backtest-field) :is(input, select, textarea):not(.backtest-security-search *):hover:not(:disabled):not(:focus),
+:root .terminal-shell :is(.field) :is(input, select, textarea):not(.backtest-security-search *):hover:not(:disabled):not(:focus),
 :root .terminal-shell select:hover:not(:disabled):not(:focus) {
   border-color: var(--line-3);
 }
 
-:root .terminal-shell :is(.field, .backtest-field) :is(input, select, textarea):not(.backtest-security-search *):focus,
+:root .terminal-shell :is(.field) :is(input, select, textarea):not(.backtest-security-search *):focus,
 :root .terminal-shell select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -166,13 +156,13 @@
   opacity: 1;
 }
 
-:root .terminal-shell :is(.field > span, .backtest-field > span) {
+:root .terminal-shell :is(.field > span) {
   color: var(--ink-2);
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
 }
 
-:root .terminal-shell :is(.field small, .backtest-field small) {
+:root .terminal-shell :is(.field small) {
   color: var(--ink-3);
   font-size: var(--fs-xs);
 }
@@ -181,7 +171,7 @@
   accent-color: var(--accent);
 }
 
-:root .terminal-shell :is(.panel, .settings-card, .watch-card, .favorite-card, .market-summary-grid > div) {
+:root .terminal-shell :is(.panel, .settings-card, .market-summary-grid > div) {
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
   background: var(--surface-1);
@@ -211,23 +201,23 @@
   background: var(--accent-soft);
 }
 
-:root .terminal-shell :is(.table, .discover-table, .stock-table, .holding-table) .tr {
+:root .terminal-shell :is(.table) .tr {
   font-size: var(--fs-sm);
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 
-:root .terminal-shell :is(.table, .discover-table, .stock-table, .holding-table) .tr.th {
+:root .terminal-shell :is(.table) .tr.th {
   color: var(--ink-3);
   background: var(--surface-2);
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
 }
 
-:root .terminal-shell :is(.table, .discover-table, .stock-table, .holding-table, .strategy-stock-table, .watch-stock-table, .trend-result-table) :is(.tr:not(.th), tbody tr, [role="row"]:not(.head)):hover {
+:root .terminal-shell :is(.table, .strategy-stock-table, .watch-stock-table, .trend-result-table) :is(.tr:not(.th), tbody tr, [role="row"]:not(.head)):hover {
   background: var(--hover-bg);
 }
 
-:root .terminal-shell :is(.table, .discover-table, .stock-table, .holding-table) .tr.selected,
+:root .terminal-shell :is(.table) .tr.selected,
 :root .terminal-shell :is(tbody tr, .tr).active {
   background: var(--selected-bg);
   box-shadow: inset 2px 0 var(--accent);
@@ -263,7 +253,7 @@
   background: var(--hover-bg);
 }
 
-:root .terminal-shell :is(.warning-banner, .risk-strip, .quality-warning, .backtest-context-note) {
+:root .terminal-shell :is(.warning-banner, .risk-strip, .backtest-context-note) {
   border-radius: var(--radius-sm);
   font-size: var(--fs-xs);
 }
@@ -1094,7 +1084,6 @@ html .terminal-shell .sector-explorer-entry strong {
 }
 
 .fy-reasons,
-.fy-rank,
 .fy-anomalies {
   display: grid;
   gap: 6px;
@@ -1123,7 +1112,6 @@ html .terminal-shell .sector-explorer-entry strong {
   overflow-wrap: anywhere;
 }
 
-.fy-rank button,
 .fy-table button,
 .fy-anomalies button {
   padding: 0;
@@ -1135,7 +1123,6 @@ html .terminal-shell .sector-explorer-entry strong {
   cursor: pointer;
 }
 
-.fy-rank button:hover,
 .fy-table button:hover,
 .fy-anomalies button:hover {
   color: var(--accent);
@@ -1491,10 +1478,6 @@ html .terminal-shell .chart-panel .time-share-chart > svg.time-share-volume { he
   display: block;
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.ai-picks-table .strategy-stock-quote {
-  min-width: 132px;
 }
 
 .ai-picks-table .ai-model-scores {
@@ -2774,32 +2757,8 @@ html .terminal-shell .chart-panel .time-share-chart > svg.time-share-volume { he
   padding: 10px 12px;
 }
 
-:root .terminal-shell .market-data-status > :is(.market-data-status-head, .market-data-note) {
+:root .terminal-shell .market-data-status > :is(.market-data-note) {
   grid-column: 1 / -1;
-}
-
-:root .terminal-shell .market-data-status-head {
-  align-items: center;
-  margin-bottom: 0;
-}
-
-:root .terminal-shell .market-data-status-head > div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 10px;
-}
-
-:root .terminal-shell .market-data-status-head > div > span {
-  display: none;
-}
-
-:root .terminal-shell .market-data-status-head b {
-  font-size: var(--fs-base);
-}
-
-:root .terminal-shell .market-data-status-head small {
-  font-size: var(--fs-xs);
 }
 
 :root .terminal-shell .market-data-sources {
@@ -2909,12 +2868,6 @@ html .terminal-shell .sector-gainers-panel .sector-gainers-row {
 .sector-board-tabs button:disabled {
   cursor: not-allowed;
   opacity: .5;
-}
-
-.sector-board-note {
-  flex: 1 1 320px;
-  color: var(--ink-3);
-  font-size: var(--fs-xs);
 }
 
 .sector-board-warning {
@@ -3158,7 +3111,6 @@ html .terminal-shell .member-row.no-funds {
 .ai-skill-call small {
   color: var(--ink-2);
 }
-
 
 /* AI 点评整行（1.6.47）：看点 / 风险 / 次日关注放到股票行下方，横跨整张表，文字完整显示。 */
 .ai-picks-table tr.has-comment > * {
@@ -3816,39 +3768,33 @@ html .terminal-shell .member-row.no-funds {
 .cockpit-view {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
 }
 
 .cockpit-hero {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
 }
 
 .cockpit-hero-head {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  align-items: flex-start;
   gap: var(--space-md);
 }
 
 .cockpit-hero-title {
   display: flex;
   flex-direction: column;
-  gap: 4px;
 }
 
 .cockpit-hero-title :is(h1, h2) {
   margin: 0;
-  font-size: var(--fs-xl);
   color: var(--ink-1);
 }
 
 .cockpit-hero-title p {
   margin: 0;
   color: var(--ink-2);
-  font-size: var(--fs-xs);
 }
 
 .cockpit-pill-badge {
@@ -3906,37 +3852,24 @@ html .terminal-shell .member-row.no-funds {
 
 .cockpit-kpi-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: var(--space-sm);
 }
 
 .cockpit-kpi {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
   border: 1px solid var(--line-1);
-  background: var(--surface-2);
 }
 
 .cockpit-kpi span {
-  font-size: var(--fs-2xs);
   color: var(--ink-3);
 }
 
 .cockpit-kpi strong {
-  font-size: var(--fs-lg);
   color: var(--ink-1);
 }
 
 .cockpit-kpi small {
-  font-size: var(--fs-2xs);
   color: var(--ink-2);
-}
-
-.cockpit-pulse {
-  padding: var(--space-sm) var(--space-md);
 }
 
 .cockpit-pulse-head {
@@ -4174,18 +4107,15 @@ html .terminal-shell .member-row.no-funds {
   justify-content: space-between;
   align-items: center;
   gap: var(--space-sm);
-  margin-bottom: var(--space-sm);
 }
 
 .cockpit-card-head > div {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
 }
 
 .cockpit-card-head h3 {
   margin: 0;
-  font-size: var(--fs-md);
   color: var(--ink-1);
 }
 
@@ -4283,9 +4213,6 @@ html .terminal-shell .member-row.no-funds {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
   border: 1px solid var(--line-1);
   background: var(--surface-2);
   color: var(--ink-1);
@@ -4311,7 +4238,6 @@ html .terminal-shell .member-row.no-funds {
 
 .cockpit-table th,
 .cockpit-table td {
-  padding: 8px 10px;
   border-bottom: 1px solid var(--line-1);
   text-align: left;
   vertical-align: middle;
@@ -5455,14 +5381,6 @@ html .terminal-shell .member-row.no-funds {
 }
 
 /* Proposal 3: Cockpit priority strip & actionable notes */
-.cockpit-priority-strip {
-  padding: var(--space-sm) var(--space-md);
-  margin-bottom: var(--space-sm);
-}
-
-.cockpit-priority-head {
-  margin-bottom: var(--space-xs);
-}
 
 .cockpit-priority-head > div {
   display: flex;
@@ -5488,9 +5406,7 @@ html .terminal-shell .member-row.no-funds {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: var(--space-xs) var(--space-sm);
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-sm);
   background: var(--surface-2);
 }
 
@@ -5518,20 +5434,6 @@ html .terminal-shell .member-row.no-funds {
 .cockpit-priority-item small {
   font-size: var(--fs-2xs);
   color: var(--ink-3);
-}
-
-.cockpit-note-action-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-xs);
-}
-
-.cockpit-note-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
 }
 
 .cockpit-chip.warn {
@@ -6017,86 +5919,6 @@ html .terminal-shell .member-row.no-funds {
 .security-master-form {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-
-.review-quick-plan-dialog {
-  width: min(440px, 92vw);
-  max-width: 92vw;
-  padding: 0;
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-lg);
-  background: var(--surface-1);
-  color: var(--ink-1);
-  box-shadow: var(--shadow-3);
-}
-
-.review-quick-plan-dialog::backdrop {
-  background: var(--overlay);
-}
-
-.review-quick-plan-form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 18px 20px;
-}
-
-.review-quick-plan-form > header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.review-quick-plan-form > header h3 {
-  margin: 0;
-  font-size: var(--fs-md);
-  color: var(--ink-1);
-}
-
-.review-quick-plan-form > header small {
-  color: var(--ink-3);
-  font-weight: var(--fw-regular);
-}
-
-.review-quick-plan-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.review-quick-plan-fields label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--fs-xs);
-  color: var(--ink-2);
-}
-
-.review-quick-plan-fields input {
-  min-height: var(--control-h);
-  padding: 0 10px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-sm);
-  background: var(--page);
-  color: var(--ink-1);
-  font-size: var(--fs-sm);
-}
-
-.review-quick-plan-note {
-  grid-column: 1 / -1;
-}
-
-.review-quick-plan-error {
-  margin: 0;
-  color: var(--danger);
-  font-size: var(--fs-xs);
-}
-
-.review-quick-plan-form > footer {
-  display: flex;
-  justify-content: flex-end;
   gap: 8px;
 }
 

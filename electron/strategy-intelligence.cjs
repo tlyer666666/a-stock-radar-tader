@@ -8,6 +8,7 @@ const {
   isClosingLimitDownExit,
   isLimitUpBar,
   isOpeningLimitUpEntry,
+  isRiskSecurityName,
   upperLimitPrice
 } = require("./price-limit-rules.cjs");
 
@@ -1009,17 +1010,6 @@ function buildSectorLadder({ currentPool = [], previousPool = [], failedPool = n
           ladderScore >= 50 ? "首板扩散" :
             ladderScore >= 35 ? "梯队分化" : "梯队退潮"
   };
-}
-
-/**
- * C2-03：ST/退市风险名称的统一判定，供选股报告、策略信号与趋势扫描共用。
- * 原三处口径不一致：选股报告 /ST|退/i、策略信号 /ST|\*ST/i、趋势扫描 /\*?ST|退市|退$/i。
- * 差异实例：「XX退」（退市整理期）会被策略信号放行，而「退市XX」在趋势扫描被剔除。
- * 统一取三者并集，与 services.cjs 的 isRiskStockName 同口径：名称含 ST 或含「退」即风险证券。
- */
-function isRiskSecurityName(name = "") {
-  const normalized = String(name).replace(/\s+/g, "").toUpperCase();
-  return normalized.includes("ST") || normalized.includes("退");
 }
 
 const EXTERNAL_FACTOR_MAX_DAYS = 180;

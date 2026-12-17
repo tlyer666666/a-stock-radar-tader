@@ -2,7 +2,6 @@ import { usePaperTrading } from "./features/paper-simulation/usePaperTrading";
 import { useBacktestWorkspace } from "./features/backtest/useBacktestWorkspace";
 import { LoadingState } from "./components/terminal/TerminalPrimitives";
 import { inferAssetType, inferSecid } from "./domain/securityIdentifiers";
-import { computeExecutionProjection } from "./domain/executionProjection";
 import { WindowTitleBar } from "./components/WindowTitleBar";
 import { ConfirmDialog, type ConfirmDialogRequest } from "./components/terminal/ConfirmDialog";
 import { informationTabs, resolveInformationCenterRoute, type InformationTab } from "./features/information/informationModel";
@@ -14,18 +13,13 @@ import { renderAppWorkspaceRoutes, type AnalysisOrigin, type PaperMetricsSnapsho
 import { WORKSPACE_VIEWS, type WorkspaceView as View } from "./workspaceView";
 import { simpleAnalysisOrigin } from "./workspaceExperience";
 import type { PaperClosedPosition } from "./domain/paperSimulationTypes";
-import type {
-  ExecutionDecisionLog, ExecutionDecisionResult, ExecutionDecisionSource,
-  PaperSimulationState, PaperStrategyGovernance, PaperStrategyStage, PaperTradeAction
-} from "./features/paper-simulation/paperSimulationTypes";
-import { buildBacktestHistoryRecord, loadBacktestHistory } from "./features/backtest/backtestStorage";
-import { buildExecutionDecisionLogEntry, loadExecutionDecisionLog, loadPaperState } from "./features/paper-simulation/paperSimulationPersistence";
+import type { PaperSimulationState } from "./features/paper-simulation/paperSimulationTypes";
+import { loadBacktestHistory } from "./features/backtest/backtestStorage";
+import { loadExecutionDecisionLog, loadPaperState } from "./features/paper-simulation/paperSimulationPersistence";
 import { normalizePaperState, settlePaperPosition } from "./features/paper-simulation/paperSimulationState";
 import {
   advancePaperSimulationByQuote, closePaperAllSimulationByCode, closePaperSimulationByCode,
-  evaluatePaperExecutionReadiness, evaluatePaperKillSwitch, evaluatePaperStrategyGovernance,
-  getPaperDailyTradeSignal, getPaperLossStreakState, getPaperSectorExposurePercent,
-  getPaperSectorExposureValue, mergeReasonArrays, openPaperPositionFromSignal
+  evaluatePaperExecutionReadiness, evaluatePaperStrategyGovernance, openPaperPositionFromSignal
 } from "./features/paper-simulation/paperSimulationEngine";
 export { resolveInformationCenterRoute };
 import {
@@ -55,7 +49,7 @@ import {
   X
 } from "lucide-react";
 import { type ComponentProps, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { registerAgentOpener } from "./features/ai-agent/agentModel";
+import { registerAgentOpener } from "./features/ai-agent/agentBridge";
 import { useWorkspaceCollections } from "./features/collections/useWorkspaceCollections";
 import { useAutoBackup } from "./features/backup/backupClient";
 import { WorkspaceErrorBoundary } from "./components/AppErrorBoundary";
@@ -65,7 +59,7 @@ import { useReportHsgtOverlay } from "./features/hsgt/overlayContext";
 import { applySavedVisualPreferences, normalizeSettingsCategory } from "./domain/visualPreferences";
 import { initialSettings, normalizeSettings } from "./domain/settings";
 import { loadSafeLocalString, saveSafeLocalString } from "./safeStorage";
-import { expireStaleTrendPlans } from "./trendWorkspace";
+import { expireStaleTrendPlans } from "./trendPlanStorage";
 import { formatShanghaiTime } from "./dateUtils";
 import { renderAppToastStack, useToastQueue } from "./hooks/useToastQueue";
 import { useCompareAndRecentStocks } from "./hooks/useCompareAndRecentStocks";
@@ -73,16 +67,9 @@ import { useGlobalWorkspaceShortcuts } from "./hooks/useGlobalWorkspaceShortcuts
 import { useWorkspaceNavigationEvents, WORKSPACE_NAVIGATE_EVENT } from "./hooks/useWorkspaceNavigationEvents";
 
 export {
-  advancePaperSimulationByQuote, buildBacktestHistoryRecord, buildExecutionDecisionLogEntry,
-  closePaperSimulationByCode, evaluatePaperExecutionReadiness, evaluatePaperKillSwitch,
-  evaluatePaperStrategyGovernance, getPaperDailyTradeSignal, getPaperLossStreakState,
-  getPaperSectorExposurePercent, getPaperSectorExposureValue, loadBacktestHistory,
-  loadExecutionDecisionLog, loadPaperState, mergeReasonArrays, normalizePaperState,
-  openPaperPositionFromSignal, settlePaperPosition
-};
-export type {
-  ExecutionDecisionLog, ExecutionDecisionResult, ExecutionDecisionSource,
-  PaperSimulationState, PaperStrategyGovernance, PaperStrategyStage, PaperTradeAction
+  advancePaperSimulationByQuote, closePaperSimulationByCode, evaluatePaperExecutionReadiness,
+  evaluatePaperStrategyGovernance, loadBacktestHistory, loadExecutionDecisionLog,
+  loadPaperState, normalizePaperState, openPaperPositionFromSignal, settlePaperPosition
 };
 
 /**
@@ -121,8 +108,6 @@ export function NewsView(props: ComponentProps<typeof LazyNewsView>) {
 
 const observationReturnLabel = (node: string) =>
   node === "all" ? "返回全部十日观察池" : `返回 ${node} 观察池`;
-
-export { computeExecutionProjection };
 
 const DEFAULT_VIEW_STORAGE_KEY = "a-stock-radar:default-view";
 const PRIVACY_MASK_STORAGE_KEY = "a-stock-radar:privacy-mask:v1";

@@ -9,7 +9,8 @@ import {
   type StockMonitorConfig,
   type StockMonitorField
 } from "../stockMonitorRules";
-import { readTrendPlans, type SavedTrendPlan } from "../trendWorkspace";
+import { isFiniteNumber as validNum } from "../numericValue";
+import { readTrendPlans, type SavedTrendPlan } from "../trendPlanStorage";
 
 export type StockMonitorEditorContext = {
   referencePrice?: number | null | undefined;
@@ -23,8 +24,7 @@ type DraftCondition = { id: string; field: StockMonitorField; operator: "gte" | 
 const nextConditionId = (prefix = "rule") => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const freshCondition = (): DraftCondition => ({ id: nextConditionId(), field: "latest", operator: "gte", threshold: "" });
 
-const validPos = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
-const validNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const validPos = (v: unknown): v is number => validNum(v) && v > 0;
 const roundTo = (v: number, digits: number): number => {
   const factor = digits === 3 ? 1000 : 100;
   return Math.max(digits === 3 ? 0.001 : 0.01, Math.round(v * factor) / factor);

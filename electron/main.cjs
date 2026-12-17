@@ -789,41 +789,33 @@ function fileStampForCache(filePath) {
   }
 }
 
-function invalidateStoredListCache(name) {
-  if (!name || name === "watchlist") loadStoredWatchlist.cached = null;
-  if (!name || name === "holdings") loadStoredHoldings.cached = null;
+function readStampedList(holder, name, normalize, usable) {
+  const primaryStamp = fileStampForCache(jsonPath(name));
+  const backupStamp = fileStampForCache(backupJsonPath(name));
+  const cached = holder.cached;
+  if (cached && cached.primaryStamp === primaryStamp && cached.backupStamp === backupStamp) {
+    return cached.rows.map(item => ({ ...item }));
+  }
+  const rows = normalize(readJson(name, [], usable));
+  holder.cached = {
+    primaryStamp: fileStampForCache(jsonPath(name)),
+    backupStamp: fileStampForCache(backupJsonPath(name)),
+    rows
+  };
+  return rows.map(item => ({ ...item }));
 }
 
 function loadStoredWatchlist() {
-  const primaryStamp = fileStampForCache(jsonPath("watchlist"));
-  const backupStamp = fileStampForCache(backupJsonPath("watchlist"));
-  const cached = loadStoredWatchlist.cached;
-  if (cached && cached.primaryStamp === primaryStamp && cached.backupStamp === backupStamp) {
-    return cached.rows.map(item => ({ ...item }));
-  }
-  const rows = normalizeWatchlist(readJson("watchlist", [], usableWatchlist));
-  loadStoredWatchlist.cached = {
-    primaryStamp: fileStampForCache(jsonPath("watchlist")),
-    backupStamp: fileStampForCache(backupJsonPath("watchlist")),
-    rows
-  };
-  return rows.map(item => ({ ...item }));
+  return readStampedList(loadStoredWatchlist, "watchlist", normalizeWatchlist, usableWatchlist);
 }
 
 function loadStoredHoldings() {
-  const primaryStamp = fileStampForCache(jsonPath("holdings"));
-  const backupStamp = fileStampForCache(backupJsonPath("holdings"));
-  const cached = loadStoredHoldings.cached;
-  if (cached && cached.primaryStamp === primaryStamp && cached.backupStamp === backupStamp) {
-    return cached.rows.map(item => ({ ...item }));
-  }
-  const rows = normalizeHoldings(readJson("holdings", [], usableHoldings));
-  loadStoredHoldings.cached = {
-    primaryStamp: fileStampForCache(jsonPath("holdings")),
-    backupStamp: fileStampForCache(backupJsonPath("holdings")),
-    rows
-  };
-  return rows.map(item => ({ ...item }));
+  return readStampedList(loadStoredHoldings, "holdings", normalizeHoldings, usableHoldings);
+}
+
+function invalidateStoredListCache(name) {
+  if (!name || name === "watchlist") loadStoredWatchlist.cached = null;
+  if (!name || name === "holdings") loadStoredHoldings.cached = null;
 }
 
 // 新写入用本机 AS1 加密；系统安全存储只用于把 1.6.48 存进钥匙串的旧密文迁回（见文件开头）。

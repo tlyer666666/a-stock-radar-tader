@@ -2,6 +2,7 @@
  * 持仓风险看板的计算（纯函数）。设计参考 daily_stock_analysis 的组合风险看板（MIT）。
  * 原则：数据不全时旗标显示「不可用」，不把缺行情的持仓当成 0 市值去算集中度，也不把「算不了」说成「正常」。
  */
+import { isFiniteNumber as finite } from "../../numericValue";
 
 export type RiskHolding = { code: string; name: string; shares: number; costPrice: number };
 export type RiskQuote = { latest: number | null; industry: string; failed: boolean };
@@ -14,7 +15,6 @@ export type AiRiskSignal = { code: string; name: string; action: string; actionL
 export const RISK_LIMITS = { singlePct: 40, sectorPct: 60, stopNearPct: -5, stopBreachPct: -8, drawdownPct: 10 } as const;
 export const EQUITY_KEY = "a-stock-radar:holdings-equity:v1";
 
-const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const pct = (value: number) => `${value.toFixed(1)}%`;
 
 /** 清洗本地缓存里的净值点，过滤 null 或结构损坏的条目。 */

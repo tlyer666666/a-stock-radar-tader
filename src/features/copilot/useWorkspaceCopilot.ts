@@ -7,10 +7,10 @@ import type { NoteCondition } from "../notes/notesModel";
 import useStockMonitors, { STOCK_MONITOR_STORAGE_KEY, STOCK_MONITORS_UPDATED_EVENT, loadMonitors } from "../../useStockMonitors";
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
 import { MAX_MONITOR_CONDITIONS } from "../../stockMonitorRules";
-import { TREND_PLAN_STORAGE_KEY, readTrendPlans } from "../../trendWorkspace";
+import { TREND_PLAN_STORAGE_KEY, readTrendPlans } from "../../trendPlanStorage";
 import { startVisibleInterval } from "../../visiblePolling";
 import { nullableNumber } from "../../numericValue";
-import { inMarketStreamWindow } from "../cockpit/indexBoardModel";
+import { inMarketStreamWindow } from "../cockpit/marketStreamWindow";
 import { describeSourceHealth } from "../market/marketSourceHealth";
 import type { AnalysisPayload } from "../market/analysisTypes";
 import type { WorkspaceView as View } from "../../workspaceView";
@@ -77,8 +77,6 @@ export function useWorkspaceCopilot({
 }: UseWorkspaceCopilotParams) {
   const voiceSeenIds = useRef<Set<string>>(new Set());
   const voiceFeedSeeded = useRef(false);
-  const [launchStripDismissed, setLaunchStripDismissed] = useState(false);
-  const [launchArchive, setLaunchArchive] = useState<ExternalFactorArchiveSummary | null>(null);
   const [copilotOpen, setCopilotOpen] = useState(false);
   const copilotRef = useRef<HTMLDivElement>(null);
   const [monitorSyncTick, setMonitorSyncTick] = useState(0);
@@ -411,21 +409,6 @@ export function useWorkspaceCopilot({
     };
   }, [copilotOpen]);
 
-  useEffect(() => {
-    if (view !== "signals" || launchStripDismissed) return;
-    const readArchive = typeof window !== "undefined" ? window.stockApi?.getExternalFactorArchive : undefined;
-    if (typeof readArchive !== "function") return;
-    let active = true;
-    void readArchive()
-      .then(summary => {
-        if (active && summary) setLaunchArchive(summary);
-      })
-      .catch(() => {
-        // Optional external factor summary banner; stay silent if unavailable.
-      });
-    return () => { active = false; };
-  }, [view, launchStripDismissed]);
-
   const tAssistantItemsRef = useRef(tAssistant.store.items);
   tAssistantItemsRef.current = tAssistant.store.items;
   const holdingsRef = useRef(holdings);
@@ -603,9 +586,6 @@ export function useWorkspaceCopilot({
     tAssistant,
     notes,
     toggleNewsVoice,
-    launchStripDismissed,
-    setLaunchStripDismissed,
-    launchArchive,
     sourceNotice,
     copilotOpen,
     setCopilotOpen,

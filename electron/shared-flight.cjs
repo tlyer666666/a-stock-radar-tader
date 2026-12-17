@@ -143,10 +143,132 @@ function runDeduplicated(inflightMap, key, callerSignal, factory, { shouldReuse,
   });
 }
 
+function createProgressiveSingleFlight({
+  run,
+  ttlMs,
+  timeoutMs = 90000,
+  now = () => Date.now()
+}) {
+  let cached = null;
+  let pending = null;
+  let pendingForced = false;
+  let pendingFirst = null;
+  let progress = null;
+  let activeRun = null;
+
+  function attachCallerSignal(promise, signal, flightRun, { keepBackgroundOnResolve = false } = {}) {
+    if (!signal) {
+      const token = {};
+      flightRun?.waiters.add(token);
+      return promise.then(
+        value => {
+          if (keepBackgroundOnResolve && flightRun) flightRun.detachedBackground = true;
+          flightRun?.waiters.delete(token);
+          return value;
+        },
+        error => {
+          flightRun?.waiters.delete(token);
+          throw error;
+        }
+      );
+    }
+    signal.throwIfAborted();
+    return new Promise((resolve, reject) => {
+      const token = {};
+      flightRun?.waiters.add(token);
+      const cleanup = () => {
+        flightRun?.waiters.delete(token);
+        signal.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        if (flightRun && flightRun.waiters.size === 0 && !flightRun.detachedBackground) {
+          if (activeRun === flightRun) {
+            pending = null;
+            pendingForced = false;
+            pendingFirst = null;
+            activeRun = null;
+          }
+          flightRun.controller.abort(signal.reason);
+        }
+        reject(signal.reason || new DOMException("Aborted", "AbortError"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        value => {
+          if (keepBackgroundOnResolve && flightRun) flightRun.detachedBackground = true;
+          cleanup();
+          resolve(value);
+        },
+        error => {
+          cleanup();
+          reject(error);
+        }
+      );
+    });
+  }
+
+  async function load({ forceRefresh = false, signal, waitForQuotes = true } = {}) {
+    signal?.throwIfAborted();
+    if (pending && !activeRun?.controller.signal.aborted) {
+      if (forceRefresh && !pendingForced) {
+        try { await attachCallerSignal(pending, signal, activeRun); } catch { signal?.throwIfAborted(); }
+        cached = null;
+        return load({ forceRefresh: true, signal, waitForQuotes });
+      }
+      const target = waitForQuotes ? pending : progress ? Promise.resolve(progress) : (pendingFirst || pending);
+      return attachCallerSignal(target, signal, activeRun, { keepBackgroundOnResolve: !waitForQuotes });
+    }
+    if (!forceRefresh && cached && cached.expiresAt > now()) return cached.value;
+    const flightRun = { controller: new AbortController(), waiters: new Set(), detachedBackground: false };
+    activeRun = flightRun;
+    const boundedSignal = AbortSignal.any([flightRun.controller.signal, AbortSignal.timeout(timeoutMs)]);
+    progress = null;
+    let resolveFirst;
+    const first = new Promise(resolve => { resolveFirst = resolve; });
+    const request = run({
+      signal: boundedSignal,
+      controllerSignal: flightRun.controller.signal,
+      forceRefresh: Boolean(forceRefresh),
+      publish: value => {
+        if (activeRun === flightRun) progress = value;
+        resolveFirst(value);
+      }
+    }).then(value => {
+      if (!flightRun.controller.signal.aborted) {
+        const ttl = typeof ttlMs === "function" ? ttlMs(value) : ttlMs;
+        cached = { value, expiresAt: now() + ttl };
+        if (activeRun === flightRun) progress = value;
+      }
+      return value;
+    });
+    pending = request;
+    pendingForced = Boolean(forceRefresh);
+    pendingFirst = Promise.race([first, request]);
+    pendingFirst.catch(() => {});
+    const clearPending = () => {
+      if (pending === request) {
+        pending = null;
+        pendingForced = false;
+        pendingFirst = null;
+        activeRun = null;
+      }
+    };
+    request.then(clearPending, clearPending);
+    request.then(resolveFirst, () => {});
+    return attachCallerSignal(waitForQuotes ? request : ( progress ? Promise.resolve(progress) : pendingFirst ), signal, flightRun, {
+      keepBackgroundOnResolve: !waitForQuotes
+    });
+  }
+
+  return { load };
+}
+
 module.exports = {
   makeAbortError,
   errorReasonOrAbort,
   attachSignal,
   attachFlightSubscriber,
-  runDeduplicated
+  runDeduplicated,
+  createProgressiveSingleFlight
 };

@@ -104,6 +104,34 @@ const numCn = (value) => {
   return base * scale;
 };
 
+/** 仅根据源端明确给出的状态文本/字段判定是否停牌；状态缺失或未知时保持 null，绝不猜测 false。 */
+function parseSuspendedStatus(status) {
+  if (typeof status === "boolean") return status;
+  const text = String(status || "").trim();
+  if (!text) return null;
+  if (/^(?:suspended|delisted|halted)$/i.test(text) || /停牌|暂停交易|暂停上市/.test(text)) return true;
+  if (/^(?:trading|open|closed|normal)$/i.test(text) || /交易|竞价|盘中|闭市|收盘|休市|午间|午休|未开盘|盘后|正常|开市/.test(text)) return false;
+  return null;
+}
+
+function normalizeQuoteIsoTimestamp(value) {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return new Date(value < 1e12 ? value * 1000 : value).toISOString();
+  }
+  const text = String(value || "").trim();
+  if (!text) return "";
+  if (/^\d{14}$/.test(text)) {
+    return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}T${text.slice(8, 10)}:${text.slice(10, 12)}:${text.slice(12, 14)}+08:00`;
+  }
+  const localMatch = text.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)$/);
+  if (localMatch) {
+    const timePart = localMatch[2].length === 5 ? `${localMatch[2]}:00` : localMatch[2];
+    return `${localMatch[1]}T${timePart}+08:00`;
+  }
+  if (/(?:Z|[+-]\d{2}:\d{2})$/.test(text) && Number.isFinite(Date.parse(text))) return text;
+  return "";
+}
+
 function parseRealheadQuoteAt(value) {
   const match = String(value || "").trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)$/);
   if (!match) return "";
@@ -517,6 +545,8 @@ module.exports = {
   thsHeaders,
   unwrapJsonp,
   normalizeRealhead,
+  parseSuspendedStatus,
+  normalizeQuoteIsoTimestamp,
   num,
   fetchThsSectorSnapshot,
   fetchThsStockSnapshot,

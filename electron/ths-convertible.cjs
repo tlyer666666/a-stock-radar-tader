@@ -172,6 +172,8 @@ function remainingYears(expireDate, today) {
   return Number.isFinite(days) ? Number((days / 365).toFixed(2)) : null;
 }
 
+const { createProgressiveSingleFlight } = require("./shared-flight.cjs");
+
 function createConvertibleSource({
   readFeed = defaultReadFeed,
   readQuote = defaultReadQuote,
@@ -182,11 +184,6 @@ function createConvertibleSource({
   probeConcurrency = 3,
   timeoutMs = 240000
 } = {}) {
-  let cached = null;
-  let pending = null;
-  let pendingForced = false;
-  let pendingFirst = null;
-  let progress = null;
   let feedCache = null;
   let roster = null;
 
@@ -449,98 +446,12 @@ function createConvertibleSource({
     return snapshot({ bonds, quotes, upcoming: feed.upcoming, discovery: { discoveredAt }, delisted, pending: false, warnings });
   }
 
-  let activeRun = null;
-
-  function attachCallerSignal(promise, signal, run, { keepBackgroundOnResolve = false } = {}) {
-    const targetRun = run;
-    if (!signal) {
-      const token = {};
-      targetRun?.waiters.add(token);
-      return promise.then(
-        (value) => {
-          if (keepBackgroundOnResolve && targetRun) targetRun.detachedBackground = true;
-          targetRun?.waiters.delete(token);
-          return value;
-        },
-        (error) => {
-          targetRun?.waiters.delete(token);
-          throw error;
-        }
-      );
-    }
-    signal.throwIfAborted();
-    return new Promise((resolve, reject) => {
-      const token = {};
-      targetRun?.waiters.add(token);
-      const cleanup = () => {
-        targetRun?.waiters.delete(token);
-        signal.removeEventListener("abort", onAbort);
-      };
-      const onAbort = () => {
-        cleanup();
-        if (targetRun && targetRun.waiters.size === 0 && !targetRun.detachedBackground) {
-          if (activeRun === targetRun) {
-            pending = null;
-            pendingForced = false;
-            pendingFirst = null;
-            activeRun = null;
-          }
-          targetRun.controller.abort(signal.reason);
-        }
-        reject(signal.reason || new DOMException("Aborted", "AbortError"));
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      promise.then(
-        (value) => {
-          if (keepBackgroundOnResolve && targetRun) targetRun.detachedBackground = true;
-          cleanup();
-          resolve(value);
-        },
-        (error) => { cleanup(); reject(error); }
-      );
-    });
-  }
-
-  async function load({ forceRefresh = false, signal, waitForQuotes = true } = {}) {
-    signal?.throwIfAborted();
-    if (pending && !activeRun?.controller.signal.aborted) {
-      if (forceRefresh && !pendingForced) {
-        try { await attachCallerSignal(pending, signal, activeRun); } catch { signal?.throwIfAborted(); }
-        cached = null;
-        return load({ forceRefresh: true, signal, waitForQuotes });
-      }
-      return attachCallerSignal(waitForQuotes ? pending : progress ? Promise.resolve(progress) : (pendingFirst || pending), signal, activeRun, { keepBackgroundOnResolve: !waitForQuotes });
-    }
-    if (!forceRefresh && cached && cached.expiresAt > now()) return cached.value;
-    const run = { controller: new AbortController(), waiters: new Set(), detachedBackground: false };
-    activeRun = run;
-    const bounded = AbortSignal.any([run.controller.signal, AbortSignal.timeout(timeoutMs)]);
-    progress = null;
-    let resolveFirst;
-    const first = new Promise((resolve) => { resolveFirst = resolve; });
-    const request = build(bounded, (value) => {
-      if (activeRun === run) progress = value;
-      resolveFirst(value);
-    }, forceRefresh).then((value) => {
-      if (!run.controller.signal.aborted) {
-        cached = { value, expiresAt: now() + (value.quoteCoverage.complete ? 60000 : 20000) };
-        if (activeRun === run) progress = value;
-      }
-      return value;
-    });
-    pending = request;
-    pendingForced = Boolean(forceRefresh);
-    pendingFirst = Promise.race([first, request]);
-    pendingFirst.catch(() => {});
-    request.then(
-      () => { if (pending === request) { pending = null; pendingForced = false; activeRun = null; } },
-      () => { if (pending === request) { pending = null; pendingForced = false; activeRun = null; } }
-    );
-    request.then(resolveFirst, () => {});
-    return attachCallerSignal(waitForQuotes ? request : pendingFirst, signal, run, { keepBackgroundOnResolve: !waitForQuotes });
-  }
-
-  return { load };
+  return createProgressiveSingleFlight({
+    now,
+    timeoutMs,
+    ttlMs: value => (value.quoteCoverage.complete ? 60000 : 20000),
+    run: ({ signal, publish, forceRefresh }) => build(signal, publish, forceRefresh)
+  });
 }
 
 module.exports = {

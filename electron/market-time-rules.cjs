@@ -3,8 +3,9 @@
 const CN_OFFSET_MS = 8 * 3600_000;
 
 function shanghaiDateTime(value = new Date()) {
-  const date = new Date(value);
-  return new Date(date.getTime() + CN_OFFSET_MS).toISOString().replace("T", " ").slice(0, 19);
+  if (value === null || value === "" || typeof value === "boolean") return "";
+  const ms = value instanceof Date ? value.getTime() : typeof value === "number" ? value : Date.parse(String(value));
+  return Number.isFinite(ms) ? new Date(ms + CN_OFFSET_MS).toISOString().replace("T", " ").slice(0, 19) : "";
 }
 
 function beijingDate(ms = Date.now()) {

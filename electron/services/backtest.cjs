@@ -1,72 +1,42 @@
 "use strict";
 // 回测与走步统计引擎（行情检索/报价/日K线通道已提取到 ./market-providers.cjs）。
 const thsFreeMarket = require("../ths-free-market.cjs");
-const { fuyaoHistorySupports } = require("../fuyao-client.cjs");
-const { shanghaiClock, createTradingCalendar } = require("../trend-trading-calendar.cjs");
+const {
+  fuyaoHistorySupports } = require("../fuyao-client.cjs");
+const { shanghaiClock,
+  createTradingCalendar } = require("../trend-trading-calendar.cjs");
 const { workerScriptPath } = require("../worker-runner.cjs");
 const { DEFAULT_OPERATION_TIMEOUTS } = require("../job-lifecycle.cjs");
 const { semanticKey } = require("../service-runtime.cjs");
-const { roundTripBps, DEFAULT_COSTS } = require("../backtest-costs.cjs");
+const { roundTripBps,
+  DEFAULT_COSTS } = require("../backtest-costs.cjs");
 const { loadNamedConfig } = require("../config-loader.cjs");
 const _runtime = require("./runtime.cjs");
-const { serviceRuntime, workerRunner, fuyao } = _runtime;
-function trackServiceRequest(...args) { return _runtime.trackServiceRequest(...args); }
-function serviceSignal(...args) { return _runtime.serviceSignal(...args); }
+const { serviceRuntime,
+  workerRunner, fuyao, trackServiceRequest, serviceSignal
+} = _runtime;
 
 const _providers = require("./market-providers.cjs");
 const {
-  THS_BASE,
-  EAST_QUOTE,
-  EAST_HISTORY,
-  marketSourceHealth,
-  fuyaoQuoteSource,
-  QUOTE_SOURCE_LABELS,
-  trendThsLane,
-  dailyBarCalendar
+  THS_BASE, EAST_QUOTE, EAST_HISTORY, marketSourceHealth, fuyaoQuoteSource, QUOTE_SOURCE_LABELS,
+  trendThsLane, dailyBarCalendar, eastPriceFromRaw, searchableAssetType, normalizeSearchSecurity,
+  assetTypeFromExactCode, isRiskStockName, searchSecurities, resolveBacktestSecurity,
+  missingMonitorQuoteFields, eastQuote, normalizeTencentQuote, rememberIndustry, knownIndustry,
+  trackedThsFreeQuote, marketQuoteChain, publicQuoteWithFallback, fuyaoQuoteBelongsAfter,
+  fuyaoDailyHistory, fuyaoUsable, fuyaoHistoryStep, thsFreeHistory, eastmoneyKlineRow,
+  eastMoneyHistory, historyEndsRecently, validateHistoryRows, extractThsTable,
+  normalizeThsHistoryTable, thsHistoryCached, average, roundPrice, clamp, displayDate,
+  todayInShanghai, finiteOrNull, finiteOrDefault
 } = _providers;
-function eastPriceFromRaw(...args) { return _providers.eastPriceFromRaw(...args); }
-function searchableAssetType(...args) { return _providers.searchableAssetType(...args); }
-function normalizeSearchSecurity(...args) { return _providers.normalizeSearchSecurity(...args); }
-function assetTypeFromExactCode(...args) { return _providers.assetTypeFromExactCode(...args); }
-function isRiskStockName(...args) { return _providers.isRiskStockName(...args); }
-function searchSecurities(...args) { return _providers.searchSecurities(...args); }
 function thsSearchSuggestions(...args) { return _providers.thsSearchSuggestions(...args); }
 function tencentSearchSuggestions(...args) { return _providers.tencentSearchSuggestions(...args); }
-function resolveBacktestSecurity(...args) { return _providers.resolveBacktestSecurity(...args); }
-function missingMonitorQuoteFields(...args) { return _providers.missingMonitorQuoteFields(...args); }
-function eastQuote(...args) { return _providers.eastQuote(...args); }
-function normalizeTencentQuote(...args) { return _providers.normalizeTencentQuote(...args); }
-function rememberIndustry(...args) { return _providers.rememberIndustry(...args); }
-function knownIndustry(...args) { return _providers.knownIndustry(...args); }
 function chainShouldStop(...args) { return _providers.chainShouldStop(...args); }
-function trackedThsFreeQuote(...args) { return _providers.trackedThsFreeQuote(...args); }
-function marketQuoteChain(...args) { return _providers.marketQuoteChain(...args); }
-function publicQuoteWithFallback(...args) { return _providers.publicQuoteWithFallback(...args); }
-function fuyaoQuoteBelongsAfter(...args) { return _providers.fuyaoQuoteBelongsAfter(...args); }
-function fuyaoDailyHistory(...args) { return _providers.fuyaoDailyHistory(...args); }
-function fuyaoUsable(...args) { return _providers.fuyaoUsable(...args); }
-function fuyaoHistoryStep(...args) { return _providers.fuyaoHistoryStep(...args); }
-function thsFreeHistory(...args) { return _providers.thsFreeHistory(...args); }
-function eastmoneyKlineRow(...args) { return _providers.eastmoneyKlineRow(...args); }
-function eastMoneyHistory(...args) { return _providers.eastMoneyHistory(...args); }
 function eastHistory(...args) { return _providers.eastHistory(...args); }
 function tencentHistory(...args) { return _providers.tencentHistory(...args); }
 function sinaKline(...args) { return _providers.sinaKline(...args); }
-function historyEndsRecently(...args) { return _providers.historyEndsRecently(...args); }
-function validateHistoryRows(...args) { return _providers.validateHistoryRows(...args); }
 function eastHistoryCached(...args) { return _providers.eastHistoryCached(...args); }
 function withThsToken(...args) { return _providers.withThsToken(...args); }
-function extractThsTable(...args) { return _providers.extractThsTable(...args); }
-function normalizeThsHistoryTable(...args) { return _providers.normalizeThsHistoryTable(...args); }
 function thsHistory(...args) { return _providers.thsHistory(...args); }
-function thsHistoryCached(...args) { return _providers.thsHistoryCached(...args); }
-function average(...args) { return _providers.average(...args); }
-function roundPrice(...args) { return _providers.roundPrice(...args); }
-function clamp(...args) { return _providers.clamp(...args); }
-function displayDate(...args) { return _providers.displayDate(...args); }
-function todayInShanghai(...args) { return _providers.todayInShanghai(...args); }
-function finiteOrNull(...args) { return _providers.finiteOrNull(...args); }
-function finiteOrDefault(...args) { return _providers.finiteOrDefault(...args); }
 
 // 策略引擎约 150KB，计算已在 worker 里做；主进程只在用到定义表时才加载（启动更快）。
 let strategyDefinitionsCache = null;

@@ -61,8 +61,7 @@ import {
 } from "./portfolioBacktestModel";
 import { PortfolioWorkspaceResultPane, renderPortfolioMethodDisclosure } from "./PortfolioResultsSection";
 
-export type { PortfolioBacktestViewProps } from "./portfolioBacktestModel";
-export { ACCOUNT_FIELDS, EquityCurve, groupSignalTimeline, normalizeSignalTimeline, validateAccountField };
+export { EquityCurve, groupSignalTimeline, normalizeSignalTimeline, validateAccountField };
 
 export default function PortfolioBacktestView({
   active = true,

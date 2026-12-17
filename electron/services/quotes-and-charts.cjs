@@ -3,48 +3,43 @@
 // services.cjs 通过顶部解构回本模块并继续按原契约 re-export，勿在这里引入
 // 对 services.cjs 的反向依赖。
 // 同花顺免费网关的个股报价与日K线（不需要 QuantAPI Token），以及三路行情的健康度/熔断。
-const thsFreeMarket = require("../ths-free-market.cjs");;
-const { thsProviderError } = require("../ths-token-manager.cjs");
+const thsFreeMarket = require("../ths-free-market.cjs");
+const { parseSuspendedStatus, normalizeQuoteIsoTimestamp } = require("../ths-quote.cjs");
+const {
+  thsProviderError } = require("../ths-token-manager.cjs");
 const { classifyEvent } = require("../news-service.cjs");
-const { BoundedCache, credentialFingerprint } = require("../bounded-cache.cjs");
-const { buildQuoteConsensus, collectAuxiliarySources, tencentQuote } = require("../data-federation.cjs");
+const { BoundedCache,
+  credentialFingerprint } = require("../bounded-cache.cjs");
+const { buildQuoteConsensus,
+  collectAuxiliarySources,
+  tencentQuote } = require("../data-federation.cjs");
 const { semanticKey } = require("../service-runtime.cjs");
 const { shanghaiClock } = require("../trend-trading-calendar.cjs");
 const { inTradingSession } = require("../market-time-rules.cjs");
 const { createFuyaoClient } = require("../fuyao-client.cjs");
 const _backtest = require("./backtest.cjs");
-const { marketSourceHealth, EAST_HISTORY, THS_BASE, QUOTE_SOURCE_LABELS, dailyBarCalendar } = _backtest;
+const { marketSourceHealth,
+  EAST_HISTORY, THS_BASE, QUOTE_SOURCE_LABELS, dailyBarCalendar, validateHistoryRows,
+  eastmoneyKlineRow, extractThsTable, finiteOrNull, missingMonitorQuoteFields, knownIndustry,
+  rememberIndustry, isRiskStockName, eastQuote, trackedThsFreeQuote, marketQuoteChain,
+  publicQuoteWithFallback, normalizeTencentQuote
+} = _backtest;
 function chainShouldStop(...args) { return _backtest.chainShouldStop(...args); }
-function validateHistoryRows(...args) { return _backtest.validateHistoryRows(...args); }
-function eastmoneyKlineRow(...args) { return _backtest.eastmoneyKlineRow(...args); }
 function tencentHistory(...args) { return _backtest.tencentHistory(...args); }
 function sinaKline(...args) { return _backtest.sinaKline(...args); }
 function withThsToken(...args) { return _backtest.withThsToken(...args); }
-function extractThsTable(...args) { return _backtest.extractThsTable(...args); }
-function finiteOrNull(...args) { return _backtest.finiteOrNull(...args); }
-function missingMonitorQuoteFields(...args) { return _backtest.missingMonitorQuoteFields(...args); }
-function knownIndustry(...args) { return _backtest.knownIndustry(...args); }
-function rememberIndustry(...args) { return _backtest.rememberIndustry(...args); }
 function eastHistoryCached(...args) { return _backtest.eastHistoryCached(...args); }
-function isRiskStockName(...args) { return _backtest.isRiskStockName(...args); }
-function eastQuote(...args) { return _backtest.eastQuote(...args); }
-function trackedThsFreeQuote(...args) { return _backtest.trackedThsFreeQuote(...args); }
-function marketQuoteChain(...args) { return _backtest.marketQuoteChain(...args); }
-function publicQuoteWithFallback(...args) { return _backtest.publicQuoteWithFallback(...args); }
-function normalizeTencentQuote(...args) { return _backtest.normalizeTencentQuote(...args); }
 const _runtime = require("./runtime.cjs");
-const { fuyao, serviceRuntime, chartCache, stockIndustryIndex, federationCache, chartRuntime } = _runtime;
-function trackServiceRequest(...args) { return _runtime.trackServiceRequest(...args); }
-function serviceSignal(...args) { return _runtime.serviceSignal(...args); }
+const {
+  fuyao, serviceRuntime, chartCache, stockIndustryIndex, federationCache, chartRuntime,
+  trackServiceRequest, serviceSignal, isAStockCode, toSecurity
+} = _runtime;
 function fetchJson(...args) { return _runtime.fetchJson(...args); }
-function isAStockCode(...args) { return _runtime.isAStockCode(...args); }
-function toSecurity(...args) { return _runtime.toSecurity(...args); }
 const _limit_pool = require("./limit-pool.cjs");
+const { thsAllAHistory } = _limit_pool;
 function topicPoolForDate(...args) { return _limit_pool.topicPoolForDate(...args); }
-function thsAllAHistory(...args) { return _limit_pool.thsAllAHistory(...args); }
 const _sectors = require("./sectors.cjs");
-function returnFor(...args) { return _sectors.returnFor(...args); }
-function withSingleFlightCache(...args) { return _sectors.withSingleFlightCache(...args); }
+const { returnFor, withSingleFlightCache } = _sectors;
 
 const marketEmotionCache = { value: null, expiresAt: 0, promise: null };
 
@@ -221,33 +216,6 @@ function firstValue(table, keys) {
   return undefined;
 }
 
-function parseThsSuspendedStatus(status) {
-  if (typeof status === "boolean") return status;
-  const text = String(status || "").trim();
-  if (!text) return null;
-  if (/^(?:suspended|delisted|halted)$/i.test(text) || /停牌|暂停交易|暂停上市/.test(text)) return true;
-  if (/^(?:trading|open|closed|normal)$/i.test(text) || /交易|竞价|盘中|闭市|收盘|休市|午间|午休|未开盘|盘后|正常|开市/.test(text)) return false;
-  return null;
-}
-
-function normalizeThsQuoteAt(value) {
-  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    return new Date(value < 1e12 ? value * 1000 : value).toISOString();
-  }
-  const text = String(value || "").trim();
-  if (!text) return "";
-  if (/^\d{14}$/.test(text)) {
-    return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}T${text.slice(8, 10)}:${text.slice(10, 12)}:${text.slice(12, 14)}+08:00`;
-  }
-  const localMatch = text.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)$/);
-  if (localMatch) {
-    const timePart = localMatch[2].length === 5 ? `${localMatch[2]}:00` : localMatch[2];
-    return `${localMatch[1]}T${timePart}+08:00`;
-  }
-  if (/(?:Z|[+-]\d{2}:\d{2})$/.test(text) && Number.isFinite(Date.parse(text))) return text;
-  return "";
-}
-
 async function thsQuote(security, settings) {
   const indicators =
     "open,high,low,latest,preClose,changeRatio,turnoverRatio,latestAmount,latestVolume";
@@ -278,8 +246,8 @@ async function thsQuote(security, settings) {
   const rawVolume = finiteOrNull(firstValue(t, ["latestVolume", "volume"]));
   const rawSuspended = firstValue(t, ["suspended"]);
   const rawStatus = firstValue(t, ["tradeStatus", "marketStatus", "stockStatus", "suspensionFlag"]);
-  const suspended = typeof rawSuspended === "boolean" ? rawSuspended : parseThsSuspendedStatus(rawStatus);
-  const quoteAt = normalizeThsQuoteAt(firstValue(t, ["quoteAt", "tradeTime", "quoteTime", "time"]));
+  const suspended = typeof rawSuspended === "boolean" ? rawSuspended : parseSuspendedStatus(rawStatus);
+  const quoteAt = normalizeQuoteIsoTimestamp(firstValue(t, ["quoteAt", "tradeTime", "quoteTime", "time"]));
   const limitUp = finiteOrNull(firstValue(t, ["upperLimit", "limitUp"]));
   const limitDown = finiteOrNull(firstValue(t, ["lowerLimit", "limitDown"]));
   return {

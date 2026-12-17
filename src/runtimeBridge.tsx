@@ -1,4 +1,5 @@
 const previewApis = new WeakSet<object>();
+const installedErrorHandlerPrefixes = new Set<string>();
 
 export function redactRendererErrorText(raw: unknown, maxLen = 1000): string {
   const text = String(raw || "")
@@ -9,6 +10,40 @@ export function redactRendererErrorText(raw: unknown, maxLen = 1000): string {
     .replace(/([?&](?:token|key|apikey|api_key|fuyao_key|secret|password|refresh_token)=)[^&\s]+/gi, "$1[REDACTED]")
     .replace(/(["']?(?:api[-_]?key|x-[a-z0-9-]+-key|authorization|token|secret|password)["']?\s*:\s*["'])(?:\\.|[^"'])*(["'])/gi, "$1[REDACTED]$2");
   return text.slice(0, maxLen);
+}
+
+function reportGlobalRendererError(source: string, message: unknown, stack?: unknown): void {
+  try {
+    const reporter = window.stockApi?.reportRendererError;
+    if (typeof reporter !== "function") return;
+    const stackText = stack ? redactRendererErrorText(stack, 2000) : "";
+    const maybePromise = reporter({
+      source,
+      message: redactRendererErrorText(message || "Unknown renderer error", 500),
+      ...(stackText ? { stack: stackText } : {})
+    });
+    if (maybePromise && typeof maybePromise.catch === "function") {
+      void maybePromise.catch(() => undefined);
+    }
+  } catch {
+    // Never throw from global error reporting.
+  }
+}
+
+export function installGlobalErrorHandlers(prefix = ""): void {
+  if (installedErrorHandlerPrefixes.has(prefix) || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  installedErrorHandlerPrefixes.add(prefix);
+  const tag = prefix ? `${prefix}:` : "";
+  window.addEventListener("error", (event) => {
+    const err = event.error as Error | undefined;
+    reportGlobalRendererError(`${tag}window:error`, err?.message || event.message, err?.stack);
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    const reason = event.reason as Error | unknown;
+    const message = reason instanceof Error ? reason.message : String(reason || "Unhandled rejection");
+    const stack = reason instanceof Error ? reason.stack : undefined;
+    reportGlobalRendererError(`${tag}window:unhandledrejection`, message, stack);
+  });
 }
 
 export function isPreviewStockApi(): boolean {

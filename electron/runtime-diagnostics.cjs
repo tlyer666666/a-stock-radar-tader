@@ -335,7 +335,6 @@ function createRuntimeLogger({
 
 module.exports = {
   createRuntimeLogger,
-  createRuntimeErrorLogger: createRuntimeLogger,
   RUNTIME_LOG_MAX_BYTES,
   DEFAULT_RUNTIME_LOG_DEDUPE_MS
 };

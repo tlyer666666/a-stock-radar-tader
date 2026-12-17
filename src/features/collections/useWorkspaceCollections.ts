@@ -6,7 +6,7 @@ import { createLatestSettingsWriter } from "../../latestSettingsWriter";
 import { shanghaiDateTag } from "../../dateUtils";
 import { mergeObservationPool, refreshObservationDays } from "../../observationPool";
 import type { AnalysisPayload } from "../market/analysisTypes";
-import { appendHoldingTradeRecord, applyHoldingTrade, settleHoldingsForDay, type HoldingTradeSide } from "./holdingsLedger";
+import { settleHoldingsForDay, type HoldingTradeSide } from "./holdingsCore";
 import { userErrorText } from "../../userErrorText";
 
 type UseWorkspaceCollectionsOptions = {
@@ -369,6 +369,7 @@ export function useWorkspaceCollections({
     price: number;
     diluteCost?: boolean;
   }) => {
+    const { applyHoldingTrade, appendHoldingTradeRecord } = await import("./holdingsLedger");
     const preview = applyHoldingTrade({
       items: holdingsRef.current,
       code: input.code,

@@ -15,7 +15,6 @@ export type VirtualWindowResult = {
   endIndex: number;
   topSpacerHeight: number;
   bottomSpacerHeight: number;
-  totalHeight: number;
   onScroll: (event: UIEvent<HTMLElement>) => void;
 };
 
@@ -46,6 +45,18 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
   const prevCountRef = useRef(safeCount);
   const prevResetKeyRef = useRef(resetKey);
 
+  const syncScrollMetrics = useCallback((node: HTMLElement, updateBottom = true) => {
+    const nextHeight = node.clientHeight > 0 ? node.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
+    const nextTop = Math.max(0, node.scrollTop || 0);
+    const nextRow = Math.floor(nextTop / safeRowHeight);
+    setViewportHeight(prev => (prev === nextHeight ? prev : nextHeight));
+    setTopRowIndex(prev => (prev === nextRow ? prev : nextRow));
+    if (updateBottom) {
+      const nextBottom = node.scrollHeight > nextHeight + 2 && nextTop + nextHeight >= node.scrollHeight - 2;
+      setAtBottom(prev => (prev === nextBottom ? prev : nextBottom));
+    }
+  }, [safeRowHeight]);
+
   useEffect(() => {
     if (prevResetKeyRef.current === resetKey) return;
     prevResetKeyRef.current = resetKey;
@@ -66,22 +77,13 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
     const node = containerRef?.current;
     if (!node) return undefined;
 
-    const measure = () => {
-      const nextHeight = node.clientHeight > 0 ? node.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
-      setViewportHeight(prev => (prev === nextHeight ? prev : nextHeight));
-      const nextTop = Math.max(0, node.scrollTop || 0);
-      const nextRow = Math.floor(nextTop / safeRowHeight);
-      setTopRowIndex(prev => (prev === nextRow ? prev : nextRow));
-      const nextBottom = node.scrollHeight > nextHeight + 2 && nextTop + nextHeight >= node.scrollHeight - 2;
-      setAtBottom(prev => (prev === nextBottom ? prev : nextBottom));
-    };
-
+    const measure = () => syncScrollMetrics(node);
     measure();
     if (typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [enabled, containerRef, safeRowHeight]);
+  }, [enabled, containerRef, syncScrollMetrics]);
 
   useEffect(() => {
     const prevCount = prevCountRef.current;
@@ -95,43 +97,21 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
     const node = containerRef?.current;
     if (!node) return undefined;
 
-    const remeasure = () => {
-      const nextHeight = node.clientHeight > 0 ? node.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
-      setViewportHeight(prev => (prev === nextHeight ? prev : nextHeight));
-      const nextTop = Math.max(0, node.scrollTop || 0);
-      const nextRow = Math.floor(nextTop / safeRowHeight);
-      setTopRowIndex(prev => (prev === nextRow ? prev : nextRow));
-      const nextBottom = node.scrollHeight > nextHeight + 2 && nextTop + nextHeight >= node.scrollHeight - 2;
-      setAtBottom(prev => (prev === nextBottom ? prev : nextBottom));
-    };
-
     if (typeof requestAnimationFrame === "function") {
-      const rafId = requestAnimationFrame(remeasure);
+      const rafId = requestAnimationFrame(() => syncScrollMetrics(node));
       return () => {
         if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
       };
     }
 
-    const nextHeight = node.clientHeight > 0 ? node.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
-    setViewportHeight(prev => (prev === nextHeight ? prev : nextHeight));
-    const nextTop = Math.max(0, node.scrollTop || 0);
-    const nextRow = Math.floor(nextTop / safeRowHeight);
-    setTopRowIndex(prev => (prev === nextRow ? prev : nextRow));
+    syncScrollMetrics(node, false);
     return undefined;
-  }, [enabled, safeCount, containerRef, safeRowHeight]);
+  }, [enabled, safeCount, containerRef, syncScrollMetrics]);
 
   const onScroll = useCallback((event: UIEvent<HTMLElement>) => {
-    const target = event.currentTarget;
-    const nextTop = Math.max(0, target.scrollTop || 0);
-    const nextHeight = target.clientHeight > 0 ? target.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
-    const nextRow = Math.floor(nextTop / safeRowHeight);
-    const nextBottom = target.scrollHeight > nextHeight + 2 && nextTop + nextHeight >= target.scrollHeight - 2;
-    setTopRowIndex(prev => (prev === nextRow ? prev : nextRow));
-    setViewportHeight(prev => (prev === nextHeight ? prev : nextHeight));
-    setAtBottom(prev => (prev === nextBottom ? prev : nextBottom));
-  }, [safeRowHeight]);
+    syncScrollMetrics(event.currentTarget);
+  }, [syncScrollMetrics]);
 
-  const totalHeight = safeCount * safeRowHeight;
   if (!enabled) {
     return {
       enabled: false,
@@ -139,11 +119,11 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
       endIndex: safeCount,
       topSpacerHeight: 0,
       bottomSpacerHeight: 0,
-      totalHeight,
       onScroll
     };
   }
 
+  const totalHeight = safeCount * safeRowHeight;
   const countChanged = prevCountRef.current !== safeCount;
   const resetChanged = prevResetKeyRef.current !== resetKey;
   const maxTopRow = Math.floor(Math.max(0, totalHeight - viewportHeight) / safeRowHeight);
@@ -165,7 +145,6 @@ export function useVirtualWindow<T extends HTMLElement = HTMLElement>({
     endIndex,
     topSpacerHeight: startIndex * safeRowHeight,
     bottomSpacerHeight: Math.max(0, (safeCount - endIndex) * safeRowHeight),
-    totalHeight,
     onScroll
   };
 }
