@@ -26,6 +26,8 @@ export type HoldingTradeRecord = {
   realizedPnl: number | null;
   dilutedPnl?: number | undefined;
   note?: string | undefined;
+  /** 打法标签（≤20 字，空则省略）。 */
+  setup?: string | undefined;
 };
 
 export type HoldingTradeArchive = { count: number; sellCount: number; winCount: number; realizedPnl: number; dilutedPnl: number };
@@ -434,7 +436,8 @@ export function appendHoldingTradeRecord(
       ? Math.round(input.realizedPnl * 100) / 100
       : null,
     ...(typeof input.dilutedPnl === "number" && Number.isFinite(input.dilutedPnl) ? { dilutedPnl: round2(input.dilutedPnl) } : {}),
-    ...(input.note ? { note: String(input.note).trim().slice(0, 160) } : {})
+    ...(input.note ? { note: String(input.note).trim().slice(0, 160) } : {}),
+    ...(typeof input.setup === "string" && input.setup.trim() ? { setup: input.setup.trim().slice(0, 20) } : {})
   };
   if (!isValidHoldingTradeRecord(record)) return loadHoldingTrades(storage);
   const ledger = loadHoldingTradeLedger(storage);

@@ -16,10 +16,10 @@
  */
 
 const { fetchJsonWithPolicy } = require("./http-client.cjs");
-const { beijingDate: shanghaiDate } = require("./market-time-rules.cjs");
+const { beijingDate: shanghaiDate, inTradingSession } = require("./market-time-rules.cjs");
 
 const FUYAO_HOST = "https://fuyao.aicubes.cn";
-const POLICY = Object.freeze({ timeoutMs: 8000, retries: 1, minimumGapMs: 120, queueTimeoutMs: 15000, maxResponseBytes: 4 * 1024 * 1024 });
+const POLICY = Object.freeze({ timeoutMs: 8000, retries: 1, minimumGapMs: 60, queueTimeoutMs: 15000, maxResponseBytes: 4 * 1024 * 1024 });
 const DAY_MS = 86400000;
 const KEY_PATTERN = /^sk-fuyao-[A-Za-z0-9_-]{16,}$/;
 
@@ -79,9 +79,10 @@ function plausibleAmount(rawAmount, shares, price, { index = false } = {}) {
 /** 东方财富式 secid（1.600000 / 0.000001）或代码 → 扶摇 thscode。 */
 function fuyaoThscode(security) {
   const explicit = String(security?.thscode || "").toUpperCase();
-  if (/^\d{6}\.(SH|SZ|BJ)$/.test(explicit)) return explicit;
+  if (/^\d{6}\.(SH|SZ|BJ|TI)$/.test(explicit)) return explicit;
   const code = String(security?.code || "");
   if (!/^\d{6}$/.test(code)) return "";
+  if (security?.assetType === "index" && /^88\d{4}$/.test(code)) return `${code}.TI`;
   const secid = String(security?.secid || "");
   if (secid.startsWith("1.")) return `${code}.SH`;
   if (/^(?:[48]\d{5}|920\d{3})$/.test(code)) return `${code}.BJ`;
@@ -96,11 +97,44 @@ function isIndexSecurity(security) {
   return /^1\.000\d{3}$/.test(secid) || /^0\.399\d{3}$/.test(secid);
 }
 
+/**
+ * 扶摇历史日线品种范围：
+ * - 指数：沪深交易所指数（000xxx.SH / 399xxx.SZ）、北证50（899050.BJ）及同花顺板块指数（88xxxx.TI）；
+ *   若服务端对某指数（如中证全指 000985.SH）返回 code=1002 Unknown thscode，client.supportsHistory 会自动缓存 12 小时免重复请求，且不计入线路故障。
+ * - 股票：沪深 A 股及北交所 920xxx 新代码；旧三板迁入码（43/83/87/88）、场内基金与可转债不在 /api/a-share/prices/*。
+ */
+function fuyaoHistorySupports(security) {
+  if (!security || typeof security !== "object") return false;
+  const thscode = fuyaoThscode(security);
+  if (!thscode) return false;
+  if (isIndexSecurity(security) || /\.TI$/.test(thscode)) {
+    return /^(?:000\d{3}\.SH|399\d{3}\.SZ|899\d{3}\.BJ|88\d{4}\.TI)$/.test(thscode);
+  }
+  const assetType = String(security.assetType || "stock");
+  if (assetType !== "stock") return false;
+  return /^(?:000|001|002|003|300|301|302|600|601|603|605|688|689|920)\d{3}$/.test(String(security.code || ""));
+}
+
 function createFuyaoClient({ getApiKey, fetchJson = fetchJsonWithPolicy, now = () => Date.now() } = {}) {
+  const UNSUPPORTED_HISTORY_TTL_MS = 12 * 60 * 60 * 1000;
+  const unsupportedHistorical = new Map();
   const key = () => {
     const value = String((typeof getApiKey === "function" ? getApiKey() : "") || "").trim();
     return isFuyaoKey(value) ? value : "";
   };
+
+  function supportsHistory(security) {
+    if (!fuyaoHistorySupports(security)) return false;
+    const thscode = fuyaoThscode(security);
+    const hit = unsupportedHistorical.get(thscode);
+    if (!hit) return true;
+    const activeKey = key();
+    if (hit.key !== activeKey || now() - hit.at >= UNSUPPORTED_HISTORY_TTL_MS) {
+      unsupportedHistorical.delete(thscode);
+      return true;
+    }
+    return false;
+  }
 
   async function request(path, params = {}, { signal } = {}) {
     const apiKey = key();
@@ -123,7 +157,16 @@ function createFuyaoClient({ getApiKey, fetchJson = fetchJsonWithPolicy, now = (
     const code = Number(json?.code);
     if (code !== 0) {
       const message = String(json?.message || "").slice(0, 160);
-      const kind = code === 2001 ? "FUYAO_AUTH" : code === 2003 ? "FUYAO_FORBIDDEN" : code === 4001 ? "FUYAO_RATE_LIMITED" : "FUYAO_REJECTED";
+      const kind = code === 2001 ? "FUYAO_AUTH"
+        : code === 2003 ? "FUYAO_FORBIDDEN"
+        : code === 4001 ? "FUYAO_RATE_LIMITED"
+        : code === 3001 ? "FUYAO_NOT_FOUND"
+        : code === 3002 ? "FUYAO_NOT_READY"
+        : code === 3004 ? "FUYAO_UNSUPPORTED"
+        : (code >= 1001 && code <= 1004) ? "FUYAO_BAD_REQUEST"
+        : code === 5002 ? "FUYAO_TIMEOUT"
+        : (code === 5001 || code === 5003) ? "FUYAO_UPSTREAM"
+        : "FUYAO_REJECTED";
       throw fuyaoError(`同花顺扶摇接口返回 code=${Number.isFinite(code) ? code : "缺失"}${message ? `：${message}` : ""}`, kind, { providerCode: code });
     }
     if (!json.data || typeof json.data !== "object") throw fuyaoError("同花顺扶摇接口没有返回 data", "FUYAO_EMPTY");
@@ -161,7 +204,17 @@ function createFuyaoClient({ getApiKey, fetchJson = fetchJsonWithPolicy, now = (
     const spanDays = Math.min(index ? 5 * 365 - 2 : 10 * 365 - 2, Math.ceil(wanted * 1.55) + 30);
     const params = { thscode, interval: "1d", start: end - spanDays * DAY_MS, end };
     if (!index) params.adjust = Number(fqt) === 0 ? "none" : Number(fqt) === 2 ? "backward" : "forward";
-    const data = await request(index ? "/api/a-share-index/prices/historical" : "/api/a-share/prices/historical", params, { signal });
+    let data;
+    try {
+      data = await request(index ? "/api/a-share-index/prices/historical" : "/api/a-share/prices/historical", params, { signal });
+    } catch (error) {
+      const pCode = Number(error?.providerCode);
+      if (pCode === 3001 || pCode === 3004 || (pCode === 1002 && /Unknown thscode/i.test(String(error?.message || "")))) {
+        if (unsupportedHistorical.size >= 512) unsupportedHistorical.delete(unsupportedHistorical.keys().next().value);
+        unsupportedHistorical.set(thscode, { at: now(), key: key() });
+      }
+      throw error;
+    }
     const rows = normalizeBars(data, index ? "指数" : "个股", { index }).slice(-wanted);
     return Object.assign(rows, { thscode, index, adjustment: index ? 0 : Number(fqt) === 0 ? 0 : Number(fqt) === 2 ? 2 : 1 });
   }
@@ -200,6 +253,49 @@ function createFuyaoClient({ getApiKey, fetchJson = fetchJsonWithPolicy, now = (
           quoteAt: at === null ? "" : new Date(at).toISOString(),
           quoteAtIsTradeTime,
           quoteAtIsBatchTime,
+          source: "fuyao"
+        });
+      }
+    }
+    return out;
+  }
+
+  /** A 股集合竞价快照（09:15–09:25 stage=live，09:25–09:30 stage=final），单批最多 50 只。 */
+  async function auctionSnapshot(securities, { stage = "live", signal } = {}) {
+    const codes = [...new Set(securities.map(fuyaoThscode).filter(Boolean))];
+    if (!codes.length) return new Map();
+    const normalizedStage = stage === "final" ? "final" : "live";
+    const out = new Map();
+    for (let offset = 0; offset < codes.length; offset += 50) {
+      const batch = codes.slice(offset, offset + 50);
+      const data = await request("/api/a-share/auction/snapshot", { thscodes: batch.join(","), stage: normalizedStage }, { signal });
+      const batchAt = parseTimestampMs(data?.timestamp);
+      const auctionPhase = String(data?.auction_phase || "");
+      const dataStatus = String(data?.data_status || "");
+      for (const item of items(data)) {
+        const thscode = String(item?.thscode || "").toUpperCase();
+        if (!batch.includes(thscode)) continue;
+        const shares = toNumber(item?.auction_volume);
+        const unmatchedShares = toNumber(item?.auction_unmatched);
+        const auctionPrice = toNumber(item?.auction_price);
+        out.set(thscode, {
+          thscode,
+          code: String(item?.ticker || thscode.slice(0, 6)),
+          name: String(item?.name || "").trim(),
+          auctionPrice,
+          auctionPct: toNumber(item?.auction_pct),
+          auctionVolume: shares === null ? null : shares / 100,
+          auctionAmount: plausibleAmount(item?.auction_amount, shares, auctionPrice),
+          auctionUnmatched: unmatchedShares === null ? null : unmatchedShares / 100,
+          auctionTurnoverPct: toNumber(item?.auction_turnover_pct),
+          auctionVolumeRatio: toNumber(item?.auction_volume_ratio),
+          preClose: toNumber(item?.pre_close_price),
+          open: toNumber(item?.open_price),
+          latest: toNumber(item?.last_price) ?? auctionPrice,
+          floatMarketCap: toNumber(item?.float_market_cap),
+          auctionPhase,
+          dataStatus,
+          quoteAt: batchAt === null ? "" : new Date(batchAt).toISOString(),
           source: "fuyao"
         });
       }
@@ -355,17 +451,22 @@ function createFuyaoClient({ getApiKey, fetchJson = fetchJsonWithPolicy, now = (
       keywords: Array.isArray(item?.keyword_list) ? item.keyword_list.map(String).slice(0, 8) : [] })).filter((row) => row.thscode && row.content) };
   }
 
-  /** 连通性自检：用两只大盘股快照。 */
+  /** 连通性自检：用两只大盘股快照（早盘 09:25 前扶摇 last_price 为 null、仅返回 prev_price，非连续竞价时段以有效昨收判定鉴权与连通正常）。 */
   async function probe({ signal } = {}) {
     const started = now();
     const quotes = await snapshot([{ code: "600519", secid: "1.600519" }, { code: "000001", secid: "0.000001" }], { signal });
     const first = quotes.get("600519.SH");
-    if (!first || !(first.latest > 0)) throw fuyaoError("同花顺扶摇快照没有返回有效价格", "FUYAO_EMPTY");
-    return { ok: true, latencyMs: now() - started, sample: `贵州茅台 ${first.latest}` };
+    if (first && first.latest > 0) {
+      return { ok: true, latencyMs: now() - started, sample: `贵州茅台 ${first.latest}` };
+    }
+    if (first && first.preClose > 0 && !inTradingSession(now())) {
+      return { ok: true, latencyMs: now() - started, sample: `贵州茅台 ${first.preClose}（昨收·待开盘）` };
+    }
+    throw fuyaoError("同花顺扶摇快照没有返回有效价格", "FUYAO_EMPTY");
   }
 
-  return { configured: () => Boolean(key()), request, dailyHistory, snapshot, constituents, tradingDays, probe,
+  return { configured: () => Boolean(key()), supportsHistory, request, dailyHistory, snapshot, auctionSnapshot, constituents, tradingDays, probe,
     limitUpPool, limitBreakPool, limitDownPool, limitUpLadder, hotStocks, skyrocket, dragonTiger, anomalies };
 }
 
-module.exports = { createFuyaoClient, fuyaoThscode, isIndexSecurity, isFuyaoKey, shanghaiDate };
+module.exports = { createFuyaoClient, fuyaoThscode, isIndexSecurity, fuyaoHistorySupports, isFuyaoKey, shanghaiDate };

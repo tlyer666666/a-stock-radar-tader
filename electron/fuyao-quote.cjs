@@ -10,7 +10,7 @@
  * - 盘中（交易日 9:30–11:30、13:00–15:00）快照数据时间落后超过 3 分钟视为陈旧，交给下一路。
  */
 const { upperLimitPrice, lowerLimitPrice } = require("./price-limit-rules.cjs");
-const { beijingParts: shanghaiParts, inTradingSession, tradingSessionLagSeconds: sessionLagSeconds } = require("./market-time-rules.cjs");
+const { beijingParts: shanghaiParts, tradingDateStatus, inTradingSession, tradingSessionLagSeconds: sessionLagSeconds } = require("./market-time-rules.cjs");
 
 const PROFILE_TTL_MS = 6 * 60 * 60 * 1000;
 const STALE_SECONDS = 180;
@@ -37,6 +37,9 @@ function fuyaoQuoteSupports(security) {
 function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.now(), batchWindowMs = 30, staleSeconds = STALE_SECONDS, maxConcurrentProfiles = 2 } = {}) {
   let pending = new Map();
   let timer = null;
+  let auctionPending = new Map();
+  let auctionTimer = null;
+  let auctionPendingStage = "live";
   const profiles = new Map();
   let activeProfiles = 0;
   const profileQueue = [];
@@ -143,15 +146,91 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
     });
   }
 
+  async function flushAuction() {
+    auctionTimer = null;
+    const batch = auctionPending;
+    const stage = auctionPendingStage;
+    auctionPending = new Map();
+    const hasUncancelledWaiter = () => [...batch.values()].some(entry => entry.waiters.some(w => !w.signal?.aborted));
+    if (!hasUncancelledWaiter() || typeof fuyao.auctionSnapshot !== "function") {
+      for (const entry of batch.values()) entry.waiters.forEach(waiter => waiter.resolve(null));
+      return;
+    }
+    const securities = [...batch.values()].filter(entry => entry.waiters.some(w => !w.signal?.aborted)).map(entry => entry.security);
+    const batchController = new AbortController();
+    const cleanups = [];
+    for (const entry of batch.values()) {
+      for (const waiter of entry.waiters) {
+        if (!waiter.signal) continue;
+        const onAbort = () => {
+          if (!hasUncancelledWaiter()) batchController.abort(waiter.signal.reason || new DOMException("Aborted", "AbortError"));
+        };
+        waiter.signal.addEventListener("abort", onAbort, { once: true });
+        cleanups.push(() => waiter.signal.removeEventListener("abort", onAbort));
+      }
+    }
+    try {
+      const quotes = await fuyao.auctionSnapshot(securities, { stage, signal: batchController.signal });
+      for (const [thscode, entry] of batch) {
+        entry.waiters.forEach(waiter => waiter.resolve(quotes.get(thscode) || null));
+      }
+    } catch {
+      for (const entry of batch.values()) entry.waiters.forEach(waiter => waiter.resolve(null));
+    } finally {
+      for (const cleanup of cleanups) cleanup();
+    }
+  }
+
+  function auctionSnapshotFor(security, thscode, stage, signal) {
+    if (typeof fuyao.auctionSnapshot !== "function") return Promise.resolve(null);
+    signal?.throwIfAborted?.();
+    return new Promise((resolve, reject) => {
+      const entry = auctionPending.get(thscode) || { security, waiters: [] };
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        entry.waiters = entry.waiters.filter(w => w !== waiter);
+        if (!entry.waiters.length && auctionPending.get(thscode) === entry) auctionPending.delete(thscode);
+        reject(signal.reason || new DOMException("Aborted", "AbortError"));
+      };
+      const waiter = {
+        signal,
+        resolve: value => {
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener("abort", onAbort);
+          resolve(value);
+        }
+      };
+      if (signal) signal.addEventListener("abort", onAbort, { once: true });
+      entry.waiters.push(waiter);
+      auctionPending.set(thscode, entry);
+      auctionPendingStage = stage;
+      if (!auctionTimer) {
+        auctionTimer = setTimeout(() => void flushAuction(), batchWindowMs);
+      }
+    });
+  }
+
   function shutdown(reason = new DOMException("应用正在退出，任务已取消", "AbortError")) {
     if (timer) {
       clearTimeout(timer);
       timer = null;
     }
+    if (auctionTimer) {
+      clearTimeout(auctionTimer);
+      auctionTimer = null;
+    }
     const batch = pending;
     pending = new Map();
     for (const entry of batch.values()) {
       entry.waiters.forEach(waiter => waiter.reject(reason));
+    }
+    const aucBatch = auctionPending;
+    auctionPending = new Map();
+    for (const entry of aucBatch.values()) {
+      entry.waiters.forEach(waiter => waiter.resolve(null));
     }
     profiles.clear();
   }
@@ -172,57 +251,111 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
         })
       ]).finally(() => clearTimeout(t))
     ]);
-    const latest = Number(snap.latest);
-    if (!(latest > 0)) throw quoteError("同花顺扶摇快照没有有效现价", "FUYAO_EMPTY");
     const currentNow = now();
-    const quoteMs = Date.parse(snap.quoteAt || "");
+    const inSession = inTradingSession(currentNow);
+    let effectiveSnap = snap;
+    let auctionItem = null;
+    if (!(Number(snap.latest) > 0) && !inSession) {
+      const nowParts = shanghaiParts(currentNow);
+      const inAuctionWindow = tradingDateStatus(nowParts.date) !== false
+        && nowParts.minutes >= 9 * 60 + 15
+        && nowParts.minutes < 9 * 60 + 30;
+      if (inAuctionWindow && typeof fuyao.auctionSnapshot === "function") {
+        auctionItem = await auctionSnapshotFor(
+          security,
+          thscode,
+          nowParts.minutes < 9 * 60 + 25 ? "live" : "final",
+          signal
+        );
+      }
+      const auctionPrice = Number(auctionItem?.auctionPrice) > 0
+        ? Number(auctionItem.auctionPrice)
+        : (Number(auctionItem?.latest) > 0 ? Number(auctionItem.latest) : null);
+      const resolvedPreClose = Number(auctionItem?.preClose) > 0
+        ? Number(auctionItem.preClose)
+        : (Number(snap.preClose) > 0 ? Number(snap.preClose) : null);
+      if (auctionPrice !== null && auctionPrice > 0) {
+        effectiveSnap = {
+          ...snap,
+          latest: auctionPrice,
+          preClose: resolvedPreClose,
+          open: Number(auctionItem?.open) > 0 ? Number(auctionItem.open) : null,
+          high: null,
+          low: null,
+          change: resolvedPreClose ? auctionPrice - resolvedPreClose : null,
+          changePct: finiteOrNull(auctionItem?.auctionPct) ?? (resolvedPreClose ? (auctionPrice / resolvedPreClose - 1) * 100 : null),
+          volume: finiteOrNull(auctionItem?.auctionVolume) ?? snap.volume,
+          amount: finiteOrNull(auctionItem?.auctionAmount) ?? snap.amount,
+          quoteAt: auctionItem?.quoteAt || snap.quoteAt,
+          tradeStatus: nowParts.minutes < 9 * 60 + 25 ? "集合竞价" : "待开盘"
+        };
+      } else if (resolvedPreClose !== null && resolvedPreClose > 0) {
+        // 早盘 09:25 撮合前扶摇 snapshot 的 last_price 为 null、仅给 prev_price：非盘中时段按昨收参考返回，避免误报「扶摇行情暂不可用」。
+        effectiveSnap = {
+          ...snap,
+          latest: resolvedPreClose,
+          preClose: resolvedPreClose,
+          open: null,
+          high: null,
+          low: null,
+          change: 0,
+          changePct: 0,
+          tradeStatus: snap.tradeStatus ?? snap.marketStatus ?? "未开盘"
+        };
+      }
+    }
+    const latest = Number(effectiveSnap.latest);
+    if (!(latest > 0)) throw quoteError("同花顺扶摇快照没有有效现价", "FUYAO_EMPTY");
+    const quoteMs = Date.parse(effectiveSnap.quoteAt || "");
     const lagSeconds = sessionLagSeconds(currentNow, quoteMs);
-    if (inTradingSession(currentNow) && (lagSeconds === null || lagSeconds > staleSeconds)) {
+    if (inSession && (lagSeconds === null || lagSeconds > staleSeconds)) {
       throw quoteError(`同花顺扶摇行情盘中已 ${lagSeconds !== null ? lagSeconds : "--"} 秒未更新`, "FUYAO_STALE");
     }
     const callerName = security.name && String(security.name).trim() !== code ? String(security.name).trim() : "";
-    const profileName = String(profile?.name || "").trim();
+    const profileName = String(profile?.name || auctionItem?.name || "").trim();
     const liveRiskOrIpo = /^(?:\*?ST|S\*?ST|[NC])/i.test(profileName) || profileName.includes("退");
     const name = String((liveRiskOrIpo ? profileName : callerName || profileName) || code);
-    const preClose = Number(snap.preClose) > 0 ? Number(snap.preClose) : null;
+    const preClose = Number(effectiveSnap.preClose) > 0 ? Number(effectiveSnap.preClose) : null;
     const today = shanghaiParts(Number.isFinite(quoteMs) ? quoteMs : currentNow).date;
     const limitUp = preClose ? upperLimitPrice(preClose, { date: today }, code, name) : null;
     const limitDown = preClose ? lowerLimitPrice(preClose, { date: today }, code, name) : null;
-    const volumeLots = finiteOrNull(snap.volume);
-    const turnover = profile?.floatShares && volumeLots !== null ? (volumeLots * 100) / profile.floatShares * 100 : null;
-    const changePct = finiteOrNull(snap.changePct) ?? (preClose ? (latest / preClose - 1) * 100 : null);
-    const amount = finiteOrNull(snap.amount);
-    const rawStatus = snap.tradeStatus ?? snap.marketStatus ?? "";
+    const volumeLots = finiteOrNull(effectiveSnap.volume);
+    const auctionFloatCap = Number(auctionItem?.floatMarketCap) > 0 ? Number(auctionItem.floatMarketCap) : null;
+    const effectiveFloatShares = profile?.floatShares || (auctionFloatCap ? auctionFloatCap / latest : null);
+    const turnover = effectiveFloatShares && volumeLots !== null ? (volumeLots * 100) / effectiveFloatShares * 100 : null;
+    const changePct = finiteOrNull(effectiveSnap.changePct) ?? (preClose ? (latest / preClose - 1) * 100 : null);
+    const amount = finiteOrNull(effectiveSnap.amount);
+    const rawStatus = effectiveSnap.tradeStatus ?? effectiveSnap.marketStatus ?? "";
     const marketStatus = String(rawStatus || "").trim();
-    const suspended = typeof snap.suspended === "boolean"
-      ? snap.suspended
+    const suspended = typeof effectiveSnap.suspended === "boolean"
+      ? effectiveSnap.suspended
       : marketStatus
         ? (/^(?:suspended|delisted|halted)$/i.test(marketStatus) || /停牌|暂停交易|暂停上市/.test(marketStatus)
           ? true
-          : (/^(?:trading|open|closed|normal)$/i.test(marketStatus) || /交易|竞价|盘中|闭市|收盘|休市|午间|午休|未开盘|盘后|正常|开市/.test(marketStatus) ? false : null))
+          : (/^(?:trading|open|closed|normal)$/i.test(marketStatus) || /交易|竞价|盘中|闭市|收盘|休市|午间|午休|未开盘|待开盘|盘后|正常|开市/.test(marketStatus) ? false : null))
         : null;
     const missingFields = [["latest", latest], ["changePct", changePct], ["turnover", turnover], ["volume", volumeLots], ["amount", amount]].filter(([, value]) => value === null || !Number.isFinite(value)).map(([key]) => key);
     return {
       code, name, secid: security.secid, thscode: security.thscode || thscode,
       assetType: "stock", assetLabel: security.marketName || "A股", pricePrecision: 2,
-      latest, open: Number(snap.open) > 0 ? Number(snap.open) : null, high: Number(snap.high) > 0 ? Number(snap.high) : null,
-      low: Number(snap.low) > 0 ? Number(snap.low) : null, preClose,
-      volume: volumeLots, volumeUnit: "lots", amount, volumeRatio: null,
+      latest, open: Number(effectiveSnap.open) > 0 ? Number(effectiveSnap.open) : null, high: Number(effectiveSnap.high) > 0 ? Number(effectiveSnap.high) : null,
+      low: Number(effectiveSnap.low) > 0 ? Number(effectiveSnap.low) : null, preClose,
+      volume: volumeLots, volumeUnit: "lots", amount, volumeRatio: finiteOrNull(auctionItem?.auctionVolumeRatio),
       limitUp, limitDown,
       // 股本未知时留空，不写 0（0 会被当成「0 元市值」）。
       totalMarketCap: profile?.totalShares ? profile.totalShares * latest : null,
-      floatMarketCap: profile?.floatShares ? profile.floatShares * latest : null,
+      floatMarketCap: profile?.floatShares ? profile.floatShares * latest : auctionFloatCap,
       industry: String(security.industry || ""),
-      turnover, change: finiteOrNull(snap.change) ?? (preClose ? latest - preClose : null), changePct,
-      amplitude: preClose && Number(snap.high) > 0 && Number(snap.low) > 0 ? (Number(snap.high) - Number(snap.low)) / preClose * 100 : null,
+      turnover, change: finiteOrNull(effectiveSnap.change) ?? (preClose ? latest - preClose : null), changePct,
+      amplitude: preClose && Number(effectiveSnap.high) > 0 && Number(effectiveSnap.low) > 0 ? (Number(effectiveSnap.high) - Number(effectiveSnap.low)) / preClose * 100 : null,
       quoteAt: Number.isFinite(quoteMs) ? new Date(quoteMs).toISOString() : new Date(currentNow).toISOString(),
-      ...(snap.quoteAtIsTradeTime === true ? { quoteAtIsTradeTime: true, quoteAtIsBatchTime: false } : {}),
-      ...(snap.quoteAtIsBatchTime === true ? { quoteAtIsTradeTime: false, quoteAtIsBatchTime: true } : {}),
+      ...(effectiveSnap.quoteAtIsTradeTime === true ? { quoteAtIsTradeTime: true, quoteAtIsBatchTime: false } : {}),
+      ...(effectiveSnap.quoteAtIsBatchTime === true ? { quoteAtIsTradeTime: false, quoteAtIsBatchTime: true } : {}),
       marketStatus,
       ...(suspended !== null ? { suspended } : {}),
-      lagSeconds: snap.quoteAtIsBatchTime === true
+      lagSeconds: effectiveSnap.quoteAtIsBatchTime === true
         ? null
-        : (Number.isFinite(quoteMs) && inTradingSession(currentNow) ? lagSeconds : null),
+        : (Number.isFinite(quoteMs) && inSession ? lagSeconds : null),
       source: "fuyao", missingFields
     };
   }

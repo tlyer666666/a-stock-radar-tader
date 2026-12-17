@@ -427,6 +427,9 @@ const sectorLimitCounts = require("../sector-limit-counts.cjs").createSectorLimi
       }
     }
     if (!expectedDate) throw new Error("无法确定最近交易日");
+    if (expectedDate === clock.date && clock.minute < 9 * 60 + 30) {
+      return { stocks: [], complete: false, asOfDate: expectedDate, fetchedAt: new Date().toISOString() };
+    }
     let result;
     try {
       result = await fuyao.limitUpPool({ date: expectedDate, signal });

@@ -1,4 +1,4 @@
-# 项目架构与维护边界（v1.9.1）
+# 项目架构与维护边界（v1.9.2）
 
 本项目是基于 **Electron 44 + React 19 + TypeScript 5.9 + Vite 8** 的本地优先跨平台 A 股研究桌面工作台。整体架构遵循 **渲染层只做视图与交互、主进程掌管安全与状态持久化、服务层负责多源行情编排、工作线程承担密集计算** 的严格分层原则，主进程保持 **零运行时第三方 npm 依赖**（由 `qa/audit-guards.test.cjs` 的 `DEP-4` 守卫强制校验）。
 
@@ -80,7 +80,7 @@ flowchart TB
 - `quotes-and-charts.cjs`：同花顺扶摇 / 同花顺免费 / 东方财富 / 腾讯实时报价接力、三线行情共识校验、同花顺实时分时与多周期 K 线聚合、公司公告与市场情绪快照。
 - `sectors.cjs` & `sector-providers.cjs`：行业/概念涨跌与资金流榜单、多源板块分类适配层、真实成分交集涨停计数、细分产业链。
 - `limit-pool.cjs`：涨停池、连板天梯、近 N 日涨停回溯与昨日涨停今日炸板池。
-- `fuyao-review.cjs`：同花顺扶摇短线生态 10 路接口聚合与交易/休市分时段缓存。
+- `fuyao-review.cjs`：同花顺扶摇短线生态 10 路接口聚合、盘前未就绪（`code=3002`）静默容错与交易/休市分时段缓存；配套 `fuyao-client.cjs` / `fuyao-quote.cjs` 覆盖盘前昨收承接、`09:15–09:30` 集合竞价快照（`auctionSnapshot`）、官方业务错误码精细分类与未收录历史标的 12 小时负缓存。
 - `strategy-scan.cjs`：全市场五大板块名单分页拉取与 7 日磁盘名单兜底、本地日线库收盘快照预取、Worker 策略选股调度与交易日级结果缓存。
 - `strategy-validation.cjs`：策略定义目录、独立验证样本筛选与报告丰富化。
 - `security-analysis.cjs`：个股多维技术结构、策略命中与执行准备度综合研判。
@@ -101,7 +101,7 @@ flowchart TB
 ### 2.5 前端功能模块层（`src/`）
 
 - `src/domain/`、`src/hooks/` & `src/dateUtils.ts`：不依赖 React 的领域模型、统一行情增量合并（`quoteMerge.ts`）、数值格式化、全局快捷键/导航/对比队列 Hook（`src/hooks/*`）与固定 `Asia/Shanghai` 交易日计算（严禁用本地/UTC 时区替代北京时间）。
-- `src/features/`（23 个独立业务域目录，侧栏按「盯盘 / 选股决策 / 复盘与品种」三分区组织）：`cockpit`（今日驾驶舱与十大指数实时条）、`copilot`（全局副驾驶提醒、状态协调与随心记转做T/盯盘）、`dashboard`（涨停监控、实时封单面板与炸板观察）、`market`（个股分析与多股同列）、`sectors`（板块强度与北交所）、`bonds`（可转债）、`etf`（场内 ETF 专区与双动量轮动面板）、`hsgt`（沪深港通与个股桥接）、`decision`（决策中心：AI 建议 / 指标预警 / 多因子选股 / ETF 轮动 / 资讯源 5 页签保活工作台）、`strategy-selection`（全市场策略选股、我的策略与多因子选股面板）、`trend`（趋势筛选、冻结计划与趋势研究）、`t-assistant`（做T助手、多周期画线工具箱与做T AI 追问）、`ai-picks`（AI 选股与我的股票）、`ai-agent`（AI 问股、34 种内置打法管理、AI 建议与资讯源面板）、`ai-review`（AI 复盘与解读面板）、`notes`（随心记、盘中时段提醒与价格条件盯盘）、`paper-simulation`（模拟交易）、`backtest`（单股/组合回测中心与策略实测榜）、`collections`（自选监控、十日涨停跟踪、持仓账本、六维持仓风险看板与指标预警面板）、`information`（资讯与公告中心）、`review`（专业复盘协同组件）、`settings`（系统设置与安全主密码）、`backup`（网盘加密备份与本机存储治理）。
+- `src/features/`（23 个独立业务域目录，侧栏按「盯盘 / 选股决策 / 复盘与品种」三分区组织）：`cockpit`（今日驾驶舱与十大指数实时条）、`copilot`（全局副驾驶提醒、状态协调与随心记转做T/盯盘）、`dashboard`（涨停监控、实时封单面板与炸板观察）、`market`（个股分析与多股同列）、`sectors`（板块强度与北交所）、`bonds`（可转债）、`etf`（场内 ETF 专区与双动量轮动面板）、`hsgt`（沪深港通与个股桥接）、`decision`（决策中心：AI 建议 / 指标预警 / 多因子选股 / ETF 轮动 / 资讯源 5 页签保活工作台）、`strategy-selection`（全市场策略选股、我的策略与多因子选股面板）、`trend`（趋势筛选、冻结计划与趋势研究）、`t-assistant`（做T助手、多周期画线工具箱与做T AI 追问）、`ai-picks`（AI 选股与我的股票）、`ai-agent`（AI 问股、34 种内置打法管理、AI 建议与资讯源面板）、`ai-review`（AI 复盘与解读面板）、`notes`（随心记、盘中时段提醒与价格条件盯盘）、`paper-simulation`（模拟交易）、`backtest`（单股/组合回测中心与策略实测榜）、`collections`（自选监控、十日涨停跟踪、持仓账本、实盘单日亏损闸门、成交流水打法战绩统计、六维持仓风险看板与指标预警面板）、`information`（资讯与公告中心）、`review`（专业复盘协同组件）、`settings`（系统设置与安全主密码）、`backup`（网盘加密备份与本机存储治理）。
 
 ---
 

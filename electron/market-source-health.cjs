@@ -34,7 +34,7 @@ function isProviderFault(error) {
   if (error.name === "AbortError" || error.name === "TimeoutError" || error.name === "SyntaxError" || error instanceof SyntaxError) return true;
   if (Number(error.status) > 0) return true;
   const code = String(error.code || error.cause?.code || "");
-  if (/^(ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EPIPE|EHOSTUNREACH|ENETUNREACH|UND_ERR|THS_FREE_STALE|THS_TIMEOUT|THS_HTTP|FUYAO_NETWORK|FUYAO_RATE_LIMITED|FUYAO_STALE|FUYAO_AUTH|FUYAO_FORBIDDEN|RESPONSE_TOO_LARGE|QUEUE_)/.test(code)) return true;
+  if (/^(ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EPIPE|EHOSTUNREACH|ENETUNREACH|UND_ERR|THS_FREE_STALE|THS_TIMEOUT|THS_HTTP|FUYAO_NETWORK|FUYAO_RATE_LIMITED|FUYAO_STALE|FUYAO_AUTH|FUYAO_FORBIDDEN|FUYAO_TIMEOUT|FUYAO_UPSTREAM|RESPONSE_TOO_LARGE|QUEUE_)/.test(code)) return true;
   const message = String(error.message || error);
   if (/fetch failed|network|socket|timeout|超时|JSONP|非JSON|HTTP \d{3}|备用通道失败/i.test(message)) return true;
   return false;
@@ -46,8 +46,14 @@ const FAILURES_TO_OPEN = 2;
 
 function humanizeSourceError(rawMessage) {
   if (rawMessage && typeof rawMessage === "object") {
-    if (rawMessage.name === "AbortError" || rawMessage.name === "TimeoutError" || rawMessage.code === "ETIMEDOUT") {
+    if (rawMessage.name === "AbortError" || rawMessage.name === "TimeoutError" || rawMessage.code === "ETIMEDOUT" || rawMessage.code === "FUYAO_TIMEOUT") {
       return "请求超时，已自动切换备用线路";
+    }
+    if (rawMessage.code === "FUYAO_AUTH") {
+      return "扶摇 API Key 无效或已失效，请在数据源设置核对";
+    }
+    if (rawMessage.code === "FUYAO_RATE_LIMITED") {
+      return "扶摇接口触发频率限制，已自动切换备用线路";
     }
     const status = Number(rawMessage.status);
     if (status === 429 || status === 403) {

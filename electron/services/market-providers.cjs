@@ -7,7 +7,7 @@ const { BoundedCache, credentialFingerprint } = require("../bounded-cache.cjs");
 const thsFreeMarket = require("../ths-free-market.cjs");
 const { createFuyaoQuoteSource } = require("../fuyao-quote.cjs");
 const { tencentQuote } = require("../data-federation.cjs");
-const { fuyaoThscode, isIndexSecurity } = require("../fuyao-client.cjs");
+const { fuyaoThscode, isIndexSecurity, fuyaoHistorySupports } = require("../fuyao-client.cjs");
 const { shanghaiClock, validDate, createTradingCalendar } = require("../trend-trading-calendar.cjs");
 const { beijingCompactDate } = require("../market-time-rules.cjs");
 const { isBseAshareCode } = require("../price-limit-rules.cjs");
@@ -745,13 +745,17 @@ async function trackedFuyaoHistory(security, options) {
 
 /**
  * 给趋势/策略扫描用的同花顺日线通道：扶摇（有 Key 时）→ 同花顺免费网页日线。
- * 指数基准（中证全指 000985）只有扶摇能提供；没有 Key 时返回 null，由扫描器走应急源。
+ * 扶摇未收录的指数基准（如中证全指 000985）直接返回 null，由扫描器走东方财富/腾讯基准源，不误记 fuyao_history 失败。
  */
+function fuyaoSupportsHistory(security) {
+  return typeof fuyao.supportsHistory === "function" ? fuyao.supportsHistory(security) : fuyaoHistorySupports(security);
+}
+
 const trendThsLane = Object.freeze({
   preferFuyao: () => fuyaoUsable(),
   quote: (security, options) => thsFreeMarket.thsFreeQuote(security, options),
   history: async (security, options = {}) => {
-    if (fuyaoUsable()) {
+    if (fuyaoUsable() && fuyaoSupportsHistory(security)) {
       const started = Date.now();
       try {
         // 成功路径由扫描适配器统一记录一次 fuyao_history；此处仅在吞掉扶摇异常并降级到免费源时记录失败，避免双重计数。
@@ -764,8 +768,9 @@ const trendThsLane = Object.freeze({
     return thsFreeMarket.thsFreeDailyHistory(security, options);
   },
   benchmark: async (security, options = {}) => {
-    if (!fuyaoUsable()) return null;
-    try { return await trackedFuyaoHistory({ ...security, assetType: "index" }, { limit: options.limit, fqt: 0, signal: options.signal }); }
+    const indexTarget = { ...security, assetType: "index" };
+    if (!fuyaoUsable() || !fuyaoSupportsHistory(indexTarget)) return null;
+    try { return await trackedFuyaoHistory(indexTarget, { limit: options.limit, fqt: 0, signal: options.signal }); }
     catch (error) { if (options.signal?.aborted) throw error; return null; }
   }
 });
@@ -837,8 +842,8 @@ async function fuyaoHistoryStep(security, limit, fqt) {
 }
 
 async function eastHistory(security, limit = 160, fqt = 1) {
-  // 同花顺扶摇（有 Key 时）为第一路：个股与指数（含中证全指）都覆盖。
-  const fuyaoStep = fuyao.configured() && fuyaoThscode(security) && (isIndexSecurity(security) || isAStockCode(security.code))
+  // 同花顺扶摇（有 Key 且收录该品种时）为第一路：覆盖沪深A股、北交所920及主流沪深/同花顺指数。
+  const fuyaoStep = fuyao.configured() && fuyaoSupportsHistory(security)
     ? { id: "fuyao_history", run: () => fuyaoHistoryStep(security, limit, fqt) }
     : null;
   const thsStep = thsFreeMarket.thsFreeSupports(security)

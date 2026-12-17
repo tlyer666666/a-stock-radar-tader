@@ -51,6 +51,9 @@ import { userErrorText } from "../../userErrorText";
 import { useHoldingsQuotes } from "./useHoldingsQuotes";
 import { renderHoldingsPaperSection, type HoldingsPaperMetrics } from "./holdingsPaperSection";
 import { renderHoldingsEntrySection } from "./holdingsEntrySection";
+import DailyLossGuardBar from "./DailyLossGuardBar";
+import TradeSetupStats from "./TradeSetupStats";
+import { confirmBuyDespiteDailyLoss } from "./dailyLossGuardRuntime";
 
 export { FavoritesView, buildQuickVolatilityMonitorConfig, sortFavoriteItems, type FavoriteSort } from "./FavoritesView";
 export { WatchlistView } from "./WatchlistView";
@@ -104,6 +107,7 @@ export function HoldingsView({
   const [tradePrice, setTradePrice] = useState("");
   const [tradeDiluteCost, setTradeDiluteCost] = useState(false);
   const [tradeNote, setTradeNote] = useState("");
+  const [tradeSetup, setTradeSetup] = useState("");
   const [pasteText, setPasteText] = useState("");
   const [batchMessage, setBatchMessage] = useState("");
   const [editingMonitorCode, setEditingMonitorCode] = useState<string | null>(null);
@@ -410,6 +414,8 @@ export function HoldingsView({
     const cleanCode = tradeCode.trim();
     if (!/^\d{6}$/.test(cleanCode)) { setFormError("请输入 6 位证券代码"); return; }
     if (submitting) return;
+    if (!confirmBuyDespiteDailyLoss({ side: tradeSide, limitYuan: settings.realDailyLossLimitYuan, records: tradeRecords,
+      unrealizedDayPnl: summary.dayPricedCount ? summary.dayProfit : null })) return;
     setSubmitting(true);
     setFormError("");
     setBatchMessage("");
@@ -460,7 +466,8 @@ export function HoldingsView({
             price: numericPrice,
             realizedPnl: settledPnl,
             dilutedPnl: settledDilutedPnl,
-            note: tradeNote
+            note: tradeNote,
+            setup: tradeSetup
           }));
         } catch (ledgerError) {
           ledgerWarning = userErrorText(ledgerError, "持仓已更新，但这笔成交流水未能保存，请勿重复提交本笔交易");
@@ -470,6 +477,7 @@ export function HoldingsView({
         setTradeShares("100");
         setTradePrice("");
         setTradeNote("");
+        setTradeSetup("");
       }
     } catch (error) {
       setFormError(userErrorText(error, "加减仓记账失败"));
@@ -634,6 +642,7 @@ export function HoldingsView({
                 tone={summary.dayPricedCount && summary.dayProfit !== 0 ? summary.dayProfit > 0 ? "up" : "down" : ""}
               />
             </div>
+            <DailyLossGuardBar limitYuan={settings.realDailyLossLimitYuan} unrealizedDayPnl={summary.dayPricedCount ? summary.dayProfit : null} records={tradeRecords} masked={privacyMask} />
           </section>
           <div className="holdings-workspace-grid">
             {renderHoldingsEntrySection({
@@ -674,6 +683,8 @@ export function HoldingsView({
               setTradeDiluteCost,
               tradeNote,
               setTradeNote,
+              tradeSetup,
+              setTradeSetup,
               selectedTradeHolding,
               tradeSharePresets,
               tradePreview,
@@ -1028,6 +1039,7 @@ export function HoldingsView({
                     <Trash2 size={14} />清空成交流水
                   </button>
                 </div>
+                <TradeSetupStats records={tradeRecords} masked={privacyMask} />
                 <table className="watch-stock-table">
                   <thead>
                     <tr>
@@ -1059,7 +1071,7 @@ export function HoldingsView({
                                 ? `摊薄 ${maskSensitiveText(signedMoney(displayPnl), privacyMask)}`
                                 : maskSensitiveText(signedMoney(displayPnl), privacyMask)}
                           </td>
-                          <td title={rec.note || ""}>{rec.note || "—"}</td>
+                          <td title={rec.note || ""}>{rec.note || "—"}{rec.setup && <span className="setup-tag-badge">{rec.setup}</span>}</td>
                           <td>
                             <button
                               type="button"
