@@ -13,6 +13,8 @@
  * 同时记录每一路的最近成功/失败时间、耗时与原因，供界面「数据源状态」使用。
  */
 
+const { redactRuntimeText } = require("./security-policy.cjs");
+
 const SOURCES = Object.freeze({
   fuyao: { name: "同花顺扶摇行情", kind: "同花顺官方数据接口 · API Key" },
   fuyao_history: { name: "同花顺扶摇日线", kind: "同花顺官方数据接口 · API Key" },
@@ -71,7 +73,7 @@ function humanizeSourceError(rawMessage) {
   if (/fetch failed|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|socket hang up/i.test(text)) {
     return "网络连接异常，请检查网络或稍后重试";
   }
-  return text.slice(0, 160);
+  return redactRuntimeText(text).slice(0, 160);
 }
 
 const trackedHealthInstances = new Set();
@@ -123,7 +125,7 @@ function createMarketSourceHealth({ now = () => Date.now() } = {}) {
     if (Number.isFinite(latencyMs)) current.lastLatencyMs = Math.round(latencyMs);
     if (!isProviderFault(error)) {
       // 个股数据缺失：线路是通的，不计入连续失败，也不改变线路状态。
-      current.lastDataIssue = String(error?.message || error || "").slice(0, 160);
+      current.lastDataIssue = redactRuntimeText(String(error?.message || error || "")).slice(0, 160);
       return;
     }
     current.failures += 1;
@@ -147,12 +149,14 @@ function createMarketSourceHealth({ now = () => Date.now() } = {}) {
     const attempts = [];
     const tryStep = async (step, claimHalfOpen = false) => {
       const current = state(step.id);
+      let claimed = false;
       if (claimHalfOpen && current.openUntil > 0 && current.openUntil <= now()) {
         if (current.probing) {
           attempts.push({ id: step.id, ok: false, skipped: true, error: "半开探测中，暂时跳过" });
           return null;
         }
         current.probing = true;
+        claimed = true;
       }
       const startedAt = now();
       try {
@@ -163,7 +167,7 @@ function createMarketSourceHealth({ now = () => Date.now() } = {}) {
         attempts.push({ id: step.id, ok: true });
         return { value, id: step.id, attempts };
       } catch (error) {
-        current.probing = false;
+        if (claimed) current.probing = false;
         // 单次请求超时在 http-client 里表现为 TimeoutError（ETIMEDOUT），只有调用方明确
         // 处于退出/取消状态（shouldStop）时才中止整条链，否则按本路失败处理并接力。
         signal?.throwIfAborted();

@@ -13,6 +13,7 @@ const { priceLimitRate,
 const { buildSectorLadder } = require("../strategy-intelligence.cjs");
 const thsOfficial = require("../ths-quote.cjs");
 const { semanticKey } = require("../service-runtime.cjs");
+const { attachSignal } = require("../shared-flight.cjs");
 const _runtime = require("./runtime.cjs");
 const { serviceRuntime,
   fuyao, sectorStrengthCache, sectorFundFlows, sectorLimitCounts, sectorExplorer, stockIndustryIndex,
@@ -808,7 +809,7 @@ function markMemberLimitUps(constituents, ladderPools) {
     const byChange = rate !== null && changePct !== null && (impliedTarget !== null
       ? isLimitUpPrice(latest, impliedTarget, code)
       : changePct >= rate * 100 - 0.12);
-    return { ...item, isLimitUp: pool.has(code) || item.isLimitUp === true || byChange, limitStatusKnown: true };
+    return { ...item, isLimitUp: pool.has(code) || item.isLimitUp === true || byChange, limitStatusKnown: rate !== null && (changePct !== null || latest !== null) };
   });
 }
 
@@ -1053,19 +1054,7 @@ async function getIndustrySectorBoard(options = {}) {
     staleTtlMs: 30 * 60 * 1000,
     shouldCache: (rows) => !skipCacheWrite && Array.isArray(rows) && rows.length > 0
   });
-  if (!options?.signal) return loaded;
-  return new Promise((resolve, reject) => {
-    if (options.signal.aborted) {
-      reject(options.signal.reason ?? new DOMException("任务已取消", "AbortError"));
-      return;
-    }
-    const onAbort = () => reject(options.signal.reason ?? new DOMException("任务已取消", "AbortError"));
-    options.signal.addEventListener("abort", onAbort, { once: true });
-    loaded.then(
-      value => { options.signal.removeEventListener("abort", onAbort); resolve(value); },
-      error => { options.signal.removeEventListener("abort", onAbort); reject(error); }
-    );
-  });
+  return attachSignal(loaded, options?.signal, undefined, sig => sig.reason ?? new DOMException("任务已取消", "AbortError"));
 }
 
 /**

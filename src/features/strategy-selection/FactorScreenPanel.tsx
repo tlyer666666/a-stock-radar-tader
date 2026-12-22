@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bookmark, BookmarkCheck, Filter, MessagesSquare, Play } from "lucide-react";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
 import type { QuickPlanTarget } from "../../components/QuickPlanModal";
 import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
-import { mutateWatchlist } from "../collections/watchlistIO";
+import { isFavoriteWatchItem, mutateWatchlist, toggleFavoriteInWatchlist } from "../collections/watchlistIO";
 import { inferSecid } from "../../domain/securityIdentifiers";
 import { userErrorText } from "../../userErrorText";
 import { CopyCodesButton } from "./CopyCodesButton";
@@ -133,6 +133,11 @@ export default function FactorScreenPanel({ onOpen }: { onOpen?: ((security: Sec
   const api = typeof window === "undefined" ? undefined : window.stockApi?.screenFactors;
   const cockpit = useCockpitAdd();
   const [favoriteCodes, setFavoriteCodes] = useState<Set<string>>(() => new Set());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const canToggleFavorite = typeof window !== "undefined" && typeof window.stockApi?.getWatchlist === "function" && typeof window.stockApi?.saveWatchlist === "function";
   useEffect(() => {
     if (!canToggleFavorite) return undefined;
@@ -146,23 +151,10 @@ export default function FactorScreenPanel({ onOpen }: { onOpen?: ((security: Sec
   }, [canToggleFavorite]);
   const toggleFavorite = useCallback((sec: Security) => {
     if (!canToggleFavorite) return;
-    void mutateWatchlist(list => {
-      const existing = list.find(item => item.code === sec.code);
-      const isFav = Boolean(existing && (existing.favorite || !existing.autoAdded));
-      const now = new Date().toISOString();
-      return isFav
-        ? existing?.autoAdded
-          ? list.map(item => {
-              if (item.code !== sec.code) return item;
-              const copy = { ...item, favorite: false };
-              delete copy.favoriteAddedAt;
-              return copy;
-            })
-          : list.filter(item => item.code !== sec.code)
-        : existing
-          ? list.map(item => item.code === sec.code ? { ...item, favorite: true, favoriteAddedAt: now } : item)
-          : [...list, { ...sec, createdAt: now, favoriteAddedAt: now, favorite: true, autoAdded: false, note: "" }];
-    }, { accept: saved => setFavoriteCodes(new Set(saved.filter(item => item.favorite || !item.autoAdded).map(item => item.code))) }).catch(() => undefined);
+    void mutateWatchlist(
+      list => toggleFavoriteInWatchlist(list, sec),
+      { accept: saved => { if (mountedRef.current) setFavoriteCodes(new Set(saved.filter(isFavoriteWatchItem).map(item => item.code))); } }
+    ).catch(() => undefined);
   }, [canToggleFavorite]);
   const [, bump] = useState(0);
   useEffect(() => {

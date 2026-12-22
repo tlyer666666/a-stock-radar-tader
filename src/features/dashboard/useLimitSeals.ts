@@ -36,17 +36,25 @@ export function useLimitSeals(codes: string[], { owner, enabled = true, withHist
       // 合并后裁掉这批不再盯的代码与跨日过期封单记录：换股票、删自选或跨午夜留下的旧记录不留在内存里。
       setRecords(previous => {
         if (!tickDate) return prune(mergeSealTick(previous, items, 400, withHistory));
-        const sameDayPrev = Object.fromEntries(
-          Object.entries(previous).filter(([, rec]) => !rec.quoteDate || rec.quoteDate >= tickDate)
-        );
+        const entries = Object.entries(previous);
+        const hasStale = entries.some(([, rec]) => Boolean(rec.quoteDate && rec.quoteDate < tickDate));
+        const sameDayPrev = hasStale
+          ? Object.fromEntries(entries.filter(([, rec]) => !rec.quoteDate || rec.quoteDate >= tickDate))
+          : previous;
         return prune(mergeSealTick(sameDayPrev, items, 400, withHistory));
       });
       setLastTickAt(Number(tick.atMs) || Date.now());
     });
+    let initialLoaded = false;
+    let initialInFlight = false;
     const renew = (first: boolean) => {
-      if (typeof document !== "undefined" && document.hidden) return;
+      if (typeof document !== "undefined" && document.hidden) {
+        if (first) initialInFlight = false;
+        return;
+      }
       void api.subscribeLimitSeals!({ owner, codes: list, withHistory: first && withHistory }).then(result => {
         if (!alive || !first) return;
+        initialLoaded = true;
         const items = Array.isArray(result?.items) ? result.items.filter(item => wanted.has(item.code)) : [];
         const snapshotCodes = new Set(items.map(item => item.code));
         setRecords(previous => {
@@ -70,7 +78,9 @@ export function useLimitSeals(codes: string[], { owner, enabled = true, withHist
           return snapshotOnly.length ? prune(mergeSealTick(base, snapshotOnly, 400, withHistory)) : base;
         });
         if (items.length) setLastTickAt(Date.now());
-      }).catch(() => undefined);
+      }).catch(() => undefined).finally(() => {
+        if (first) initialInFlight = false;
+      });
     };
     const onVisibility = () => {
       if (typeof document !== "undefined" && document.hidden) {
@@ -79,11 +89,15 @@ export function useLimitSeals(codes: string[], { owner, enabled = true, withHist
     };
     const canListenVis = typeof document !== "undefined" && typeof document.addEventListener === "function";
     if (canListenVis) document.addEventListener("visibilitychange", onVisibility);
-    let initialLoaded = false;
     const ensureInitialOrRenew = () => {
-      const first = !initialLoaded;
-      initialLoaded = true;
-      renew(first);
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (!initialLoaded) {
+        if (initialInFlight) return;
+        initialInFlight = true;
+        renew(true);
+        return;
+      }
+      renew(false);
     };
     if (typeof document === "undefined" || !document.hidden) ensureInitialOrRenew();
     const stop = startVisibleInterval(ensureInitialOrRenew, 10_000, { resumeOnVisible: true });

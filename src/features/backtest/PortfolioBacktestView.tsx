@@ -134,6 +134,7 @@ export default function PortfolioBacktestView({
   const universeJobs = useRef(createServiceJobScope());
   const requestId = useRef(0);
   const strategyUniverseRequestId = useRef(0);
+  const blurTimerRef = useRef<number | undefined>(undefined);
 
   const initialSecuritySignature = initialSecurities.map((item) => item.code).join(",");
   const contextSignature = contextStrategyIds.join(",");
@@ -263,6 +264,7 @@ export default function PortfolioBacktestView({
   }, [active, searchText, searchComposing]);
 
   useEffect(() => () => {
+    window.clearTimeout(blurTimerRef.current);
     requestId.current += 1;
     void backtestJobs.current.cancelAll();
     strategyUniverseRequestId.current += 1;
@@ -743,8 +745,14 @@ export default function PortfolioBacktestView({
                       event.preventDefault();
                     }
                   }}
-                  onFocus={() => setSuggestionsOpen(Boolean(suggestions.length))}
-                  onBlur={() => window.setTimeout(() => setSuggestionsOpen(false), 150)}
+                  onFocus={() => {
+                    window.clearTimeout(blurTimerRef.current);
+                    setSuggestionsOpen(Boolean(suggestions.length));
+                  }}
+                  onBlur={() => {
+                    window.clearTimeout(blurTimerRef.current);
+                    blurTimerRef.current = window.setTimeout(() => setSuggestionsOpen(false), 150);
+                  }}
                   placeholder="输入股票名称或6位代码添加"
                   autoComplete="off"
                 />

@@ -5,7 +5,7 @@
 const {
   priceLimitRate, upperLimitPrice,
   isLimitUpBar } = require("../price-limit-rules.cjs");
-const { tradingDateStatus } = require("../market-time-rules.cjs");
+const { beijingDate, beijingParts, tradingDateStatus } = require("../market-time-rules.cjs");
 const { priceBasisIssueAt } = require("../quant-history-safety.cjs");
 const { DEFAULT_COSTS,
   roundTripBps } = require("../backtest-costs.cjs");
@@ -346,12 +346,12 @@ function resolveQuoteTradingDate(quote) {
   if (!rawTime) return "";
   if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(rawTime)) {
     const ms = Date.parse(rawTime);
-    return Number.isFinite(ms) ? new Date(ms + 8 * 3600_000).toISOString().slice(0, 10) : "";
+    return Number.isFinite(ms) ? beijingDate(ms) : "";
   }
   const m = rawTime.match(/^(\d{4}-\d{2}-\d{2})(?:$|[\sT])/);
   if (m) return m[1];
   const ms = Date.parse(rawTime);
-  return Number.isFinite(ms) ? new Date(ms + 8 * 3600_000).toISOString().slice(0, 10) : "";
+  return Number.isFinite(ms) ? beijingDate(ms) : "";
 }
 
 function cloneHistoryWithMeta(source, nextRows) {
@@ -371,7 +371,7 @@ function syncLiveQuoteIntoHistory(history, quote, nowMs = Date.now()) {
   const latestPrice = finiteOrNull(quote.latest);
   if (!(latestPrice > 0)) return history;
   const quoteDate = resolveQuoteTradingDate(quote);
-  const todayCn = new Date(Number(nowMs) + 8 * 3600_000).toISOString().slice(0, 10);
+  const todayCn = beijingDate(Number(nowMs));
   if (!quoteDate || quoteDate !== todayCn) return history;
   const last = history.at(-1);
   if (!last || !last.date) return history;
@@ -397,8 +397,7 @@ function syncLiveQuoteIntoHistory(history, quote, nowMs = Date.now()) {
     return cloneHistoryWithMeta(history, [...history.slice(0, -1), updated]);
   }
   if (quoteDate > last.date && qOpen > 0 && qHigh > 0 && qLow > 0) {
-    const cnNow = new Date(Number(nowMs) + 8 * 3600_000);
-    const minutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes();
+    const { minutes } = beijingParts(Number(nowMs));
     if (minutes < 9 * 60 + 30) return history;
     const adjustment = Number(history.actualAdjustment ?? 1);
     const exRightsGap = adjustment === 1 && finiteOrNull(quote.preClose) > 0 && Number(last.close) > 0
@@ -425,13 +424,10 @@ function syncLiveQuoteIntoHistory(history, quote, nowMs = Date.now()) {
 
 function resolveSessionVolumeFraction(barDate, nowMs = Date.now()) {
   try {
-    const cnNow = new Date(Number(nowMs) + 8 * 3600_000);
-    const todayCn = cnNow.toISOString().slice(0, 10);
+    const { date: todayCn, minutes, weekday: day } = beijingParts(Number(nowMs));
     if (String(barDate || "") !== todayCn) return 1;
     if (tradingDateStatus(todayCn) === false) return 1;
-    const day = cnNow.getUTCDay();
     if (day === 0 || day === 6) return 1;
-    const minutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes();
     // 盘前竞价与开盘前 15 分钟（09:30–09:44，elapsed < 15）样本过短，与 stock-profile.cjs 一致返回 null，不做放大投影
     if (minutes < 9 * 60 + 30) return null;
     if (minutes >= 15 * 60) return 1;

@@ -14,7 +14,7 @@
 const customStrategy = require("./custom-strategy.cjs");
 const frameworks = require("./ai-frameworks.cjs");
 const { loadNamedConfig } = require("./config-loader.cjs");
-const { strictFinite: finite, roundStrict: round, yiStrict, clip } = require("./num-utils.cjs");
+const { num, strictFinite: finite, roundStrict: round, yiStrict, clip } = require("./num-utils.cjs");
 const catalog = loadNamedConfig("strategy-custom-conditions");
 
 const MAX_PICKS = 40;
@@ -533,7 +533,10 @@ function createAiSelection({ ai }) {
       requiredAnyGroups: (Array.isArray(result?.requiredAnyGroups) ? result.requiredAnyGroups : [])
         .map(group => [...new Set((Array.isArray(group) ? group : []).map(String).filter(ref => refs.has(ref)))]).filter(group => group.length >= 2)
         .slice(0, catalog.limits.maxRequiredAnyGroups),
-      minMatchPercent: Number.isFinite(Number(result?.minMatchPercent)) ? Math.round(Math.min(100, Math.max(0, Number(result.minMatchPercent)))) : catalog.defaults.minMatchPercent,
+      minMatchPercent: (() => {
+        const parsed = num(result?.minMatchPercent);
+        return parsed !== null ? Math.round(Math.min(100, Math.max(0, parsed))) : catalog.defaults.minMatchPercent;
+      })(),
       filters: result?.filters && typeof result.filters === "object" && !Array.isArray(result.filters) ? result.filters : {}
     };
     const unsupportedTerms = (Array.isArray(result?.unsupportedTerms) ? result.unsupportedTerms : [])

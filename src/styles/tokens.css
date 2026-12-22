@@ -59,6 +59,8 @@
   --down-soft: rgba(54, 201, 140, .13);
   --down-border: rgba(54, 201, 140, .34);
   --down-deep: #172820;
+  --success: var(--down);
+  --success-soft: var(--down-soft);
   --on-up: #1A0609;
   --on-down: #062015;
   --flat: #A7B2BF;
@@ -255,6 +257,8 @@
   --down-soft: rgba(9, 112, 73, .09);
   --down-border: rgba(9, 112, 73, .30);
   --down-deep: #E2F1EA;
+  --success: var(--down);
+  --success-soft: var(--down-soft);
   --on-up: #FFFFFF;
   --on-down: #FFFFFF;
   --flat: #5A677D;

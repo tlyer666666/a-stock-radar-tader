@@ -159,3 +159,43 @@ test('glob 7 nonull handles absolute output and directory-only alternatives', { 
   fs.mkdirSync(path.join(root, 'src/empty.jsdir'));
   assert.deepEqual(glob.sync('src/*.{jsdir,tsdir}', options).sort(), ['src/*.jsdir', 'src/*.tsdir']);
 });
+
+test('secured plist 5.x preserves CJS named, __importDefault and __importStar interop for electron-builder consumers', async t => {
+  const root = fixture(t);
+  const plist = packagerRequire('plist');
+  const osxSignRequire = createRequire(packagerRequire.resolve('@electron/osx-sign/package.json'));
+  const universalRequire = createRequire(packagerRequire.resolve('@electron/universal/package.json'));
+  assert.equal(osxSignRequire('plist'), plist);
+  assert.equal(universalRequire('plist'), plist);
+  assert.equal(typeof plist.parse, 'function');
+  assert.equal(typeof plist.build, 'function');
+
+  // TypeScript __importDefault / __importStar helpers used by @electron/osx-sign and @electron/universal.
+  const importDefault = mod => (mod && mod.__esModule ? mod : { default: mod });
+  const importStar = mod => {
+    if (mod && mod.__esModule) return mod;
+    const out = {};
+    if (mod != null) {
+      for (const key of Object.keys(mod)) {
+        if (key !== 'default' && Object.prototype.hasOwnProperty.call(mod, key)) out[key] = mod[key];
+      }
+    }
+    out.default = mod;
+    return out;
+  };
+  assert.equal(typeof importDefault(plist).default.parse, 'function');
+  assert.equal(typeof importDefault(plist).default.build, 'function');
+  assert.equal(typeof importStar(plist).parse, 'function');
+  assert.equal(typeof importStar(plist).build, 'function');
+
+  const { savePlistFile, parsePlistFile } = packagerRequire('./out/util/plist.js');
+  const plistFile = path.join(root, 'Info.plist');
+  const sample = { CFBundleName: 'AStockRadar', CFBundleVersion: '1.9.2', LSMinimumSystemVersion: '11.0', Enabled: true };
+  await savePlistFile(plistFile, sample);
+  assert.deepEqual(await parsePlistFile(plistFile), sample);
+
+  // Actual CJS consumer modules load cleanly against ESM plist via require(esm).
+  assert.equal(typeof osxSignRequire('./dist/cjs/util-provisioning-profiles.js').getProvisioningProfile, 'function');
+  assert.equal(typeof osxSignRequire('./dist/cjs/util-entitlements.js').preAutoEntitlements, 'function');
+  assert.equal(typeof universalRequire('./dist/cjs/index.js').makeUniversalApp, 'function');
+});

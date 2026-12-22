@@ -172,14 +172,17 @@ async function getStockPeers(options = {}) {
     await sectorExplorer.getSectorCatalog({});
     detail = await sectorExplorer.getSectorDetail({ id, forceRefresh: options?.forceRefresh === true });
   }
+  // null / 空串 / 布尔经 Number() 会变成 0/1：先判空，避免把停牌或缺失涨跌幅/换手率显示成 0.00%。
+  const finite = v => (v === null || v === undefined || v === "" || typeof v === "boolean" || !Number.isFinite(Number(v)) ? null : Number(v));
   const members = (Array.isArray(detail?.members) ? detail.members : [])
-    .filter(m => /^\d{6}$/.test(String(m?.code || "")) && Number.isFinite(Number(m?.changePercent)))
-    // null / 空串经 Number() 会变成 0：先判空，避免把「没有换手率」显示成 0.00%。
     .map(m => {
-      const finite = v => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+      if (!/^\d{6}$/.test(String(m?.code || ""))) return null;
+      const pct = finite(m?.changePercent);
+      if (pct === null) return null;
       return { code: m.code, name: m.name, secid: m.secid, latest: finite(m.latest),
-        changePct: Math.round(Number(m.changePercent) * 100) / 100, amount: finite(m.amount), turnover: finite(m.turnover) };
+        changePct: Math.round(pct * 100) / 100, amount: finite(m.amount), turnover: finite(m.turnover) };
     })
+    .filter(Boolean)
     .sort((a, b) => b.changePct - a.changePct);
   if (!members.length) throw new Error("同行业成分暂时没取到");
   const index = members.findIndex(m => m.code === code);

@@ -14,7 +14,7 @@ export const paperPriceLimitRate = (code: string, name = "", date = shanghaiDate
   }
   if (isExchangeFundCode(normalized)) {
     // 科创板（588/589 或名称含科创/双创）与创业板主题 ETF 涨跌幅限制为 20%，其余场内基金默认 10%。
-    if (/^58[89]\d{3}$/.test(normalized) || /科创|双创|创业板|创50|创成长|创蓝筹|创大盘/.test(name)) return .2;
+    if (!/债|货币/.test(name) && !/^551\d{3}$/.test(normalized) && (/^58[89]\d{3}$/.test(normalized) || /科创|双创|创业板|创50|创成长|创蓝筹|创大盘/.test(name))) return .2;
     return .1;
   }
   const beijing = /^(?:(?:43|83|87|88)\d{4}|920\d{3})$/.test(normalized);

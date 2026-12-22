@@ -6,9 +6,10 @@
  * 跨境名称规则与 electron/etf-market.cjs 的 CROSS_BORDER_NAME / DOMESTIC_MIX_NAME 保持一致。
  */
 
+import { isExchangeFundCode } from "./securityIdentifiers";
+
 export type TradingRuleSetting = "auto" | "t0" | "t1";
 
-const FUND_CODE = /^(?:5\d{5}|15\d{4}|16\d{4}|18[04]\d{3})$/;
 const CONVERTIBLE_BOND_CODE = /^(?:11[0138]|12[35678])\d{3}$/;
 const CROSS_BORDER_NAME = /港股|恒生|香港|H股|中概|纳指|纳斯达克|标普|道琼斯|美国|日经|日本|东证|德国|法国|英国|欧洲|亚太|东南亚|沙特|巴西|越南|印度|新兴市场|全球|海外|中韩/;
 const DOMESTIC_MIX_NAME = /沪港深|A\+H|AH|两岸|中华/;
@@ -17,7 +18,7 @@ const COMMODITY_BOND_MONEY_NAME = /黄金(?!股)|上海金|白银|豆粕|有色�
 const EQUITY_LOOKALIKE_NAME = /黄金股|金属|矿业/;
 
 /** 场内基金（ETF/LOF/公募REITs）代码：沪市 5 开头、深市 15/16/180/184 开头。 */
-export const isExchangeFundCode = (code: string): boolean => FUND_CODE.test(String(code || "").trim());
+export { isExchangeFundCode };
 /** 沪深可转债代码（T+0、免印花税、10张整手、0.001元最小价位）。 */
 export const isConvertibleBondCode = (code: string): boolean => CONVERTIBLE_BOND_CODE.test(String(code || "").trim());
 

@@ -11,15 +11,10 @@
  */
 const { upperLimitPrice, lowerLimitPrice } = require("./price-limit-rules.cjs");
 const { beijingParts: shanghaiParts, tradingDateStatus, inTradingSession, tradingSessionLagSeconds: sessionLagSeconds } = require("./market-time-rules.cjs");
+const { num: finiteOrNull } = require("./num-utils.cjs");
 
 const PROFILE_TTL_MS = 6 * 60 * 60 * 1000;
 const STALE_SECONDS = 180;
-
-function finiteOrNull(value) {
-  if (value === null || value === undefined || (typeof value === "string" && !value.trim())) return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
 
 function quoteError(message, code) {
   const error = new Error(message);
@@ -43,6 +38,7 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
   const profiles = new Map();
   let activeProfiles = 0;
   const profileQueue = [];
+  const activeControllers = new Set();
 
   function runProfileLimited(task) {
     return new Promise((resolve, reject) => {
@@ -51,11 +47,11 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
         Promise.resolve().then(task).then(resolve, reject).finally(() => {
           activeProfiles -= 1;
           const next = profileQueue.shift();
-          if (next) next();
+          if (next) next.execute();
         });
       };
       if (activeProfiles < maxConcurrentProfiles) execute();
-      else profileQueue.push(execute);
+      else profileQueue.push({ execute, reject });
     });
   }
 
@@ -84,6 +80,7 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
     if (!hasUncancelledWaiter()) return;
     const securities = [...batch.values()].filter(entry => entry.waiters.some(w => !w.signal?.aborted)).map(entry => entry.security);
     const batchController = new AbortController();
+    activeControllers.add(batchController);
     const cleanups = [];
     for (const entry of batch.values()) {
       for (const waiter of entry.waiters) {
@@ -105,6 +102,7 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
     } catch (error) {
       for (const entry of batch.values()) entry.waiters.forEach(waiter => waiter.reject(error));
     } finally {
+      activeControllers.delete(batchController);
       for (const cleanup of cleanups) cleanup();
     }
   }
@@ -158,6 +156,7 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
     }
     const securities = [...batch.values()].filter(entry => entry.waiters.some(w => !w.signal?.aborted)).map(entry => entry.security);
     const batchController = new AbortController();
+    activeControllers.add(batchController);
     const cleanups = [];
     for (const entry of batch.values()) {
       for (const waiter of entry.waiters) {
@@ -177,6 +176,7 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
     } catch {
       for (const entry of batch.values()) entry.waiters.forEach(waiter => waiter.resolve(null));
     } finally {
+      activeControllers.delete(batchController);
       for (const cleanup of cleanups) cleanup();
     }
   }
@@ -232,6 +232,9 @@ function createFuyaoQuoteSource({ fuyao, loadProfile = null, now = () => Date.no
     for (const entry of aucBatch.values()) {
       entry.waiters.forEach(waiter => waiter.resolve(null));
     }
+    for (const item of profileQueue.splice(0)) item.reject(reason);
+    for (const batchController of [...activeControllers]) batchController.abort(reason);
+    activeControllers.clear();
     profiles.clear();
   }
 

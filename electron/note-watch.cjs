@@ -178,9 +178,7 @@ function createNoteWatcher({ getQuote, getQuotes = null, notify = () => undefine
     lastCheckAt = now();
     const fired = [];
     if (!inSession(lastCheckAt)) return;
-    const checkCn = new Date(lastCheckAt + 8 * 3600_000);
-    const todayCn = checkCn.toISOString().slice(0, 10);
-    const checkMinutes = checkCn.getUTCHours() * 60 + checkCn.getUTCMinutes();
+    const { date: todayCn, minutes: checkMinutes } = beijingParts(lastCheckAt);
     for (const item of items) {
       if (!sameWatchCondition(submitted.get(item.id), item)) continue;
       const q = quotes.get(`${item.secid}:${item.assetType}`);

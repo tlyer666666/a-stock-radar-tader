@@ -2,7 +2,7 @@ import type { TrendCandidate, TrendScanStatus, TrendScanRequest } from "./trendS
 import { validStrategySnapshot, strategyName, sameTrendStrategy } from "./trendStrategyConfig";
 import { inferAssetType, inferSecid } from "./domain/securityIdentifiers";
 import { priceDecimalsOf, priceTickOf } from "./domain/etfTradingRule";
-import { isPlainRecord } from "./numericValue";
+import { isPlainRecord, round2 } from "./numericValue";
 import {
   readTrendPlans,
   trendPlanId,
@@ -166,7 +166,6 @@ function boardForCode(code: string): TrendCandidate["board"] {
   return "main";
 }
 
-const round2 = (value: number): number => Math.round(value * 100) / 100;
 const roundDigits = (value: number, digits = 2): number => {
   const factor = digits === 3 ? 1000 : 100;
   return Math.round(value * factor) / factor;

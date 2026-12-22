@@ -834,8 +834,8 @@ export function Dashboard({
             )}
 
             {monitorEditorOpen && monitors?.save && (
-              <div className="panel mw-quick-monitor-panel">
-                <Suspense fallback={null}>
+              <Suspense fallback={null}>
+                <div className="panel mw-quick-monitor-panel">
                   <LazyStockMonitorEditor
                     key={activeCode}
                     stock={{ code: activeCode, name: activeName }}
@@ -851,8 +851,8 @@ export function Dashboard({
                     }}
                     onCancel={() => setMonitorEditorOpen(false)}
                   />
-                </Suspense>
-              </div>
+                </div>
+              </Suspense>
             )}
 
             {quickTradeOpen && onQuickHoldingTrade && (

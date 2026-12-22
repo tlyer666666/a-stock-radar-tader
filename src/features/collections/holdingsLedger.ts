@@ -6,8 +6,9 @@ import { areSafeLocalWritesPaused } from "../../safeStorage";
 import { shanghaiDateTag } from "../../dateUtils";
 import { detectT0 } from "../../domain/etfTradingRule";
 import { paperLotRule, paperRoundShares } from "../paper-simulation/paperTradingRules";
+import { round2 } from "../../numericValue";
 import { userErrorText } from "../../userErrorText";
-import { clampHoldingCostPrice, settleHoldingsForDay, type HoldingTradeSide } from "./holdingsCore";
+import { clampHoldingCostPrice, roundPrice, settleHoldingsForDay, type HoldingTradeSide } from "./holdingsCore";
 
 export * from "./holdingsCore";
 
@@ -85,9 +86,6 @@ export type HoldingsPasteParseResult = {
 export function maskSensitiveText(value: string, masked: boolean, fallback = "***"): string {
   return masked ? fallback : value;
 }
-
-const roundPrice = (value: number): number => Math.round(value * 1000) / 1000;
-const round2 = (value: number): number => Math.round(value * 100) / 100;
 
 /**
  * 按真实交易记录重算持仓数量与加权摊薄成本价：

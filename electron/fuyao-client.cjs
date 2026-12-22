@@ -145,7 +145,7 @@ function createFuyaoClient({ getApiKey, fetchJson = fetchJsonWithPolicy, now = (
     }
     let json;
     try {
-      json = await fetchJson(url.href, { ...(signal ? { signal } : {}) }, {
+      json = await fetchJson(url.href, { redirect: "error", ...(signal ? { signal } : {}) }, {
         ...POLICY,
         headers: { "X-api-key": apiKey, Accept: "application/json", "User-Agent": "A-Stock-Radar" }
       });

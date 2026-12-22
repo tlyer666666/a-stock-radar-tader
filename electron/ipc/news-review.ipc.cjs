@@ -1,5 +1,7 @@
 "use strict";
 
+const { createAbortableRuntimeHelpers } = require("./runtime-helpers.cjs");
+
 function registerNewsReviewIpc({
   handleTrustedIpc,
   aiPayload,
@@ -26,6 +28,11 @@ function registerNewsReviewIpc({
   serviceRequestRuntime = () => ({}),
   trackAbortableRequest = null
 }) {
+  const { withAbortableRuntime, withOptionalRuntimeSignal } = createAbortableRuntimeHelpers({
+    serviceRequestRuntime,
+    trackAbortableRequest
+  });
+  // review:get-market is also evaluated standalone by qa/main-ipc-test-harness.cjs, so keep this callback self-contained.
   handleTrustedIpc("review:get-market", async (event, options = {}) => {
     const canTrackSender = Boolean(
       event?.sender && Number.isInteger(event.sender.id) && event.sender.id >= 0 && typeof event.sender.once === "function"
@@ -100,26 +107,6 @@ function registerNewsReviewIpc({
         timer.unref?.();
       })
     ]).finally(() => clearTimeout(timer));
-  };
-  const withAbortableRuntime = async (event, payload, fn) => {
-    const baseRuntime = typeof serviceRequestRuntime === "function" ? (serviceRequestRuntime(event, payload) || {}) : {};
-    if (baseRuntime.signal) return fn(baseRuntime);
-    if (typeof trackAbortableRequest === "function") {
-      const tracked = trackAbortableRequest(baseRuntime);
-      try {
-        return await fn({ ...baseRuntime, signal: tracked.signal });
-      } finally {
-        tracked.cleanup();
-      }
-    }
-    return fn(baseRuntime);
-  };
-  const withOptionalRuntimeSignal = async (event, payload, fn) => {
-    const canTrackSender = Boolean(
-      event?.sender && Number.isInteger(event.sender.id) && event.sender.id >= 0 && typeof event.sender.once === "function"
-    );
-    if (!canTrackSender) return fn(undefined);
-    return withAbortableRuntime(event, payload, runtime => fn(runtime?.signal));
   };
   const enrichNewsFeedContext = async input => {
     const base = enrichNewsInput(input);

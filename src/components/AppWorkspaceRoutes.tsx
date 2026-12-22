@@ -168,6 +168,7 @@ const LazyHoldingsView = lazy(() => import("../features/collections/CollectionVi
 const LazyWatchlistView = lazy(() => import("../features/collections/WatchlistView").then(module => ({ default: memo(module.WatchlistView) })));
 const PreviousLimitUpFailedBoards = lazy(() => import("../features/dashboard/PreviousLimitUpFailedBoards"));
 const AiInterpretPanel = lazy(() => import("../features/ai-review/AiInterpretPanel").then(module => ({ default: module.AiInterpretPanel })));
+const EMPTY_SECTOR_ROWS: Array<Record<string, unknown>> = [];
 
 export type StableRouteHandlers = {
   onReturnToSignals: () => void;
@@ -504,9 +505,11 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
   };
   // 「选股」页：策略选股 / AI 选股 / 多因子选股 三个页签共用一个页头，切页签即切路由。
   const selectionHub = (active: SelectionHubTab) => (
-    <Suspense fallback={<header className="selection-hub-head"><h1>选股</h1><span>{active === "ai-picks" ? "AI 选股" : active === "factors" ? "多因子选股" : "策略选股"}</span></header>}>
-      <SelectionHubHeader active={active} onSwitch={stable?.onNavigateView ?? (tab => navigateTo(tab))} onOpenLeaderboard={openLeaderboard} />
-    </Suspense>
+    <WorkspaceErrorBoundary key="selection-hub" label="选股页头" onReturnHome={returnToSignals}>
+      <Suspense fallback={<header className="selection-hub-head"><h1>选股</h1><span>{active === "ai-picks" ? "AI 选股" : active === "factors" ? "多因子选股" : "策略选股"}</span></header>}>
+        <SelectionHubHeader active={active} onSwitch={stable?.onNavigateView ?? (tab => navigateTo(tab))} onOpenLeaderboard={openLeaderboard} />
+      </Suspense>
+    </WorkspaceErrorBoundary>
   );
 
   return (
@@ -695,7 +698,7 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
             <SectorView
               dedicatedSector="北交所"
               live={live}
-              rows={[]}
+              rows={EMPTY_SECTOR_ROWS}
               loading={false}
               loadError=""
               favoriteCodes={favoriteCodes}
@@ -980,9 +983,11 @@ export function renderAppWorkspaceRoutes(props: AppWorkspaceRoutesProps) {
         </div>
       )}
       {view === "backtest" && (
-        <Suspense fallback={<header className="selection-hub-head backtest-center-head"><h1>回测验证</h1></header>}>
-          <BacktestCenterHeader active={backtestCenterMode} onSwitch={setBacktestCenterMode} />
-        </Suspense>
+        <WorkspaceErrorBoundary key="backtest-center-head" label="回测页头" onReturnHome={() => navigateTo("signals")}>
+          <Suspense fallback={<header className="selection-hub-head backtest-center-head"><h1>回测验证</h1></header>}>
+            <BacktestCenterHeader active={backtestCenterMode} onSwitch={setBacktestCenterMode} />
+          </Suspense>
+        </WorkspaceErrorBoundary>
       )}
       {(portfolioActive || portfolioMounted) && (
         <div hidden={!portfolioActive}>

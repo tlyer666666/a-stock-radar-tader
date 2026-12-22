@@ -159,6 +159,25 @@ export function useHoldingsQuotes({
             ? { ...snapshot, failed: false }
             : { quote: current[itemCode]?.quote || null, updatedAt: current[itemCode]?.updatedAt || "", failed: true };
         }
+        const prevKeys = Object.keys(current);
+        const nextKeys = Object.keys(next);
+        if (prevKeys.length === nextKeys.length && nextKeys.every((key) => {
+          const prevEntry = current[key];
+          const nextEntry = next[key];
+          if (!prevEntry || !nextEntry) return false;
+          if (prevEntry.failed !== nextEntry.failed || prevEntry.updatedAt !== nextEntry.updatedAt) return false;
+          const pq = prevEntry.quote;
+          const nq = nextEntry.quote;
+          if (pq === nq) return true;
+          if (!pq || !nq) return false;
+          return (
+            Object.is(pq.latest, nq.latest)
+            && Object.is(pq.changePct, nq.changePct)
+            && Object.is(pq.preClose, nq.preClose)
+          );
+        })) {
+          return current;
+        }
         return next;
       });
     } finally {

@@ -5,6 +5,8 @@ const { redactRuntimeText } = require("./security-policy.cjs");
 
 const RUNTIME_LOG_MAX_BYTES = 512 * 1024;
 const DEFAULT_RUNTIME_LOG_DEDUPE_MS = 15_000;
+const MAX_ASYNC_QUEUE_ITEMS = 256;
+const MAX_ASYNC_QUEUE_BYTES = 2 * RUNTIME_LOG_MAX_BYTES;
 
 function safeText(value) {
   try {
@@ -50,6 +52,7 @@ function createRuntimeLogger({
   let modeTightened = false;
   let dedupeState = null;
   const asyncQueue = [];
+  let asyncQueueBytes = 0;
   let drainPromise = null;
 
   const currentTimestamp = () => {
@@ -205,6 +208,7 @@ function createRuntimeLogger({
       await new Promise((resolve) => setImmediate(resolve));
       while (asyncQueue.length > 0) {
         const first = asyncQueue.shift();
+        asyncQueueBytes = Math.max(0, asyncQueueBytes - first.payload.byteLength);
         if (first.payload.byteLength > RUNTIME_LOG_MAX_BYTES) continue;
         const chunks = [first.payload];
         let batchBytes = first.payload.byteLength;
@@ -217,6 +221,7 @@ function createRuntimeLogger({
             : batchBytes + asyncQueue[0].payload.byteLength <= 64 * 1024)
         ) {
           const next = asyncQueue.shift();
+          asyncQueueBytes = Math.max(0, asyncQueueBytes - next.payload.byteLength);
           chunks.push(next.payload);
           batchBytes += next.payload.byteLength;
         }
@@ -234,12 +239,22 @@ function createRuntimeLogger({
     if (!useAsync || forceSync) {
       if (forceSync && asyncQueue.length > 0) {
         const pending = asyncQueue.splice(0, asyncQueue.length);
+        asyncQueueBytes = 0;
         for (const item of pending) writeBufferSync(item.logPath, item.payload);
       }
       writeBufferSync(logPath, payload);
       return;
     }
+    if (payload.byteLength > RUNTIME_LOG_MAX_BYTES) return;
+    while (
+      asyncQueue.length >= MAX_ASYNC_QUEUE_ITEMS
+      || (asyncQueue.length > 0 && asyncQueueBytes + payload.byteLength > MAX_ASYNC_QUEUE_BYTES)
+    ) {
+      const dropped = asyncQueue.shift();
+      asyncQueueBytes = Math.max(0, asyncQueueBytes - dropped.payload.byteLength);
+    }
     asyncQueue.push({ logPath, payload });
+    asyncQueueBytes += payload.byteLength;
     void ensureAsyncDrain();
   };
 

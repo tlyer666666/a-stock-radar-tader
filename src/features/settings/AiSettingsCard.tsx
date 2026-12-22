@@ -6,9 +6,8 @@ import { userErrorText } from "../../userErrorText";
 type AiPreset = { label: string; baseUrl: string; model: string };
 /**
  * 一键填入的预设（只填接口地址和模型名，Key 自己填）。
- * 原来的 DeepSeek / 通义千问 / Kimi / 智谱 / OpenAI / Ollama 六项已撤掉：实际只用 Devin 这一个中转接口。
- * Devin 的地址和模型名要以中转站给的为准，不能凭空写：拿到后在这里加一行
- * { label: "Devin", baseUrl: "https://…/v1", model: "…" } 即可。数组为空时整行按钮不显示，手动填写不受影响。
+ * 中转接口地址和模型名以实际服务商提供的为准；如需固定预设可在此添加
+ * { label: "主力模型", baseUrl: "https://…/v1", model: "…" }。数组为空时整行按钮不显示，手动填写不受影响。
  */
 export const AI_PRESETS: readonly AiPreset[] = [];
 
@@ -148,7 +147,7 @@ export function AiSettingsCard({ hidden, draft, setDraft, onSave, saving, saveEr
         {AI_PRESETS.length > 0 && <div className="ai-provider-presets" role="group" aria-label="一键填入接口地址和模型名（可再修改）">
           {AI_PRESETS.map(preset => <button key={preset.label} type="button" className="secondary-btn" onClick={() => setEditing({ ...editing, baseUrl: preset.baseUrl, model: preset.model, name: editing.name && !AI_PRESETS.some(item => item.label === editing.name) && editing.name !== "默认" && !/^配置 \d+$/.test(editing.name) ? editing.name : preset.label })}>{preset.label}</button>)}
         </div>}
-        <label className="field"><span>配置名称</span><input value={editing.name} maxLength={20} onChange={e => setEditing({ ...editing, name: e.target.value })} placeholder="例如：Devin" /></label>
+        <label className="field"><span>配置名称</span><input value={editing.name} maxLength={20} onChange={e => setEditing({ ...editing, name: e.target.value })} placeholder="例如：主力模型" /></label>
         <label className="field"><span>接口地址</span><input value={editing.baseUrl} onChange={e => setEditing({ ...editing, baseUrl: e.target.value })} placeholder="https://中转站域名/v1" autoComplete="off" spellCheck={false} />
           <small>填到 /v1 之类的版本路径即可，软件会自动补 /chat/completions；只接受 https（本机 localhost 可用 http）。</small></label>
         <label className="field"><span>模型名称</span><input value={editing.model} onChange={e => setEditing({ ...editing, model: e.target.value })} placeholder="照中转站模型列表里的名称填" autoComplete="off" spellCheck={false} />

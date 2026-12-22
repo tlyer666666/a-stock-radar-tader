@@ -6,6 +6,8 @@ const {
 } = require("./http-client.cjs");
 const { BoundedCache, credentialFingerprint } = require("./bounded-cache.cjs");
 const { createServiceRuntime } = require("./service-runtime.cjs");
+const { beijingCompactDate } = require("./market-time-rules.cjs");
+const { num } = require("./num-utils.cjs");
 const tushareDailyCache = new BoundedCache({ maxEntries: 256, maxBytes: 512 * 1024, now: () => Date.now() });
 const federationController = new AbortController();
 const federationRuntime = createServiceRuntime({ controller: federationController });
@@ -57,12 +59,7 @@ function formatTencentTime(value) {
 // 必须保持 null。旧实现直接用 Number(...)：空串 → 0、"-" → NaN，
 // 于是"未知的昨收 / 涨停价 / 成交额"在下游变成 0 元参与比较（0 元昨收会让涨跌幅恒为无穷大，
 // 0 元涨停价会让"是否涨停"恒真）。
-function optionalNumber(value) {
-  if (value === null || value === undefined) return null;
-  if (typeof value === "string" && !value.trim()) return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
+const optionalNumber = num;
 
 // 带单位换算的版本：只有原值存在时才乘倍率，缺失仍是 null（不会 0 * 1e8 = 0）。
 function scaledNumber(value, factor) {
@@ -190,21 +187,13 @@ async function tushareDailyQuote(security, token, { signal } = {}) {
 }
 
 const finitePositive = value => {
-  if (value === null || value === undefined || String(value).trim() === "") return null;
-  const num = Number(value);
-  return Number.isFinite(num) && num > 0 ? num : null;
+  const parsed = num(value);
+  return parsed !== null && parsed > 0 ? parsed : null;
 };
 
-const finiteOptional = value => {
-  if (value === null || value === undefined || String(value).trim() === "") return null;
-  const num = Number(value);
-  return Number.isFinite(num) ? num : null;
-};
+const finiteOptional = num;
 
-const shanghaiCompactDate = ms => {
-  const shanghai = new Date(ms + 8 * 3600_000);
-  return `${shanghai.getUTCFullYear()}${String(shanghai.getUTCMonth() + 1).padStart(2, "0")}${String(shanghai.getUTCDate()).padStart(2, "0")}`;
-};
+const shanghaiCompactDate = beijingCompactDate;
 
 async function fetchTushareDailyQuote(security, token, { signal } = {}) {
   federationRuntime.checkpoint();
@@ -215,6 +204,7 @@ async function fetchTushareDailyQuote(security, token, { signal } = {}) {
   const options = {
     signal: effectiveSignal,
     method: "POST",
+    redirect: "error",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       api_name: "daily",

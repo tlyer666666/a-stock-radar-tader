@@ -12,7 +12,8 @@
  * 缺失的数字保持 null，绝不当成 0。
  */
 
-const { attachSignal } = require("./shared-flight.cjs");
+const { attachFlightSubscriber } = require("./shared-flight.cjs");
+const { beijingDate, beijingShortTime } = require("./market-time-rules.cjs");
 
 const EAST_ULIST = "https://push2.eastmoney.com/api/qt/ulist.np/get";
 const FAST_NEWS_URL = "https://np-weblist.eastmoney.com/comm/web/getFastNewsList";
@@ -54,7 +55,7 @@ const { num } = require("./num-utils.cjs");
 function shanghaiStamp(seconds) {
   const s = num(seconds);
   if (s === null || s <= 0) return "";
-  return new Date(s * 1000 + 8 * 3600_000).toISOString().slice(5, 16).replace("T", " ");
+  return beijingShortTime(s * 1000);
 }
 
 function normalizeQuote(raw, instrument) {
@@ -125,7 +126,7 @@ function yahooQuote(base, json) {
   const latest = num(meta.regularMarketPrice);
   const preClose = num(meta.chartPreviousClose ?? meta.previousClose);
   const at = num(meta.regularMarketTime);
-  return { ...withChange(base, latest, preClose), time: at ? new Date(at * 1000 + 8 * 3600_000).toISOString().slice(5, 16).replace("T", " ") : "" };
+  return { ...withChange(base, latest, preClose), time: at ? beijingShortTime(at * 1000) : "" };
 }
 
 function fallbackQuote(instrument, tencent, sina, yahoo = new Map()) {
@@ -153,7 +154,7 @@ function fallbackQuote(instrument, tencent, sina, yahoo = new Map()) {
     return { ...withChange(base, num(p[0]), num(p[7])), open: num(p[8]), time: stampFromParts(p[12], p[6]) };
   }
   if (spec.kind === "fx") {
-    const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+    const today = beijingDate();
     return { ...withChange(base, num(p[1]), num(p[3])), open: num(p[5]), time: stampFromParts(/^\d{4}-\d{2}-\d{2}$/.test(String(p[10] || "")) ? p[10] : today, p[0]) };
   }
   return base;
@@ -237,7 +238,7 @@ function selectGlobalNews(items, { nowMs = Date.now(), hours = 18, limit = 30 } 
   const byCategory = {};
   for (const item of limited) byCategory[item.category] = (byCategory[item.category] || 0) + 1;
   return {
-    items: limited.map(({ ms, ...rest }) => ({ ...rest, time: new Date(ms + 8 * 3600_000).toISOString().slice(5, 16).replace("T", " ") })),
+    items: limited.map(({ ms, ...rest }) => ({ ...rest, time: beijingShortTime(ms) })),
     byCategory,
     windowHours: Math.max(1, hours)
   };
@@ -331,19 +332,29 @@ function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now(
   async function loadMarkets({ forceRefresh = false, signal } = {}) {
     signal?.throwIfAborted?.();
     if (!forceRefresh && quoteCache && quoteCache.expiresAt > now()) return quoteCache.value;
-    if (!forceRefresh && quotePending) return attachSignal(quotePending, signal);
+    if (!forceRefresh && quotePending && !quotePending.controller.signal.aborted) {
+      return attachFlightSubscriber(quotePending, signal, {
+        onEmpty: current => { if (quotePending === current) quotePending = null; }
+      });
+    }
     const generation = ++quoteGeneration;
     const skipEastmoney = !forceRefresh && eastmoneyDownUntil > now();
-    const flight = fetchQuotes(undefined, { skipEastmoney }).then(value => {
-      if (generation === quoteGeneration && value.quotes.some(item => item.latest !== null)) {
+    const controller = new AbortController();
+    const flightObj = { controller, subscribers: new Set(), promise: null };
+    const promise = fetchQuotes(controller.signal, { skipEastmoney }).then(value => {
+      if (generation === quoteGeneration && !controller.signal.aborted && value.quotes.some(item => item.latest !== null)) {
         quoteCache = { value, expiresAt: now() + QUOTE_CACHE_MS };
       }
       return value;
     }).finally(() => {
-      if (quotePending === flight) quotePending = null;
+      if (quotePending === flightObj) quotePending = null;
     });
-    quotePending = flight;
-    return attachSignal(flight, signal);
+    promise.catch(() => {});
+    flightObj.promise = promise;
+    quotePending = flightObj;
+    return attachFlightSubscriber(flightObj, signal, {
+      onEmpty: current => { if (quotePending === current) quotePending = null; }
+    });
   }
 
   async function fetchNewsRaw(signal) {
@@ -392,17 +403,28 @@ function createGlobalMarket({ fetchJson, fetchText = null, now = () => Date.now(
     signal?.throwIfAborted?.();
     let raw;
     if (!forceRefresh && newsCache && newsCache.expiresAt > now()) raw = newsCache.value;
-    else if (!forceRefresh && newsPending) raw = await attachSignal(newsPending, signal);
-    else {
+    else if (!forceRefresh && newsPending && !newsPending.controller.signal.aborted) {
+      raw = await attachFlightSubscriber(newsPending, signal, {
+        onEmpty: current => { if (newsPending === current) newsPending = null; }
+      });
+    } else {
       const generation = ++newsGeneration;
-      const flight = fetchNewsRaw().then(value => {
-        if (generation === newsGeneration) newsCache = { value, expiresAt: now() + NEWS_CACHE_MS };
+      const controller = new AbortController();
+      const flightObj = { controller, subscribers: new Set(), promise: null };
+      const promise = fetchNewsRaw(controller.signal).then(value => {
+        if (generation === newsGeneration && !controller.signal.aborted) {
+          newsCache = { value, expiresAt: now() + NEWS_CACHE_MS };
+        }
         return value;
       }).finally(() => {
-        if (newsPending === flight) newsPending = null;
+        if (newsPending === flightObj) newsPending = null;
       });
-      newsPending = flight;
-      raw = await attachSignal(flight, signal);
+      promise.catch(() => {});
+      flightObj.promise = promise;
+      newsPending = flightObj;
+      raw = await attachFlightSubscriber(flightObj, signal, {
+        onEmpty: current => { if (newsPending === current) newsPending = null; }
+      });
     }
     const selected = selectGlobalNews(raw.items, { nowMs: now(), hours, limit });
     return {

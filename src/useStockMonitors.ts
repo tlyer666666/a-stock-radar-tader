@@ -1,15 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isTradingDay } from "./features/notes/notesModel";
+import { isBeijingTradingSession } from "./features/notes/notesModel";
 import { loadSafeLocalJson, saveSafeLocalJson } from "./safeStorage";
 import { startVisibleInterval, whenVisible } from "./visiblePolling";
 
-export function isBeijingTradingSession(now = Date.now()): boolean {
-  const cn = new Date(now + 8 * 3600_000);
-  const date = cn.toISOString().slice(0, 10);
-  if (!isTradingDay(date)) return false;
-  const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
-  return (minute >= 9 * 60 + 25 && minute < 11 * 60 + 30) || (minute >= 13 * 60 && minute < 15 * 60);
-}
+export { isBeijingTradingSession };
 import {
   evaluateStockMonitor,
   normalizeStockMonitorConfig,

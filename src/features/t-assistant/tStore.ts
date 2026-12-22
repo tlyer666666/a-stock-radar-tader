@@ -1,7 +1,7 @@
 import { inferSecid } from "../../domain/securityIdentifiers";
-import { formatShanghaiHm, shanghaiClockParts, shanghaiDateTag } from "../../dateUtils";
+import { formatShanghaiHm, shanghaiDateTag } from "../../dateUtils";
 import { isPlainRecord } from "../../numericValue";
-import { isTradingDay } from "../notes/notesModel";
+import { isBeijingTradingSession, isTradingDay } from "../notes/notesModel";
 import { normalizeTConfig, settleTrades, type TAction, type TAnalysis, type TConfig, type TSide, type TTrade } from "./tEngine";
 
 /** 做T助手的本地数据：跟踪的股票和各自参数、按交易日登记的成交、提醒开关。只存在本机。 */
@@ -96,9 +96,7 @@ export function withTrades(store: TStore, day: string, code: string, update: (tr
 
 /** 北京时间是否在连续竞价时段（交易日 [09:25, 11:30)、[13:00, 15:00)，跳过法定节假日与周末；11:30 午休与 15:00 收盘整点不再发实时信号）。 */
 export function inTradingSession(now = new Date()): boolean {
-  const parts = shanghaiClockParts(now);
-  if (!parts) return false;
-  return isTradingDay(parts.date) && ((parts.minutes >= 9 * 60 + 25 && parts.minutes < 11 * 60 + 30) || (parts.minutes >= 13 * 60 && parts.minutes < 15 * 60));
+  return isBeijingTradingSession(now);
 }
 
 /** 北京时间 HH:MM。 */

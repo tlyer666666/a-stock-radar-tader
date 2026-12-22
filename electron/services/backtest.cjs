@@ -390,7 +390,7 @@ function buildSequentialSamplePath(samples = [], options = {}) {
     .filter((sample) =>
       /^\d{4}-\d{2}-\d{2}$/.test(String(sample?.entryDate || "")) &&
       /^\d{4}-\d{2}-\d{2}$/.test(String(sample?.exitDate || "")) &&
-      Number.isFinite(Number(sample?.r5))
+      finiteOrNull(sample?.r5) !== null
     )
     .sort((left, right) => {
       const byEntry = String(left.entryDate).localeCompare(String(right.entryDate));

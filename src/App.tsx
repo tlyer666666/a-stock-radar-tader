@@ -164,11 +164,13 @@ function App() {
 
   useEffect(() => {
     applySavedVisualPreferences();
+    let active = true;
     if (typeof window !== "undefined" && typeof window.stockApi?.getMasterPasswordStatus === "function") {
       void window.stockApi.getMasterPasswordStatus().then(status => {
-        if (status?.enabled && status.locked) setMasterLocked(true);
+        if (active && status?.enabled && status.locked) setMasterLocked(true);
       }).catch(() => undefined);
     }
+    return () => { active = false; };
   }, []);
   useEffect(() => {
     if (typeof window === "undefined") return undefined;

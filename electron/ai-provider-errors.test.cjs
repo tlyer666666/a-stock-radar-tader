@@ -18,7 +18,7 @@ test("relay (one-api / new-api) token, quota and channel errors are recognised f
     [401, { error: { message: "该令牌额度已用尽", type: "one_api_error" } }, "quota"],
     [403, { error: { message: "用户额度不足", type: "one_api_error", code: "insufficient_user_quota" } }, "quota"],
     [403, { error: { message: "token quota is not enough, token remain quota: ¥0.01, need quota: ¥0.20", type: "new_api_error", code: "pre_consume_token_quota_failed" } }, "quota"],
-    [503, { error: { message: "当前分组 default 下对于模型 devin-x 无可用渠道", type: "one_api_error" } }, "model"],
+    [503, { error: { message: "当前分组 default 下对于模型 relay-x 无可用渠道", type: "one_api_error" } }, "model"],
     [403, { error: { message: "该令牌无权访问模型 gpt-4o", type: "new_api_error" } }, "model"],
     [429, { error: { message: "当前分组上游负载已饱和，请稍后再试", type: "new_api_error" } }, "rate"]
   ];
@@ -30,7 +30,7 @@ test("relay (one-api / new-api) token, quota and channel errors are recognised f
 test("upstream errors passed through in OpenAI format are recognised by code and by wording", () => {
   const cases = [
     [429, { error: { message: "You exceeded your current quota, please check your plan and billing details.", type: "insufficient_quota", code: "insufficient_quota" } }, "quota"],
-    [400, { error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }, "quota"],
+    [400, { error: { type: "invalid_request_error", message: "Your credit balance is too low to access the upstream API." } }, "quota"],
     [401, { error: { message: "Incorrect API key provided: sk-abcd****wxyz.", type: "invalid_request_error", code: "invalid_api_key" } }, "auth"],
     [404, { error: { message: "The model `gpt-9` does not exist or you do not have access to it.", type: "invalid_request_error", code: "model_not_found" } }, "model"],
     [400, { error: { message: "This model's maximum context length is 8192 tokens. However, you requested 9000 tokens (6000 in the messages, 3000 in the completion).", code: "context_length_exceeded" } }, "context"],

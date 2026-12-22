@@ -12,6 +12,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { isOnePriceLimitUpEntry, isOpeningLimitUpEntry, isClosingLimitDownExit, priceLimitRate } = require("./price-limit-rules.cjs");
+const { beijingDate } = require("./market-time-rules.cjs");
 const { intervalPriceBasisIssue } = require("./quant-history-safety.cjs");
 
 const COST_PERCENT = 0.25;
@@ -324,7 +325,7 @@ function createDailyPlanJournal({ file, readRows, now = () => Date.now() }) {
           // 已经开始核对的计划或已过信号日且已有历史候选被降级空扫描重刷时，不覆盖原有计划结果
           const old = data.plans[existing];
           const started = (old.picks || []).some(p => p.result && p.result.status !== "pending");
-          const todayCn = new Date(now() + 8 * 3600_000).toISOString().slice(0, 10);
+          const todayCn = beijingDate(now());
           const frozenPast = entry.asOfDate < todayCn && (old.picks || []).length > 0 && !entry.canTrade && entry.picks.length === 0;
           if (!started && !frozenPast) data.plans[existing] = entry;
         } else {

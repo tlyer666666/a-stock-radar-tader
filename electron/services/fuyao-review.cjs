@@ -4,6 +4,7 @@
 // 对 services.cjs 的反向依赖。
 const {
   BoundedCache } = require("../bounded-cache.cjs");
+const { CN_OFFSET_MS } = require("../market-time-rules.cjs");
 const _runtime = require("./runtime.cjs");
 const { fuyao,
   serviceRuntime, serviceSignal, trackServiceRequest
@@ -29,7 +30,7 @@ function limitUpReasonGroups(rows, top = 12) {
 
 /** 北京时间分钟数与日期（交易日判断由调用方负责）。 */
 function fuyaoClock(now = Date.now()) {
-  const cn = new Date(now + 8 * 3600000);
+  const cn = new Date(now + CN_OFFSET_MS);
   return { date: cn.toISOString().slice(0, 10), minute: cn.getUTCHours() * 60 + cn.getUTCMinutes(), hhmm: cn.toISOString().slice(11, 16) };
 }
 
@@ -53,11 +54,9 @@ const fuyaoLastGood = new Map();
 
 /** 北京时间交易日 9:10–11:35、12:55–15:10（含竞价与收盘后几分钟的补数据）。 */
 function fuyaoDataMayChange(now = Date.now()) {
-  const cn = new Date(now + 8 * 3600000);
-  const date = cn.toISOString().slice(0, 10);
-  const { tradingDateStatus } = require("../market-time-rules.cjs");
+  const { beijingParts, tradingDateStatus } = require("../market-time-rules.cjs");
+  const { date, minutes: minute } = beijingParts(now);
   if (tradingDateStatus(date) === false) return false;
-  const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
   return (minute >= 9 * 60 + 10 && minute <= 11 * 60 + 35) || (minute >= 12 * 60 + 55 && minute <= 15 * 60 + 10);
 }
 

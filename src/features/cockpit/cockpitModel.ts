@@ -209,9 +209,10 @@ export function buildUnifiedSentinels(input: {
       row.planStop = toNum(p.stop);
       const minE = toNum(p.minEntry);
       const maxE = toNum(p.maxEntry);
-      if (minE && maxE) row.planBandLabel = `${fmtPrice(minE, code)}~${fmtPrice(maxE, code)} / 损 ${fmtPrice(p.stop, code)}`;
-      else if (maxE) row.planBandLabel = `≤${fmtPrice(maxE, code)} / 损 ${fmtPrice(p.stop, code)}`;
-      if (row.latestPrice && p.stop > 0 && row.latestPrice <= p.stop * 1.02) row.priority += 35;
+      const stopLabel = row.planStop !== null ? ` / 损 ${fmtPrice(row.planStop, code)}` : "";
+      if (minE && maxE) row.planBandLabel = `${fmtPrice(minE, code)}~${fmtPrice(maxE, code)}${stopLabel}`;
+      else if (maxE) row.planBandLabel = `≤${fmtPrice(maxE, code)}${stopLabel}`;
+      if (row.latestPrice && row.planStop && row.latestPrice <= row.planStop * 1.02) row.priority += 35;
     }
   }
 
@@ -387,10 +388,13 @@ export function reconcilePlansAfterClose(
 export function buildReconciliationNoteText(row: PlanReconciliationRow, dateTag: string): string {
   const sec = row.plan.candidate.security;
   const p = row.plan.candidate.plan;
+  const minE = p ? toNum(p.minEntry) : null;
+  const maxE = p ? toNum(p.maxEntry) : null;
+  const stop = p ? toNum(p.stop) : null;
   const parts = [
     `[盘后对账 ${dateTag}] ${sec.name}(${sec.code}) ${row.statusLabel}`,
     row.latestPrice !== null ? `收盘 ${fmtPrice(row.latestPrice, sec.code)}${row.changePct !== null ? ` (${row.changePct >= 0 ? "+" : ""}${row.changePct.toFixed(2)}%)` : ""}` : "",
-    p ? `计划 ${p.minEntry ? `${fmtPrice(p.minEntry, sec.code)}~` : ""}${fmtPrice(p.maxEntry, sec.code)} / 止损 ${fmtPrice(p.stop, sec.code)}${row.targetPrice ? ` / 目标 ${fmtPrice(row.targetPrice, sec.code)}` : ""}` : "",
+    p ? `计划 ${minE !== null ? `${fmtPrice(minE, sec.code)}~` : ""}${maxE !== null ? fmtPrice(maxE, sec.code) : "--"} / 止损 ${stop !== null ? fmtPrice(stop, sec.code) : "--"}${row.targetPrice ? ` / 目标 ${fmtPrice(row.targetPrice, sec.code)}` : ""}` : "",
     row.detail
   ].filter(Boolean);
   return parts.join(" · ");

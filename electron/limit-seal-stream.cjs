@@ -18,6 +18,7 @@
 const POLL_MS = 1000;
 const IDLE_POLL_MS = 5000;
 const IDLE_AFTER_MS = 30_000;
+const BACKOFF_MS = [1000, 2000, 5000, 10000, 30000];
 const EPS = 0.0005;
 
 const { finiteNumber: finite } = require("./num-utils.cjs");
@@ -307,17 +308,27 @@ function createLimitSealStream({
   }
 
   async function loop(signal) {
+    let failures = 0;
+    const backoffScale = Math.min(1, Math.max(0, Number(pollMs) || 0) / POLL_MS);
     try {
       while (!signal.aborted && controller?.signal === signal) {
         const started = now();
         let hadCodes = false;
-        try { hadCodes = await pollOnce(signal); }
-        catch (error) { if (signal.aborted || controller?.signal !== signal) break; log(`limit-seal ${error?.message || error}`); }
+        try {
+          hadCodes = await pollOnce(signal);
+          failures = 0;
+        } catch (error) {
+          if (signal.aborted || controller?.signal !== signal) break;
+          failures += 1;
+          log(`limit-seal ${error?.message || error}`);
+        }
         if (signal.aborted || controller?.signal !== signal) break;
         if (!hadCodes && !owners.size) break; // 全部退订：停下，等下一次订阅
-        if (dirty) continue;
+        if (dirty && !failures) continue;
         const live = safeInSession();
-        const interval = !live ? Math.max(idlePollMs, offSessionPollMs) : now() - lastChangeAt > IDLE_AFTER_MS ? idlePollMs : pollMs;
+        const baseInterval = !live ? Math.max(idlePollMs, offSessionPollMs) : now() - lastChangeAt > IDLE_AFTER_MS ? idlePollMs : pollMs;
+        const backoff = failures ? Math.round(BACKOFF_MS[Math.min(failures - 1, BACKOFF_MS.length - 1)] * backoffScale) : 0;
+        const interval = failures ? Math.max(baseInterval, backoff) : baseInterval;
         const wait = Math.max(Math.max(0, Math.min(50, pollMs)), interval - (now() - started));
         await sleep(wait, signal, live ? null : safeInSession);
       }
@@ -339,6 +350,8 @@ function createLimitSealStream({
    */
   function subscribe({ owner = "default", codes = [], active = true, withHistory = false } = {}) {
     const key = String(owner || "default").slice(0, 24);
+    const at = now();
+    for (const [existingOwner, entry] of owners) if (entry.leaseUntil <= at) owners.delete(existingOwner);
     if (stopped || !active) {
       owners.delete(key);
       if (!owners.size) wakeSleep?.();
@@ -352,7 +365,7 @@ function createLimitSealStream({
     }
     const previousEntry = owners.get(key);
     const hasNewCode = !previousEntry || list.some(code => !previousEntry.codes.has(code));
-    owners.set(key, { codes: new Set(list), leaseUntil: now() + leaseMs });
+    owners.set(key, { codes: new Set(list), leaseUntil: at + leaseMs });
     if (!controller) {
       controller = new AbortController();
       lastChangeAt = now();

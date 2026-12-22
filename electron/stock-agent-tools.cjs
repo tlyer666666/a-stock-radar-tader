@@ -9,7 +9,7 @@
 
 const { createServiceRuntime } = require("./service-runtime.cjs");
 const { BoundedCache } = require("./bounded-cache.cjs");
-const { isExchangeFundCode, eastSecid } = require("./price-limit-rules.cjs");
+const { isExchangeFundCode, isConvertibleBondCode, eastSecid } = require("./price-limit-rules.cjs");
 const { beijingDate, beijingShortTime } = require("./market-time-rules.cjs");
 const { strictFinite: finite, roundStrict: round, yiStrict: yi, clip, take } = require("./num-utils.cjs");
 const { buildWeeklyStructure, buildChipProfile, buildRiskReward, buildRelativeStrength, summarizeFundamentals, summarizeAnnouncements, cleanRows, buildStockProfile } = require("./stock-profile.cjs");
@@ -281,7 +281,18 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
           ? { time: hhmm, price: roundP(row.close), pct: pct(row.close) }
           : null;
       }).filter(Boolean);
-      const amountOf = list => list.reduce((sum, row) => sum + (finite(row.amount) || 0), 0);
+      const amountOf = list => {
+        let sum = 0;
+        let hasAmount = false;
+        for (const row of list) {
+          const value = finite(row.amount);
+          if (value !== null) {
+            sum += value;
+            hasAmount = true;
+          }
+        }
+        return hasAmount ? sum : null;
+      };
       const morning = rows.filter(row => time(row) <= "11:30"), afternoon = rows.filter(row => time(row) >= "13:00");
       let runningPv = 0, runningV = 0, above = 0;
       for (const row of rows) {
@@ -786,9 +797,10 @@ function createStockAgentTools(sources, { now = () => Date.now(), toolTimeoutMs 
         : (() => {
             const tradeItems = Array.isArray(bigTrades?.items || bigTrades?.trades) ? (bigTrades.items || bigTrades.trades) : [];
             if (!tradeItems.length) return null;
+            const unitSize = security.assetType === "convertibleBond" || isConvertibleBondCode(security.code) ? 10 : 100;
             let buyAmount = 0, sellAmount = 0, buyCount = 0, sellCount = 0;
             for (const item of tradeItems) {
-              const amt = finite(item?.amount) ?? (finite(item?.price) && finite(item?.volume) ? item.price * item.volume * 100 : 0);
+              const amt = finite(item?.amount) ?? (finite(item?.price) && finite(item?.volume) ? item.price * item.volume * unitSize : 0);
               const side = String(item?.side || item?.direction || item?.type || "").trim();
               if (/买|外盘|^(?:b|buy|up|in|bid|bull)$/i.test(side) || /(?:^|[^a-z])(?:buy|bid|inflow)(?:[^a-z]|$)/i.test(side)) { buyAmount += amt; buyCount += 1; }
               else if (/卖|内盘|^(?:s|sell|down|out|ask|bear)$/i.test(side) || /(?:^|[^a-z])(?:sell|ask|outflow)(?:[^a-z]|$)/i.test(side)) { sellAmount += amt; sellCount += 1; }

@@ -194,7 +194,7 @@ function createLocalSecretStorage({
   }
 
   function isLocked() {
-    return isMasterPasswordEnabled() && !cachedKey;
+    return !cachedKey && isMasterPasswordEnabled();
   }
 
   function status() {

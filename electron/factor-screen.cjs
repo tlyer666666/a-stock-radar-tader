@@ -50,12 +50,13 @@ const STRATEGIES = Object.freeze([
 ]);
 
 const { num, round } = require("./num-utils.cjs");
+const { CN_OFFSET_MS, beijingParts } = require("./market-time-rules.cjs");
 const { makeAbortError: sharedAbortError, attachFlightSubscriber } = require("./shared-flight.cjs");
 const isRisky = name => /ST|退|\*/.test(String(name || ""));
 
 /** 距今最近的几个报告期末（新到旧）。 */
 function recentPeriods(nowMs, count = 3) {
-  const d = new Date(nowMs + 8 * 3600_000);
+  const d = new Date(nowMs + CN_OFFSET_MS);
   const ends = ["03-31", "06-30", "09-30", "12-31"];
   const out = [];
   for (let year = d.getUTCFullYear(); out.length < count && year > d.getUTCFullYear() - 3; year -= 1) {
@@ -189,8 +190,7 @@ function whyNow(item) {
  * 成交额门槛按这个比例折算：早盘用全天 5000 万的标准会把几乎所有股票都筛掉。
  */
 function sessionFraction(nowMs) {
-  const d = new Date(nowMs + 8 * 3600_000);
-  const minutes = d.getUTCHours() * 60 + d.getUTCMinutes();
+  const { minutes } = beijingParts(nowMs);
   const traded = Math.max(0, Math.min(120, minutes - 570)) + Math.max(0, Math.min(120, minutes - 780));
   return traded / 240;
 }
@@ -204,10 +204,9 @@ async function runScreen({ universe, strategy, top = 20, loadBars, nowMs = null,
   let todayCn = "";
   let useIntraday = false;
   if (nowMs !== null) {
-    const d = new Date(nowMs + 8 * 3600_000);
-    todayCn = d.toISOString().slice(0, 10);
-    const minutes = d.getUTCHours() * 60 + d.getUTCMinutes();
-    const isTradeDay = typeof isTradingDate === "function" ? isTradingDate(todayCn) !== false : ![0, 6].includes(d.getUTCDay());
+    const { date, minutes, weekday } = beijingParts(nowMs);
+    todayCn = date;
+    const isTradeDay = typeof isTradingDate === "function" ? isTradingDate(todayCn) !== false : ![0, 6].includes(weekday);
     const datedQuotes = universe.filter(item => typeof item?.quote?.quoteDate === "string" && item.quote.quoteDate.length >= 10);
     const todayDatedCount = datedQuotes.filter(item => item.quote.quoteDate.slice(0, 10) === todayCn).length;
     const hasExplicitTodayQuotes = datedQuotes.length > 0 && todayDatedCount * 2 >= datedQuotes.length;

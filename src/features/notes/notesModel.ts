@@ -597,8 +597,17 @@ export function aiQuestion(note: Note, now = Date.now()): string {
 
 /** A 股连续竞价时段（交易日 [09:30, 11:30)、[13:00, 15:00)；11:30 午休与 15:00 收盘整点已休市）。 */
 export function inTradingSession(now = Date.now()): boolean {
+  if (!Number.isFinite(now)) return false;
   const { date, minutes } = cnParts(now);
   return isTradingDay(date) && ((minutes >= 9 * 60 + 30 && minutes < 11 * 60 + 30) || (minutes >= 13 * 60 && minutes < 15 * 60));
+}
+
+/** A 股含开盘集合竞价的交易时段（交易日 [09:25, 11:30)、[13:00, 15:00)，跳过周末与法定节假日）。 */
+export function isBeijingTradingSession(now: number | Date = Date.now()): boolean {
+  const ms = now instanceof Date ? now.getTime() : now;
+  if (!Number.isFinite(ms)) return false;
+  const { date, minutes } = cnParts(ms);
+  return isTradingDay(date) && ((minutes >= 9 * 60 + 25 && minutes < 11 * 60 + 30) || (minutes >= 13 * 60 && minutes < 15 * 60));
 }
 
 /** ms 在盘中就原样返回；否则返回下一个盘中开始时刻（当天 9:30 / 13:00，或下一个交易日 9:30）。 */

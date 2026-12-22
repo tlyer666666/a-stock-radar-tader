@@ -160,7 +160,14 @@ export default memo(function LimitUpPool({
   const poolCodes = useMemo(() => snapshotItems.map(item => item.code), [snapshotItems]);
   const { records: liveSeals, lastTickAt: sealTickAt } = useLimitSeals(poolCodes, { owner: 'pool', enabled: live && isTodayPool });
   const hasLiveSeal = sealTickAt > 0;
-  const items = useMemo(() => snapshotItems.map(item => withLiveSeal(item, liveSeals[item.code], poolDataDate)), [snapshotItems, liveSeals, poolDataDate]);
+  const prevItemsRef = useRef<LimitUpStock[]>([]);
+  const items = useMemo(() => {
+    const next = snapshotItems.map(item => withLiveSeal(item, liveSeals[item.code], poolDataDate));
+    const prev = prevItemsRef.current;
+    if (prev.length === next.length && prev.every((item, idx) => Object.is(item, next[idx]))) return prev;
+    prevItemsRef.current = next;
+    return next;
+  }, [snapshotItems, liveSeals, poolDataDate]);
   const brokenCount = useMemo(() => {
     const active = new Set(poolCodes);
     return Object.values(liveSeals).filter(seal => seal.status === 'broken' && active.has(seal.code)).length;

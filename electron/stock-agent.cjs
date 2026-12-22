@@ -29,6 +29,7 @@ const {
 const TOOL_NAME = new Map(STOCK_AGENT_TOOLS.map(tool => [tool.id, tool.name]));
 const toolName = id => TOOL_NAME.get(id) || id;
 const { createTradingCalendar } = require("./trend-trading-calendar.cjs");
+const { CN_OFFSET_MS } = require("./market-time-rules.cjs");
 
 const MAX_TOOL_ROUNDS = 4;
 const TURN_WRAP_UP_MS = 5 * 60 * 1000;
@@ -118,7 +119,7 @@ const toolCallKey = call => `${String(call?.tool || "")}:${canonicalJson(isRecor
 
 /** 北京时间与交易时段（写进提示词，让模型知道现在是盘中还是收盘后）。 */
 function defaultClock(nowMs = Date.now()) {
-  const shifted = new Date(nowMs + 8 * 3600000);
+  const shifted = new Date(nowMs + CN_OFFSET_MS);
   const date = shifted.toISOString().slice(0, 10);
   const minutes = shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
   const weekday = "日一二三四五六"[shifted.getUTCDay()];

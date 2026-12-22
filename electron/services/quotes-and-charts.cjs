@@ -222,6 +222,7 @@ async function thsQuote(security, settings) {
   const json = await withThsToken(settings.refreshToken, (token) =>
     fetchJson(`${THS_BASE}/real_time_quotation`, {
       method: "POST",
+      redirect: "error",
       headers: { "Content-Type": "application/json", access_token: token },
       body: JSON.stringify({ codes: security.thscode, indicators })
     }).then((result) => {
@@ -448,10 +449,10 @@ function scoreAnnouncement(item) {
 const announcementCache = new BoundedCache({ maxBytes: 2 * 1024 * 1024, maxEntries: 256, staleTtlMs: 0, now: () => Date.now() });
 
 /** 个股公告（东方财富公开公告，最近 8 条，已标方向和风险等级）：AI 打分的「消息公告」维度用，缓存 15 分钟。 */
-function stockAnnouncements(code) {
+function stockAnnouncements(code, options = {}) {
   const value = String(code || "");
   if (!/^\d{6}$/.test(value)) return Promise.resolve([]);
-  return serviceRuntime.cached(announcementCache, `ann:${value}`, 15 * 60 * 1000, () => announcements(value));
+  return serviceRuntime.cached(announcementCache, `ann:${value}`, 15 * 60 * 1000, () => announcements(value), options);
 }
 
 async function announcements(code) {
@@ -835,10 +836,11 @@ const REVIEW_INDEX_SECURITIES = new Map([
   name, assetType: "index", ...(thsCode ? { thsCode, thsMarket: "hs" } : {})
 })]));
 
-async function getReviewIndexChart(secid, options = {}) {
+async function getReviewIndexChart(secid, options = {}, runtime = {}) {
   const security = REVIEW_INDEX_SECURITIES.get(secid);
   if (!security) throw new Error(`Unsupported review index: ${String(secid)}`);
-  return chartForSecurity(security, "101", { ...options, adjustment: 0 });
+  const merged = runtime?.signal && !options?.signal ? { ...options, signal: runtime.signal } : options;
+  return chartForSecurity(security, "101", { ...merged, adjustment: 0 });
 }
 
 /**

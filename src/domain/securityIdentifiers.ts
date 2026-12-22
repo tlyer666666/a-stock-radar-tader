@@ -16,7 +16,7 @@ export function isExchangeFundCode(code: string): boolean {
 
 export function inferAssetType(code: string): NonNullable<Security["assetType"]> {
   const clean = cleanSecurityCode(code);
-  if (isExchangeFundCode(clean) || /^5\d{5}$/.test(clean)) return "etf";
+  if (isExchangeFundCode(clean)) return "etf";
   if (SH_CONVERTIBLE_RE.test(clean) || SZ_CONVERTIBLE_RE.test(clean)) return "convertibleBond";
   return "stock";
 }

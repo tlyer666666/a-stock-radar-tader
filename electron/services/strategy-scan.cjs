@@ -28,6 +28,12 @@ function serviceSignal(...args) {
 }
 const { trackServiceRequest, toSecurity } = _runtime;
 const _backtest = require("./backtest.cjs");
+const SHANGHAI_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit"
+});
 const { dailyBarCalendar, trendThsLane, knownIndustry } = _backtest;
 
 // Only active loaders own generations; finally removes them without retaining query keys.
@@ -329,7 +335,7 @@ function writeSavedSelectionReport(cacheKey, expiresAt, value) {
 }
 
 function shanghaiDateText(date = new Date()) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+  return SHANGHAI_DATE_FORMATTER.format(date);
 }
 
 /** 全市场A股名单（含北交所），每个板块逐页读完并核对总数；名单自带当日行情供本地日线库补最新一根。 */

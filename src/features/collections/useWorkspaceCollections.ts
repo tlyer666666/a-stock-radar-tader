@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createCollectionWriter } from "../../collectionWriter";
-import { mutateWatchlist } from "./watchlistIO";
+import { addFavoritesToWatchlist, mutateWatchlist } from "./watchlistIO";
 import { initialSettings, normalizeSettings } from "../../domain/settings";
 import { createLatestSettingsWriter } from "../../latestSettingsWriter";
 import { shanghaiDateTag } from "../../dateUtils";
@@ -116,6 +116,7 @@ export function useWorkspaceCollections({
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.setInterval !== "function") return undefined;
+    let active = true;
     let lastDay = shanghaiDateTag();
     const timer = window.setInterval(() => {
       const today = shanghaiDateTag();
@@ -127,6 +128,7 @@ export function useWorkspaceCollections({
       if (watchlistLoaded.current && refreshObservationDays(watchlistRef.current, today).changed) {
         void mutateWatchlist(current => refreshObservationDays(current, today).items, {
           accept: saved => {
+            if (!active) return;
             watchlistRef.current = saved;
             setWatchlist(saved);
           }
@@ -134,6 +136,7 @@ export function useWorkspaceCollections({
       }
     }, 30_000);
     return () => {
+      active = false;
       if (typeof window.clearInterval === "function") window.clearInterval(timer);
     };
   }, []);
@@ -282,34 +285,9 @@ export function useWorkspaceCollections({
     let alreadyFavorite = false;
     try {
       await mutateWatchlist(current => {
-        const existing = current.find(item => item.code === code);
-        const currentlyFavorite = Boolean(existing && (existing.favorite || !existing.autoAdded));
-        if (currentlyFavorite) {
-          alreadyFavorite = true;
-          return current;
-        }
-        const nowIso = new Date().toISOString();
-        if (existing) {
-          return current.map(item =>
-            item.code === code
-              ? { ...item, favorite: true, favoriteAddedAt: nowIso }
-              : item
-          );
-        }
-        return [
-          ...current,
-          {
-            ...security,
-            code,
-            name: String(security.name || code),
-            secid: String(security.secid || ""),
-            createdAt: nowIso,
-            favoriteAddedAt: nowIso,
-            favorite: true,
-            autoAdded: false,
-            note: ""
-          }
-        ];
+        const result = addFavoritesToWatchlist(current, [security]);
+        alreadyFavorite = result.addedCount === 0;
+        return result.next;
       }, { accept: saved => { watchlistRef.current = saved; setWatchlist(saved); } });
       showToast(alreadyFavorite ? `${security.name || code} ${code} 已在自选股中` : "已加入自选监控");
     } catch {
@@ -323,36 +301,10 @@ export function useWorkspaceCollections({
     let addedCount = 0;
     try {
       await mutateWatchlist(current => {
-        const next = [...current];
-        const byCode = new Map(next.map((item, idx) => [item.code, idx]));
-        const nowIso = new Date().toISOString();
-        for (const sec of securities) {
-          const code = String(sec?.code || "").trim();
-          if (!/^\d{6}$/.test(code)) continue;
-          const idx = byCode.get(code);
-          if (idx === undefined) {
-            byCode.set(code, next.length);
-            next.push({
-              ...sec,
-              code,
-              name: String(sec.name || code),
-              secid: String(sec.secid || ""),
-              createdAt: nowIso,
-              favoriteAddedAt: nowIso,
-              favorite: true,
-              autoAdded: false,
-              note: ""
-            });
-            addedCount += 1;
-          } else {
-            const existing = next[idx];
-            if (existing && !existing.favorite && existing.autoAdded) {
-              next[idx] = { ...existing, favorite: true, favoriteAddedAt: nowIso };
-              addedCount += 1;
-            }
-          }
-        }
-        return next;
+        const valid = securities.filter(sec => /^\d{6}$/.test(String(sec?.code || "").trim()));
+        const result = addFavoritesToWatchlist(current, valid);
+        addedCount = result.addedCount;
+        return result.next;
       }, { accept: saved => { watchlistRef.current = saved; setWatchlist(saved); } });
       showToast(addedCount > 0 ? `已批量加入 ${addedCount} 只股票到自选监控` : "所选股票均已在自选监控中");
     } catch {
@@ -369,7 +321,14 @@ export function useWorkspaceCollections({
     price: number;
     diluteCost?: boolean;
   }) => {
-    const { applyHoldingTrade, appendHoldingTradeRecord } = await import("./holdingsLedger");
+    let applyHoldingTrade: typeof import("./holdingsLedger").applyHoldingTrade;
+    let appendHoldingTradeRecord: typeof import("./holdingsLedger").appendHoldingTradeRecord;
+    try {
+      ({ applyHoldingTrade, appendHoldingTradeRecord } = await import("./holdingsLedger"));
+    } catch (error) {
+      showToast(userErrorText(error, "加减仓记账失败"));
+      return false;
+    }
     const preview = applyHoldingTrade({
       items: holdingsRef.current,
       code: input.code,

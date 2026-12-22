@@ -168,7 +168,7 @@ function priceLimitRate(code, name = "", date, isST) {
   if (isConvertibleBondCode(normalizedCode) && ruleDate >= CONVERTIBLE_BOND_LIMIT_EFFECTIVE) return 0.2;
   if (/^68[89]\d{3}$/.test(normalizedCode)) return 0.2;
   if (/^58[89]\d{3}$/.test(normalizedCode)) return 0.2;
-  if (isExchangeFundCode(normalizedCode) && /科创|双创|创业板|创50|创成长|创蓝筹|创大盘/.test(effectiveName)) {
+  if (isExchangeFundCode(normalizedCode) && !/债|货币/.test(effectiveName) && !/^551\d{3}$/.test(normalizedCode) && /科创|双创|创业板|创50|创成长|创蓝筹|创大盘/.test(effectiveName)) {
     return ruleDate >= CHINEXT_RATE_EFFECTIVE ? 0.2 : 0.1;
   }
   if (/^30[012]\d{3}$/.test(normalizedCode)) {

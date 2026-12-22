@@ -7,8 +7,22 @@ import { loadHoldingTrades, type HoldingTradeRecord } from "./holdingsLedger";
  * 供没有持仓行情的入口（个股页快捷加减仓）在买入前复核。纯计算全部在 domain/dailyLossGuard。
  */
 let lastUnrealized: { day: string; value: number } | null = null;
+let subscribedToLedger = false;
+
+export function clearUnrealizedDayPnl(): void {
+  lastUnrealized = null;
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function" && !subscribedToLedger) {
+  subscribedToLedger = true;
+  window.addEventListener("a-stock-radar:holding-trades-updated", clearUnrealizedDayPnl);
+}
 
 export function rememberUnrealizedDayPnl(value: number | null | undefined, now: Date = new Date()): void {
+  if (value === null) {
+    lastUnrealized = null;
+    return;
+  }
   if (typeof value !== "number" || !Number.isFinite(value)) return;
   lastUnrealized = { day: shanghaiDateTag(now), value };
 }

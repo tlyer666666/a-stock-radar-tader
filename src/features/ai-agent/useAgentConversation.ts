@@ -293,9 +293,11 @@ export function useAgentConversation(
 
   useEffect(() => {
     if (embeddedFocus || typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+    let handoffSeq = 0;
     const onNavigate = () => {
       const handoff = takeAgentHandoff();
       if (handoff) {
+        const seq = ++handoffSeq;
         handoffContextRef.current = handoff.userContext;
         applyFocus(handoff.focus);
         const task = QUICK_TASKS.find(item => item.id === handoff.task) || QUICK_TASKS[0]!;
@@ -311,6 +313,7 @@ export function useAgentConversation(
           void send(promptText, { focus: handoff.focus, conversationId: null, title: titleText, ...(handoffMode ? { analysisMode: handoffMode } : {}), ...(handoff.userContext ? { userContext: handoff.userContext } : {}) });
         } else {
           void openConversation(null).then(() => {
+            if (!mounted.current || handoffSeq !== seq) return;
             setFocus(handoff.focus);
             handoffContextRef.current = handoff.userContext;
             if (customPrompt || !task.send) setDraft(promptText);
@@ -318,6 +321,7 @@ export function useAgentConversation(
         }
         return;
       }
+      handoffSeq += 1;
       const remembered = pullPendingOrRememberedConversation();
       if (remembered && remembered !== active.current) {
         void openConversation(remembered);
@@ -325,6 +329,7 @@ export function useAgentConversation(
     };
     window.addEventListener("a-stock-radar:agent-navigate", onNavigate);
     return () => {
+      handoffSeq += 1;
       if (typeof window.removeEventListener === "function") {
         window.removeEventListener("a-stock-radar:agent-navigate", onNavigate);
       }

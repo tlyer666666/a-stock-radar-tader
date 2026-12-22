@@ -1,6 +1,7 @@
 "use strict";
 
 const { beijingDate } = require("../market-time-rules.cjs");
+const { createAbortableRuntimeHelpers } = require("./runtime-helpers.cjs");
 
 function registerAiIpc({
   handleTrustedIpc,
@@ -41,20 +42,7 @@ function registerAiIpc({
   trackAbortableRequest = null
 }) {
   const shanghaiToday = () => beijingDate();
-  const withAbortableRuntime = async (event, payload, fn) => {
-    const baseRuntime = serviceRequestRuntime(event, payload) || {};
-    if (baseRuntime.signal) return fn(baseRuntime);
-    if (typeof trackAbortableRequest === "function") {
-      const tracked = trackAbortableRequest(baseRuntime);
-      const runtime = { ...baseRuntime, signal: tracked.signal };
-      try {
-        return await fn(runtime);
-      } finally {
-        tracked.cleanup();
-      }
-    }
-    return fn(baseRuntime);
-  };
+  const { withAbortableRuntime } = createAbortableRuntimeHelpers({ serviceRequestRuntime, trackAbortableRequest });
   const reviewSnapshot = async (signal) => {
     const review = await getProfessionalReview({ settings: settingsForService(), ...(signal ? { signal } : {}) });
     if (typeof recordExternalFactorSnapshot === "function") recordExternalFactorSnapshot({ review });
@@ -62,8 +50,8 @@ function registerAiIpc({
   };
   const reviewSkillsFor = (snapshot) => createReviewSkills({
     loadFuyao: ({ signal } = {}) => getFuyaoReviewData(signal ? { signal } : undefined),
-    loadSectorBoard: () => getSectorStrengthBoard(settingsForService()),
-    analyzeSector: name => analyzeSector({ name }, settingsForService()),
+    loadSectorBoard: ({ signal } = {}) => getSectorStrengthBoard({ ...settingsForService(), ...(signal ? { signal } : {}) }),
+    analyzeSector: (name, { signal } = {}) => analyzeSector({ name }, { ...settingsForService(), ...(signal ? { signal } : {}) }),
     loadProfiles: (list, opts) => loadAiStockProfiles(list, opts),
     ...(typeof getGlobalMarkets === "function" ? { loadGlobalMarkets: ({ signal } = {}) => getGlobalMarkets(signal ? { signal } : undefined) } : {}),
     ...(typeof getNewsFeed === "function" ? { loadMarketNews: ({ signal } = {}) => getNewsFeed({ scope: "all", limit: 60 }, settingsForService(), signal ? { signal } : undefined) } : {}),
@@ -294,9 +282,18 @@ function registerAiIpc({
         const isSameDocument = typeof details?.isSameDocument === "boolean" ? details.isSameDocument : legacySameDocument;
         if (isMainFrame !== false && isSameDocument !== true) cancelAll();
       };
-      sender.once("destroyed", cancelAll);
-      sender.once("render-process-gone", cancelAll);
-      if (typeof sender.on === "function") sender.on("did-start-navigation", onNavigation);
+      const onDestroyed = () => {
+        sender.removeListener("render-process-gone", cancelAll);
+        sender.removeListener("did-start-navigation", onNavigation);
+        cancelAll();
+      };
+      sender.once("destroyed", onDestroyed);
+      if (typeof sender.on === "function") {
+        sender.on("render-process-gone", cancelAll);
+        sender.on("did-start-navigation", onNavigation);
+      } else {
+        sender.once("render-process-gone", cancelAll);
+      }
     } else if (activeRuns.size > 16) {
       for (const id of [...activeRuns]) {
         try {

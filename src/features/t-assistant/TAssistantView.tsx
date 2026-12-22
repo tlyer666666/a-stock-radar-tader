@@ -2,6 +2,7 @@ import "../../styles/theme/t-assistant.css";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { ArrowDownUp, CircleAlert, Eye, EyeOff, MessagesSquare, Plus, RefreshCw, Search, Trash2, Volume2, VolumeX, WalletCards, X } from "lucide-react";
 import { fmt, fmtMoney } from "../../domain/formatters";
+import { formatShanghaiTime } from "../../dateUtils";
 import { loadSafeLocalJson, saveSafeLocalJson } from "../../safeStorage";
 import { userErrorText } from "../../userErrorText";
 import { TIME_SHARE_SLOTS, timeShareSlot, type TimeShare } from "../market/timeShareModel";
@@ -68,7 +69,7 @@ type TradeDraft = { day: string; side: "buy" | "sell"; price: string; shares: st
 const signed = (value: number, digits = 2) => `${value > 0 ? "+" : ""}${value.toFixed(digits)}`;
 const toneOf = (value: number | null | undefined) => !value ? "" : value > 0 ? "up" : "down";
 const sideTone = (side: "buy" | "sell" | null) => side === "buy" ? "buy" : side === "sell" ? "sell" : "";
-const clockOf = (ms: number | null) => ms ? new Date(ms + 8 * 3600_000).toISOString().slice(11, 19) : "--";
+const clockOf = (ms: number | null) => (ms ? formatShanghaiTime(ms) : "--");
 
 export default function TAssistantView({ api, holdings, live, privacyMask = false, onOpenStock, onToast, onSyncCostToHolding }: Props) {
   const { store, runtimes } = api;

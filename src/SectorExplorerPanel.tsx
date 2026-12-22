@@ -5,6 +5,7 @@ import { eligibleSignalTestStocks } from './signalTestRequest';
 import { whenVisible } from './visiblePolling';
 import { userErrorText } from "./userErrorText";
 import { inferExchange, inferSecurityMeta } from "./domain/securityIdentifiers";
+import { normalizeSafeExternalHttpsUrl } from "./domain/externalUrl";
 import { fmtSignedPercent, toneClassOf } from "./domain/formatters";
 import { formatShanghaiDateTime } from "./dateUtils";
 type Filter = 'all' | SectorExplorerEntry['kind'];
@@ -66,7 +67,7 @@ function TrendSparkline({ trend }: { trend: SectorExplorerTrend }) {
 }
 const localTime = (value: string) => formatShanghaiDateTime(value, '未提供');
 function openSource(url: string) {
-    const target = String(url || "").trim();
+    const target = normalizeSafeExternalHttpsUrl(url);
     if (!target || typeof window === 'undefined') return;
     void Promise.resolve(window.stockApi?.openExternal?.(target)).catch(() => {});
 }

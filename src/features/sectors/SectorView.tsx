@@ -877,6 +877,7 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
   const countRevision = useRef(new Map<string, number>());
   const pendingDetailBatch = useRef<{ snapshot: BoardSnapshotRef; entries: Map<string, DetailCountEntry> } | null>(null);
   const detailFlushTimer = useRef<number | undefined>(undefined);
+  const countRetryTimers = useRef<Set<number>>(new Set());
   const lastDetailFlushAt = useRef(0);
 
   const flushPendingDetailCounts = useCallback(() => {
@@ -923,11 +924,13 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
       }
       }).catch(() => {
       if (countRequests.current?.snapshot === boardSnapshot && countRequests.current.requests.get(item.name) === request) {
-        window.setTimeout(() => {
+        const retryTimer = window.setTimeout(() => {
+          countRetryTimers.current.delete(retryTimer);
           if (countRequests.current?.snapshot === boardSnapshot && countRequests.current.requests.get(item.name) === request) {
             countRequests.current.requests.delete(item.name);
           }
         }, 5_000);
+        countRetryTimers.current.add(retryTimer);
       }
     });
     countRequests.current.requests.set(item.name, request);
@@ -941,6 +944,8 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
     conceptChainRequest.current += 1;
     window.clearTimeout(sectorSearchTimer.current);
     window.clearTimeout(detailFlushTimer.current);
+    for (const timer of countRetryTimers.current) window.clearTimeout(timer);
+    countRetryTimers.current.clear();
     pendingDetailBatch.current = null;
   }, []);
 
@@ -1175,6 +1180,9 @@ function SectorView({ rows, extra, loading, loadError, onRefresh, onOpenStock, f
       .finally(() => {
         if (requestId === conceptChainRequest.current) setConceptChainLoading(false);
       });
+    return () => {
+      conceptChainRequest.current += 1;
+    };
   }, [customSector?.name, showAnalysis]);
 
   // B-10：北交所（服务端上限 1000 只）不再一次渲染 1000 行，与普通板块一致按 50 行分页，

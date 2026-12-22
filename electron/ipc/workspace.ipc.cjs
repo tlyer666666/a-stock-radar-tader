@@ -1,5 +1,7 @@
 "use strict";
 
+const { createRateLimiter } = require("../security-policy.cjs");
+
 function registerWorkspaceIpc({
   handleTrustedIpc,
   app,
@@ -87,18 +89,11 @@ function registerWorkspaceIpc({
     typeof loadStoredHoldings === "function" ? loadStoredHoldings() : normalizeHoldings(readJson("holdings", [], usableHoldings))
   ));
   handleTrustedIpc("diagnostics:corrupted-on-load", () => getCorruptedOnLoad());
-  const rendererErrorTimestamps = [];
-  const RENDERER_ERROR_WINDOW_MS = 60_000;
-  const RENDERER_ERROR_MAX_PER_WINDOW = 20;
+  const rendererErrorLimiter = createRateLimiter({ windowMs: 60_000, max: 20 });
   const reportRendererErrorHandler = (_, input) => {
-    const nowMs = Date.now();
-    while (rendererErrorTimestamps.length && nowMs - rendererErrorTimestamps[0] >= RENDERER_ERROR_WINDOW_MS) {
-      rendererErrorTimestamps.shift();
-    }
-    if (rendererErrorTimestamps.length >= RENDERER_ERROR_MAX_PER_WINDOW) {
+    if (!rendererErrorLimiter.allow()) {
       return { ok: true, throttled: true };
     }
-    rendererErrorTimestamps.push(nowMs);
     const payload = input && typeof input === "object" && !Array.isArray(input) ? input : {};
     const redact = typeof redactRuntimeText === "function" ? redactRuntimeText : (v => String(v ?? ""));
     const source = redact(String(payload.source || "renderer")).replace(/[\r\n]+/g, " ").slice(0, 120);
@@ -445,20 +440,13 @@ function registerWorkspaceIpc({
         : {})
     };
   });
-  const externalOpenTimestamps = [];
-  const EXTERNAL_OPEN_WINDOW_MS = 10_000;
-  const EXTERNAL_OPEN_MAX_PER_WINDOW = 5;
+  const externalOpenLimiter = createRateLimiter({ windowMs: 10_000, max: 5 });
   handleTrustedIpc("shell:open-external", (_, url) => {
     const safeUrl = normalizeExternalHttpsUrl(url);
     if (!safeUrl) throw new Error("仅允许打开不含账号凭据的 HTTPS 链接");
-    const nowMs = Date.now();
-    while (externalOpenTimestamps.length && nowMs - externalOpenTimestamps[0] >= EXTERNAL_OPEN_WINDOW_MS) {
-      externalOpenTimestamps.shift();
-    }
-    if (externalOpenTimestamps.length >= EXTERNAL_OPEN_MAX_PER_WINDOW) {
+    if (!externalOpenLimiter.allow()) {
       throw Object.assign(new Error("打开外部链接过于频繁，请稍后再试"), { code: "RATE_LIMITED" });
     }
-    externalOpenTimestamps.push(nowMs);
     return shell.openExternal(safeUrl);
   });
   handleTrustedIpc("app:version", () => app.getVersion());

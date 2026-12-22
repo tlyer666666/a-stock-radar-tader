@@ -1,5 +1,7 @@
 "use strict";
 
+const { createAbortableRuntimeHelpers } = require("./runtime-helpers.cjs");
+
 function registerMarketIpc({
   handleTrustedIpc,
   serviceRequestRuntime = () => ({}),
@@ -37,27 +39,10 @@ function registerMarketIpc({
   getPreviousLimitUpFailedBoardSnapshot,
   thsWebView
 }) {
-  const withAbortableRuntime = async (event, payload, fn) => {
-    const baseRuntime = typeof serviceRequestRuntime === "function" ? (serviceRequestRuntime(event, payload) || {}) : {};
-    if (baseRuntime.signal) return fn(baseRuntime);
-    if (typeof trackAbortableRequest === "function") {
-      const tracked = trackAbortableRequest(baseRuntime);
-      const runtime = { ...baseRuntime, signal: tracked.signal };
-      try {
-        return await fn(runtime);
-      } finally {
-        tracked.cleanup();
-      }
-    }
-    return fn(baseRuntime);
-  };
-  const withRuntimeSignal = (event, options, fn) => {
-    const canTrackSender = Boolean(
-      event?.sender && Number.isInteger(event.sender.id) && event.sender.id >= 0 && typeof event.sender.once === "function"
-    );
-    if (!canTrackSender) return fn(undefined);
-    return withAbortableRuntime(event, options, runtime => fn(runtime?.signal));
-  };
+  const {
+    withAbortableRuntime,
+    withOptionalRuntimeSignal: withRuntimeSignal
+  } = createAbortableRuntimeHelpers({ serviceRequestRuntime, trackAbortableRequest });
 
   handleTrustedIpc("market:search", (_, query) => searchSecurities(query));
   handleTrustedIpc("market:analyze", (_, security, options = {}) =>

@@ -34,6 +34,7 @@ const T0_CATEGORIES = new Set(["跨境", "商品", "债券", "货币"]);
 const isT0Category = category => T0_CATEGORIES.has(category);
 
 const { num } = require("./num-utils.cjs");
+const { beijingParts } = require("./market-time-rules.cjs");
 const { attachFlightSubscriber } = require("./shared-flight.cjs");
 
 function premiumPercent(price, iopv) {
@@ -145,8 +146,8 @@ function summarize(items, nowMs = Date.now()) {
     else if (item.changePct < 0) falling += 1;
     else flat += 1;
   }
-  const cn = new Date(nowMs + 8 * 3600000);
-  const preOpenNoTrade = cn.getUTCDay() !== 0 && cn.getUTCDay() !== 6 && (cn.getUTCHours() * 60 + cn.getUTCMinutes()) < 9 * 60 + 30 && totalAmount === 0;
+  const { weekday, minutes } = beijingParts(nowMs);
+  const preOpenNoTrade = weekday !== 0 && weekday !== 6 && minutes < 9 * 60 + 30 && totalAmount === 0;
   const byCategory = Object.fromEntries(CATEGORY_ORDER.map(category => [category, items.filter(item => item.category === category).length]));
   const t0Count = items.filter(item => item.t0).length;
   return { count: items.length, quotedCount, rising, falling, flat, totalAmount, highPremium: preOpenNoTrade ? 0 : highPremium, byCategory, t0Count };

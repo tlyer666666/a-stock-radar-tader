@@ -181,6 +181,9 @@ function executeJsonWithCurl(url, timeoutMs, referer, signal) {
         ...(referer
           ? ["--header", `Referer: ${referer}`]
           : []),
+        "--proto",
+        "=https",
+        "--",
         String(url)
       ],
       {
@@ -238,10 +241,17 @@ function fetchJson(url, options = {}, timeoutMs = 12000) {
 
 async function performFetchJson(url, options = {}, timeoutMs = 12000) {
   const requestUrl = String(url);
-  const isEastmoney = /\.eastmoney\.com\//i.test(requestUrl);
+  let isEastmoney = false;
+  let hostname = "";
+  try {
+    const parsed = new URL(requestUrl);
+    isEastmoney = parsed.protocol === "https:" && parsed.hostname.toLowerCase().endsWith(".eastmoney.com");
+    hostname = isEastmoney ? parsed.hostname : "";
+  } catch {
+    isEastmoney = false;
+  }
   const signal = serviceSignal(options.signal);
   signal.throwIfAborted();
-  const hostname = isEastmoney ? new URL(requestUrl).hostname : "";
   try {
     const data = await fetchJsonWithPolicy(url, { ...options, signal }, {
       timeoutMs,

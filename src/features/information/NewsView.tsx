@@ -8,6 +8,7 @@ import type { AnalysisPayload } from "../market/analysisTypes";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
 import { canOpenAgent, openAgentFor, openAgentForMarket, openAgentForSector } from "../ai-agent/agentModel";
 import { userErrorText } from "../../userErrorText";
+import { normalizeSafeExternalHttpsUrl } from "../../domain/externalUrl";
 import { nullableNumber } from "../../numericValue";
 
 const EMPTY_FAVORITES: Array<string | { code?: string; name?: string; industry?: string }> = [];
@@ -172,6 +173,16 @@ export function NewsView({
       impactInFlightRef.current.delete(id);
     }
   }, [favorites, holdings, impactById, watchlist]);
+  const openNewsSource = useCallback((rawUrl: string | undefined) => {
+    const safeUrl = normalizeSafeExternalHttpsUrl(rawUrl);
+    if (!safeUrl) {
+      if (mountedRef.current) setError("仅允许打开不含账号凭据的 HTTPS 原文链接");
+      return;
+    }
+    void Promise.resolve(window.stockApi?.openExternal?.(safeUrl)).catch(reason => {
+      if (mountedRef.current) setError(userErrorText(reason, "打开原文链接失败"));
+    });
+  }, []);
   const [error, setError] = useState("");
   const [autoRefresh, setAutoRefresh] = useState(true);
   const feedRequestId = useRef(0);
@@ -628,11 +639,8 @@ export function NewsView({
                       type="button"
                       className="news-ai-btn"
                       disabled={!item.sourceUrl?.trim()}
-                      onClick={() => {
-                        const url = item.sourceUrl?.trim();
-                        if (!url) return;
-                        void Promise.resolve(window.stockApi?.openExternal?.(url)).catch(() => {});
-                      }}
+                      title={normalizeSafeExternalHttpsUrl(item.sourceUrl) ? "在浏览器中查看原文" : item.sourceUrl?.trim() ? "仅支持打开安全的 HTTPS 原文链接" : "暂无原文链接"}
+                      onClick={() => openNewsSource(item.sourceUrl)}
                     >
                       查看原文 <ExternalLink size={12} />
                     </button>
@@ -726,11 +734,8 @@ export function NewsView({
                     <button
                       type="button"
                       disabled={!item.sourceUrl?.trim()}
-                      onClick={() => {
-                        const url = item.sourceUrl?.trim();
-                        if (!url) return;
-                        void Promise.resolve(window.stockApi?.openExternal?.(url)).catch(() => {});
-                      }}
+                      title={normalizeSafeExternalHttpsUrl(item.sourceUrl) ? "在浏览器中查看原文" : item.sourceUrl?.trim() ? "仅支持打开安全的 HTTPS 原文链接" : "暂无原文链接"}
+                      onClick={() => openNewsSource(item.sourceUrl)}
                     >查看原文 <ExternalLink size={14} /></button>
                   </div>
                 </div>

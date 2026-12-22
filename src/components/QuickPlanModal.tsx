@@ -20,7 +20,7 @@ import {
   writeTrendPlans,
   type SavedTrendPlan
 } from "../trendWorkspace";
-import { parseEntryZone, usePlannedCodes, type QuickPlanTarget } from "./quickPlanModel";
+import { parseEntryZone, positivePrice, roundDigits, usePlannedCodes, type QuickPlanTarget } from "./quickPlanModel";
 
 export { parseEntryZone, usePlannedCodes, type QuickPlanTarget };
 
@@ -38,11 +38,6 @@ export type QuickPlanModalProps = {
   onClose: () => void;
   onSaved?: ((result: { code: string; name: string; created: boolean; message: string }) => void) | undefined;
   onError?: ((message: string) => void) | undefined;
-};
-
-const roundDigits = (value: number, digits = 2): number => {
-  const factor = digits === 3 ? 1000 : 100;
-  return Math.round(value * factor) / factor;
 };
 
 /** 无 ATR 时的默认止损比例，与一键加入驾驶舱（AGENTS.md：止损 -6%）保持一致。 */
@@ -71,11 +66,6 @@ export function computeDefaults(refPrice: number | null | undefined, atr: number
     targetPrice: target.toFixed(digits)
   };
 }
-
-const positivePrice = (value: unknown, digits = 3): number | null => {
-  const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? roundDigits(n, digits) : null;
-};
 
 /** 结合显式预填价位（如 AI 计划 / ATR 测算）与默认比例生成弹窗初始表单值，并保证字段间逻辑自洽。 */
 export function computeInitialPlanValues(target: QuickPlanTarget): {

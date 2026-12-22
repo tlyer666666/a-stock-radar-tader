@@ -1,5 +1,5 @@
 import { shanghaiDateTag } from "../dateUtils";
-import { isFiniteNumber as finite } from "../numericValue";
+import { isFiniteNumber as finite, round2 } from "../numericValue";
 
 /**
  * 实盘单日最大亏损上限（纯模型，无副作用）。
@@ -31,7 +31,6 @@ export type RealizedLedgerRecordLike = {
 
 export const DAILY_LOSS_WARN_RATIO = 0.7;
 
-const round2 = (value: number) => Math.round(value * 100) / 100;
 const yuan = (value: number) => `${Math.round(value).toLocaleString("zh-CN")}元`;
 const normalizeDay = (value: string) => String(value || "").replace(/-/g, "").trim();
 

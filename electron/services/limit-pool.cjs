@@ -5,7 +5,7 @@
 // 同花顺免费网关的个股报价与日K线（不需要 QuantAPI Token），以及三路行情的健康度/熔断。
 const thsFreeMarket = require("../ths-free-market.cjs");
 const {
-  tradingDateStatus } = require("../market-time-rules.cjs");
+  CN_OFFSET_MS, beijingDate, tradingDateStatus } = require("../market-time-rules.cjs");
 const { decorateLimitPoolItem } = require("../strategy-intelligence.cjs");
 const { BoundedCache } = require("../bounded-cache.cjs");
 const _runtime = require("./runtime.cjs");
@@ -39,7 +39,7 @@ function thsAllAHistory(limit = 20, options = {}) {
 }
 
 function shanghaiClock(nowMs = Date.now()) {
-  const iso = new Date(nowMs + 8 * 3600_000).toISOString();
+  const iso = new Date(nowMs + CN_OFFSET_MS).toISOString();
   return { date: iso.slice(0, 10), hm: iso.slice(11, 16) };
 }
 
@@ -104,16 +104,18 @@ function selectLimitUpTradingDates(today, currentPool, benchmarkDates = [], coun
   return dates.slice(0, targetCount);
 }
 
+const SHANGHAI_HMS_FORMATTER = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Shanghai",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23"
+});
+
 function poolTimeRawFromEpoch(value) {
   const seconds = Number(value);
   if (!Number.isFinite(seconds) || seconds <= 0) return 0;
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Shanghai",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false
-  }).formatToParts(new Date(seconds * 1000));
+  const parts = SHANGHAI_HMS_FORMATTER.formatToParts(new Date(seconds * 1000));
   const get = (type) => parts.find((part) => part.type === type)?.value || "00";
   return Number(`${get("hour")}${get("minute")}${get("second")}`);
 }
@@ -653,7 +655,7 @@ async function discoverRecentLimitUpSnapshot(days = 10, options = {}) {
   // 最新一批涨停股会被错标成 T（小于 1）而整批掉出观察池。
   // 周末/法定节假日休市时今天不是交易日，不能把周五涨停股提前标成 T+1。
   // 北京时间今天（不能用 UTC 日期：盘后 15:00-24:00 会差一天）；池日期已是 YYYY-MM-DD 或 YYYYMMDD，统一归一。
-  const todayCn = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+  const todayCn = beijingDate();
   const latestPoolDate = displayDate(pools[0]?.date || "");
   const todayUnconfirmed = Boolean(latestPoolDate && latestPoolDate < todayCn && tradingDateStatus(todayCn) !== false);
   const unique = new Map();

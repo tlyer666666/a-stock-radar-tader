@@ -14,10 +14,11 @@ const { fuyaoThscode,
 const { shanghaiClock,
   validDate,
   createTradingCalendar } = require("../trend-trading-calendar.cjs");
-const { beijingCompactDate } = require("../market-time-rules.cjs");
+const { beijingDate, beijingCompactDate } = require("../market-time-rules.cjs");
 const { isBseAshareCode } = require("../price-limit-rules.cjs");
 const { withThsAccessToken,
   thsProviderError } = require("../ths-token-manager.cjs");
+const { runDeduplicated } = require("../shared-flight.cjs");
 const _runtime = require("./runtime.cjs");
 const { serviceController,
   serviceRuntime, securitySearchCache, fuyao, historyCache, isConvertibleBondCode,
@@ -606,38 +607,33 @@ function publicQuoteWithFallback(security, timeoutMs = 12000) {
  */
 // 同一证券的扶摇快照在几秒内复用：不复权与前复权两次取日线时只请求一次快照。
 const fuyaoSnapshotCache = new Map();
-
-function raceSnapshotWithSignal(promise, signal) {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException("任务已取消", "AbortError"));
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason ?? new DOMException("任务已取消", "AbortError"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
-      error => { signal.removeEventListener("abort", onAbort); reject(error); }
-    );
-  });
-}
+const fuyaoSnapshotInflight = new Map();
 
 function cachedFuyaoSnapshot(security, { signal, index } = {}) {
   signal?.throwIfAborted();
   serviceController.signal.throwIfAborted();
   const nowMs = Date.now();
-  const key = `${index ? "i" : "s"}:${fuyaoThscode(security)}`;
+  const thscode = fuyaoThscode(security);
+  const key = `${index ? "i" : "s"}:${thscode}`;
   const hit = fuyaoSnapshotCache.get(key);
-  if (hit && nowMs - hit.at < 8000) return raceSnapshotWithSignal(hit.promise, signal);
-  if (fuyaoSnapshotCache.size >= 128) {
-    for (const [k, entry] of fuyaoSnapshotCache) {
-      if (nowMs - entry.at >= 8000) fuyaoSnapshotCache.delete(k);
-    }
-    if (fuyaoSnapshotCache.size >= 128) fuyaoSnapshotCache.delete(fuyaoSnapshotCache.keys().next().value);
-  }
-  const promise = fuyao.snapshot([security], { signal: serviceController.signal, index }).then((quotes) => quotes.get(fuyaoThscode(security)) || null);
-  fuyaoSnapshotCache.set(key, { at: nowMs, promise });
-  promise.catch(() => { if (fuyaoSnapshotCache.get(key)?.promise === promise) fuyaoSnapshotCache.delete(key); });
-  if (fuyaoSnapshotCache.size > 64) fuyaoSnapshotCache.delete(fuyaoSnapshotCache.keys().next().value);
-  return raceSnapshotWithSignal(promise, signal);
+  if (hit && nowMs - hit.at < 8000) return Promise.resolve(hit.value);
+  if (hit) fuyaoSnapshotCache.delete(key);
+  return runDeduplicated(
+    fuyaoSnapshotInflight,
+    key,
+    signal,
+    async (flightSignal) => {
+      const effectiveSignal = AbortSignal.any([serviceController.signal, flightSignal]);
+      const quotes = await fuyao.snapshot([security], { signal: effectiveSignal, index });
+      const value = quotes.get(thscode) || null;
+      if (!effectiveSignal.aborted) {
+        fuyaoSnapshotCache.set(key, { at: Date.now(), value });
+        if (fuyaoSnapshotCache.size > 64) fuyaoSnapshotCache.delete(fuyaoSnapshotCache.keys().next().value);
+      }
+      return value;
+    },
+    { createError: sig => sig.reason ?? new DOMException("任务已取消", "AbortError") }
+  );
 }
 
 /**
@@ -1140,13 +1136,13 @@ function normalizeThsHistoryTable(table, limit = 160, volumeDivisor = 100) {
 
 async function thsHistory(security, settings, limit = 160) {
   // 按北京时间取日期：UTC 日期在每天 0–8 点会比北京时间晚一天。
-  const end = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
-  const startDate = new Date(Date.now() + 8 * 3600000 - limit * 2 * 86400000)
-    .toISOString()
-    .slice(0, 10);
+  const nowMs = Date.now();
+  const end = beijingDate(nowMs);
+  const startDate = beijingDate(nowMs - limit * 2 * 86400000);
   const json = await withThsToken(settings.refreshToken, (token) =>
     fetchJson(`${THS_BASE}/cmd_history_quotation`, {
       method: "POST",
+      redirect: "error",
       headers: { "Content-Type": "application/json", access_token: token },
       body: JSON.stringify({
         codes: security.thscode,

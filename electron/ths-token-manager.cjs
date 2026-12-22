@@ -34,6 +34,7 @@ async function getThsAccessToken(refreshToken, fetchJson, options = {}) {
     const json = await tokenRuntime.track(() => fetchJson(`${options.baseUrl}/get_access_token`, {
       signal: tokenRuntime.signal(),
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         refresh_token: normalizedToken

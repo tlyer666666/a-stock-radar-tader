@@ -414,6 +414,7 @@ async function fetchThsReports(settings) {
   const json = await withThsAccessToken(settings.refreshToken, fetchJson, (token) =>
     fetchJson(`${THS_BASE}/report_query`, {
       method: "POST",
+      redirect: "error",
       headers: { "Content-Type": "application/json", access_token: token },
       body: JSON.stringify({
         codes: "",

@@ -2,6 +2,7 @@
 
 const { createHash } = require("node:crypto");
 const { normalizeTrendStrategy } = require("./trend-strategy.cjs");
+const { beijingParts } = require("./market-time-rules.cjs");
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object" ?
   Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 const hash = value => createHash("sha256").update(JSON.stringify(canonical(value))).digest("hex");
@@ -161,11 +162,8 @@ function appendForwardRecord(journal, record, now = new Date().toISOString()) {
   let previousHash = null;
   for (const item of journal) { const { recordHash, ...body } = item; if (body.previousHash !== previousHash || hash(body) !== recordHash) fail("forward journal integrity mismatch"); previousHash = recordHash; }
   const shanghaiClockOf = value => {
-    const cn = new Date(Date.parse(value) + 8 * 3600_000);
-    return {
-      date: cn.toISOString().slice(0, 10),
-      minute: cn.getUTCHours() * 60 + cn.getUTCMinutes()
-    };
+    const { date, minutes: minute } = beijingParts(Date.parse(value));
+    return { date, minute };
   };
   const shanghaiDate = value => shanghaiClockOf(value).date;
   const nowClock = shanghaiClockOf(now);

@@ -167,6 +167,7 @@ export function useMarketWorkspaceFeed({
   // limitUps 的页面（资讯中心）会把"引用变了"当成"股票池变了"，于是清空列表并重载，
   // 表现为每 15 秒闪一次。用内容快照比较，只有内容真的变化才更新引用。
   const limitPoolRowsJsonRef = useRef("");
+  const limitPoolDataDateRef = useRef("");
   const limitPoolManualRefresh = useRef(false);
   const sectorBoardRequestId = useRef(0);
   const sectorBoardBusy = useRef(false);
@@ -191,8 +192,12 @@ export function useMarketWorkspaceFeed({
     const rows = (Array.isArray(snapshot) ? snapshot : obj!.rows) as LimitPoolRowRecord[];
     const responseMeta = obj?.meta && typeof obj.meta === "object" ? obj.meta : {};
     const dataDate = String(responseMeta.dataDate || rows[0]?.limitDate || "");
-    const signature = limitPoolSignature(rows, dataDate);
+    const rowsJson = JSON.stringify(rows);
+    const rowsChanged = rowsJson !== limitPoolRowsJsonRef.current;
     const previousSignature = limitPoolSignatureRef.current;
+    const signature = !rowsChanged && dataDate === limitPoolDataDateRef.current
+      ? previousSignature
+      : limitPoolSignature(rows, dataDate);
     const providers = Array.isArray(responseMeta.providers)
       ? responseMeta.providers.map(String)
       : [...new Set(rows.map((item) => String(item?.dataProvider || "")).filter(Boolean))];
@@ -206,8 +211,7 @@ export function useMarketWorkspaceFeed({
       trigger
     };
     limitPoolSignatureRef.current = signature;
-    const rowsJson = JSON.stringify(rows);
-    const rowsChanged = rowsJson !== limitPoolRowsJsonRef.current;
+    limitPoolDataDateRef.current = dataDate;
     limitPoolRowsJsonRef.current = rowsJson;
     if (rowsChanged) setLimitUps(rows);
     setLimitPoolMeta(prev => {
@@ -313,14 +317,16 @@ export function useMarketWorkspaceFeed({
       try {
         commitLimitUpPool(snapshot, requestId, "startup");
       } catch (reason) {
-        const message = userErrorText(reason, "涨停行情响应异常，请稍后刷新");
-        setError(message);
-        showToast(message);
+        if (requestId === limitPoolRequestId.current) {
+          const message = userErrorText(reason, "涨停行情响应异常，请稍后刷新");
+          setError(message);
+          showToast(message);
+        }
       }
       await mergeObservationsRef.current(recent, true);
-      if (poolResult.status === "rejected" && recentResult.status === "rejected") setError("涨停行情暂时不可用，请稍后点击刷新");
+      if (requestId === limitPoolRequestId.current && poolResult.status === "rejected" && recentResult.status === "rejected") setError("涨停行情暂时不可用，请稍后点击刷新");
     }).catch(reason => {
-      setError(userErrorText(reason, "初始化涨停行情失败，请稍后刷新"));
+      if (requestId === limitPoolRequestId.current) setError(userErrorText(reason, "初始化涨停行情失败，请稍后刷新"));
     });
   }, [view, researchView, commitLimitUpPool, showToast]);
 
@@ -455,7 +461,7 @@ export function useMarketWorkspaceFeed({
         const providerChanged = nextProvider !== current.actualProvider;
         if (!quoteChanged && !providerChanged) return;
         const { enrichAnalysisWithExecution } = await import("../../domain/enrichAnalysisExecution");
-        if (!active || latestAnalysis.current !== current) return;
+        if (!active || analysisGeneration !== analysisRequestId.current || latestAnalysis.current !== current) return;
         const next = enrichAnalysisWithExecution({
           ...current,
           quote: mergedQuote,

@@ -424,9 +424,9 @@ export function SectorAndAnnouncementsSection({
               key={String(item.art_code || item.title || "")}
               disabled={!canOpen}
               onClick={() => {
-                if (!canOpen) return;
+                if (!quoteCode || !artCode) return;
                 void Promise.resolve(
-                  window.stockApi?.openExternal?.(`https://data.eastmoney.com/notices/detail/${quoteCode}/${artCode}.html`)
+                  window.stockApi?.openExternal?.(`https://data.eastmoney.com/notices/detail/${encodeURIComponent(quoteCode)}/${encodeURIComponent(artCode)}.html`)
                 ).catch(() => {});
               }}
             >

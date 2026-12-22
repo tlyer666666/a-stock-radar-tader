@@ -20,3 +20,6 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
 export function asPlainRecord(value: unknown): Record<string, unknown> {
   return isPlainRecord(value) ? value : {};
 }
+
+/** Round a finite number to 2 decimal places. */
+export const round2 = (value: number): number => Math.round(value * 100) / 100;

@@ -45,6 +45,27 @@ function normalizeExternalHttpsUrl(value) {
   }
 }
 
+function createRateLimiter({ windowMs = 10_000, max = 5, now = () => Date.now() } = {}) {
+  const timestamps = [];
+  return {
+    allow() {
+      const nowMs = now();
+      while (timestamps.length && nowMs - timestamps[0] >= windowMs) {
+        timestamps.shift();
+      }
+      if (timestamps.length >= max) return false;
+      timestamps.push(nowMs);
+      return true;
+    }
+  };
+}
+
+function normalizeZoomFactor(factor, min = 0.5, max = 2.5) {
+  const numeric = Number(factor);
+  if (!Number.isFinite(numeric)) return null;
+  return Math.max(min, Math.min(max, Math.round(numeric * 100) / 100));
+}
+
 function isAllowedRendererNavigation(targetUrl, rendererEntryUrl) {
   if (typeof targetUrl !== "string" || typeof rendererEntryUrl !== "string") {
     return false;
@@ -427,6 +448,7 @@ function redactRuntimeText(value) {
 module.exports = {
   SECRET_STORAGE_UNAVAILABLE,
   SECRET_STORAGE_LOCKED,
+  createRateLimiter,
   createTrustedIpcHandler,
   withIpcResult,
   createIpcPayloadBudget,
@@ -441,6 +463,7 @@ module.exports = {
   isTrustedMainFrameIpcEvent,
   migrateLegacyStoredSecrets,
   normalizeExternalHttpsUrl,
+  normalizeZoomFactor,
   pickBacktestSettingOverrides,
   redactRuntimeText,
   resolveStoredSecret,

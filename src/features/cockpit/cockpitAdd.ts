@@ -1,4 +1,5 @@
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
+import { round2 } from "../../numericValue";
 import { COCKPIT_TOAST_EVENT, type AppToastAction } from "../../hooks/useToastQueue";
 import { readTrendPlans, saveQuickObservationPlan, writeTrendPlans } from "../../trendWorkspace";
 
@@ -37,7 +38,6 @@ export function emitAppToast(text: string, action?: AppToastAction): boolean {
 export const COCKPIT_TOAST_ACTION: AppToastAction = { label: "去驾驶舱", view: "cockpit" };
 
 const validPrice = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
-const round2 = (value: number): number => Math.round(value * 100) / 100;
 
 export async function fetchLatestPrice(target: CockpitAddTarget): Promise<number | null> {
   if (typeof window === "undefined" || typeof window.stockApi?.getQuoteSnapshot !== "function") return null;

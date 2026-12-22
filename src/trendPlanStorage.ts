@@ -1,6 +1,7 @@
 import type { TrendCandidate, TrendScanStatus } from "./trendScreenerTypes";
 import { validStrategySnapshot, libraryDefinition } from "./trendStrategyConfig";
 import { isCalendarCovered, isTradingDay } from "./features/notes/notesModel";
+import { formatShanghaiDate } from "./dateUtils";
 import { isFiniteNumber, isPlainRecord } from "./numericValue";
 import { areSafeLocalWritesPaused } from "./safeStorage";
 
@@ -137,12 +138,15 @@ export function writeTrendPlans(storage: PlanStorage, plans: SavedTrendPlan[]): 
 export const PLAN_COCKPIT_TRADING_DAYS = 5;
 
 function shanghaiDate(value: string | number | Date): string {
-  return new Date(new Date(value).getTime() + 8 * 3600_000).toISOString().slice(0, 10);
+  return formatShanghaiDate(value, "");
 }
 
 function tradingDaysAfter(from: string, to: string, cap = Infinity): number {
+  const fromMs = from ? Date.parse(`${from}T00:00:00Z`) : Number.NaN;
+  const endMs = to ? Date.parse(`${to}T00:00:00Z`) : Number.NaN;
+  if (!Number.isFinite(fromMs) || !Number.isFinite(endMs)) return 0;
   let count = 0;
-  for (let day = Date.parse(`${from}T00:00:00Z`) + 86_400_000, end = Date.parse(`${to}T00:00:00Z`); day <= end; day += 86_400_000) {
+  for (let day = fromMs + 86_400_000; day <= endMs; day += 86_400_000) {
     if (isTradingDay(new Date(day).toISOString().slice(0, 10))) {
       count += 1;
       if (count > cap) return count;

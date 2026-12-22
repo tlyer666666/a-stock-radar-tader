@@ -8,7 +8,7 @@
 const { priceLimitRate } = require("./price-limit-rules.cjs");
 const { macd, rsi } = require("./trend-indicators.cjs");
 const { num: finite, round, clip } = require("./num-utils.cjs");
-const { beijingDate } = require("./market-time-rules.cjs");
+const { beijingDate, beijingParts } = require("./market-time-rules.cjs");
 
 const pct = (now, before) => now !== null && before !== null && before > 0 ? round((now / before - 1) * 100) : null;
 
@@ -408,9 +408,7 @@ function classifyStockRole(profile, sectorInfo = null, dragonTiger = null) {
 function buildStockProfile({ code, name = "", industry = "", rows, benchmarkRows = null, benchName = "沪深300", fundamentals = null, announcements = null, sectorInfo = null, dragonTiger = null, nowMs = null } = {}) {
   const bars = cleanRows(rows);
   if (nowMs !== null && Number.isFinite(Number(nowMs)) && bars.length > 2) {
-    const cn = new Date(Number(nowMs) + 8 * 3600_000);
-    const todayCn = cn.toISOString().slice(0, 10);
-    const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
+    const { date: todayCn, minutes: minute } = beijingParts(Number(nowMs));
     if (minute < 9 * 60 + 30 && bars.at(-1).date === todayCn) bars.pop();
   }
   if (!/^\d{6}$/.test(String(code || "")) || bars.length < 2) return null;
@@ -418,9 +416,7 @@ function buildStockProfile({ code, name = "", industry = "", rows, benchmarkRows
   const previous = bars.at(-2);
   let intradayElapsedMinutes = null;
   if (nowMs !== null && Number.isFinite(Number(nowMs))) {
-    const cn = new Date(Number(nowMs) + 8 * 3600_000);
-    const todayCn = cn.toISOString().slice(0, 10);
-    const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
+    const { date: todayCn, minutes: minute } = beijingParts(Number(nowMs));
     if (last.date === todayCn && minute >= 9 * 60 + 30 && minute < 15 * 60) {
       intradayElapsedMinutes = Math.max(0, Math.min(120, minute - 570)) + Math.max(0, Math.min(120, minute - 780));
     }

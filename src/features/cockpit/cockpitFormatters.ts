@@ -25,12 +25,9 @@ export function formatCompactMoney(value: number | null | undefined, signed = fa
 }
 
 export function formatUnsignedMoney(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "--";
-  const abs = Math.abs(value);
-  if (abs >= 1e12) return `${(abs / 1e12).toFixed(2)}万亿`;
-  if (abs >= 1e8) return `${(abs / 1e8).toFixed(abs >= 100e8 ? 1 : 2)}亿`;
-  if (abs >= 1e4) return `${Math.round(abs / 1e4)}万`;
-  return String(Math.round(abs));
+  return value === null || value === undefined || !Number.isFinite(value)
+    ? "--"
+    : formatCompactMoney(Math.abs(value), false);
 }
 
 export function formatClock(iso: string): string {

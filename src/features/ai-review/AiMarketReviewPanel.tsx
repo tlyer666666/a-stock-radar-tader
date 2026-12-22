@@ -79,6 +79,7 @@ export function AiMarketReviewPanel({
     onPlanSaved?.(msg);
   });
   const generation = useRef(0);
+  const copiedDeepTimerRef = useRef<number | undefined>(undefined);
   const cacheRevision = useRef({ review: 0, lookback: 0 });
   const report = useRef(onReview);
   report.current = onReview;
@@ -104,6 +105,7 @@ export function AiMarketReviewPanel({
     window.addEventListener("storage", onPlansSync);
     window.addEventListener("a-stock-radar:trend-plans-updated", onPlansSync);
     return () => {
+      window.clearTimeout(copiedDeepTimerRef.current);
       if (typeof window.removeEventListener === "function") {
         window.removeEventListener("a-stock-radar:master-unlocked", onReload);
         window.removeEventListener("a-stock-radar:ai-config-changed", onReload);
@@ -183,18 +185,21 @@ export function AiMarketReviewPanel({
   };
   const addWatchTargetToCockpit = async (target: { name: string; role?: string | undefined; note?: string | undefined }) => {
     if (typeof window === "undefined" || !window.localStorage) return;
+    const gen = generation.current;
     const parsed = parseWatchTarget(target.name);
     let resolvedCode = parsed.code;
     let resolvedName = parsed.cleanName;
     if (!resolvedCode && typeof window.stockApi?.search === "function") {
       try {
         const matches = await window.stockApi.search(parsed.cleanName);
+        if (generation.current !== gen) return;
         const stockMatch = (Array.isArray(matches) ? matches : []).find(item => /^\d{6}$/.test(String(item?.code || "")) && (!item.assetType || item.assetType === "stock"));
         if (stockMatch) {
           resolvedCode = stockMatch.code;
           resolvedName = stockMatch.name || parsed.cleanName;
         }
       } catch {
+        if (generation.current !== gen) return;
         // search unavailable
       }
     }
@@ -215,9 +220,11 @@ export function AiMarketReviewPanel({
           secid,
           assetType: "stock"
         });
+        if (generation.current !== gen) return;
         const latest = Number(snap?.quote?.latest ?? snap?.quote?.preClose);
         if (Number.isFinite(latest) && latest > 0) referencePrice = latest;
       } catch {
+        if (generation.current !== gen) return;
         // fallback to modal when quote snapshot is unavailable
       }
     }
@@ -439,9 +446,12 @@ export function AiMarketReviewPanel({
             <button type="button" className="link-btn" onClick={() => {
               const text = markdownToPlainText(review.deepReport || "");
               if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+                const copyGen = generation.current;
                 void navigator.clipboard.writeText(text).then(() => {
+                  if (generation.current !== copyGen) return;
                   setCopiedDeep(true);
-                  window.setTimeout(() => setCopiedDeep(false), 1800);
+                  window.clearTimeout(copiedDeepTimerRef.current);
+                  copiedDeepTimerRef.current = window.setTimeout(() => setCopiedDeep(false), 1800);
                 }).catch(() => undefined);
               }
             }}>{copiedDeep ? <><Check size={13} />已复制</> : <><Copy size={13} />复制全文</>}</button>

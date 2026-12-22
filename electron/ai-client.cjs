@@ -555,9 +555,15 @@ function createAiClient({ getConfig, fetchImpl, getSignal = () => undefined, tra
     // 报出去之前的统一收口：报错文字里万一原样带着这次用的 Key（个别接口会回显）先抹掉；
     // cooldownMs > 0 的记进冷却表。
     const fail = (error, cooldownMs = 0) => {
-      try {
-        if (apiKey.length >= 8 && typeof error?.message === "string" && error.message.includes(apiKey)) error.message = error.message.split(apiKey).join("***");
-      } catch { /* message 只读（DOMException）时保持原样 */ }
+      if (apiKey.length >= 8 && error && typeof error === "object") {
+        for (const field of ["message", "stack", "bodyText"]) {
+          try {
+            if (typeof error[field] === "string" && error[field].includes(apiKey)) {
+              error[field] = error[field].split(apiKey).join("***");
+            }
+          } catch { /* message 等属性只读（DOMException）时保持原样 */ }
+        }
+      }
       if (failureCooldown && cooldownMs > 0) {
         failureCooldown.note(cooldownKey, {
           message: String(error?.message || ""), code: String(error?.code || "AI_HTTP"),

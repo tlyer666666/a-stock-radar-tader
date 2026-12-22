@@ -28,6 +28,15 @@ const trackedThsStates = new Set();
 const moduleDefaultFailedHosts = new Map();
 const moduleDefaultThsState = { faults: 0, pausedUntil: 0, lastFaultAt: 0 };
 
+function trackWeakRef(set, target) {
+  if (set.size > 64) {
+    for (const ref of set) {
+      if (!ref.deref()) set.delete(ref);
+    }
+  }
+  set.add(new WeakRef(target));
+}
+
 function resolveSharedFailedHosts(fetchJson, explicitMap) {
   if (explicitMap instanceof Map) return explicitMap;
   if (fetchJson === fetchJsonWithPolicy) return moduleDefaultFailedHosts;
@@ -36,7 +45,7 @@ function resolveSharedFailedHosts(fetchJson, explicitMap) {
     if (!map) {
       map = new Map();
       sharedFailedHostsByTransport.set(fetchJson, map);
-      trackedFailedHostMaps.add(map);
+      trackWeakRef(trackedFailedHostMaps, map);
     }
     return map;
   }
@@ -52,7 +61,7 @@ function resolveSharedThsState(thsProvider, explicitState) {
     if (!state) {
       state = { faults: 0, pausedUntil: 0, lastFaultAt: 0 };
       sharedThsByProvider.set(thsProvider, state);
-      trackedThsStates.add(state);
+      trackWeakRef(trackedThsStates, state);
     }
     return state;
   }
@@ -61,11 +70,23 @@ function resolveSharedThsState(thsProvider, explicitState) {
 
 function resetSharedTrendBreakerState() {
   moduleDefaultFailedHosts.clear();
-  for (const map of trackedFailedHostMaps) map.clear();
+  for (const ref of trackedFailedHostMaps) {
+    const map = ref.deref();
+    if (!map) {
+      trackedFailedHostMaps.delete(ref);
+      continue;
+    }
+    map.clear();
+  }
   moduleDefaultThsState.faults = 0;
   moduleDefaultThsState.pausedUntil = 0;
   moduleDefaultThsState.lastFaultAt = 0;
-  for (const state of trackedThsStates) {
+  for (const ref of trackedThsStates) {
+    const state = ref.deref();
+    if (!state) {
+      trackedThsStates.delete(ref);
+      continue;
+    }
     state.faults = 0;
     state.pausedUntil = 0;
     state.lastFaultAt = 0;

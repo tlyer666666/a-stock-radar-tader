@@ -1,29 +1,33 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
-type HsgtOverlayContextValue = {
-  overlayCount: number;
-  acquireOverlay: () => () => void;
-};
+type AcquireOverlay = () => () => void;
 
-const DEFAULT_CONTEXT: HsgtOverlayContextValue = {
-  overlayCount: 0,
-  acquireOverlay: () => () => {}
-};
+const DEFAULT_ACQUIRE: AcquireOverlay = () => () => {};
 
-const HsgtOverlayContext = createContext<HsgtOverlayContextValue>(DEFAULT_CONTEXT);
+const HsgtOverlayCountContext = createContext<number>(0);
+const HsgtOverlayAcquireContext = createContext<AcquireOverlay>(DEFAULT_ACQUIRE);
 
-function readHsgtOverlayContext(): HsgtOverlayContextValue {
+function readHsgtOverlayCount(): number {
   try {
-    return useContext(HsgtOverlayContext);
+    return useContext(HsgtOverlayCountContext);
   } catch {
     // Fallback for lightweight hook test harnesses that do not stub React.useContext.
-    return DEFAULT_CONTEXT;
+    return 0;
+  }
+}
+
+function readHsgtOverlayAcquire(): AcquireOverlay {
+  try {
+    return useContext(HsgtOverlayAcquireContext);
+  } catch {
+    // Fallback for lightweight hook test harnesses that do not stub React.useContext.
+    return DEFAULT_ACQUIRE;
   }
 }
 
 export function HsgtOverlayProvider({ children }: { children: ReactNode }) {
   const [overlayCount, setOverlayCount] = useState(0);
-  const acquireOverlay = useCallback(() => {
+  const acquireOverlay = useCallback<AcquireOverlay>(() => {
     setOverlayCount(count => count + 1);
     let released = false;
     return () => {
@@ -33,18 +37,20 @@ export function HsgtOverlayProvider({ children }: { children: ReactNode }) {
     };
   }, []);
   return (
-    <HsgtOverlayContext.Provider value={{ overlayCount, acquireOverlay }}>
-      {children}
-    </HsgtOverlayContext.Provider>
+    <HsgtOverlayAcquireContext.Provider value={acquireOverlay}>
+      <HsgtOverlayCountContext.Provider value={overlayCount}>
+        {children}
+      </HsgtOverlayCountContext.Provider>
+    </HsgtOverlayAcquireContext.Provider>
   );
 }
 
 export function useHsgtOverlayCount(): number {
-  return readHsgtOverlayContext().overlayCount;
+  return readHsgtOverlayCount();
 }
 
 export function useReportHsgtOverlay(active: boolean): void {
-  const { acquireOverlay } = readHsgtOverlayContext();
+  const acquireOverlay = readHsgtOverlayAcquire();
   useEffect(() => {
     if (!active) return undefined;
     return acquireOverlay();

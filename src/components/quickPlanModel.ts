@@ -70,12 +70,12 @@ export type QuickPlanTarget = {
   planSourceLabel?: string | undefined;
 };
 
-const roundDigits = (value: number, digits = 2): number => {
+export const roundDigits = (value: number, digits = 2): number => {
   const factor = digits === 3 ? 1000 : 100;
   return Math.round(value * factor) / factor;
 };
 
-const positivePrice = (value: unknown, digits = 3): number | null => {
+export const positivePrice = (value: unknown, digits = 3): number | null => {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? roundDigits(n, digits) : null;
 };

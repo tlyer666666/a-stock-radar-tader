@@ -123,6 +123,7 @@ const keychainMigrationPending = (() => {
 })();
 if (process.platform === "darwin" && !keychainMigrationPending) app.commandLine?.appendSwitch?.("use-mock-keychain");
 const {
+  createRateLimiter,
   createTrustedIpcHandler,
   withIpcResult,
   decryptStoredSecret,
@@ -131,6 +132,7 @@ const {
   isSameOriginUrl,
   migrateLegacyStoredSecrets,
   normalizeExternalHttpsUrl,
+  normalizeZoomFactor,
   redactRuntimeText,
   resolveStoredSecret,
   resolveTestSecret
@@ -687,7 +689,9 @@ function collectNormalizedHoldings(value) {
     if (!Number.isFinite(costPrice) || costPrice <= 0) continue;
     const createdAt = Number.isFinite(Date.parse(row?.createdAt)) ? row.createdAt : now;
     const updatedAt = Number.isFinite(Date.parse(row?.updatedAt)) ? row.updatedAt : createdAt;
-    const rawSellable = Number(row?.sellableShares);
+    const rawSellable = row?.sellableShares !== null && row?.sellableShares !== undefined && row?.sellableShares !== "" && typeof row?.sellableShares !== "boolean"
+      ? Number(row.sellableShares)
+      : NaN;
     const hasSellable = Number.isFinite(rawSellable) && rawSellable >= 0;
     const rawSellableAsOf = typeof row?.sellableAsOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.sellableAsOf)
       ? row.sellableAsOf
@@ -996,7 +1000,7 @@ function loadStoredSettings() {
     // Fail closed in memory even if the atomic cleanup cannot reach the disk.
     // A later load retries the migration/cleanup.
     runtimeErrorLog("secret-migration-failed", error);
-    return (loadStoredSettings.cached = normalizeSettings(migration.settings));
+    return normalizeSettings(migration.settings);
   }
 }
 
@@ -1632,18 +1636,10 @@ function createWindow() {
   const devUrl = process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5173";
   const file = path.join(__dirname, "..", "dist", "index.html");
   const rendererEntryUrl = app.isPackaged ? pathToFileURL(file).href : devUrl;
-  const externalOpenTimestamps = [];
-  const EXTERNAL_OPEN_WINDOW_MS = 10_000;
-  const EXTERNAL_OPEN_MAX_PER_WINDOW = 5;
+  const externalOpenLimiter = createRateLimiter({ windowMs: 10_000, max: 5 });
   const openSafeExternalUrl = (url) => {
     const safeUrl = normalizeExternalHttpsUrl(url);
-    if (!safeUrl) return;
-    const nowMs = Date.now();
-    while (externalOpenTimestamps.length && nowMs - externalOpenTimestamps[0] >= EXTERNAL_OPEN_WINDOW_MS) {
-      externalOpenTimestamps.shift();
-    }
-    if (externalOpenTimestamps.length >= EXTERNAL_OPEN_MAX_PER_WINDOW) return;
-    externalOpenTimestamps.push(nowMs);
+    if (!safeUrl || !externalOpenLimiter.allow()) return;
     shell.openExternal(safeUrl).catch((error) => debugLog(`openExternal ${error.stack || error}`));
   };
   createdWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -1886,8 +1882,7 @@ async function cleanupStorageCache(input) {
 }
 
 function setAppZoomFactor(factor) {
-  const numeric = Number(factor);
-  const clamped = Number.isFinite(numeric) ? Math.max(0.8, Math.min(1.5, Math.round(numeric * 100) / 100)) : 1;
+  const clamped = normalizeZoomFactor(factor, 0.8, 1.5) ?? 1;
   try {
     const contents = trustedMainWebContents();
     if (contents && !contents.isDestroyed()) contents.setZoomFactor(clamped);
@@ -1937,7 +1932,7 @@ function aiService() {
       const [ecology, idxCharts] = await Promise.all([
         getFuyaoReviewData({ signal }).catch(() => null),
         Promise.all([["1.000001", "上证指数"], ["0.399006", "创业板指"], ["1.000300", "沪深300"], ["1.000985", "中证全指"]]
-          .map(([secid, name]) => getReviewIndexChart(secid, { range: "3m", limit: 70 }, { signal })
+          .map(([secid, name]) => getReviewIndexChart(secid, { range: "3m", limit: 70, ...(signal ? { signal } : {}) })
             .then(chart => {
               const rows = (Array.isArray(chart?.rows) ? chart.rows : []).filter(r => Number(r?.close) > 0);
               if (rows.length < 2) return null;
@@ -2018,21 +2013,26 @@ async function loadAiStockProfiles(securities, { signal, asOfDate = "", track = 
     Promise.resolve(promise).then(done, () => done(null));
   });
   const sharedMetaPromise = Promise.all([
-    typeof getReviewIndexChart === "function" ? quickCap(() => track(() => getReviewIndexChart("1.000300", { range: "6m", limit: 120 }, { signal })).then(c => c?.rows || null), 5000) : Promise.resolve(null),
-    typeof getSectorStrengthBoard === "function" && typeof settingsForService === "function" ? quickCap(() => track(() => getSectorStrengthBoard(settingsForService())), 5000) : Promise.resolve(null),
+    typeof getReviewIndexChart === "function" ? quickCap(() => track(() => getReviewIndexChart("1.000300", { range: "6m", limit: 120, ...(signal ? { signal } : {}) })).then(c => c?.rows || null), 5000) : Promise.resolve(null),
+    typeof getSectorStrengthBoard === "function" && typeof settingsForService === "function" ? quickCap(() => track(() => getSectorStrengthBoard({ ...settingsForService(), ...(signal ? { signal } : {}) })), 5000) : Promise.resolve(null),
     typeof getFuyaoReviewData === "function" ? quickCap(() => track(() => getFuyaoReviewData({ signal })), 4000) : Promise.resolve(null)
   ]).then(([benchmarkRows, sectorBoard, fuyaoData]) => {
     const rankedIndustries = (Array.isArray(sectorBoard?.industries) ? sectorBoard.industries : [])
-      .filter(row => row && Number.isFinite(Number(row?.returns?.r1 ?? row?.memberAverageReturn)))
-      .sort((a, b) => Number(b.returns?.r1 ?? b.memberAverageReturn) - Number(a.returns?.r1 ?? a.memberAverageReturn));
-    const industryByName = new Map(rankedIndustries.map((row, idx) => [row.name, {
+      .map(row => {
+        if (!row) return null;
+        const rawReturn = row?.returns?.r1 ?? row?.memberAverageReturn;
+        if (rawReturn == null || rawReturn === "" || typeof rawReturn === "boolean") return null;
+        const r1 = Number(rawReturn);
+        return Number.isFinite(r1) ? { row, r1 } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.r1 - a.r1);
+    const industryByName = new Map(rankedIndustries.map(({ row, r1 }, idx) => [row.name, {
       industryRank: `${idx + 1}/${rankedIndustries.length}`,
       industryRankIndex: idx + 1,
-      changePct: (row.returns?.r1 ?? row.memberAverageReturn) != null && (row.returns?.r1 ?? row.memberAverageReturn) !== "" && Number.isFinite(Number(row.returns?.r1 ?? row.memberAverageReturn))
-        ? Number(Number(row.returns?.r1 ?? row.memberAverageReturn).toFixed(2))
-        : null,
+      changePct: Number(r1.toFixed(2)),
       limitUps: Number.isInteger(row.poolLimitUps ?? row.limitUps) ? (row.poolLimitUps ?? row.limitUps) : null,
-      netInflowYi: row.netInflow != null && row.netInflow !== "" && Number.isFinite(Number(row.netInflow))
+      netInflowYi: row.netInflow != null && row.netInflow !== "" && typeof row.netInflow !== "boolean" && Number.isFinite(Number(row.netInflow))
         ? Number((Number(row.netInflow) / 1e8).toFixed(2))
         : null
     }]));
@@ -2086,7 +2086,7 @@ async function loadAiStockProfiles(securities, { signal, asOfDate = "", track = 
       const item = list[cursor++];
       try {
         signal?.throwIfAborted();
-        const rows = await track(() => stockAnnouncements(item.code));
+        const rows = await track(() => stockAnnouncements(item.code, signal ? { signal } : undefined));
         if (!noticesStopped) notices.set(item.code, rows);
       } catch {
         notices.set(item.code, null);
@@ -2195,16 +2195,7 @@ const indexStream = () => streamsHub().indexStream();
 const limitSealStream = () => streamsHub().limitSealStream();
 
 function raceWithSignal(promise, signal) {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason ?? createCancelError());
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason ?? createCancelError());
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
-      error => { signal.removeEventListener("abort", onAbort); reject(error); }
-    );
-  });
+  return require("./shared-flight.cjs").attachSignal(promise, signal, undefined, sig => sig.reason ?? createCancelError());
 }
 
 // ETF 轮动：读前复权日线（只用已收盘的），纯规则计算；同一配置 10 分钟内复用，并发同参单飞复用。
@@ -2214,9 +2205,10 @@ async function getEtfRotation(rawConfig = {}, options = {}) {
   const callerSignal = options?.signal;
   if (callerSignal?.aborted) throw callerSignal.reason ?? createCancelError();
   const { buildReport, normalizeConfig } = require("./etf-rotation.cjs");
+  const { beijingParts, tradingDateStatus } = require("./market-time-rules.cjs");
   const config = normalizeConfig(rawConfig);
-  const cnKey = new Date(Date.now() + 8 * 3600_000);
-  const sessionSlot = `${cnKey.toISOString().slice(0, 10)}:${cnKey.getUTCHours() * 60 + cnKey.getUTCMinutes() >= 15 * 60 + 5 ? "closed" : "intraday"}`;
+  const cnKey = beijingParts();
+  const sessionSlot = `${cnKey.date}:${cnKey.minutes >= 15 * 60 + 5 ? "closed" : "intraday"}`;
   const key = `${sessionSlot}:${JSON.stringify(config)}`;
   const hit = etfRotationCache.get(key);
   if (hit && hit.expiresAt > Date.now()) return hit.value;
@@ -2227,16 +2219,16 @@ async function getEtfRotation(rawConfig = {}, options = {}) {
     flight = { controller, refs: 0, settled: false, promise: null };
     const task = (async () => {
       flightSignal.throwIfAborted();
-      const cn = new Date(Date.now() + 8 * 3600_000);
-      const today = cn.toISOString().slice(0, 10);
-      const closedToday = cn.getUTCHours() * 60 + cn.getUTCMinutes() >= 15 * 60 + 5;
+      const cn = beijingParts();
+      const today = cn.date;
+      const closedToday = cn.minutes >= 15 * 60 + 5;
       const codes = [...config.pool, ...(config.safeAsset ? [config.safeAsset] : [])];
       const series = {};
       const failed = [];
       const unadjusted = [];
       const names = {};
       try {
-        const market = await raceWithSignal(Promise.resolve(getEtfMarket()), flightSignal);
+        const market = await raceWithSignal(Promise.resolve(getEtfMarket({ signal: flightSignal })), flightSignal);
         for (const item of market?.items || []) if (codes.includes(item.code)) names[item.code] = item.name;
       } catch {
         flightSignal.throwIfAborted();
@@ -2264,7 +2256,7 @@ async function getEtfRotation(rawConfig = {}, options = {}) {
         }
       }));
       flightSignal.throwIfAborted();
-      const isTradingDate = date => require("./market-time-rules.cjs").tradingDateStatus(date) !== false;
+      const isTradingDate = date => tradingDateStatus(date) !== false;
       const value = { ...buildReport(series, config, { names, failed, unadjusted, isTradingDate }), generatedAt: new Date().toISOString() };
       if (value.signal && !flightSignal.aborted) etfRotationCache.set(key, { value, expiresAt: Date.now() + 10 * 60_000 });
       while (etfRotationCache.size > 12) etfRotationCache.delete(etfRotationCache.keys().next().value);
@@ -2311,7 +2303,7 @@ const alertRules = () => streamsHub().alertRules();
 function startAlertRulesSchedule() {
   if (alertRulesTimer) return;
   const { inTradingSession } = require("./note-watch.cjs");
-  const { tradingDateStatus } = require("./market-time-rules.cjs");
+  const { beijingDate, tradingDateStatus } = require("./market-time-rules.cjs");
   const isTradingDate = date => tradingDateStatus(date) !== false;
   const tick = () => {
     if (isQuitting || alertRulesAbortController.signal.aborted) return;
@@ -2323,7 +2315,7 @@ function startAlertRulesSchedule() {
       // 找到最近一个已经收盘的交易日的 15:10：上次完整评估早于它就立即补跑（即使当前正好处于次日盘中，也不把昨天的日线交叉和建议验证拖到午休）。
       let lastClose = 0;
       for (let back = 0; back < 15 && !lastClose; back += 1) {
-        const day = new Date(now + 8 * 3600_000 - back * 86_400_000).toISOString().slice(0, 10);
+        const day = beijingDate(now - back * 86_400_000);
         const closeAt = Date.parse(`${day}T15:10:00+08:00`);
         if (isTradingDate(day) && closeAt <= now) lastClose = closeAt;
       }
@@ -2357,8 +2349,8 @@ function stockAgent() {
   if (stockAgentInstance) return stockAgentInstance;
   const createAgentReviewSkills = () => createReviewSkills({
     loadFuyao: ({ signal } = {}) => getFuyaoReviewData({ signal }),
-    loadSectorBoard: () => getSectorStrengthBoard(settingsForService()),
-    analyzeSector: name => analyzeSector({ name }, settingsForService()),
+    loadSectorBoard: ({ signal } = {}) => getSectorStrengthBoard({ ...settingsForService(), ...(signal ? { signal } : {}) }),
+    analyzeSector: (name, { signal } = {}) => analyzeSector({ name }, { ...settingsForService(), ...(signal ? { signal } : {}) }),
     loadProfiles: (list, { signal } = {}) => loadAiStockProfiles(list, { signal }),
     previousReviews: count => (typeof aiService === "function" ? aiService().recentMarketReviews("", count) : []),
     situationOf
@@ -2390,21 +2382,21 @@ function stockAgent() {
     },
     dailyRows: async (security, limit, lifecycle) => (await lifecycle.track(() => getChart(security, "101", { limit }, { signal: lifecycle.signal })))?.rows || [],
     timeShare: (security, lifecycle) => getChart(security, "time", {}, { signal: lifecycle.signal }),
-    announcements: code => stockAnnouncements(code),
-    news: stock => getNewsFeed({ scope: "stock", currentStock: stock, limit: 12 }, settingsForService()),
+    announcements: (code, lifecycle) => stockAnnouncements(code, lifecycle?.signal ? { signal: lifecycle.signal } : undefined),
+    news: (stock, lifecycle) => getNewsFeed({ scope: "stock", currentStock: stock, limit: 12 }, settingsForService(), lifecycle?.signal ? { signal: lifecycle.signal } : undefined),
     industry: async (code, lifecycle) => (await lifecycle.track(() => resolveStockIndustries([code], { signal: lifecycle.signal }))).get(code) || "",
-    sectorDetail: name => analyzeSector({ name }, settingsForService()),
-    fuyao: () => getFuyaoReviewData(),
+    sectorDetail: (name, lifecycle) => analyzeSector({ name }, { ...settingsForService(), ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}) }),
+    fuyao: lifecycle => getFuyaoReviewData(lifecycle?.signal ? { signal: lifecycle.signal } : undefined),
     marketContext: value => marketFromEcology(value),
     score: (profile, market) => evaluateFramework(resolveFramework(readAiFramework()), profile, market),
     situationOf: profile => situationOf(profile),
     strategies: security => strategyHitsForStock(security),
     diagnosis: security => analyzeSecurity(security, settingsForService()),
-    sectorBoard: () => getSectorStrengthBoard(settingsForService()),
+    sectorBoard: lifecycle => getSectorStrengthBoard({ ...settingsForService(), ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}) }),
     reviewSkill: (skill, args, lifecycle) => reviewSkillsFor(lifecycle).runSkill(skill, args, { signal: lifecycle?.signal }),
-    indexCharts: () => Promise.all([["1.000001", "上证指数"], ["0.399001", "深证成指"], ["0.399006", "创业板指"], ["1.000300", "沪深300"], ["1.000985", "中证全指"]]
-      .map(([secid, name]) => getReviewIndexChart(secid, { range: "3m", limit: 90 }).then(chart => ({ code: secid.slice(2), name, rows: chart?.rows || [] }), () => ({ code: secid.slice(2), name, rows: [] })))),
-    etfMarket: () => getEtfMarket(),
+    indexCharts: lifecycle => Promise.all([["1.000001", "上证指数"], ["0.399001", "深证成指"], ["0.399006", "创业板指"], ["1.000300", "沪深300"], ["1.000985", "中证全指"]]
+      .map(([secid, name]) => getReviewIndexChart(secid, { range: "3m", limit: 90, ...(lifecycle?.signal ? { signal: lifecycle.signal } : {}) }).then(chart => ({ code: secid.slice(2), name, rows: chart?.rows || [] }), () => ({ code: secid.slice(2), name, rows: [] })))),
+    etfMarket: lifecycle => getEtfMarket(lifecycle?.signal ? { signal: lifecycle.signal } : undefined),
     rssNews: (args, lifecycle) => rssFeeds().news({ ...args, signal: lifecycle?.signal }),
     fundamentals: (code, lifecycle) => getFundamentals(code, { signal: lifecycle?.signal }),
     ...(f10ResearchClient ? { f10Research: (code, lifecycle) => f10ResearchClient.load(code, { signal: lifecycle?.signal }) } : {}),

@@ -14,7 +14,7 @@ import { buildStopLossMonitorConfig } from "../collections/holdingsLedger";
 import DailyLossGuardBar from "../collections/DailyLossGuardBar";
 import type { NotesApi } from "../notes/useNotes";
 import type { usePaperTrading } from "../paper-simulation/usePaperTrading";
-import { settleTrades } from "../t-assistant/tEngine";
+import { settleTrades, type TTrade } from "../t-assistant/tEngine";
 import type { TAssistantApi } from "../t-assistant/useTAssistant";
 import HotSectorBoardCard from "./HotSectorBoardCard";
 
@@ -50,6 +50,7 @@ import { applyIndexTick, inMarketStreamWindow, mergeIndexSnapshot, type IndexBoa
 import { useCockpitDataSync, type CockpitNewsEntry, type CockpitStockMonitorsProp } from "./useCockpitDataSync";
 
 const ONBOARDING_DISMISSED_KEY = "a-stock-radar:onboarding-dismissed:v1";
+const EMPTY_TRADES: Record<string, TTrade[]> = {};
 
 export interface TodayCockpitProps {
   phase: MarketSessionPhase;
@@ -88,9 +89,8 @@ export const CockpitIndexBoardSection = memo(function CockpitIndexBoardSection({
   onAskAi?: (() => void) | undefined;
   onHasBoardChange: (hasBoard: boolean) => void;
 }) {
-  const [indexBoard, setIndexBoard] = useState<IndexBoardSnapshot | null>(null);
+  const [indexBoardData, setIndexBoardData] = useState<{ snapshot: IndexBoardSnapshot | null; tickAt: number }>({ snapshot: null, tickAt: 0 });
   const [indexBoardState, setIndexBoardState] = useState<"loading" | "ready" | "error">("loading");
-  const [indexTickAt, setIndexTickAt] = useState(0);
   const indexSeqRef = useRef(0);
   const indexTickRef = useRef(0);
   const indexFullRef = useRef(0);
@@ -121,7 +121,10 @@ export const CockpitIndexBoardSection = memo(function CockpitIndexBoardSection({
       if (next && Array.isArray(next.indices)) {
         indexFullRef.current = Date.now();
         indexLastFailedRef.current = false;
-        setIndexBoard(prev => mergeIndexSnapshot(prev, next));
+        setIndexBoardData(prev => {
+          const snapshot = mergeIndexSnapshot(prev.snapshot, next);
+          return snapshot === prev.snapshot ? prev : { ...prev, snapshot };
+        });
         setIndexBoardState("ready");
         updateHasBoard(true);
       } else {
@@ -162,13 +165,10 @@ export const CockpitIndexBoardSection = memo(function CockpitIndexBoardSection({
       if (!tick || !Array.isArray(tick.quotes)) return;
       const tickMs = Number(tick.atMs) || Date.now();
       indexTickRef.current = tickMs;
-      let didMerge = false;
-      setIndexBoard(prev => {
-        const merged = applyIndexTick(prev, tick);
-        didMerge = merged !== prev;
-        return merged;
+      setIndexBoardData(prev => {
+        const snapshot = applyIndexTick(prev.snapshot, tick);
+        return snapshot === prev.snapshot ? prev : { snapshot, tickAt: tickMs };
       });
-      if (didMerge) setIndexTickAt(tickMs);
     }) : () => {};
     const renew = () => {
       if (typeof document !== "undefined" && document.hidden) return;
@@ -213,11 +213,11 @@ export const CockpitIndexBoardSection = memo(function CockpitIndexBoardSection({
   return (
     <section className="panel index-board" aria-label="主要指数">
       <IndexBoard
-        snapshot={indexBoard}
+        snapshot={indexBoardData.snapshot}
         state={indexBoardState}
         today={today}
         trendByName={trendByName}
-        tickAt={live ? indexTickAt : 0}
+        tickAt={live ? indexBoardData.tickAt : 0}
         defaultCompact
         onRetry={handleRetry}
         onAskAi={onAskAi}
@@ -321,13 +321,25 @@ export default function TodayCockpitView({
   const [quickAddResults, setQuickAddResults] = useState<Security[]>([]);
   const [quickAddSearching, setQuickAddSearching] = useState(false);
   const quickAddSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      quickAddSeqRef.current += 1;
+    };
+  }, []);
   const [reconcileSyncingCodes, setReconcileSyncingCodes] = useState<Set<string>>(() => new Set());
   const reconcileSyncingRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (!quickAddOpen) return undefined;
+    if (!quickAddOpen) {
+      quickAddSeqRef.current += 1;
+      return undefined;
+    }
     const q = quickAddQuery.trim();
     if (!q) {
+      quickAddSeqRef.current += 1;
       setQuickAddResults([]);
       setQuickAddSearching(false);
       return undefined;
@@ -349,7 +361,10 @@ export default function TodayCockpitView({
           if (quickAddSeqRef.current === seq) setQuickAddSearching(false);
         });
     }, 180);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      quickAddSeqRef.current += 1;
+    };
   }, [quickAddOpen, quickAddQuery]);
 
   const quickAddCandidates = useMemo(() => {
@@ -578,7 +593,7 @@ export default function TodayCockpitView({
   const limitUpRibbonQueue = useMemo<Security[]>(() => (limitUpRibbon ? limitUpRibbon.leaders.map(item => ({ code: item.code, name: item.name, secid: item.secid, assetType: inferAssetType(item.code) })) : []), [limitUpRibbon]);
   const tQueue = useMemo<Security[]>(() => tAssistant.store.items.map(item => ({ code: item.code, name: item.name, secid: item.secid || inferSecid(item.code), assetType: inferAssetType(item.code) })), [tAssistant.store.items]);
 
-  const todayTradesByCode = tAssistant.store.trades[todayDate] || {};
+  const todayTradesByCode = tAssistant.store.trades[todayDate] || EMPTY_TRADES;
   const todayTradeSummary = useMemo(() => {
     let count = 0;
     let realized = 0;
@@ -691,11 +706,13 @@ export default function TodayCockpitView({
         // AI 建议池不可用不影响本地复盘笔记保存
       } finally {
         reconcileSyncingRef.current.delete(sec.code);
-        setReconcileSyncingCodes(prev => {
-          const next = new Set(prev);
-          next.delete(sec.code);
-          return next;
-        });
+        if (mountedRef.current) {
+          setReconcileSyncingCodes(prev => {
+            const next = new Set(prev);
+            next.delete(sec.code);
+            return next;
+          });
+        }
       }
     }
 

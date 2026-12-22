@@ -150,6 +150,12 @@ export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals
   }, [effectiveContext]);
   const streamRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const mountedRef = useRef(true);
+  const settingsSeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [threadQuery, setThreadQuery] = useState("");
   const hasThreadQuery = Boolean(threadQuery.trim());
   const localNotes = useMemo(
@@ -211,11 +217,23 @@ export default function AiAgentView({ onOpenStock, onOpenSettings, onOpenSignals
 
   const chooseSkills = (ids: string[]) => {
     setSkillIds(ids);
-    if (api) void api.settings({ skillIds: ids }).then(value => setState(value)).catch(reason => setError(errorText(reason)));
+    if (!api) return;
+    const seq = ++settingsSeqRef.current;
+    void api.settings({ skillIds: ids }).then(value => {
+      if (mountedRef.current && settingsSeqRef.current === seq) setState(value);
+    }).catch(reason => {
+      if (mountedRef.current && settingsSeqRef.current === seq) setError(errorText(reason));
+    });
   };
   const chooseProfile = async (profileId: string) => {
     if (!api) return;
-    try { setState(await api.settings({ profileId })); } catch (reason) { setError(errorText(reason)); }
+    const seq = ++settingsSeqRef.current;
+    try {
+      const value = await api.settings({ profileId });
+      if (mountedRef.current && settingsSeqRef.current === seq) setState(value);
+    } catch (reason) {
+      if (mountedRef.current && settingsSeqRef.current === seq) setError(errorText(reason));
+    }
   };
   const useTask = (task: QuickTask) => {
     const costPrice = matchedHolding?.costPrice ?? (typeof effectiveContext?.costPrice === "number" ? effectiveContext.costPrice : null);

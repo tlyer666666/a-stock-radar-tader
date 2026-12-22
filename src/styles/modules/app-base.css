@@ -419,7 +419,6 @@ nav { flex: 1; }
 .loading-state h2 { color: var(--ink-1); margin: 17px 0 5px; }
 .loading-state p { color: var(--muted); }
 .toast { position: fixed; right: 24px; bottom: 24px; z-index: var(--z-toast); min-height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-radius: var(--radius-md); color: var(--down-strong); background: var(--down-deep); border: 1px solid var(--down-border); box-shadow: var(--shadow-3); animation: slide-in .25s ease-out; }
-@keyframes spin { to { transform: rotate(360deg); } }
 @keyframes radar { 50% { transform: scale(1.08) rotate(8deg); opacity: .82; } }
 @keyframes slide-in { from { transform: translateY(8px); opacity: 0; } }
 

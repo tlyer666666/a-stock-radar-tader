@@ -19,7 +19,7 @@ import { emitAppToast } from "../cockpit/cockpitAdd";
 import { CockpitAddTrigger, useCockpitAdd } from "../../components/CockpitAddButton";
 import { canOpenAgent, openAgentFor } from "../ai-agent/agentBridge";
 import type useStockMonitors from "../../useStockMonitors";
-import { fmt, fmtMoney } from "../../domain/formatters";
+import { fmt, fmtMoney, fmtPercent } from "../../domain/formatters";
 import { inferAssetType, inferSecid } from "../../domain/securityIdentifiers";
 import type { PaperClosedPosition, PaperPosition } from "../../domain/paperSimulationTypes";
 import { loadPaperState } from "../paper-simulation/paperSimulationPersistence";
@@ -163,7 +163,6 @@ export function HoldingsView({
   }, []);
 
   const signedMoney = (value: number) => `${value >= 0 ? "+" : ""}${fmtMoney(value)}`;
-  const signedPercent = (value: number) => `${value >= 0 ? "+" : ""}${fmt(value)}%`;
   const editHolding = (item: HoldingItem) => {
     holdingEditRevision.current += 1;
     availableSharesTouched.current = false;
@@ -254,7 +253,9 @@ export function HoldingsView({
         };
         if (preservedSellable !== undefined) {
           mergedItem.sellableShares = preservedSellable;
-          if (validSaveDay) mergedItem.sellableAsOf = validSaveDay;
+          const preservedAsOf = explicitSellable !== undefined ? validSaveDay : currentItem?.sellableAsOf;
+          if (preservedAsOf) mergedItem.sellableAsOf = preservedAsOf;
+          else delete mergedItem.sellableAsOf;
         } else {
           delete mergedItem.sellableShares;
           delete mergedItem.sellableAsOf;
@@ -619,7 +620,7 @@ export function HoldingsView({
           todayDate,
           cockpit,
           signedMoney,
-          signedPercent,
+          signedPercent: fmtPercent,
           onOpenPaperStock,
           onConfirmPaperSettlement,
           onClosePaperPosition
@@ -634,12 +635,12 @@ export function HoldingsView({
               <Fact label="持仓成本" value={summary.pricedCount ? maskSensitiveText(fmtMoney(summary.costValue), privacyMask) : "--"} />
               <Fact
                 label="浮动盈亏"
-                value={summary.pricedCount ? `${maskSensitiveText(signedMoney(summary.profit), privacyMask)}（${signedPercent(summary.profitPercent)}）` : "--"}
+                value={summary.pricedCount ? `${maskSensitiveText(signedMoney(summary.profit), privacyMask)}（${fmtPercent(summary.profitPercent)}）` : "--"}
                 tone={summary.pricedCount && summary.profit !== 0 ? summary.profit > 0 ? "up" : "down" : ""}
               />
               <Fact
                 label="今日盈亏"
-                value={summary.dayPricedCount ? `${maskSensitiveText(signedMoney(summary.dayProfit), privacyMask)}${Number.isFinite(summary.dayProfitPercent) ? `（${signedPercent(summary.dayProfitPercent)}）` : ""}` : "--"}
+                value={summary.dayPricedCount ? `${maskSensitiveText(signedMoney(summary.dayProfit), privacyMask)}${Number.isFinite(summary.dayProfitPercent) ? `（${fmtPercent(summary.dayProfitPercent)}）` : ""}` : "--"}
                 tone={summary.dayPricedCount && summary.dayProfit !== 0 ? summary.dayProfit > 0 ? "up" : "down" : ""}
               />
             </div>
@@ -851,9 +852,9 @@ export function HoldingsView({
                                   : "未设止损预警"}
                             </small>
                           </span>
-                          <span role="cell">{row.quoteAvailable ? <><b>{fmt(row.latest)} 元</b><small className={Number.isFinite(row.changePct) ? row.changePct >= 0 ? "holding-pnl up" : "holding-pnl down" : ""}>{Number.isFinite(row.changePct) ? signedPercent(row.changePct) : "--"}</small>{Number.isFinite(row.dayProfit) ? <small className={row.dayProfit >= 0 ? "holding-pnl up" : "holding-pnl down"}>今日 {maskSensitiveText(signedMoney(row.dayProfit), privacyMask)}</small> : null}<small>{row.quoteFailed ? "上次报价" : "报价更新"} {formatShanghaiDateTime(row.quoteUpdatedAt)}{row.quoteFailed ? " · 刷新失败" : ""}</small></> : <small>{row.quoteFailed ? "刷新失败，报价待恢复" : "等待报价"}</small>}</span>
+                          <span role="cell">{row.quoteAvailable ? <><b>{fmt(row.latest)} 元</b><small className={Number.isFinite(row.changePct) ? row.changePct >= 0 ? "holding-pnl up" : "holding-pnl down" : ""}>{Number.isFinite(row.changePct) ? fmtPercent(row.changePct) : "--"}</small>{Number.isFinite(row.dayProfit) ? <small className={row.dayProfit >= 0 ? "holding-pnl up" : "holding-pnl down"}>今日 {maskSensitiveText(signedMoney(row.dayProfit), privacyMask)}</small> : null}<small>{row.quoteFailed ? "上次报价" : "报价更新"} {formatShanghaiDateTime(row.quoteUpdatedAt)}{row.quoteFailed ? " · 刷新失败" : ""}</small></> : <small>{row.quoteFailed ? "刷新失败，报价待恢复" : "等待报价"}</small>}</span>
                           <span role="cell">{row.quoteAvailable ? <>{maskSensitiveText(fmtMoney(row.marketValue), privacyMask)}{row.quoteFailed && <small>参考市值</small>}</> : "--"}</span>
-                          <span role="cell" className={row.quoteAvailable && Number.isFinite(row.profit) ? (row.profit >= 0 ? "holding-pnl up" : "holding-pnl down") : ""}>{row.quoteAvailable ? <><b>{maskSensitiveText(signedMoney(row.profit), privacyMask)}</b><small>{signedPercent(row.profitPercent)}{row.quoteFailed ? " · 参考盈亏" : ""}</small></> : "--"}</span>
+                          <span role="cell" className={row.quoteAvailable && Number.isFinite(row.profit) ? (row.profit >= 0 ? "holding-pnl up" : "holding-pnl down") : ""}>{row.quoteAvailable ? <><b>{maskSensitiveText(signedMoney(row.profit), privacyMask)}</b><small>{fmtPercent(row.profitPercent)}{row.quoteFailed ? " · 参考盈亏" : ""}</small></> : "--"}</span>
                           <span role="cell" className="holdings-row-actions">
                             <button className="table-action" onClick={() => onOpen(row.item)}>分析</button>
                             {canOpenAgent() && (

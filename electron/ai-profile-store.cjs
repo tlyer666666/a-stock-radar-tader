@@ -7,14 +7,13 @@
  */
 const { randomUUID } = require("node:crypto");
 const { chatCompletionsUrl } = require("./ai-client.cjs");
+const { isSameOriginUrl } = require("./security-policy.cjs");
 
 const MAX_PROFILES = 8;
 const MASK = /^•+$/;
 
 /** 两个接口地址是否同一来源（协议 + 主机 + 端口）。 */
-function sameOrigin(a, b) {
-  try { return new URL(String(a)).origin === new URL(String(b)).origin; } catch { return false; }
-}
+const sameOrigin = isSameOriginUrl;
 
 /** 剥除粘贴进接口地址的查询串/锚点与账号密码，防止明文保存 URL 内嵌的 key/token。 */
 function sanitizeBaseUrl(rawUrl) {

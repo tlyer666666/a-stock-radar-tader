@@ -438,6 +438,7 @@ async function thsSmartPickingConcepts(searchString, refreshToken) {
   const json = await withThsToken(refreshToken, (accessToken) =>
     fetchJson(`${THS_BASE}/smart_stock_picking`, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         access_token: accessToken,
@@ -994,6 +995,7 @@ async function loadThsSectorMembers(industry, settings = {}) {
   const result = await withThsToken(settings.refreshToken, (accessToken) =>
     fetchJson(`${THS_BASE}/smart_stock_picking`, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         access_token: accessToken,

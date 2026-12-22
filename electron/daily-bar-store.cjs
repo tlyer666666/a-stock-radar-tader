@@ -420,12 +420,16 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
 
   /** 快照是否确实是 asOf 收盘后的完整数据：在“asOf 15:05 至下一交易日 09:15”之间取得。 */
   function snapshotFinal(quote, asOf) {
+    if (!quote) return false;
     const from = Date.parse(`${asOf}T15:05:00+08:00`);
     const next = typeof nextSession === "function" ? nextSession(asOf) : null;
     const to = next ? Date.parse(`${next}T09:15:00+08:00`) : from + 18 * 3600 * 1000;
     const at = Date.parse(quote.quoteAt || "");
-    const fetched = Number.isFinite(Number(quote.fetchedAt)) ? Number(quote.fetchedAt) : at;
-    if (!quote || !Number.isFinite(at) || !(fetched >= from && fetched < to)) return false;
+    const rawFetched = quote.fetchedAt !== null && quote.fetchedAt !== undefined && quote.fetchedAt !== ""
+      ? Number(quote.fetchedAt)
+      : NaN;
+    const fetched = Number.isFinite(rawFetched) ? rawFetched : at;
+    if (!Number.isFinite(at) || !(fetched >= from && fetched < to)) return false;
     if (quote.quoteAtIsTradeTime === true) {
       // 最后成交时间：必须是 asOf 当天收盘竞价之后（停牌股停在更早的日期，延迟行情停在盘中）。
       const text = shanghaiText(at);
@@ -667,11 +671,15 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
     return { removedTmp, removedOrphans };
   }
 
+  const STAT_CONCURRENCY = 32;
+
   async function clearAllBars() {
     if (indexFlushTimer) {
       clearTimeout(indexFlushTimer);
       indexFlushTimer = null;
     }
+    metaIndexDirty = false;
+    await indexFlushChain;
     memory.clear();
     verified.clear();
     metaIndex.clear();
@@ -692,26 +700,33 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
     } catch {
       return { removedFiles: 0, freedBytes: 0 };
     }
-    let removedFiles = 0;
-    let freedBytes = 0;
+    const targets = [];
     for (const entry of entries) {
-      if (!entry.isFile() || !/^\d{6}\.json$/.test(entry.name)) continue;
-      const fullPath = path.join(base, entry.name);
-      try {
-        const stat = await fs.promises.lstat(fullPath);
-        if (stat.isSymbolicLink() || !stat.isFile()) continue;
-        const size = Number(stat.size) || 0;
-        await fs.promises.rm(fullPath, { force: true });
-        removedFiles += 1;
-        freedBytes += size;
-      } catch {
-        // Ignore concurrently removed or inaccessible files.
+      if (entry.isFile() && /^\d{6}\.json$/.test(entry.name)) {
+        targets.push(path.join(base, entry.name));
       }
     }
+    let removedFiles = 0;
+    let freedBytes = 0;
+    let cursor = 0;
+    const workerCount = Math.min(STAT_CONCURRENCY, targets.length);
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (cursor < targets.length) {
+        const fullPath = targets[cursor++];
+        try {
+          const stat = await fs.promises.lstat(fullPath);
+          if (stat.isSymbolicLink() || !stat.isFile()) continue;
+          const size = Number(stat.size) || 0;
+          await fs.promises.rm(fullPath, { force: true });
+          removedFiles += 1;
+          freedBytes += size;
+        } catch {
+          // Ignore concurrently removed or inaccessible files.
+        }
+      }
+    }));
     return { removedFiles, freedBytes };
   }
-
-  const STAT_CONCURRENCY = 32;
 
   async function getStorageStatsAsync() {
     const base = dir();
@@ -857,7 +872,7 @@ function createDailyBarStore({ directory = null, snapshot = null, previousSessio
       clearTimeout(indexFlushTimer);
       indexFlushTimer = null;
     }
-    if (metaIndexDirty) return flushIndex();
+    return flushIndex();
   }
 
   /** 本机已有日线的股票代码（只列目录，不读内容、不联网）。 */

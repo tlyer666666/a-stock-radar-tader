@@ -487,7 +487,7 @@ test("TrendStrategyPanel, AiAgentView, AiStockReviewPanel, NewsView, and Setting
         cachedReview: async () => null,
         review: async () => null,
         profiles: async () => ({
-          profiles: [{ id: "p1", name: "Devin主力", baseUrl: "https://relay.example.com/v1", model: "claude-sonnet", hasKey: true }],
+          profiles: [{ id: "p1", name: "主力中转", baseUrl: "https://relay.example.com/v1", model: "deepseek-chat", hasKey: true }],
           activeId: "p1",
           max: 8
         }),
@@ -657,7 +657,7 @@ test("TrendStrategyPanel, AiAgentView, AiStockReviewPanel, NewsView, and Setting
   await aih.flush();
   button(aih.tree, "同接口新增").props.onClick();
   aih.render();
-  assert.match(text(aih.tree), /已带入「Devin主力」的接口地址/);
+  assert.match(text(aih.tree), /已带入「主力中转」的接口地址/);
   const inputs = walk(aih.tree).filter(n => n.type === "input");
   assert.ok(inputs.some(n => n.props?.value === "https://relay.example.com/v1"));
   assert.equal(startedCalls.length, 0);

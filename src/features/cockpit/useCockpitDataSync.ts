@@ -396,6 +396,7 @@ export function useCockpitDataSync({
     void refreshCockpit(true, false);
     return () => {
       generation.current += 1;
+      manualRefreshInFlight.current = false;
     };
   }, [refreshCockpit]);
 

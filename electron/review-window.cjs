@@ -3,19 +3,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { pathToFileURL } = require('node:url');
-const { isAllowedRendererNavigation, normalizeExternalHttpsUrl } = require('./security-policy.cjs');
+const {
+  isAllowedRendererNavigation,
+  normalizeExternalHttpsUrl,
+  createRateLimiter,
+  normalizeZoomFactor
+} = require('./security-policy.cjs');
 
 const BOUNDS_SAVE_DEBOUNCE_MS = 250;
-const MIN_ZOOM_FACTOR = 0.5;
-const MAX_ZOOM_FACTOR = 2.5;
-const EXTERNAL_OPEN_WINDOW_MS = 10_000;
-const EXTERNAL_OPEN_MAX_PER_WINDOW = 5;
-
-function normalizeZoomFactor(factor) {
-  const numeric = Number(factor);
-  if (!Number.isFinite(numeric)) return null;
-  return Math.max(MIN_ZOOM_FACTOR, Math.min(MAX_ZOOM_FACTOR, Math.round(numeric * 100) / 100));
-}
 
 function createReviewWindowManager({ BrowserWindow, screen, root, packaged, devUrl, hidden = false, openExternal, onError = () => {}, boundsPath = null, canOpen = null }) {
   let reviewWindow, pending;
@@ -33,16 +28,10 @@ function createReviewWindowManager({ BrowserWindow, screen, root, packaged, devU
   const file = path.join(root, 'dist', 'review', 'review.html');
   const target = packaged ? pathToFileURL(file).href : new URL('review.html', `${devUrl.replace(/\/$/, '')}/`).href;
   const getWebContents = () => reviewWindow && !reviewWindow.isDestroyed() && !reviewWindow.webContents.isDestroyed() ? reviewWindow.webContents : undefined;
-  const externalOpenTimestamps = [];
+  const externalOpenLimiter = createRateLimiter({ windowMs: 10_000, max: 5 });
   const safeExternal = url => {
     const safe = normalizeExternalHttpsUrl(url);
-    if (!safe) return false;
-    const nowMs = Date.now();
-    while (externalOpenTimestamps.length && nowMs - externalOpenTimestamps[0] >= EXTERNAL_OPEN_WINDOW_MS) {
-      externalOpenTimestamps.shift();
-    }
-    if (externalOpenTimestamps.length >= EXTERNAL_OPEN_MAX_PER_WINDOW) return false;
-    externalOpenTimestamps.push(nowMs);
+    if (!safe || !externalOpenLimiter.allow()) return false;
     Promise.resolve().then(() => openExternal(safe)).catch(onError);
     return true;
   };

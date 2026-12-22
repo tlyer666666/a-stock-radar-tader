@@ -24,6 +24,7 @@ const POOL_NAMES = Object.freeze({ "510300": "沪深300ETF", "510500": "中证50
 const SWEEP = Object.freeze([20, 40, 60, 90, 120, 160, 200]);
 
 const { num: finite, round } = require("./num-utils.cjs");
+const { priceLimitRate } = require("./price-limit-rules.cjs");
 const intIn = (value, low, high, fallback) => { const n = finite(value); return n !== null && Number.isInteger(n) && n >= low && n <= high ? n : fallback; };
 
 function normalizeConfig(raw = {}) {
@@ -208,8 +209,19 @@ function buildReport(seriesInput, rawConfig = {}, { names = {}, failed = [], una
     const rows = (seriesInput[code] || []).map(row => ({ date: String(row?.date || "").slice(0, 10), close: finite(row?.close) })).filter(row => /^\d{4}-\d{2}-\d{2}$/.test(row.date) && row.close !== null && row.close > 0)
       .sort((a, b) => a.date.localeCompare(b.date));
     if (!rows.length) { if (code === config.safeAsset) warnings.push(`防守资产 ${code} 没取到行情，空仓名额按现金算`); else warnings.push(`${names[code] || POOL_NAMES[code] || code}（${code}）没取到行情，已从本次计算里剔除`); continue; }
-    const jump = rows.find((row, index) => index > 0 && Math.abs(row.close / rows[index - 1].close - 1) > 0.15);
-    if (jump) warnings.push(`${names[code] || POOL_NAMES[code] || code} 在 ${jump.date} 单日涨跌超过 15%，可能是拆分或复权缺失，结论要打折扣`);
+    const etfName = names[code] || POOL_NAMES[code] || code;
+    let jump = null;
+    let jumpThreshold = 0.15;
+    for (let index = 1; index < rows.length; index += 1) {
+      const rate = priceLimitRate(code, etfName, rows[index].date);
+      const threshold = (rate ?? 0.1) > 0.1 ? 0.25 : 0.15;
+      if (Math.abs(rows[index].close / rows[index - 1].close - 1) > threshold) {
+        jump = rows[index];
+        jumpThreshold = threshold;
+        break;
+      }
+    }
+    if (jump) warnings.push(`${etfName} 在 ${jump.date} 单日涨跌超过 ${Math.round(jumpThreshold * 100)}%，可能是拆分或复权缺失，结论要打折扣`);
     if (rows.length < config.lookback + 60) warnings.push(`${names[code] || POOL_NAMES[code] || code} 只有 ${rows.length} 根日线，历史偏短`);
     series[code] = rows;
   }

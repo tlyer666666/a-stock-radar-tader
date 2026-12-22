@@ -52,7 +52,7 @@ const RENAME_WAIT_BUFFER = typeof globalThis.SharedArrayBuffer === "function"
 const asyncWriteQueues = new Map();
 
 function safeChmod(targetPath, mode) {
-  if (process.platform === "win32" || !targetPath) return false;
+  if (process.platform === "win32" || !targetPath || targetPath === ":memory:") return false;
   try {
     if (fs.lstatSync(targetPath).isSymbolicLink()) return false;
     fs.chmodSync(targetPath, mode);
@@ -62,10 +62,10 @@ function safeChmod(targetPath, mode) {
   }
 }
 
-function renameWithRetrySync(sourcePath, targetPath, maxRetries = 3) {
+function renameWithRetrySync(sourcePath, targetPath, maxRetries = 3, fsApi = fs) {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      fs.renameSync(sourcePath, targetPath);
+      fsApi.renameSync(sourcePath, targetPath);
       return;
     } catch (error) {
       if (!RETRYABLE_RENAME_CODES.has(error?.code) || attempt >= maxRetries) {
@@ -535,6 +535,7 @@ module.exports = {
   readJsonWithBackup,
   renameWithRetryAsync,
   renameWithRetrySync,
+  safeChmod,
   tightenUserDataPermissions,
   writeJsonAtomic,
   writeJsonAtomicAsync,

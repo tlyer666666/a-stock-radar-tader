@@ -54,6 +54,11 @@ export function AiCustomBoard({ configured, reload, expectedModels = 1, historyR
   const queryRef = useRef(query);
   queryRef.current = query;
   const composingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const isHistory = Boolean(historyDate);
 
   useEffect(() => {
@@ -116,15 +121,17 @@ export function AiCustomBoard({ configured, reload, expectedModels = 1, historyR
         if (result.added || result.removed.length) result.list = await replace!(result.list);
       }
       listRef.current = result.list;
-      setList(result.list);
+      if (mountedRef.current) setList(result.list);
       return result;
     });
     writeTail.current = pending.catch(() => undefined);
     try {
       const result = await pending;
-      setNotice(describe(result)); setError(""); setReadError("");
+      if (mountedRef.current) {
+        setNotice(describe(result)); setError(""); setReadError("");
+      }
     }
-    catch (reason) { setError(aiErrorMessage(reason)); }
+    catch (reason) { if (mountedRef.current) setError(aiErrorMessage(reason)); }
     finally { pendingWrites.current--; }
   };
   const add = (items: Array<{ code: string; name?: string | undefined }>, source: string) => {
@@ -132,10 +139,15 @@ export function AiCustomBoard({ configured, reload, expectedModels = 1, historyR
   };
   const importFrom = async (kind: "favorites" | "watchlist" | "holdings") => {
     try {
-      if (kind === "holdings") { add(await window.stockApi.getHoldings(), "持仓"); return; }
+      if (kind === "holdings") {
+        const items = await window.stockApi.getHoldings();
+        if (mountedRef.current) add(items, "持仓");
+        return;
+      }
       const items: WatchItem[] = await window.stockApi.getWatchlist();
+      if (!mountedRef.current) return;
       add(kind === "favorites" ? items.filter(item => item.favorite || !item.autoAdded) : items, kind === "favorites" ? "自选监控" : "观察池");
-    } catch (reason) { setError(aiErrorMessage(reason)); }
+    } catch (reason) { if (mountedRef.current) setError(aiErrorMessage(reason)); }
   };
   const run = async (force: boolean, codes?: string[]) => {
     if (!api?.rankCustom || busy || !list.length) return;

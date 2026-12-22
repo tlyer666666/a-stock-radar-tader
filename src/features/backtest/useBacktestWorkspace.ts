@@ -183,9 +183,12 @@ export function useBacktestWorkspace({
   }, []);
 
   const runBacktestWithSettings = async (draft: BacktestDraft, profileSettings: Settings, jobs = backtestJobs.current) => {
-    const { toSafeBacktestSettings } = await import("./executionGovernance");
     const safeSettings = structuredClone(normalizeSettings(profileSettings));
     const normalizedDraft = structuredClone(normalizeBacktestDraft(draft));
+    const requestRef = jobs === comparisonJobs.current ? comparisonRequestId : backtestRequestId;
+    const expectedRequestId = requestRef.current;
+    const { toSafeBacktestSettings } = await import("./executionGovernance");
+    if (requestRef.current !== expectedRequestId) return null;
     const selectedStrategies = normalizedDraft.strategyContext?.strategyIds?.length
       ? normalizedDraft.strategyContext.strategyIds
       : safeSettings.selectedStrategies;
@@ -248,7 +251,7 @@ export function useBacktestWorkspace({
     setBacktestProfileComparisons(null);
     try {
       const record = await runBacktestWithSettings(draft, settings);
-      if (requestId !== backtestRequestId.current) return;
+      if (!record || requestId !== backtestRequestId.current) return;
       setBacktestRunRecord(record);
       historyMutatedRef.current = true;
       setBacktestHistory(current =>
@@ -288,7 +291,7 @@ export function useBacktestWorkspace({
       try {
         const profileSettings = buildSettingsByRiskProfile(baseSettings, preset.id);
         const record = await runBacktestWithSettings(normalizedDraft, profileSettings, comparisonJobs.current);
-        if (requestId !== comparisonRequestId.current) return;
+        if (!record || requestId !== comparisonRequestId.current) return;
         nextItem = { profile: preset.id, loading: false, error: "", record };
       } catch (error) {
         if (requestId !== comparisonRequestId.current) return;
@@ -313,7 +316,9 @@ export function useBacktestWorkspace({
   };
 
   const exportBacktestPayload = (record: BacktestHistoryRecord, format: "csv" | "json") => {
-    void import("./backtestExport").then((mod) => mod.exportBacktestPayload(record, format));
+    void import("./backtestExport")
+      .then((mod) => mod.exportBacktestPayload(record, format))
+      .catch((err) => showToast(userErrorText(err, "导出回测结果失败")));
   };
 
   const applyBacktestProfile = async (
@@ -402,12 +407,19 @@ export function useBacktestWorkspace({
       showToast(`回测执行决策阻断：${reason}`);
       return;
     }
+    let governance: typeof import("./executionGovernance");
+    try {
+      governance = await import("./executionGovernance");
+    } catch (err) {
+      showToast(userErrorText(err, "加载回测执行规则失败"));
+      return;
+    }
     const {
       buildBacktestDeRiskProfile,
       buildBacktestProfileDiff,
       evaluateBacktestExecutionReadiness,
       toBacktestStrategyProfile
-    } = await import("./executionGovernance");
+    } = governance;
     const diff = buildBacktestProfileDiff(strategyProfile, toBacktestStrategyProfile(settings));
     const remoteReadiness = record.rawResult?.tradeExecutionReadiness || record.rawResult?.executionReadiness;
     const readiness = evaluateBacktestExecutionReadiness(record.metrics, diff, remoteReadiness);

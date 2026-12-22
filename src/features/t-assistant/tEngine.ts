@@ -381,13 +381,15 @@ export function evaluateAt(points: TimeSharePoint[], index: number, context: Con
   let devSum = 0;
   for (let i = windowStart; i <= index; i += 1) {
     const pt = points[i]!;
-    devSum += (pt.price - pt.average) / (pt.average || pt.price);
+    const avg = pt.average > 0 ? pt.average : pt.price;
+    devSum += avg > 0 ? (pt.price - avg) / avg : 0;
   }
   const devMean = windowLen > 0 ? devSum / windowLen : 0;
   let devVarSum = 0;
   for (let i = windowStart; i <= index; i += 1) {
     const pt = points[i]!;
-    const d = (pt.price - pt.average) / (pt.average || pt.price) - devMean;
+    const avg = pt.average > 0 ? pt.average : pt.price;
+    const d = (avg > 0 ? (pt.price - avg) / avg : 0) - devMean;
     devVarSum += d * d;
   }
   const sigmaPct = (windowLen > 0 ? Math.sqrt(devVarSum / windowLen) : 0) * 100;
@@ -501,7 +503,7 @@ export function evaluateAt(points: TimeSharePoint[], index: number, context: Con
     const profitable = profitTarget("reverse", open.price, buyShares, config, open.fees, context.code);
     buyTarget = Math.min(vwap, profitable);
     stop = open.price * (1 + stopPct / 100);
-    const gain = pct(open.price, price);
+    const gain = open.price > 0 ? ((open.price - price) / open.price) * 100 : 0;
     const status = [`已于 ${open.time} 卖出 ${open.shares} 股，均价 ${fmt(open.price)}，现在接回毛价差${gain >= 0 ? "盈利" : "亏损"} ${Math.abs(gain).toFixed(2)}%`];
     const lotNote = buyShares > open.shares ? [`科创板/本板块单笔买入不少于 ${lot.min} 股，接回按最低申报数 ${buyShares} 股测算`] : [];
     if (sealedUp) return wait("涨停封板中，倒T未完成", [...status, "接回可能无法成交，保持少仓风险仍在；尾盘也不能视为已经接回"], "normal");

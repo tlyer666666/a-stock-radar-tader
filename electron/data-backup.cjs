@@ -9,6 +9,9 @@ const os = require("node:os");
 const path = require("node:path");
 const nodePath = path;
 const { sameOrigin } = require("./ai-profile-store.cjs");
+const { redactRuntimeText } = require("./security-policy.cjs");
+const { renameWithRetrySync } = require("./persistence.cjs");
+const { CN_OFFSET_MS } = require("./market-time-rules.cjs");
 
 const FORMAT = "a-stock-radar-backup";
 const VERSION = 1;
@@ -48,24 +51,6 @@ const MIN_PASSWORD_LENGTH = 8;
 
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const fail = (code, message) => Object.assign(new Error(message), { code });
-const RETRYABLE_RENAME_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
-const RENAME_WAIT_BUFFER = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
-
-function renameWithRetrySync(fsApi, sourcePath, targetPath, maxRetries = 3) {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      fsApi.renameSync(sourcePath, targetPath);
-      return;
-    } catch (error) {
-      if (!RETRYABLE_RENAME_CODES.has(error?.code) || attempt >= maxRetries) {
-        throw error;
-      }
-      if (RENAME_WAIT_BUFFER && typeof globalThis.Atomics?.wait === "function") {
-        try { globalThis.Atomics.wait(RENAME_WAIT_BUFFER, 0, 0, (attempt + 1) * 10); } catch { /* ignore */ }
-      }
-    }
-  }
-}
 
 function deriveKeyAsync(password, salt) {
   return new Promise((resolve, reject) => {
@@ -268,7 +253,7 @@ async function decodeBackup(text, password) {
 const pad = value => String(value).padStart(2, "0");
 /** 文件名用北京时间，方便在网盘里按名字找。 */
 function backupFileName(now = Date.now()) {
-  const d = new Date(now + 8 * 3600_000);
+  const d = new Date(now + CN_OFFSET_MS);
   return `${FILE_PREFIX}${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}-${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}.json`;
 }
 
@@ -352,7 +337,7 @@ async function renameWithRetryIfAsync(fsApi, fromPath, toPath) {
     }
     throw lastError;
   }
-  renameWithRetrySync(fsApi, fromPath, toPath);
+  renameWithRetrySync(fromPath, toPath, 3, fsApi);
 }
 
 async function resolveUniqueBackupNameAsync(fsApi, folder, baseName) {
@@ -792,7 +777,7 @@ function createBackupService({ readStore, writeStore, validateStore, removeStore
         if (error?.code !== "SECRET_STORAGE_LOCKED") {
           try {
             const latest = config();
-            writeConfig({ ...latest, lastError: String(error?.message || error).slice(0, 200) });
+            writeConfig({ ...latest, lastError: redactRuntimeText(String(error?.message || error)).slice(0, 200) });
           } catch {
             // 写配置失败不能覆盖原始备份错误
           }

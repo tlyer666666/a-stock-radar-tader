@@ -6,7 +6,7 @@ const test = require("node:test");
 const { createAiClient, createFailureCooldown, sharedFailureCooldown } = require("./ai-client.cjs");
 const { createAiService } = require("./ai-service.cjs");
 
-const config = { baseUrl: "https://relay.example.test/v1", model: "devin-test", apiKey: "tok-live-1234567890abcdef" };
+const config = { baseUrl: "https://relay.example.test/v1", model: "relay-test", apiKey: "tok-live-1234567890abcdef" };
 const reply = content => ({ json: async () => ({ choices: [{ message: { content: typeof content === "string" ? content : JSON.stringify(content) } }] }) });
 /** 和 http-client 在 captureErrorBody 打开时抛出的错误同形：状态码 + 报错正文 + Retry-After。 */
 const httpError = (status, body, extra = {}) => Object.assign(new Error(`HTTP ${status}`), {
@@ -36,7 +36,7 @@ test("a 400 whose body names quota, token, model or content review is reported o
   const cases = [
     [{ error: { message: "用户额度不足", type: "one_api_error", code: "insufficient_user_quota" } }, "AI_QUOTA_EXHAUSTED", /额度不足.*接口返回：用户额度不足/],
     [{ error: { message: "无效的令牌", type: "new_api_error" } }, "AI_AUTH_FAILED", /API Key（令牌）无效.*接口返回：无效的令牌/],
-    [{ error: { message: "当前分组 default 下对于模型 devin-test 无可用渠道", type: "one_api_error" } }, "AI_MODEL_UNAVAILABLE", /不可用.*无可用渠道/],
+    [{ error: { message: "当前分组 default 下对于模型 relay-test 无可用渠道", type: "one_api_error" } }, "AI_MODEL_UNAVAILABLE", /不可用.*无可用渠道/],
     [{ error: { message: "The response was filtered due to the prompt triggering the content management policy.", code: "content_filter" } }, "AI_CONTENT_FILTERED", /安全审核拦截/]
   ];
   for (const [body, code, pattern] of cases) {
@@ -120,7 +120,7 @@ test("a permanent failure stops requests to that exact configuration for 60 seco
   assert.equal(second.message, "AI 接口拒绝访问：API Key（令牌）无效、过期或被禁用。接口返回：无效的令牌。45 秒内不再重复请求；修改接口地址、模型名或 Key，或在设置里点「测试连接」可以立即重试");
 
   // 改了 Key、模型或地址就是另一个配置：立刻放行。
-  for (const changed of [{ apiKey: "tok-live-another-key-000000" }, { model: "devin-other" }, { baseUrl: "https://relay-b.example.test/v1" }]) {
+  for (const changed of [{ apiKey: "tok-live-another-key-000000" }, { model: "relay-other" }, { baseUrl: "https://relay-b.example.test/v1" }]) {
     const before = bodies.length;
     current = { ...config, ...changed };
     await assert.rejects(client.chat({ system: "s", user: "u" }), error => error.cooldown !== true);

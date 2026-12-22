@@ -27,6 +27,7 @@ import {
   takePendingStrategyText
 } from "./selectionReportStore";
 import { inferSecid } from "../../domain/securityIdentifiers";
+import { normalizeSafeExternalHttpsUrl } from "../../domain/externalUrl";
 import { saveQuickObservationPlansBatch } from "../../trendWorkspace";
 import {
   normalizeSignalReport,
@@ -39,7 +40,7 @@ import {
   type StrategySignalReport
 } from "../../domain/strategySelectionReport";
 import { userErrorText } from "../../userErrorText";
-import { mutateWatchlist } from "../collections/watchlistIO";
+import { addFavoritesToWatchlist, isFavoriteWatchItem, mutateWatchlist, toggleFavoriteInWatchlist } from "../collections/watchlistIO";
 export {
   normalizeSignalReport,
   defaultStrategyId,
@@ -94,7 +95,7 @@ export function StrategyRuleSources({ group }: { group: Pick<StrategySignalGroup
       <span>公式来源与适配 · {group.version}</span>
       <div>
         {group.sources.map(source => {
-          const url = String(source.url || "").trim();
+          const url = normalizeSafeExternalHttpsUrl(source.url) || "";
           return (
             <button
               key={source.url || source.title}
@@ -658,6 +659,11 @@ export default function StrategySignalsView({
     onToggleFavorite || onOpenMonitor || onAddQuickPlan || onBatchAddFavorites || onBatchCompare || onShowToast || onOpenAiPicks
   );
   const [localFavCodes, setLocalFavCodes] = useState<Set<string>>(() => new Set());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [plannedCodes, setPlannedCodes] = usePlannedCodes(workspaceQuickEnabled);
   useEffect(() => {
     if (!workspaceQuickEnabled || favoriteCodes !== undefined) return;
@@ -680,28 +686,15 @@ export default function StrategySignalsView({
       return;
     }
     if (typeof window === "undefined" || typeof window.stockApi?.getWatchlist !== "function" || typeof window.stockApi?.saveWatchlist !== "function") return;
-    void mutateWatchlist(list => {
-      const existing = list.find(item => item.code === sec.code);
-      const isFav = Boolean(existing && (existing.favorite || !existing.autoAdded));
-      const now = new Date().toISOString();
-      const next: WatchItem[] = isFav
-        ? existing?.autoAdded
-          ? list.map(item => {
-              if (item.code !== sec.code) return item;
-              const copy = { ...item, favorite: false };
-              delete copy.favoriteAddedAt;
-              return copy;
-            })
-          : list.filter(item => item.code !== sec.code)
-        : existing
-          ? list.map(item => item.code === sec.code ? { ...item, favorite: true, favoriteAddedAt: now } : item)
-          : [...list, { ...sec, createdAt: now, favoriteAddedAt: now, favorite: true, autoAdded: false, note: "" }];
-      return next;
-    }, { accept: saved => setLocalFavCodes(new Set(saved.filter(item => item.favorite || !item.autoAdded).map(item => item.code))) }).then(saved => {
-      const isFav = saved.some(item => item.code === sec.code && (item.favorite || !item.autoAdded));
+    void mutateWatchlist(
+      list => toggleFavoriteInWatchlist(list, sec),
+      { accept: saved => { if (mountedRef.current) setLocalFavCodes(new Set(saved.filter(isFavoriteWatchItem).map(item => item.code))); } }
+    ).then(saved => {
+      if (!mountedRef.current) return;
+      const isFav = saved.some(item => item.code === sec.code && isFavoriteWatchItem(item));
       emitFeedback(isFav ? `已将 ${sec.name} 加入自选监控` : `已将 ${sec.name} 移出自选监控`);
     }).catch(() => {
-      emitFeedback("自选保存失败");
+      if (mountedRef.current) emitFeedback("自选保存失败");
     });
   }, [onToggleFavorite, emitFeedback]);
   const handleQuickPlan = useCallback((stock: StrategySignalStock, livePrice?: number | null) => {
@@ -778,27 +771,15 @@ export default function StrategySignalsView({
     if (typeof window === "undefined" || typeof window.stockApi?.getWatchlist !== "function" || typeof window.stockApi?.saveWatchlist !== "function") return;
     let addedCount = 0;
     void mutateWatchlist(current => {
-      const list = [...current];
-      const byCode = new Map(list.map((item, idx) => [item.code, idx]));
-      const now = new Date().toISOString();
-      for (const sec of toAdd) {
-        const idx = byCode.get(sec.code);
-        const existing = idx === undefined ? undefined : list[idx];
-        if (existing && (existing.favorite || !existing.autoAdded)) continue;
-        if (existing && idx !== undefined) {
-          list[idx] = { ...existing, favorite: true, favoriteAddedAt: now };
-        } else {
-          byCode.set(sec.code, list.length);
-          list.push({ ...sec, createdAt: now, favoriteAddedAt: now, favorite: true, autoAdded: false, note: "" });
-        }
-        addedCount += 1;
-      }
-      return list;
-    }, { accept: saved => setLocalFavCodes(new Set(saved.filter(item => item.favorite || !item.autoAdded).map(item => item.code))) }).then(() => {
+      const result = addFavoritesToWatchlist(current, toAdd);
+      addedCount = result.addedCount;
+      return result.next;
+    }, { accept: saved => { if (mountedRef.current) setLocalFavCodes(new Set(saved.filter(isFavoriteWatchItem).map(item => item.code))); } }).then(() => {
+      if (!mountedRef.current) return;
       emitFeedback(addedCount ? `已批量加入自选 ${addedCount} 只` : "所选股票均已在自选监控中");
       setSelectedCodes(new Set());
     }).catch(() => {
-      emitFeedback("自选保存失败");
+      if (mountedRef.current) emitFeedback("自选保存失败");
     });
   }, [onBatchAddFavorites, onToggleFavorite, effectiveFavoriteCodes, emitFeedback]);
   const handleBatchAddPlans = useCallback((stocks: StrategySignalStock[], livePrices: Record<string, number | null>) => {

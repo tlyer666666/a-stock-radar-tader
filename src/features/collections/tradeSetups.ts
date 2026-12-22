@@ -1,3 +1,4 @@
+import { round2 } from "../../numericValue";
 import type { HoldingTradeRecord } from "./holdingsLedger";
 
 /** 打法标签预设（单选，可留空）。 */
@@ -19,7 +20,6 @@ export type TradeSetupStatRow = {
   payoff: number | null;
 };
 
-const round2 = (value: number) => Math.round(value * 100) / 100;
 const finiteOr0 = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 
 export function normalizeTradeSetup(value: unknown): string | undefined {

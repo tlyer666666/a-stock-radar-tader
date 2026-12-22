@@ -210,7 +210,7 @@
 .multi-compare-view .compare-candidate-list :is(small,em) { font-size: var(--fs-xs); }
 .multi-compare-view .compare-matrix-scroll { max-width:100%; min-width:0; overflow-x:auto; border:1px solid var(--terminal-line); border-radius: var(--radius-xs); }
 .multi-compare-view .compare-matrix { overflow:visible; border:0; border-radius:0; box-shadow:none; }
-.multi-compare-view :is(.compare-header-row,.compare-metric-row) { min-width:calc(136px + var(--compare-columns) * 176px); grid-template-columns:136px repeat(var(--compare-columns),minmax(176px,1fr)); }
+.multi-compare-view :is(.compare-header-row,.compare-metric-row) { min-width:calc(136px + var(--compare-columns, 2) * 176px); grid-template-columns:136px repeat(var(--compare-columns, 2),minmax(176px,1fr)); }
 .multi-compare-view .compare-header-row { background:var(--terminal-elevated); }
 .multi-compare-view .compare-stock-head { padding:8px 10px; }
 .multi-compare-view .compare-stock-head > button { color:var(--terminal-text); font-size: var(--fs-base); }

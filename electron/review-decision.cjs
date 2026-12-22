@@ -1,4 +1,5 @@
 // Ordered evidence is separate from the retained, correlated legacy diagnostic scores.
+const { beijingParts } = require("./market-time-rules.cjs");
 function validBreadth(market) {
   if (market?.available === false || market?.preOpenPending === true) return false;
   const keys = ["stockCount", "upCount", "downCount", "flatCount"];
@@ -17,12 +18,12 @@ function buildMarketReviewDecision(input, snapshot) {
   const primary = snapshot.indices.find(item => item.code === "000985");
   const normalizeDate = value => /^\d{8}$/.test(String(value || "")) ? `${String(value).slice(0,4)}-${String(value).slice(4,6)}-${String(value).slice(6)}` : String(value || "");
   const asOf = normalizeDate(primary?.date || input.emotion?.date || "");
-  const observed = new Date(Date.parse(snapshot.generatedAt) + 28800000);
-  const observedDay = Number.isFinite(observed.getTime()) ? observed.toISOString().slice(0,10) : "";
+  const observedParts = beijingParts(Date.parse(snapshot.generatedAt));
+  const observedDay = observedParts.date;
   const ms = Date.parse(`${asOf}T00:00:00Z`);
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(asOf) && Number.isFinite(ms) && new Date(ms).toISOString().slice(0,10) === asOf && asOf <= observedDay;
   const primaryUsable = Boolean(primary?.available !== false && primary?.historyValid !== false && Number(primary?.historyBars) >= 60 && Number(primary?.ma60) > 0 && Number(primary?.close) > 0 && validDate);
-  const intraday = asOf === observedDay && observed.getUTCHours() < 15;
+  const intraday = asOf === observedDay && observedParts.minutes < 15 * 60;
   const emotionDate = normalizeDate(input.emotion?.date);
   const aligned = !emotionDate || emotionDate === asOf;
   const stale = Boolean(validDate && Date.parse(observedDay) - ms > 7 * 86400000);

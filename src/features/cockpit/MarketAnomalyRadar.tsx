@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import type { MarketAnomalyCategory, MarketAnomalyItem, MarketAnomalySnapshot } from "../../shared/ipc-contract";
 import { inferAssetType } from "../../domain/securityIdentifiers";
+import { formatLocaleCompactMoney } from "../../domain/formatters";
+import { formatShanghaiTime } from "../../dateUtils";
 import { startVisibleInterval } from "../../visiblePolling";
 import { inMarketStreamWindow } from "./indexBoardModel";
 import { canOpenAgent, openAgentWithPrompt } from "../ai-agent/agentModel";
@@ -42,17 +44,11 @@ const AMOUNT_TIERS: Array<{ value: number; label: string }> = [
 ];
 
 function formatClock(iso: string): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
-  return new Date(ms).toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" });
+  return formatShanghaiTime(iso, "");
 }
 
 function formatCompactMoney(amount: number): string {
-  const abs = Math.abs(amount);
-  const sign = amount < 0 ? "-" : "";
-  if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)}亿`;
-  if (abs >= 1e4) return `${sign}${Math.round(abs / 1e4).toLocaleString("zh-CN")}万`;
-  return `${sign}${Math.round(abs)}元`;
+  return formatLocaleCompactMoney(amount, { smallSuffix: "元" });
 }
 
 function isStName(name: string): boolean {
@@ -95,6 +91,7 @@ export default function MarketAnomalyRadar({
   const [state, setState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [manualLoading, setManualLoading] = useState(false);
 
+  const mountedRef = useRef(true);
   const seqRef = useRef(0);
   const lastTryRef = useRef(0);
   const categoryRef = useRef<MarketAnomalyCategory>(category);
@@ -146,6 +143,7 @@ export default function MarketAnomalyRadar({
     pending.forEach(c => resolvedCodesRef.current.add(c));
     void Promise.resolve(api.getStockIndustries(pending))
       .then(map => {
+        if (!mountedRef.current) return;
         const resolved = new Set<string>();
         const entries = map && typeof map === "object"
           ? Object.entries(map).filter(([code, name]) => {
@@ -230,10 +228,14 @@ export default function MarketAnomalyRadar({
     }
   }, [resolveIndustries, speakMyAnomalies]);
 
-  useEffect(() => () => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis?.cancel();
-    }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis?.cancel();
+      }
+    };
   }, []);
 
   useEffect(() => {

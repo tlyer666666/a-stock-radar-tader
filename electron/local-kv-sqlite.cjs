@@ -5,6 +5,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
+const { safeChmod } = require("./persistence.cjs");
 
 const DEFAULT_DB_FILENAME = "radar-store.sqlite";
 const KEY_PATTERN = /^[a-zA-Z0-9:._-]+$/;
@@ -36,17 +37,6 @@ function validateValue(value) {
     throw fail(RangeError, "KV_VALUE_TOO_LARGE", "本地键值库单个键值超过 32MB 上限");
   }
   return { value, bytes };
-}
-
-function safeChmod(targetPath, mode) {
-  if (process.platform === "win32" || !targetPath || targetPath === ":memory:") return false;
-  try {
-    if (fs.lstatSync(targetPath).isSymbolicLink()) return false;
-    fs.chmodSync(targetPath, mode);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function tightenDbFiles(filePath) {

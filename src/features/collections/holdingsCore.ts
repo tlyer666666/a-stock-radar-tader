@@ -4,7 +4,7 @@ import { nextTradingDay } from "../notes/notesModel";
 
 export type HoldingTradeSide = "buy" | "sell";
 
-const roundPrice = (value: number): number => Math.round(value * 1000) / 1000;
+export const roundPrice = (value: number): number => Math.round(value * 1000) / 1000;
 
 export function clampHoldingCostPrice(value: number): number {
   const numeric = Number(value);

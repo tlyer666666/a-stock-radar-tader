@@ -1,4 +1,5 @@
 import { createNumberFormatters, toneClassOf } from "../../domain/formatters";
+import { executionStatusLabel, tradeSignalLabel } from "../../domain/executionLabels";
 import { formatShanghaiDateTime, formatShanghaiTime, type DateTimeInput } from "../../dateUtils";
 import { nullableNumber } from "../../numericValue";
 import type { ReviewRecordObject } from "./reviewTypes";
@@ -38,24 +39,7 @@ export function factorStateLabel(factor: { available?: boolean; status?: string 
   return "中性";
 }
 
-export function executionStatusLabel(value: unknown): string {
-  const status = String(value || "WAIT").toUpperCase();
-  if (status === "PASS" || status === "APPROVED") return "允许执行";
-  if (status === "BLOCK" || status === "BLOCKED" || status === "REJECTED") {
-    return "不可执行（风险否决）";
-  }
-  return "等待条件确认";
-}
-
-export function tradeSignalLabel(value: unknown): string {
-  const signal = String(value || "WAIT").toUpperCase();
-  if (signal === "BUY_AGGRESSIVE") return "强势买入条件满足";
-  if (signal === "BUY") return "买入条件满足";
-  if (signal === "SELL") return "退出或回避";
-  if (signal === "HOLD") return "继续观察";
-  if (signal === "BLOCK") return "不可执行（风险否决）";
-  return "等待条件确认";
-}
+export { executionStatusLabel, tradeSignalLabel };
 
 export function timeText(value: DateTimeInput, fallback = "--"): string {
   return formatShanghaiTime(value, fallback);

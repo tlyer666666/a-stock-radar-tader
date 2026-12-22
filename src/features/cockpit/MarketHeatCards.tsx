@@ -117,7 +117,10 @@ export const HotStocksCard = memo(function HotStocksCard({ live, onOpenStock, on
     return startVisibleInterval(() => { if (inMarketStreamWindow(Date.now())) void load(period, false); }, 60_000, { resumeOnVisible: true });
   }, [live, period, load]);
 
-  const items = (data?.period === period ? data.items : []).slice(0, expanded ? 30 : 10);
+  const items = useMemo(
+    () => (data?.period === period ? data.items : []).slice(0, expanded ? 30 : 10),
+    [data, period, expanded]
+  );
   const hotQueue = useMemo<Security[]>(
     () => items.map(item => ({ code: item.code, name: item.name, secid: inferSecid(item.code), assetType: inferAssetType(item.code) })),
     [items]

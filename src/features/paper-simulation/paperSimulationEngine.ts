@@ -1284,13 +1284,11 @@ export const closePaperSimulationByCode = (
   settings: Settings,
   reason: PaperClosedPosition["closeReason"] = "MANUAL",
   closeCode?: string,
-  fallbackPrice?: number
+  _fallbackPrice?: number
 ) => {
   const normalized = resetPaperStateForNewDay(normalizePaperState(state));
   const code = String(closeCode || payload?.security?.code || "");
   if (!code) return { state: normalized, message: "请先打开要平仓的标的", changed: false };
-  const price = clampNumber(fallbackPrice, 0.01, Number.MAX_SAFE_INTEGER, clampNumber(payload?.quote?.latest, 0.01, Number.MAX_SAFE_INTEGER, 0));
-  if (price <= 0) return { state: normalized, message: "当前标的缺少可用价格", changed: false };
 
   let cash = normalized.cash;
   let dailyRealizedPnl = normalized.dailyRealizedPnl;

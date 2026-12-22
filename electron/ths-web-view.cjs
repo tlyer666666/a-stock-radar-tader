@@ -9,7 +9,7 @@
  * - 不注入任何脚本、不开 Node、沙箱运行；网页申请的权限（摄像头、通知等）一律拒绝。
  * - 视图位置由渲染进程按占位区域上报（CSS 像素），这里按主窗口缩放换算后贴到主窗口上。
  */
-const { normalizeExternalHttpsUrl } = require("./security-policy.cjs");
+const { normalizeExternalHttpsUrl, normalizeZoomFactor } = require("./security-policy.cjs");
 const { isAStockCode } = require("./price-limit-rules.cjs");
 const guardedPartitions = new WeakSet();
 const THS_WEB_PARTITION = "persist:ths-web";
@@ -19,16 +19,8 @@ const PAGES = Object.freeze({
 });
 const ALLOWED_HOST_SUFFIXES = ["10jqka.com.cn", "thsi.cn", "10jqka.com", "hexin.cn"];
 const MAX_CRASH_COUNT = 3;
-const MIN_ZOOM_FACTOR = 0.5;
-const MAX_ZOOM_FACTOR = 2.5;
 const EXTERNAL_OPEN_COOLDOWN_MS = 2000;
 const ALLOWED_COMMANDS = new Set(["home", "login", "reload", "back", "external", "logout"]);
-
-function normalizeZoomFactor(factor) {
-  const numeric = Number(factor);
-  if (!Number.isFinite(numeric)) return null;
-  return Math.max(MIN_ZOOM_FACTOR, Math.min(MAX_ZOOM_FACTOR, Math.round(numeric * 100) / 100));
-}
 
 function allowedThsUrl(value) {
   try {
